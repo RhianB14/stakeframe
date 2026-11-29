@@ -13,14 +13,15 @@ overrides:
   # GHSA-hrr3-gc8f-f4qj / GHSA-jvvf-x445-j334: fast-uri em duas linhas majors
   # distintas. Pin por caminho preserva o major declarado por cada pai
   # (ajv pede ^3.0.1; fast-json-stringify e @fastify/ajv-compiler pedem ^4.0.0).
-  'ajv>fast-uri': '3.1.8'
-  'json-schema-resolver>fast-uri': '3.1.8'
-  '@fastify/ajv-compiler>fast-uri': '4.1.5'
-  'fast-json-stringify>fast-uri': '4.1.5'
-  # GHSA-3wwx-pv8p-q78v / CVE-2026-85024 (moderate): DoS via unhandled error in
-  # WebSocket permessage-deflate decompression. Transitiva de miniflare>undici
-  # (devDep do ecossistema wrangler); 7.29.0 afetada, 7.29.1 corrigida.
-  undici: '7.29.1'
+  'ajv>fast-uri': '3.1.9'
+  'json-schema-resolver>fast-uri': '3.1.9'
+  '@fastify/ajv-compiler>fast-uri': '4.2.3'
+  'fast-json-stringify>fast-uri': '4.2.3'
+  # Patches transitive undici via miniflare/wrangler for audit advisories.
+  undici: '7.30.1'
+  # Narrowly patch the locked transitive dependency paths reported by audit.
+  'posthog-js>dompurify': '3.4.17'
+  'vitest>@vitest/mocker': '4.1.12'
   # GHSA-68fv-2mgg-jv7q: source-map-js <1.2.2 permite DoS no event loop via
   # offsets de seções indexadas; pin global na primeira versão corrigida.
   source-map-js: '1.2.2'
