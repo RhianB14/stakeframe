@@ -1,43 +1,43 @@
 {
   "version": 1,
-  "authorization": "Rhian authorized public GHCR publication of the exact beta14 ARM64 candidate built from source ea7f04f88a840b3303100e332e6c49fc3c2d4859, source CI run 38747648700, and Release candidate run 38749456655. This approval covers only these five image digests and does not authorize production deployment, migration, network changes, or release v1.0.0. No database migrations are planned for this PR. Deployment remains a separate manual, digest-pinned gate per docs/deploy/promotion-runbook.md.",
-  "sourceSha": "ea7f04f88a840b3303100e332e6c49fc3c2d4859",
-  "sourceCiRunId": 38747648700,
-  "candidateRunId": 38749456655,
+  "authorization": "Owner authorized preparation of this exact ARM64 candidate approval PR for source SHA 7a269c94feafab3408e3ed34e5425942abe11cb7 (source CI run 46301693788; candidate run 46302862229). This change requests owner review only; it does not itself authorize merging this PR, public GHCR publication, production promotion or deployment, database migration, network changes, or release v1.0.0. GHCR publication and production deployment require separate explicit owner approval after review of all five exact image digests, fresh backup evidence, and a deployment window. No database migrations are planned for PRs #290/#289. Deployment remains a separate manual, digest-pinned gate per docs/deploy/promotion-runbook.md.",
+  "sourceSha": "7a269c94feafab3408e3ed34e5425942abe11cb7",
+  "sourceCiRunId": 46301693788,
+  "candidateRunId": 46302862229,
   "architecture": "arm64",
   "visibility": "public",
   "artifact": {
-    "id": 11980751263,
-    "name": "candidate-ea7f04f88a840b3303100e332e6c49fc3c2d4859-arm64",
-    "bytes": 586652397,
-    "sha256": "6e7ab6c1422a1dff49916d4401d0ad4ca0f00bff23b29e76c7368cc9cf91c3a3",
-    "expiresAt": "2026-10-16T14:15:24Z"
+    "id": 15326139955,
+    "name": "candidate-7a269c94feafab3408e3ed34e5425942abe11cb7-arm64",
+    "bytes": 587952365,
+    "sha256": "7dfb19d1efdf0eb8324fced52975df154d4c4b4309d010500d48813a286d220a",
+    "expiresAt": "2026-11-30T19:49:31Z"
   },
   "images": [
     {
       "target": "api",
       "repository": "ghcr.io/rhianb14/stakeframe-api",
-      "digest": "sha256:095ee2ade4c488e90004cfe0eafc657c17a0639563252bb7b9670ff9b0367bd8"
+      "digest": "sha256:674b81ee8abdd2ec725fa8176fb07bb3c3fdd637d46112be8af6311eb2c6c44c"
     },
     {
       "target": "worker",
       "repository": "ghcr.io/rhianb14/stakeframe-worker",
-      "digest": "sha256:52f21c4bb6bc25ba2531a5c6960d568cafc7066930f87ff4a0cd9e529de3ab36"
+      "digest": "sha256:4c18cd5e1572f023d8213320a250c69ad665266d9cf886a993431967d5bdd4fb"
     },
     {
       "target": "migrate",
       "repository": "ghcr.io/rhianb14/stakeframe-migrate",
-      "digest": "sha256:700e79a595668c693312d944aef6ca05357b928fde4462de5389e445e31b92db"
+      "digest": "sha256:987c044d52881c85feeb1498e3eb2391a9713fcb19deb58697785aea9d524391"
     },
     {
       "target": "web-production",
       "repository": "ghcr.io/rhianb14/stakeframe-web-production",
-      "digest": "sha256:954ae811bd7ef6021e5e064879bef80e166a5ca317c26b87dbea18e5334949b8"
+      "digest": "sha256:4519904d69355e951b5fe83dc7376193e8c1e1bd0c09c37482b748eb5e132549"
     },
     {
       "target": "operations",
       "repository": "ghcr.io/rhianb14/stakeframe-operations",
-      "digest": "sha256:f4baedb038a25982930b08b174f860a52c1986629ac87e5ab1eefebec57848dd"
+      "digest": "sha256:dfca0b8119dab0e70459b89b3a70f9811fe610290de459e7eb8b4261b7fae3a4"
     }
   ]
 }
