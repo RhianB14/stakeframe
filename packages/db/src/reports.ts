@@ -6,10 +6,14 @@ import {
   reportOptionsSchema,
   reportQuerySchema,
   reportDetailQuerySchema,
+  financialTimelineQuerySchema,
+  financialTimelineSchema,
   analyticsDashboardSchema,
   analyticsSplitsSchema,
   type ReportQuery,
   type ReportDetailQuery,
+  type FinancialTimeline,
+  type FinancialTimelineQuery,
   type AnalyticsDashboard,
   type AnalyticsSplits,
   type AnalyticsSplitRow,
@@ -304,6 +308,117 @@ export function createReportService(database: Database, options: ReportServiceOp
         });
         splitsCache.set(cacheKey, payload);
         return payload;
+      });
+    },
+    async financialTimeline(
+      context: OrganizationContext,
+      input: FinancialTimelineQuery,
+    ): Promise<FinancialTimeline> {
+      const query = financialTimelineQuerySchema.parse(input);
+      return read(context, async (client) => {
+        const version = (
+          await client.query(
+            'select version from finance.settings where organization_id=current_setting($$app.organization_id$$, true)::uuid',
+          )
+        ).rows[0].version;
+        const rows = (
+          await client.query(
+            `with movement as (
+              select
+                (j.effective_at at time zone 'America/Sao_Paulo')::date::text as date,
+                case
+                  when j.reversal_of is not null or j.kind = 'reversal' then 'reversal'
+                  when j.kind = 'opening' then 'opening'
+                  when j.kind = 'deposit' then 'deposit'
+                  when j.kind = 'withdrawal' then 'withdrawal'
+                  when j.kind in ('transfer', 'bet_bookmaker_change') then 'transfer'
+                  when j.kind = 'reconcile' then 'reconciliation'
+                  when j.kind = 'bet_stake' then 'bet_stake'
+                  when j.kind in ('settlement', 'freebet_return') then 'settlement'
+                  when j.kind in ('bet_stake_correction', 'bet_origin_change', 'bet_cancel') then 'bet_adjustment'
+                  else 'other'
+                end as kind,
+                coalesce(sum(p.amount) filter (where p.amount > 0), 0) as cash_in,
+                coalesce(-sum(p.amount) filter (where p.amount < 0), 0) as cash_out,
+                sum(p.amount) as net_cash_change
+              from finance.journal j
+              join finance.posting p on p.journal_id = j.id and p.organization_id = j.organization_id
+              join finance.account a on a.id = p.account_id and a.organization_id = p.organization_id
+              where j.organization_id = current_setting($$app.organization_id$$, true)::uuid
+                and j.effective_at >= ($1::date::timestamp at time zone 'America/Sao_Paulo')
+                and j.effective_at < (($2::date + 1)::timestamp at time zone 'America/Sao_Paulo')
+                and a.kind in ('reserve', 'bookmaker')
+              group by j.id
+            )
+            select date, kind, count(*)::int as movement_count,
+              coalesce(sum(cash_in), 0)::numeric(30,2)::text as cash_in,
+              coalesce(sum(cash_out), 0)::numeric(30,2)::text as cash_out,
+              coalesce(sum(net_cash_change), 0)::numeric(30,2)::text as net_cash_change
+            from movement group by date, kind order by date, kind`,
+            [query.from, query.to],
+          )
+        ).rows as {
+          date: string;
+          kind: FinancialTimeline['days'][number]['groups'][number]['kind'];
+          movement_count: number;
+          cash_in: string;
+          cash_out: string;
+          net_cash_change: string;
+        }[];
+        const toCents = (amount: string) => {
+          const negative = amount.startsWith('-');
+          const [rawWhole, rawFraction] = amount.replace(/^-/, '').split('.');
+          const whole = rawWhole ?? '0';
+          const fraction = (rawFraction ?? '00').padEnd(2, '0').slice(0, 2);
+          const value = BigInt(whole) * 100n + BigInt(fraction);
+          return negative ? -value : value;
+        };
+        const formatCents = (value: bigint) => {
+          const sign = value < 0n ? '-' : '';
+          const absolute = value < 0n ? -value : value;
+          return (
+            sign + (absolute / 100n).toString() + '.' + String(absolute % 100n).padStart(2, '0')
+          );
+        };
+        const byDate = new Map<string, typeof rows>();
+        for (const row of rows) byDate.set(row.date, [...(byDate.get(row.date) ?? []), row]);
+        const days: FinancialTimeline['days'] = [];
+        for (
+          let cursor = new Date(query.from + 'T00:00:00.000Z'),
+            end = new Date(query.to + 'T00:00:00.000Z');
+          cursor <= end;
+          cursor.setUTCDate(cursor.getUTCDate() + 1)
+        ) {
+          const date = cursor.toISOString().slice(0, 10);
+          const dayRows = byDate.get(date) ?? [];
+          const groups = dayRows.map((row) => ({
+            kind: row.kind,
+            movementCount: row.movement_count,
+            cashIn: row.cash_in,
+            cashOut: row.cash_out,
+            netCashChange: row.net_cash_change,
+          }));
+          let netLiquidCashChange = 0n;
+          let openingBalanceChange = 0n;
+          for (const row of dayRows) {
+            if (row.kind === 'opening') openingBalanceChange += toCents(row.net_cash_change);
+            else netLiquidCashChange += toCents(row.net_cash_change);
+          }
+          days.push({
+            date,
+            groups,
+            netLiquidCashChange: formatCents(netLiquidCashChange),
+            openingBalanceChange: formatCents(openingBalanceChange),
+          });
+        }
+        return financialTimelineSchema.parse({
+          from: query.from,
+          to: query.to,
+          timeZone: 'America/Sao_Paulo',
+          generatedAt: new Date().toISOString(),
+          version,
+          days,
+        });
       });
     },
     async bets(context: OrganizationContext, input: ReportDetailQuery) {

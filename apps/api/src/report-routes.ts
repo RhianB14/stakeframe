@@ -9,6 +9,8 @@ import {
   reportSchema,
   reportBetPageSchema,
   reportOptionsSchema,
+  financialTimelineQuerySchema,
+  financialTimelineSchema,
   analyticsDashboardSchema,
   analyticsSplitsSchema,
 } from '@stakeframe/shared';
@@ -112,6 +114,26 @@ export function registerReportRoutes(
     (request, reply) =>
       execute(request, reply, () =>
         service!.splits(contexts.get(request)!, reportQuerySchema.parse(request.query)),
+      ),
+  );
+  app.get(
+    '/api/v1/analytics/financial-timeline',
+    {
+      onRequest: authorize,
+      schema: {
+        ...base,
+        operationId: 'getFinancialTimeline',
+        summary: 'Consultar movimentações financeiras por data efetiva',
+        querystring: financialTimelineQuerySchema,
+        response: { 200: financialTimelineSchema, ...errors },
+      },
+    },
+    (request, reply) =>
+      execute(request, reply, () =>
+        service!.financialTimeline(
+          contexts.get(request)!,
+          financialTimelineQuerySchema.parse(request.query),
+        ),
       ),
   );
   app.get(
