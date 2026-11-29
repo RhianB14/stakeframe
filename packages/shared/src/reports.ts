@@ -21,6 +21,72 @@ export const reportQuerySchema = z.object({
   includeEstimated: z.enum(['true', 'false']).default('false'),
 });
 export type ReportQuery = z.infer<typeof reportQuerySchema>;
+
+const saoPauloDateMs = (date: string) => Date.parse(date + 'T00:00:00.000Z');
+const calendarDayMs = 24 * 60 * 60 * 1000;
+
+export const financialTimelineQuerySchema = z
+  .object({
+    from: z.iso.date(),
+    to: z.iso.date(),
+  })
+  .superRefine(({ from, to }, context) => {
+    const inclusiveDays = (saoPauloDateMs(to) - saoPauloDateMs(from)) / calendarDayMs + 1;
+    if (inclusiveDays < 1) {
+      context.addIssue({ code: 'custom', path: ['to'], message: 'to must be on or after from' });
+    } else if (inclusiveDays > 366) {
+      context.addIssue({
+        code: 'custom',
+        path: ['to'],
+        message: 'date range cannot exceed 366 days',
+      });
+    }
+  });
+export type FinancialTimelineQuery = z.infer<typeof financialTimelineQuerySchema>;
+
+export const financialTimelineKindSchema = z.enum([
+  'opening',
+  'deposit',
+  'withdrawal',
+  'transfer',
+  'reconciliation',
+  'bet_stake',
+  'settlement',
+  'bet_adjustment',
+  'reversal',
+  'other',
+]);
+export type FinancialTimelineKind = z.infer<typeof financialTimelineKindSchema>;
+
+export const financialTimelineGroupSchema = z.object({
+  kind: financialTimelineKindSchema,
+  movementCount: z.number().int().positive(),
+  cashIn: reportMoneySchema,
+  cashOut: reportMoneySchema,
+  netCashChange: reportMoneySchema,
+});
+export type FinancialTimelineGroup = z.infer<typeof financialTimelineGroupSchema>;
+
+export const financialTimelineDaySchema = z.object({
+  date: z.iso.date(),
+  groups: z.array(financialTimelineGroupSchema),
+  netLiquidCashChange: reportMoneySchema,
+  openingBalanceChange: reportMoneySchema,
+});
+export type FinancialTimelineDay = z.infer<typeof financialTimelineDaySchema>;
+
+export const financialTimelineSchema = z
+  .object({
+    from: z.iso.date(),
+    to: z.iso.date(),
+    timeZone: z.literal('America/Sao_Paulo'),
+    generatedAt: z.iso.datetime({ offset: true }),
+    version: z.number().int().positive(),
+    days: z.array(financialTimelineDaySchema),
+  })
+  .meta({ id: 'FinancialTimeline' });
+export type FinancialTimeline = z.infer<typeof financialTimelineSchema>;
+
 export const reportDetailQuerySchema = reportQuerySchema.extend(pageQuerySchema.shape);
 export type ReportDetailQuery = z.infer<typeof reportDetailQuerySchema>;
 export const reportMetricsSchema = z.object({

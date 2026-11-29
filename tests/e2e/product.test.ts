@@ -1799,6 +1799,81 @@ test('overview and analytics expose their intended metric grids', async ({ page 
   await expect(page.locator('.bettrack-page-analytics .report-metrics')).toBeVisible();
 });
 
+test('financial timeline separates movement date from event performance on desktop and mobile', async ({
+  page,
+}) => {
+  await enabledProduct(page, fixture(), [bet]);
+  await page.addInitScript(() => {
+    const key = 'bettrack.preview.preferences';
+    const preferences = JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, unknown>;
+    localStorage.setItem(key, JSON.stringify({ ...preferences, currency: 'BRL' }));
+  });
+  const report = reportFixture();
+  report.timeline = [
+    {
+      date: '2026-09-08',
+      metrics: { ...emptyMetrics, bets: 1, profit: '100.00', realProfit: '100.00' },
+    },
+  ];
+  await page.route('**/api/v1/reports?*', (route) => route.fulfill({ json: report }));
+  await page.route('**/api/v1/analytics/financial-timeline?*', (route) =>
+    route.fulfill({
+      json: {
+        from: '2026-09-01',
+        to: '2026-09-15',
+        timeZone: 'America/Sao_Paulo',
+        generatedAt: '2026-09-15T12:00:00Z',
+        version: 1,
+        days: Array.from({ length: 15 }, (_, index) => {
+          const date = '2026-09-' + String(index + 1).padStart(2, '0');
+          const isSettlement = date === '2026-09-10';
+          return {
+            date,
+            groups: isSettlement
+              ? [
+                  {
+                    kind: 'settlement',
+                    movementCount: 1,
+                    cashIn: '200.00',
+                    cashOut: '0.00',
+                    netCashChange: '200.00',
+                  },
+                ]
+              : [],
+            netLiquidCashChange: isSettlement ? '200.00' : '0.00',
+            openingBalanceChange: '0.00',
+          };
+        }),
+      },
+    }),
+  );
+  await page.goto('/#analytics');
+  await page.getByRole('button', { name: 'Abrir análise detalhada', exact: true }).click();
+  await page.getByLabel('Data inicial da análise').fill('2026-09-01');
+  await page.getByLabel('Data final da análise').fill('2026-09-15');
+  await page.getByRole('button', { name: 'Aplicar filtros', exact: true }).click();
+
+  await expect(
+    page.getByRole('heading', { name: 'Movimentação financeira', exact: true }),
+  ).toBeVisible();
+  const movementRow = page
+    .locator('.financial-timeline tbody tr')
+    .filter({ hasText: '10/09/2026' });
+  await expect(movementRow).toContainText('200,00');
+  await expect(movementRow).toContainText('Liquidação');
+  await expect(page.getByText('Movimentação, não lucro', { exact: false })).toBeVisible();
+  await page.getByText('Ver valores por dia', { exact: false }).click();
+  const performanceTable = page.getByRole('table', {
+    name: 'Resultados exatos por data, inclusive períodos sem movimento',
+  });
+  await expect(performanceTable).toContainText('08/09/2026');
+  await expect(performanceTable).toContainText('100,00');
+  await expect(
+    page.getByRole('heading', { name: 'Apostas que compõem o resultado', exact: true }),
+  ).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
 test('analytics filters reconcile visible results, CSV and bet drilldown on desktop and mobile', async ({
   page,
 }, info) => {

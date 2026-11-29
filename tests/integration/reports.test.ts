@@ -13,6 +13,7 @@ import {
 import { migrateLocalDatabase } from '../../packages/db/src/migrate.js';
 import {
   reportQuerySchema,
+  financialTimelineQuerySchema,
   type FinanceCommand,
   type BetInput,
 } from '../../packages/shared/src/index.js';
@@ -67,6 +68,7 @@ async function settle(
   id: string,
   outcome: 'win' | 'loss' | 'void' | 'half_win' | 'cashout' | 'partial_cashout' = 'win',
   amount = '200.00',
+  settledAt = new Date().toISOString(),
 ) {
   return run({
     type: 'bet.settle',
@@ -74,7 +76,7 @@ async function settle(
     outcome,
     returnAmount: amount,
     closedPrincipal: outcome === 'partial_cashout' ? '40.00' : '100.00',
-    settledAt: new Date().toISOString(),
+    settledAt,
     reason: 'Liquidação de teste',
   });
 }
@@ -337,6 +339,10 @@ describe('performance cohorts and portability', () => {
     try {
       expect((await app.inject('/api/v1/exports/csv?from=invalid')).statusCode).toBe(401);
       expect((await app.inject('/api/v1/exports/json')).statusCode).toBe(401);
+      expect(
+        (await app.inject('/api/v1/analytics/financial-timeline?from=invalid&to=invalid'))
+          .statusCode,
+      ).toBe(401);
       vi.mocked(auth.getOwner).mockResolvedValue({ user: { id: 'fixture-owner' } } as Awaited<
         ReturnType<OwnerAuth['getOwner']>
       >);
@@ -348,6 +354,21 @@ describe('performance cohorts and portability', () => {
       expect((await app.inject('/api/v1/reports?from=2026-09-30&to=2026-09-01')).statusCode).toBe(
         400,
       );
+      const timeline = await app.inject(
+        '/api/v1/analytics/financial-timeline?from=2026-09-01&to=2026-09-02',
+      );
+      expect(timeline.statusCode).toBe(200);
+      expect(timeline.json()).toMatchObject({
+        timeZone: 'America/Sao_Paulo',
+        days: [
+          { date: '2026-09-01', groups: [] },
+          { date: '2026-09-02', groups: [] },
+        ],
+      });
+      expect(
+        (await app.inject('/api/v1/analytics/financial-timeline?from=2026-09-02&to=2026-09-01'))
+          .statusCode,
+      ).toBe(400);
     } finally {
       await app.close();
     }
@@ -466,5 +487,161 @@ describe('performance cohorts and portability', () => {
         row.alias.startsWith('pagination-'),
       ),
     ).toHaveLength(510);
+  });
+});
+
+describe('financial effective-date timeline', () => {
+  it('groups cash postings by São Paulo effective date with exact amounts', async () => {
+    const workspace = await finance.workspace(tenantContext);
+    const reserve = workspace.accounts.find((row) => row.kind === 'reserve')!;
+    const house = workspace.accounts.find(
+      (row) => row.kind === 'bookmaker' && row.bookmakerId === bookmakerId,
+    )!;
+    const deposit = await run({
+      type: 'money.move',
+      kind: 'deposit',
+      accountId: reserve.id,
+      targetAccountId: null,
+      amount: '125.10',
+      effectiveAt: '2026-09-02T02:30:00.000Z',
+      reason: 'late-night deposit',
+    });
+    await run({
+      type: 'money.move',
+      kind: 'transfer',
+      accountId: reserve.id,
+      targetAccountId: house.id,
+      amount: '20.00',
+      effectiveAt: '2026-09-03T14:00:00.000Z',
+      reason: 'internal transfer',
+    });
+    await run({
+      type: 'money.move',
+      kind: 'withdrawal',
+      accountId: reserve.id,
+      targetAccountId: null,
+      amount: '5.00',
+      effectiveAt: '2026-09-04T14:00:00.000Z',
+      reason: 'withdrawal',
+    });
+    await run({
+      type: 'money.move',
+      kind: 'reconcile',
+      accountId: reserve.id,
+      targetAccountId: null,
+      amount: '100.50',
+      effectiveAt: '2026-09-05T14:00:00.000Z',
+      reason: 'balance verified',
+    });
+    await run({
+      type: 'journal.reverse',
+      id: deposit.id,
+      effectiveAt: '2026-09-06T14:00:00.000Z',
+      reason: 'reverse fixture deposit',
+    });
+    const betRecord = await bet({ placedAt: '2026-09-08T12:00:00.000Z', allowMissingUnit: true });
+    await settle(betRecord.id, 'win', '200.00', '2026-09-15T12:00:00.000Z');
+    const result = await reports.financialTimeline(
+      tenantContext,
+      financialTimelineQuerySchema.parse({ from: '2026-09-01', to: '2026-09-15' }),
+    );
+    expect(result.days).toHaveLength(15);
+    expect(result.timeZone).toBe('America/Sao_Paulo');
+    const day = (date: string) => result.days.find((row) => row.date === date)!;
+    expect(day('2026-09-01').groups).toEqual([
+      {
+        kind: 'deposit',
+        movementCount: 1,
+        cashIn: '125.10',
+        cashOut: '0.00',
+        netCashChange: '125.10',
+      },
+    ]);
+    expect(day('2026-09-03').groups).toEqual([
+      {
+        kind: 'transfer',
+        movementCount: 1,
+        cashIn: '20.00',
+        cashOut: '20.00',
+        netCashChange: '0.00',
+      },
+    ]);
+    expect(day('2026-09-04').groups[0]).toMatchObject({
+      kind: 'withdrawal',
+      cashIn: '0.00',
+      cashOut: '5.00',
+      netCashChange: '-5.00',
+    });
+    expect(day('2026-09-05').groups[0]).toMatchObject({
+      kind: 'reconciliation',
+      cashIn: '0.40',
+      cashOut: '0.00',
+      netCashChange: '0.40',
+    });
+    expect(day('2026-09-06').groups[0]).toMatchObject({
+      kind: 'reversal',
+      cashIn: '0.00',
+      cashOut: '125.10',
+      netCashChange: '-125.10',
+    });
+    expect(day('2026-09-08').groups[0]).toMatchObject({
+      kind: 'bet_stake',
+      cashIn: '0.00',
+      cashOut: '100.00',
+      netCashChange: '-100.00',
+    });
+    expect(day('2026-09-15').groups[0]).toMatchObject({
+      kind: 'settlement',
+      cashIn: '200.00',
+      cashOut: '0.00',
+      netCashChange: '200.00',
+    });
+    expect(day('2026-09-15').netLiquidCashChange).toBe('200.00');
+    expect(day('2026-09-02').groups).toEqual([]);
+    expect(
+      result.days.reduce((sum, row) => sum + BigInt(row.netLiquidCashChange.replace('.', '')), 0n),
+    ).toBe(9540n);
+  });
+
+  it('does not include another organization’s movements', async () => {
+    await database.pool.query(
+      "insert into auth.\"user\"(id,name,email) values('fixture-timeline-other','Other Owner','fixture-timeline-other@stk.test') on conflict (id) do nothing",
+    );
+    const other = await finance.ensureContext('fixture-timeline-other');
+    const otherWorkspace = await finance.workspace(other);
+    const otherBookmaker = otherWorkspace.catalog.find((row) => row.name === 'Bet365')!.id;
+    const issue = async (input: Input) =>
+      finance.command(other, randomUUID(), {
+        ...input,
+        expectedVersion: (await finance.workspace(other)).version,
+      } as FinanceCommand);
+    await issue({
+      type: 'bankroll.initialize',
+      reserve: '5000.00',
+      balances: [{ bookmakerId: otherBookmaker, amount: '5000.00' }],
+      unitPercent: '1.00',
+    });
+    const account = (await finance.workspace(other)).accounts.find(
+      (row) => row.kind === 'reserve',
+    )!;
+    await issue({
+      type: 'money.move',
+      kind: 'deposit',
+      accountId: account.id,
+      targetAccountId: null,
+      amount: '999.99',
+      effectiveAt: '2026-09-10T14:00:00.000Z',
+      reason: 'foreign tenant fixture',
+    });
+    const result = await reports.financialTimeline(
+      tenantContext,
+      financialTimelineQuerySchema.parse({ from: '2026-09-10', to: '2026-09-10' }),
+    );
+    expect(result.days[0]).toMatchObject({
+      date: '2026-09-10',
+      groups: [],
+      netLiquidCashChange: '0.00',
+      openingBalanceChange: '0.00',
+    });
   });
 });

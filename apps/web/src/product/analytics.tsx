@@ -35,6 +35,7 @@ import { betFinancialDisplay } from './financial-display.js';
 import { DashboardPanel } from './dashboard.js';
 import { readChartTokens } from './chart-tokens.js';
 import { SplitsPanel } from './splits.js';
+import { FinancialTimelinePanel } from './financial-timeline.js';
 import { AnalyticsErrorCard } from './analytics-error.js';
 
 const dayLabel = (date: string) => date.split('-').reverse().join('/');
@@ -1014,6 +1015,7 @@ export default function AnalyticsPage({
       {/* STK-F2-03: os 12 splits com ROI, P&L, yield e N juntos, filtros
           combináveis, unknown preservado e aviso de baixa amostra por split. */}
       <SplitsPanel search={search} version={workspace.version} />
+      <FinancialTimelinePanel from={filter.from} to={filter.to} />
       {report.isError ? (
         <AnalyticsErrorCard
           message="Couldn't load the report."
