@@ -3,10 +3,13 @@ name: Candidate images
 # STK-F1-12: builds the five targets on both architectures, verifies the OCI
 # archives exactly like the release candidate, and publishes the verified
 # indexes to GHCR by digest under immutable sha-specific tags. This workflow
-# never touches production: no deploy, no SSH, no migration. Consumption is
-# documented in docs/deploy/promotion-runbook.md.
+# Manual runs publish candidates. Opted-in runs after main CI also deploy ARM64.
 
 on:
+  workflow_run:
+    workflows: [CI]
+    branches: [main]
+    types: [completed]
   workflow_dispatch:
     inputs:
       source_sha:
@@ -24,15 +27,23 @@ concurrency:
 
 jobs:
   images:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (vars.STAKEFRAME_AUTO_DEPLOY == 'true' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.head_sha == github.sha)
     name: images-${{ matrix.arch }}
+    outputs:
+      arm64_manifest: ${{ steps.deploy-manifest.outputs.arm64_manifest }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: ubuntu-latest
-            arch: amd64
-          - runner: ubuntu-24.04-arm
-            arch: arm64
+        include: >-
+          ${{ fromJSON(github.event_name == 'workflow_dispatch'
+          && '[{"runner":"ubuntu-latest","arch":"amd64"},{"runner":"ubuntu-24.04-arm","arch":"arm64"}]'
+          || '[{"runner":"ubuntu-24.04-arm","arch":"arm64"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 40
     permissions:
@@ -40,7 +51,7 @@ jobs:
       actions: read
       packages: write
     env:
-      SOURCE_SHA: ${{ inputs.source_sha }}
+      SOURCE_SHA: ${{ inputs.source_sha || github.event.workflow_run.head_sha }}
       TARGET_ARCH: ${{ matrix.arch }}
       BUILDER: stk-images-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}
     steps:
@@ -109,10 +120,14 @@ jobs:
           set -euo pipefail
           python3 -B scripts/release/registry_publish.py publish \
             --directory .cache/release --arch "$TARGET_ARCH"
+      - name: Pass publication evidence to the deploy job
+        id: deploy-manifest
+        if: github.event_name == 'workflow_run'
+        run: echo "arm64_manifest=$(base64 -w0 .cache/release/published.json)" >> "$GITHUB_OUTPUT"
       - name: Retain candidate archives for review
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
-          name: candidate-${{ inputs.source_sha }}-${{ matrix.arch }}
+          name: candidate-${{ env.SOURCE_SHA }}-${{ matrix.arch }}
           path: |
             .cache/release/*.oci.tar
             .cache/release/*.metadata.json
@@ -127,7 +142,7 @@ jobs:
       - name: Retain promotion evidence
         uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
         with:
-          name: candidate-evidence-${{ inputs.source_sha }}-${{ matrix.arch }}
+          name: candidate-evidence-${{ env.SOURCE_SHA }}-${{ matrix.arch }}
           path: |
             .cache/release/source-validation.json
             .cache/release/candidate.json
@@ -136,3 +151,32 @@ jobs:
           include-hidden-files: true
           retention-days: 30
           if-no-files-found: error
+
+  deploy-main:
+    if: github.event_name == 'workflow_run'
+    needs: images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production-auto
+    permissions: {}
+    steps:
+      - name: Send the verified ARM64 manifest to the deployment command
+        env:
+          MANIFEST: ${{ needs.images.outputs.arm64_manifest }}
+          DEPLOY_HOST: ${{ vars.STAKEFRAME_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ vars.STAKEFRAME_DEPLOY_USER }}
+          DEPLOY_KEY: ${{ secrets.STAKEFRAME_DEPLOY_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ vars.STAKEFRAME_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9.-]+$ && "$DEPLOY_USER" =~ ^[a-z_][a-z_0-9-]*$ ]]
+          test -n "$MANIFEST"
+          umask 077
+          credentials="$(mktemp -d)"
+          trap 'rm -rf -- "$credentials"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$credentials/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$credentials/known_hosts"
+          printf '%s' "$MANIFEST" | base64 --decode |
+            ssh -T -i "$credentials/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+              -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
+              -o UserKnownHostsFile="$credentials/known_hosts" "$DEPLOY_USER@$DEPLOY_HOST"

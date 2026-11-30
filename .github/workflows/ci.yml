@@ -283,6 +283,7 @@ jobs:
         run: |
           python3 -m pip install --quiet --user --break-system-packages 'yamllint==1.35.1'
           yamllint -d "{extends: relaxed, rules: {line-length: {max: 130}}}" .github/workflows/release-candidate.yml .github/workflows/promotion-record.yml .github/workflows/publish-candidate.yml compose.migration.yml compose.production.yml compose.operations.yml
+          python3 -B scripts/deployment/deploy-main_test.py
 
       - name: Validate promotion runbooks and pipeline hygiene
         run: node --test scripts/validation/promotion.test.mjs
