@@ -164,6 +164,7 @@ const ptBR: Record<string, string> = {
   'sort descending': 'Ordenar em ordem decrescente',
   'weekly net · 2 weeks': 'Saldo semanal · 2 semanas',
   'in the red': 'no negativo',
+  unit: 'unidade',
   units: 'unidades',
   'try again': 'Tentar novamente',
   'open detailed analytics': 'Abrir análise detalhada',

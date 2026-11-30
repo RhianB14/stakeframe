@@ -7252,6 +7252,10 @@
 .bettrack-theme .bets-history-table td {
   height: 48px;
 }
+.bettrack-theme .bets-history-table th.bets-history-column-stake {
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
 .bettrack-theme .bets-history-table .bets-history-column-stake,
 .bettrack-theme .bets-history-table .bets-history-column-odds,
 .bettrack-theme .bets-history-table .bets-history-column-status {

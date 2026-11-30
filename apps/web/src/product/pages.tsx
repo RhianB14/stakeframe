@@ -1337,7 +1337,13 @@ export function BetsPage({
                       className={`bets-history-column-${column.key}`}
                       scope="col"
                     >
-                      {column.label}
+                      {column.key === 'bookmaker'
+                        ? 'BOOK'
+                        : column.key === 'stake'
+                          ? amountMode === 'units'
+                            ? 'UNIT'
+                            : 'AMOUNT'
+                          : column.label}
                     </th>
                   ))
                 ) : (
