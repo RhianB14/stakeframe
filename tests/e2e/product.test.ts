@@ -1797,6 +1797,7 @@ async function calendarRoutes(page: Page, item = calendarItem()) {
             ],
         total: pending ? 1 : 2,
         distinctBets: 1,
+        dailyResults: [{ date: '2026-09-05', profit: '25.00', profitUnits: '2.500000' }],
         pendingSelections: 1,
         page: 1,
         pageSize: 25,
@@ -1808,7 +1809,13 @@ async function calendarRoutes(page: Page, item = calendarItem()) {
 test('calendar preserves counts and opens linked bets without date-review actions', async ({
   page,
 }, info) => {
-  await enabledProduct(page, fixture(), []);
+  await enabledProduct(page, fixture(), [], bet, null);
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'bettrack.preview.preferences',
+      JSON.stringify({ language: 'pt-BR', currency: 'BRL' }),
+    ),
+  );
   await calendarRoutes(page);
   const commands: Record<string, unknown>[] = [];
   await page.route('**/api/v1/commands', (route) => {
@@ -1819,6 +1826,23 @@ test('calendar preserves counts and opens linked bets without date-review action
   await page.getByLabel('Mês do calendário').fill('2026-09');
   await expect(page.getByText('2 seleções · 1 aposta distinta')).toBeVisible();
   const agenda = page.getByRole('region', { name: 'Agenda de eventos' });
+  const calendar = page.getByRole('region', { name: 'Escolher período' });
+  if ((page.viewportSize()?.width ?? 0) > 1100) {
+    const pickerSize = await calendar.boundingBox();
+    const agendaSize = await agenda.boundingBox();
+    expect(pickerSize!.width).toBeGreaterThan(agendaSize!.width);
+  }
+  await expect(
+    calendar.getByRole('button', { name: /5 de setembro.*resultado 2,50 U/ }),
+  ).toBeVisible();
+  await calendar.getByLabel('Exibir resultado em').selectOption('money');
+  await expect(
+    calendar.getByRole('button', { name: /5 de setembro.*resultado R\$ 25,00/ }),
+  ).toBeVisible();
+  await calendar.getByRole('button', { name: 'Mês anterior' }).click();
+  await expect(calendar.getByLabel('Mês do calendário')).toHaveValue('2026-08');
+  await calendar.getByRole('button', { name: 'Próximo mês' }).click();
+  await expect(calendar.getByLabel('Mês do calendário')).toHaveValue('2026-09');
   await expect(agenda).not.toContainText('R$');
   await page.screenshot({ path: info.outputPath('product-calendar.png'), fullPage: true });
   expect(

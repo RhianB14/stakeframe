@@ -1,5 +1,5 @@
 import { formatDisplayMoney } from './preferences.js';
-import { useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   calendarPageSchema,
@@ -53,6 +53,8 @@ const weekdayNames = [
   { short: 'S', long: 'Sexta' },
   { short: 'S', long: 'Sábado' },
 ] as const;
+const firstCalendarMonth = '2000-01';
+const lastCalendarMonth = '2100-12';
 
 function timeValue(instant: string | null) {
   return instant
@@ -66,7 +68,9 @@ function timeValue(instant: string | null) {
     : '';
 }
 export function CalendarPage({ workspace, open }: { workspace: Workspace; open: OpenModal }) {
-  const [month, setMonth] = useState(() => saoPauloDate(new Date()).slice(0, 7));
+  const monthInputId = useId();
+  const today = saoPauloDate(new Date());
+  const [month, setMonth] = useState(() => today.slice(0, 7));
   const [day, setDay] = useState('');
   const [view, setView] = useState<'scheduled' | 'pending'>('scheduled');
   const [state, setState] = useState('open');
@@ -88,6 +92,16 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
   function changeView(value: 'scheduled' | 'pending') {
     setView(value);
     setPage(1);
+  }
+  function changeMonth(value: string) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) return;
+    if (value < firstCalendarMonth || value > lastCalendarMonth) return;
+    setMonth(value);
+    setDay('');
+    setPage(1);
+  }
+  function stepMonth(offset: number) {
+    changeMonth(new Date(Date.UTC(year, monthNumber - 1 + offset, 1)).toISOString().slice(0, 7));
   }
   // STK-F2-18 (Fase 4): a grade do mês deixa de ser só um seletor de dia e
   // passa a mostrar o que existe em cada dia. Antes ela respondia "que dia
@@ -123,28 +137,44 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
     <div className="calendar-layout">
       <section className="panel calendar-picker" aria-label="Escolher período">
         <div className="calendar-picker-toolbar">
-          <Field label="Mês do calendário">
-            <input
-              type="month"
-              value={month}
-              min="2000-01"
-              max="2100-12"
-              onChange={(event) => {
-                if (/^(20\d{2}|2100)-(0[1-9]|1[0-2])$/.test(event.target.value)) {
-                  setMonth(event.target.value);
-                  setDay('');
-                  setPage(1);
-                }
-              }}
-            />
-          </Field>
-          <Field label="Resultado do dia">
+          <div className="form-field">
+            <label htmlFor={monthInputId}>Mês do calendário</label>
+            <div className="calendar-month-control">
+              <Button
+                type="button"
+                variant="secondary"
+                aria-label="Mês anterior"
+                disabled={month === firstCalendarMonth}
+                onClick={() => stepMonth(-1)}
+              >
+                <span aria-hidden="true">‹</span>
+              </Button>
+              <input
+                id={monthInputId}
+                type="month"
+                value={month}
+                min={firstCalendarMonth}
+                max={lastCalendarMonth}
+                onChange={(event) => changeMonth(event.target.value)}
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                aria-label="Próximo mês"
+                disabled={month === lastCalendarMonth}
+                onClick={() => stepMonth(1)}
+              >
+                <span aria-hidden="true">›</span>
+              </Button>
+            </div>
+          </div>
+          <Field label="Exibir resultado em">
             <select
               value={resultMode}
               onChange={(event) => setResultMode(event.target.value as typeof resultMode)}
             >
-              <option value="units">Unidades ganhas</option>
-              <option value="money">Valor em R$</option>
+              <option value="units">Unidades (U)</option>
+              <option value="money">Valor em moeda</option>
             </select>
           </Field>
         </div>
@@ -192,7 +222,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
                 aria-pressed={selected}
                 className={[
                   'calendar-day',
-                  value === saoPauloDate(new Date()) ? 'calendar-today' : '',
+                  value === today ? 'calendar-today' : '',
                   selected ? 'calendar-selected' : '',
                   items.length > 0 ? 'has-events' : '',
                 ]
@@ -206,7 +236,10 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
               >
                 <span className="calendar-daynum">{index + 1}</span>
                 {displayedResult ? (
-                  <span className={`calendar-day-result${resultIsNegative ? ' is-negative' : ''}`}>
+                  <span
+                    className={`calendar-day-result${resultIsNegative ? ' is-negative' : ''}`}
+                    title={displayedResult}
+                  >
                     {displayedResult}
                   </span>
                 ) : null}

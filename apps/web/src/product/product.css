@@ -4438,27 +4438,40 @@
 }
 .calendar-layout {
   display: grid;
-  /* STK-F2-18 (Fase 4): 265px dava 34px por dia numa grade de 7 — o dia
-     ainda não tinha chip nenhum. Com chip, a célula precisa de ~48px para o
-     número e três marcas de 6px. O painel do picker cresce; a agenda
-     continua sendo a coluna larga. */
-  grid-template-columns: minmax(430px, 0.9fr) minmax(0, 1.7fr);
+  grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
   gap: 22px;
   align-items: start;
 }
 .calendar-picker {
-  padding: 22px 18px;
+  min-width: 0;
+  padding: clamp(12px, 2vw, 24px);
+}
+.calendar-agenda {
+  min-width: 0;
 }
 .calendar-picker-toolbar {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr);
-  gap: 12px;
+  grid-template-columns: minmax(0, 300px) minmax(0, 180px);
+  gap: 16px;
   align-items: end;
+}
+.calendar-month-control {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: stretch;
+  gap: 6px;
+}
+.calendar-month-control button {
+  padding-inline: 0;
+  font-size: 1.35rem;
+}
+.calendar-month-control input {
+  min-width: 0;
 }
 .calendar-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 3px;
+  gap: 6px;
   margin: 20px 0 12px;
   text-align: center;
 }
@@ -4470,19 +4483,6 @@
   cursor: pointer;
   color: var(--text-primary);
 }
-.calendar-grid button:hover {
-  background: var(--surface-3);
-}
-.calendar-grid button[aria-pressed='true'] {
-  /* STK-F2-18: era branco sobre o azul de acento — 3,00:1, reprovado.
-     O acento da paleta é preenchimento claro: o texto sobre ele é preto,
-     que mede 7,00:1. */
-  background: var(--accent);
-  color: var(--bg);
-}
-.calendar-grid .calendar-today {
-  border-color: var(--focus);
-}
 /* STK-F2-18 (Fase 4) — a grade deixou de ser um seletor de dia e passou a
    mostrar o que existe em cada dia. O botão precisava de altura para caber
    número + chips: 9px de padding no grid de 7 colunas de 265px rendia um
@@ -4492,8 +4492,8 @@
   flex-direction: column;
   align-items: stretch;
   gap: 4px;
-  min-height: 76px;
-  padding: 8px 6px;
+  min-height: 104px;
+  padding: 10px;
   border: 1px solid var(--border);
   background: var(--surface-3);
   text-align: left;
@@ -4527,6 +4527,16 @@
 }
 .calendar-grid button.has-events {
   border-color: var(--border-strong);
+}
+.calendar-grid button.calendar-day:hover {
+  background: var(--surface-2);
+}
+.calendar-grid button.calendar-today {
+  border-color: var(--focus);
+}
+.calendar-grid button.calendar-day[aria-pressed='true'] {
+  background: var(--accent);
+  color: var(--bg);
 }
 .calendar-chips {
   display: flex;
@@ -4691,18 +4701,20 @@
 }
 @media (max-width: 1100px) {
   .calendar-layout {
-    grid-template-columns: 1fr;
-  }
-  .calendar-picker {
-    max-width: 620px;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 @media (max-width: 760px) {
-  .calendar-picker {
-    max-width: 100%;
-  }
   .calendar-picker-toolbar {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .calendar-grid {
+    gap: 3px;
+  }
+  .calendar-grid button.calendar-day {
+    min-height: 66px;
+    padding: 6px 4px;
   }
   .event-card {
     grid-template-columns: 1fr;
@@ -7087,6 +7099,9 @@
   padding: 53px 24px 38px;
   color: var(--web-text);
   font-size: 16px;
+}
+.bettrack-theme .product-main.bettrack-page-calendar {
+  max-width: 1440px;
 }
 .bettrack-theme .page-heading {
   margin-bottom: 15px;
