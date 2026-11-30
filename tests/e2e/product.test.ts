@@ -317,6 +317,49 @@ async function openMobileProductNavigation(page: Page) {
     await page.getByRole('button', { name: 'Abrir navegação', exact: true }).click();
   }
 }
+
+test('centers web pages in the available space', async ({ page, isMobile }) => {
+  const width = isMobile ? 720 : 1600;
+  await page.setViewportSize({ width, height: 1000 });
+  await enabledProduct(page, fixture(), [bet]);
+
+  const routes = [
+    ['overview', 'bettrack-page-overview'],
+    ['calendar', 'bettrack-page-calendar'],
+    ['analytics', 'bettrack-page-analytics'],
+    ['finance', 'bettrack-page-finance'],
+    ['imports', 'bettrack-page-imports'],
+    ['settings', 'bettrack-page-settings'],
+    ['hedge', 'bettrack-page-hedge'],
+    ['bets', 'bettrack-page-bets'],
+    ['bets/new', 'bettrack-page-new-bet'],
+    [`bets/${betId}`, 'bettrack-ticket-detail-route'],
+    [`bets/edit/${betId}`, 'bettrack-ticket-edit-page'],
+  ];
+  for (const [hash, pageClass] of routes) {
+    await test.step(hash, async () => {
+      await page.goto(`/#${hash}`);
+      const main = page.locator('#product-main');
+      await expect(main).toHaveClass(new RegExp(`\\b${pageClass}\\b`));
+      const layout = await main.evaluate((element) => {
+        const content = element.closest('.product-content')!.getBoundingClientRect();
+        const main = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return {
+          contentLeft: content.left,
+          leftGap: main.left - content.left,
+          rightGap: content.right - main.right,
+          paddingLeft: style.paddingLeft,
+          paddingRight: style.paddingRight,
+        };
+      });
+      expect(layout.contentLeft).toBe(isMobile ? 0 : 220);
+      expect(Math.abs(layout.leftGap - layout.rightGap)).toBeLessThan(1);
+      expect(layout.paddingLeft).toBe(layout.paddingRight);
+    });
+  }
+});
+
 async function exerciseShowAmountsToggle(page: Page) {
   await page.getByRole('button', { name: 'Ocultar valores', exact: true }).click();
   await page.getByRole('button', { name: 'Mostrar valores', exact: true }).click();

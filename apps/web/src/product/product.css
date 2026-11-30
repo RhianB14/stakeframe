@@ -7083,8 +7083,8 @@
 .bettrack-theme .product-main {
   width: 100%;
   max-width: 1117px;
-  margin: 0;
-  padding: 53px 0 38px 64px;
+  margin: 0 auto;
+  padding: 53px 24px 38px;
   color: var(--web-text);
   font-size: 16px;
 }
@@ -8179,7 +8179,7 @@
 /* Dashboard geometry and cards follow the reference's compact 3-row grid. */
 .bettrack-theme .product-main.bettrack-page-overview {
   max-width: 1195px;
-  padding: 26px 24px 38px 27px;
+  padding: 26px 24px 38px;
 }
 .bettrack-theme .bettrack-page-overview .page-heading {
   display: flex !important;
@@ -8623,19 +8623,19 @@
    Stakeframe controls and data connected underneath the presentation. */
 .bettrack-theme .product-main.bettrack-page-analytics {
   max-width: none;
-  padding: 6px 35px 38px 24px;
+  padding: 6px 24px 38px;
 }
 .bettrack-theme .product-main.bettrack-page-settings {
   max-width: none;
-  padding: 38px 35px 48px 26px;
+  padding: 38px 24px 48px;
 }
 .bettrack-theme .product-main.bettrack-page-new-bet {
   max-width: none;
-  padding: 38px 37px 40px 59px;
+  padding: 38px 24px 40px;
 }
 .bettrack-theme .product-main.bettrack-page-hedge {
   max-width: none;
-  padding: 6px 32px 40px 27px;
+  padding: 6px 24px 40px;
 }
 .bettrack-theme .analytics-page-heading,
 .bettrack-theme .settings-page-heading,
@@ -9641,10 +9641,10 @@
 
 /* Reference sizing corrections from the live 1427 × 885 view. */
 .bettrack-theme .product-main.bettrack-page-analytics {
-  padding: 26px 23px 38px 27px;
+  padding: 26px 24px 38px;
 }
 .bettrack-theme .product-main.bettrack-page-settings {
-  padding: 55px 35px 48px 29px;
+  padding: 55px 24px 48px;
 }
 .bettrack-theme .product-main.bettrack-page-new-bet {
   padding-top: 55px;
@@ -10988,9 +10988,6 @@
 .bettrack-theme .hedge-page-heading {
   margin-bottom: 22px;
 }
-.bettrack-theme .product-main.bettrack-page-hedge {
-  padding-right: 24px;
-}
 .bettrack-theme .hedge-reference-progress {
   width: max-content;
   min-height: 32px;
@@ -11170,11 +11167,6 @@
   margin: 0 auto;
   padding: 55px 0 38px;
   font-size: 16px;
-}
-@media (min-width: 1400px) {
-  .bettrack-theme .product-main.bettrack-page-bets {
-    transform: translateX(-2.5px);
-  }
 }
 @media (max-width: 760px) {
   .bettrack-theme .product-main.bettrack-page-bets {
@@ -11739,9 +11731,8 @@
   transform: none;
 }
 .bettrack-theme .new-bet-page-heading {
-  width: min(100%, 1112px);
-  margin-left: max(0px, calc((100% - 1160px) / 2));
-  margin-right: 0;
+  width: min(100%, 1160px);
+  margin-inline: auto;
   transform: none;
 }
 .bettrack-theme .new-bet-page-heading h1 {
@@ -12436,8 +12427,8 @@
 .bettrack-theme .product-main.bettrack-ticket-detail-route {
   width: 100%;
   max-width: 973px;
-  margin: 0;
-  padding: 47px 0 48px 43px;
+  margin: 0 auto;
+  padding: 47px 24px 48px;
   transform: none;
 }
 .bettrack-theme .product-main.bettrack-ticket-detail-route > .page-heading {
@@ -12996,7 +12987,7 @@
     gap: 14px;
   }
 }
-@media (max-width: 680px) {
+@media (max-width: 760px) {
   .bettrack-theme .product-content:has(.product-main.bettrack-ticket-detail-route) {
     width: 100%;
     margin-left: 0;
@@ -13007,6 +12998,8 @@
     margin: 0;
     padding: 22px 16px 30px;
   }
+}
+@media (max-width: 680px) {
   .bettrack-theme .bettrack-detail-grid {
     grid-template-columns: minmax(0, 1fr);
   }
