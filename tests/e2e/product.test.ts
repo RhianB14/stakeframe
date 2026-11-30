@@ -317,6 +317,49 @@ async function openMobileProductNavigation(page: Page) {
     await page.getByRole('button', { name: 'Abrir navegação', exact: true }).click();
   }
 }
+
+test('centers web pages in the available space', async ({ page, isMobile }) => {
+  const width = isMobile ? 720 : 1600;
+  await page.setViewportSize({ width, height: 1000 });
+  await enabledProduct(page, fixture(), [bet]);
+
+  const routes = [
+    ['overview', 'bettrack-page-overview'],
+    ['calendar', 'bettrack-page-calendar'],
+    ['analytics', 'bettrack-page-analytics'],
+    ['finance', 'bettrack-page-finance'],
+    ['imports', 'bettrack-page-imports'],
+    ['settings', 'bettrack-page-settings'],
+    ['hedge', 'bettrack-page-hedge'],
+    ['bets', 'bettrack-page-bets'],
+    ['bets/new', 'bettrack-page-new-bet'],
+    [`bets/${betId}`, 'bettrack-ticket-detail-route'],
+    [`bets/edit/${betId}`, 'bettrack-ticket-edit-page'],
+  ] as const;
+  for (const [hash, pageClass] of routes) {
+    await test.step(hash, async () => {
+      await page.goto(`/#${hash}`);
+      const main = page.locator('#product-main');
+      await expect(main).toHaveClass(new RegExp(`\\b${pageClass}\\b`));
+      const layout = await main.evaluate((element) => {
+        const content = element.closest('.product-content')!.getBoundingClientRect();
+        const main = element.getBoundingClientRect();
+        const style = getComputedStyle(element);
+        return {
+          contentLeft: content.left,
+          leftGap: main.left - content.left,
+          rightGap: content.right - main.right,
+          paddingLeft: style.paddingLeft,
+          paddingRight: style.paddingRight,
+        };
+      });
+      expect(layout.contentLeft).toBe(isMobile ? 0 : 220);
+      expect(Math.abs(layout.leftGap - layout.rightGap)).toBeLessThan(1);
+      expect(layout.paddingLeft).toBe(layout.paddingRight);
+    });
+  }
+});
+
 async function exerciseShowAmountsToggle(page: Page) {
   await page.getByRole('button', { name: 'Ocultar valores', exact: true }).click();
   await page.getByRole('button', { name: 'Mostrar valores', exact: true }).click();
@@ -806,7 +849,9 @@ test('mixed known and missing historical units never produce a partial unit summ
 
 test('bet-history filters stay as drafts until applied and active chips can be removed or cleared', async ({
   page,
+  isMobile,
 }) => {
+  if (!isMobile) await page.setViewportSize({ width: 1366, height: 1000 });
   const secondHistoryBet: Bet = {
     ...bet,
     id: '10000000-0000-4000-8000-000000000008',
@@ -843,6 +888,21 @@ test('bet-history filters stay as drafts until applied and active chips can be r
   await expect.poll(() => historyRequests.length).toBeGreaterThan(0);
   const historyTable = page.locator('.bets-history-table');
   await expect(historyTable.getByText('Pine × Harbor', { exact: true })).toBeVisible();
+  await expect(historyTable.getByRole('columnheader')).toHaveCount(13);
+  const historyRegion = page.locator('.bets-history-table-wrap');
+  const overflow = await historyRegion.evaluate((element) => {
+    element.scrollLeft = element.scrollWidth;
+    return { available: element.clientWidth, scrolled: element.scrollLeft };
+  });
+  if (isMobile) {
+    expect(overflow.scrolled).toBeGreaterThan(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+  } else {
+    expect(overflow.available).toBeGreaterThanOrEqual(1090);
+    expect(overflow.scrolled).toBe(0);
+  }
   const initialRequestCount = historyRequests.length;
 
   await page.getByRole('searchbox', { name: 'Buscar no histórico de apostas' }).fill('Aurora');
@@ -874,6 +934,59 @@ test('bet-history filters stay as drafts until applied and active chips can be r
   await expect(page.getByRole('searchbox', { name: 'Buscar no histórico de apostas' })).toHaveValue(
     '',
   );
+});
+
+test('history row actions save edits without asking for a reason and confirm cancellation', async ({
+  page,
+}) => {
+  const settledBet: Bet = {
+    ...bet,
+    id: '10000000-0000-4000-8000-000000000014',
+    ticketNumber: 2,
+    state: 'settled',
+    latestOutcome: 'win',
+    remaining: '0.00',
+    selections: bet.selections.map((selection) => ({ ...selection, event: 'Serra × Vale' })),
+  };
+  await enabledProduct(page, fixture(), [bet, settledBet]);
+  const commands: unknown[] = [];
+  await page.route('**/api/v1/commands', (route) => {
+    commands.push(route.request().postDataJSON());
+    return route.fulfill({ json: { id: bet.id, version: 2 } });
+  });
+  await page.goto('/#bets');
+  const history = page.locator('.bets-history-table');
+  await expect(history.getByRole('button', { name: 'Editar aposta Serra × Vale' })).toBeEnabled();
+  await expect(history.getByRole('button', { name: 'Excluir aposta Serra × Vale' })).toBeDisabled();
+  await history.getByRole('button', { name: 'Editar aposta Aurora × Central' }).click();
+  await expect(page).toHaveURL(new RegExp(`#bets/edit/${bet.id}$`));
+  const editor = page.locator('.bettrack-edit-page');
+  const event = editor.getByLabel(/^(Event|Evento)$/i);
+  await event.fill('Aurora × Central revisado');
+  await expect(editor.getByLabel(/Reason for correction|Motivo da correção/i)).toHaveCount(0);
+  const eventPreview = editor.locator('.bettrack-ticket-event');
+  await expect(eventPreview).toHaveText('Aurora × Central revisado');
+  await expect(eventPreview).toHaveCSS('padding-left', '10px');
+  await editor.getByRole('button', { name: /save changes|salvar alterações/i }).click();
+  await expect(page).toHaveURL(/#bets$/);
+  expect(commands).toEqual([
+    expect.objectContaining({
+      type: 'bet.update',
+      id: bet.id,
+      reason: 'Aposta editada pelo formulário.',
+      selections: [expect.objectContaining({ event: 'Aurora × Central revisado' })],
+    }),
+  ]);
+  await history.getByRole('button', { name: 'Excluir aposta Aurora × Central' }).click();
+  const confirmation = page.getByRole('dialog', { name: 'Excluir aposta' });
+  await expect(confirmation).toBeVisible();
+  expect(commands).toHaveLength(1);
+  await confirmation.getByLabel('Motivo do estorno').fill('Registro duplicado');
+  await confirmation.getByRole('button', { name: 'Confirmar estorno' }).click();
+  await expect(confirmation).toHaveCount(0);
+  expect(commands.slice(1)).toEqual([
+    expect.objectContaining({ type: 'bet.cancel', id: bet.id, reason: 'Registro duplicado' }),
+  ]);
 });
 
 test('history accepts a custom market type not present on the first page', async ({ page }) => {
@@ -1709,7 +1822,8 @@ function calendarItem(): CalendarItem {
 }
 async function calendarRoutes(page: Page, item = calendarItem()) {
   await page.route('**/api/v1/calendar?*', (route) => {
-    const pending = new URL(route.request().url()).searchParams.get('view') === 'pending';
+    const { searchParams } = new URL(route.request().url());
+    const pending = searchParams.get('view') === 'pending';
     return route.fulfill({
       json: {
         items: pending
@@ -1737,6 +1851,13 @@ async function calendarRoutes(page: Page, item = calendarItem()) {
             ],
         total: pending ? 1 : 2,
         distinctBets: 1,
+        dailyResults: [
+          { date: '2026-08-05', profit: '20.00', profitUnits: null },
+          { date: '2026-09-05', profit: '25.00', profitUnits: '2.500000' },
+          { date: '2026-09-10', profit: '-37.50', profitUnits: '-3.750000' },
+        ].filter(
+          ({ date }) => date >= searchParams.get('from')! && date <= searchParams.get('to')!,
+        ),
         pendingSelections: 1,
         page: 1,
         pageSize: 25,
@@ -1748,7 +1869,13 @@ async function calendarRoutes(page: Page, item = calendarItem()) {
 test('calendar preserves counts and opens linked bets without date-review actions', async ({
   page,
 }, info) => {
-  await enabledProduct(page, fixture(), []);
+  await enabledProduct(page, fixture(), [], bet, null);
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'bettrack.preview.preferences',
+      JSON.stringify({ language: 'pt-BR', currency: 'BRL' }),
+    ),
+  );
   await calendarRoutes(page);
   const commands: Record<string, unknown>[] = [];
   await page.route('**/api/v1/commands', (route) => {
@@ -1759,6 +1886,30 @@ test('calendar preserves counts and opens linked bets without date-review action
   await page.getByLabel('Mês do calendário').fill('2026-09');
   await expect(page.getByText('2 seleções · 1 aposta distinta')).toBeVisible();
   const agenda = page.getByRole('region', { name: 'Agenda de eventos' });
+  const calendar = page.getByRole('region', { name: 'Escolher período' });
+  const monthlyResult = calendar.getByRole('status', { name: 'Resultado líquido do mês' });
+  if ((page.viewportSize()?.width ?? 0) > 1100) {
+    const pickerSize = await calendar.boundingBox();
+    const agendaSize = await agenda.boundingBox();
+    expect(pickerSize!.width).toBeGreaterThan(agendaSize!.width);
+  }
+  const firstResultDay = calendar.getByRole('button', { name: /5 de setembro.*resultado 2,50 U/ });
+  await expect(firstResultDay).toBeVisible();
+  await expect(monthlyResult).toHaveText('-1,25 U');
+  await firstResultDay.click();
+  await expect(monthlyResult).toHaveText('-1,25 U');
+  await calendar.getByLabel('Exibir resultado em').selectOption('money');
+  await expect(monthlyResult).toHaveText(/R\$ 12,50/);
+  await expect(
+    calendar.getByRole('button', { name: /5 de setembro.*resultado R\$ 25,00/ }),
+  ).toBeVisible();
+  await calendar.getByRole('button', { name: 'Mês anterior' }).click();
+  await expect(calendar.getByLabel('Mês do calendário')).toHaveValue('2026-08');
+  await expect(monthlyResult).toHaveText('R$ 20,00');
+  await calendar.getByLabel('Exibir resultado em').selectOption('units');
+  await expect(monthlyResult).toHaveText('Sem base em unidades');
+  await calendar.getByRole('button', { name: 'Próximo mês' }).click();
+  await expect(calendar.getByLabel('Mês do calendário')).toHaveValue('2026-09');
   await expect(agenda).not.toContainText('R$');
   await page.screenshot({ path: info.outputPath('product-calendar.png'), fullPage: true });
   expect(

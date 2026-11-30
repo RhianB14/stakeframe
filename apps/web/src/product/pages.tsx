@@ -63,19 +63,20 @@ const outcomeLabels: Record<string, string> = {
   partial_cashout: 'Cashout parcial',
 };
 const BET_HISTORY_COLUMNS = [
-  { key: 'id', label: 'ID', width: 108 },
-  { key: 'dateTime', label: 'DATE / TIME', width: 180 },
-  { key: 'selection', label: 'SELECTION', width: 260 },
-  { key: 'bookmaker', label: 'BOOKMAKER', width: 125 },
-  { key: 'sport', label: 'SPORT / LEAGUE', width: 125 },
-  { key: 'event', label: 'EVENT', width: 210 },
-  { key: 'betType', label: 'BET TYPE', width: 150 },
-  { key: 'tipster', label: 'TIPSTER', width: 108 },
-  { key: 'stake', label: 'STAKE', width: 110 },
-  { key: 'odds', label: 'ODDS', width: 82 },
-  { key: 'status', label: 'STATUS', width: 116 },
-  { key: 'result', label: 'RESULT', width: 116 },
+  { key: 'id', label: 'ID', width: 60 },
+  { key: 'dateTime', label: 'DATE / TIME', width: 108 },
+  { key: 'selection', label: 'SELECTION', width: 129 },
+  { key: 'bookmaker', label: 'BOOKMAKER', width: 79 },
+  { key: 'sport', label: 'SPORT / LEAGUE', width: 88 },
+  { key: 'event', label: 'EVENT', width: 103 },
+  { key: 'betType', label: 'BET TYPE', width: 85 },
+  { key: 'tipster', label: 'TIPSTER', width: 68 },
+  { key: 'stake', label: 'STAKE', width: 71 },
+  { key: 'odds', label: 'ODDS', width: 51 },
+  { key: 'status', label: 'STATUS', width: 98 },
+  { key: 'result', label: 'RESULT', width: 80 },
 ] as const;
+const betHistoryActionsWidth = 76;
 type BetHistoryColumnKey = (typeof BET_HISTORY_COLUMNS)[number]['key'];
 const BET_HISTORY_COLUMN_KEYS = BET_HISTORY_COLUMNS.map((column) => column.key);
 const BET_HISTORY_COLUMN_KEY_SET = new Set<string>(BET_HISTORY_COLUMN_KEYS);
@@ -768,7 +769,7 @@ export function BetsPage({
   const historyColumns = BET_HISTORY_COLUMNS.filter((column) =>
     visibleHistoryColumns.includes(column.key),
   );
-  const historyTableWidth = historyColumns.reduce((total, column) => total + column.width, 0);
+  const historyColumnsWidth = historyColumns.reduce((total, column) => total + column.width, 0);
   const toggleHistoryColumn = (key: BetHistoryColumnKey) => {
     setVisibleHistoryColumns((current) => {
       const nextSet = new Set(current);
@@ -1312,18 +1313,19 @@ export function BetsPage({
             className={`product-table bet-detail-table bets-reference-table${history ? ' bets-history-table' : ''}`}
             style={
               history
-                ? ({
-                    '--bet-columns': String(historyColumns.length),
-                    minWidth: `${historyTableWidth}px`,
-                  } as CSSProperties)
+                ? { minWidth: historyColumnsWidth + betHistoryActionsWidth }
                 : ({ '--bet-columns': '6' } as CSSProperties)
             }
           >
             {history ? (
               <colgroup>
                 {historyColumns.map((column) => (
-                  <col key={column.key} style={{ width: `${column.width}px` }} />
+                  <col
+                    key={column.key}
+                    style={{ width: `${(column.width / historyColumnsWidth) * 100}%` }}
+                  />
                 ))}
+                <col style={{ width: betHistoryActionsWidth }} />
               </colgroup>
             ) : null}
             <thead>
@@ -1335,7 +1337,13 @@ export function BetsPage({
                       className={`bets-history-column-${column.key}`}
                       scope="col"
                     >
-                      {column.label}
+                      {column.key === 'bookmaker'
+                        ? 'BOOK'
+                        : column.key === 'stake'
+                          ? amountMode === 'units'
+                            ? 'UNIT'
+                            : 'AMOUNT'
+                          : column.label}
                     </th>
                   ))
                 ) : (
@@ -1348,6 +1356,7 @@ export function BetsPage({
                     <th>RESULT</th>
                   </>
                 )}
+                {history ? <th scope="col">Ações</th> : null}
               </tr>
             </thead>
             <tbody>
@@ -1609,13 +1618,18 @@ export function BetsPage({
                           </td>
                         </>
                       )}
+                      {history ? (
+                        <td>
+                          <BetHistoryActions bet={row.bet} amountMode={amountMode} open={open} />
+                        </td>
+                      ) : null}
                     </tr>
                     {expandable && expanded ? (
                       <tr
                         className="bets-history-selections-row"
                         data-sport={sportTag(row.bet).toLowerCase()}
                       >
-                        <td colSpan={history ? historyColumns.length : 6}>
+                        <td colSpan={history ? historyColumns.length + 1 : 6}>
                           <div className="bets-history-selections">
                             {row.bet.selections.map((selection) => (
                               <div key={selection.id ?? `${row.bet.id}-${selection.selection}`}>
@@ -2516,6 +2530,61 @@ function BetTrackActionIcon({ name }: { name: 'eye' | 'share' | 'edit' | 'delete
   );
 }
 
+function openBetEditor(bet: Bet, amountMode: 'money' | 'units', returnToDetail = false) {
+  window.sessionStorage.setItem('bettrack:bet-edit-amount-mode', amountMode);
+  if (returnToDetail) window.sessionStorage.setItem('bettrack:bet-edit-return', 'detail');
+  else window.sessionStorage.removeItem('bettrack:bet-edit-return');
+  window.location.hash = `#bets/edit/${bet.id}`;
+  window.scrollTo(0, 0);
+}
+
+function openBetCancellation(open: OpenModal, bet: Bet) {
+  open({
+    kind: 'correction',
+    title: 'Delete bet',
+    build: (reason, effectiveAt) => ({ type: 'bet.cancel', id: bet.id, reason, effectiveAt }),
+  });
+}
+
+function BetHistoryActions({
+  bet,
+  amountMode,
+  open,
+}: {
+  bet: Bet;
+  amountMode: 'money' | 'units';
+  open: OpenModal;
+}) {
+  const title = betAccessibleTitle(bet);
+  const canEdit = bet.completionState === 'complete' && bet.state !== 'cancelled';
+  const canCancel = canEdit && bet.state === 'open' && bet.latestOutcome === null;
+  return (
+    <div className="bets-history-row-actions">
+      <button
+        type="button"
+        aria-label={`Editar aposta ${title}`}
+        title={canEdit ? 'Editar aposta' : 'Edição indisponível para este registro'}
+        disabled={!canEdit}
+        onClick={() => openBetEditor(bet, amountMode)}
+      >
+        <BetTrackActionIcon name="edit" />
+      </button>
+      <button
+        type="button"
+        className="bets-history-delete"
+        aria-label={`Excluir aposta ${title}`}
+        title={
+          canCancel ? 'Excluir aposta' : 'Disponível para apostas em aberto sem liquidação ativa'
+        }
+        disabled={!canCancel}
+        onClick={() => openBetCancellation(open, bet)}
+      >
+        <BetTrackActionIcon name="delete" />
+      </button>
+    </div>
+  );
+}
+
 export function BetTrackBetDetailPage({
   id,
   workspace,
@@ -2633,11 +2702,6 @@ export function BetTrackBetDetailPage({
   };
   const canCancel = bet.state === 'open' && !settlements.some((item) => !item.reversed);
   const activeSettlement = [...settlements].reverse().find((item) => !item.reversed) ?? null;
-  const openEditor = () => {
-    window.sessionStorage.setItem('bettrack:bet-edit-amount-mode', amountMode);
-    window.sessionStorage.setItem('bettrack:bet-edit-return', 'detail');
-    window.location.hash = `#bets/edit/${bet.id}`;
-  };
   const updateRecord = async (field: 'tipster' | 'bookmaker', value: string) => {
     setRecordFeedback('');
     try {
@@ -2658,12 +2722,6 @@ export function BetTrackBetDetailPage({
       setRecordFeedback(error instanceof Error ? error.message : 'Could not save this change.');
     }
   };
-  const cancelBet = () =>
-    open({
-      kind: 'correction',
-      title: 'Delete bet',
-      build: (reason, effectiveAt) => ({ type: 'bet.cancel', id: bet.id, reason, effectiveAt }),
-    });
   const settle = async (outcome: 'win' | 'loss' | 'void' | 'cashout') => {
     setSettlementFeedback('');
     if (bet.remaining === null) {
@@ -2768,7 +2826,12 @@ export function BetTrackBetDetailPage({
             <BetTrackActionIcon name="share" />
           </button>
           {bet.state === 'open' ? (
-            <button type="button" aria-label="Edit bet" title="Edit bet" onClick={openEditor}>
+            <button
+              type="button"
+              aria-label="Edit bet"
+              title="Edit bet"
+              onClick={() => openBetEditor(bet, amountMode, true)}
+            >
               <BetTrackActionIcon name="edit" />
             </button>
           ) : null}
@@ -2779,7 +2842,7 @@ export function BetTrackBetDetailPage({
               canCancel ? 'Delete bet' : 'This bet cannot be deleted while it has a settlement'
             }
             disabled={!canCancel}
-            onClick={cancelBet}
+            onClick={() => openBetCancellation(open, bet)}
           >
             <BetTrackActionIcon name="delete" />
           </button>

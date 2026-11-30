@@ -541,7 +541,6 @@ export function BetForm({
     }));
   });
   const [allowMissingUnit, setMissing] = useState(false);
-  const [reason, setReason] = useState('');
   const preferredBooks = (() => {
     if (!referenceLayout) return null;
     try {
@@ -803,7 +802,7 @@ export function BetForm({
               odds: decimalInputOdds(effectiveOdds || odds),
               placedAt: localInstant(placedAt),
               allowMissingUnit,
-              reason,
+              reason: 'Aposta editada pelo formulário.',
             }
           : review
             ? {
@@ -1901,17 +1900,7 @@ export function BetForm({
           </>
         )
       ) : null}
-      {bet ? (
-        <Field label={referenceLayout ? 'Reason for correction' : 'Motivo da correção'}>
-          <textarea
-            required
-            minLength={3}
-            maxLength={500}
-            value={reason}
-            onChange={(event) => setReason(event.target.value)}
-          />
-        </Field>
-      ) : review || (manualBetStep === 2 && (!referenceLayout || !stakeUnit)) ? (
+      {!bet && (review || (manualBetStep === 2 && (!referenceLayout || !stakeUnit))) ? (
         <label className="checkbox-field">
           <input
             type="checkbox"
