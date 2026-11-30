@@ -101,16 +101,20 @@ test('candidate-images publishes immutable indexes and retains explicit promotio
     'workflow_dispatch',
     'source_sha',
     'registry_publish.py publish',
-    'candidate-${{ inputs.source_sha }}-${{ matrix.arch }}',
-    'candidate-evidence-${{ inputs.source_sha }}-${{ matrix.arch }}',
+    'candidate-${{ env.SOURCE_SHA }}-${{ matrix.arch }}',
+    'candidate-evidence-${{ env.SOURCE_SHA }}-${{ matrix.arch }}',
   ]) {
     assert.ok(candidateImages.includes(marker), `candidate-images.yml is missing: ${marker}`);
   }
   assert.ok(!candidateImages.includes(':latest'), 'candidate-images.yml must never use latest');
-  assert.ok(
-    !lineStarts(candidateImages, 'environment'),
-    'candidate build itself must not consume the production environment gate',
-  );
+  const [build, deploy] = candidateImages.split('\n  deploy-main:');
+  assert.ok(!lineStarts(build, 'environment'));
+  assert.ok(deploy.includes('environment: production-auto'));
+  assert.ok(deploy.includes('needs: images'));
+  assert.ok(deploy.includes("if: github.event_name == 'workflow_run'"));
+  assert.ok(build.includes("vars.STAKEFRAME_AUTO_DEPLOY == 'true'"));
+  assert.ok(build.includes("github.event.workflow_run.conclusion == 'success'"));
+  assert.ok(build.includes('github.event.workflow_run.head_sha == github.sha'));
 });
 
 test('promotion record workflow is the approval gate and never deploys', () => {

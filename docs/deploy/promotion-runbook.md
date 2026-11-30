@@ -121,6 +121,10 @@ Esperado: `DEPLOYMENT_TRACEABILITY_VERIFIED`. Completar a lista:
 
 ## 4. Critérios de aborto e retorno
 
+As regras abaixo se aplicam à promoção manual. A modalidade automática,
+quando habilitada pelo proprietário, segue o
+[runbook de deploy da main](automatic-main.md).
+
 **Abortar imediatamente** (sem improvisar e sem retry automático) quando:
 
 - um digest fixado não estiver presente ou divergir do `promotion-record`;
