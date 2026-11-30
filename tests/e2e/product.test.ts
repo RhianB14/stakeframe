@@ -534,6 +534,7 @@ test('bets page exposes game, market, ticket kind and result details responsivel
   const secondEventAt = todayLocal + 'T22:30:00Z';
   const scheduledBet: Bet = {
     ...currentBet,
+    odds: '2.0000',
     tipsterId,
     selections: [
       {
@@ -673,7 +674,7 @@ test('bets page exposes game, market, ticket kind and result details responsivel
       /Aurora × Central/,
       /Bet365/,
       /R\$ 100,00/,
-      /2\.00/,
+      '2,00',
       /Não liquidado/,
       /Pendente/,
       // A nona célula é a de abrir, como a nona coluna do cabeçalho.
