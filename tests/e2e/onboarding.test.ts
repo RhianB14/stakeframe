@@ -466,6 +466,7 @@ test('the Telegram step issues a single-use deep link and confirms it on the sit
   const links: { method: string }[] = [];
   let linked = false;
   let confirmedToken: string | null = null;
+  let startedInTelegram = false;
   await page.route('**/api/v1/telegram/link', async (route) => {
     const request = route.request();
     links.push({ method: request.method() });
@@ -494,6 +495,18 @@ test('the Telegram step issues a single-use deep link and confirms it on the sit
     });
   });
   await page.route('**/api/v1/telegram/link/confirm', async (route) => {
+    if (!startedInTelegram) {
+      return route.fulfill({
+        status: 409,
+        json: {
+          error: {
+            code: 'TELEGRAM_LINK_NOT_CLAIMED',
+            message: 'Abra o bot antes de confirmar.',
+            requestId: '11111111-1111-4111-8111-111111111111',
+          },
+        },
+      });
+    }
     const body = route.request().postDataJSON() as { token?: string };
     confirmedToken = body.token ?? null;
     linked = true;
@@ -504,26 +517,25 @@ test('the Telegram step issues a single-use deep link and confirms it on the sit
   await page.getByRole('button', { name: 'Conectar Telegram' }).click();
   await expect(page.getByRole('heading', { name: 'Telegram' })).toBeVisible();
   // Opening the step is read-only: it asks the state but never issues a link.
-  expect(links).toEqual([{ method: 'GET' }]);
+  expect(links.filter((entry) => entry.method === 'POST')).toHaveLength(0);
   await page.getByRole('button', { name: 'Conectar Telegram' }).nth(1).click();
   const open = page.getByRole('link', { name: 'Abrir no Telegram' });
   await expect(open).toHaveAttribute('href', /^https:\/\/t\.me\/stakeframe_bot\?start=/);
   expect(links.filter((entry) => entry.method === 'POST')).toHaveLength(1);
   expect(harness.finishPosts).toHaveLength(0);
 
-  // Confirming on the site is what links the account; the Telegram account
-  // itself is never chosen in the browser. The Telegram destination is the
-  // always-available surface for the same operation.
+  // The same tab can reload after opening Telegram. The web confirmation
+  // uses the token from the issued URL without a manual redirect.
   await page.goto('/#pm-telegram');
-  // Chega pelo deep link como o Telegram abriria: UMA navegação. Atribuir
-  // `location.search` dentro de evaluate TAMBÉM navega, e essa navegação ainda
-  // estava no ar quando o `page.goto` seguinte começou — as duas disputam a
-  // mesma URL e a segunda aborta a primeira (net::ERR_ABORTED / "interrupted
-  // by another navigation"). O destino final é idêntico; o evaluate, não.
-  await page.goto('/?telegram=fixture-token-value-000000#pm-telegram');
-  await expect(page.getByRole('button', { name: 'Confirmar vínculo' })).toBeVisible();
+  await page.reload();
+  const confirm = page.getByRole('button', { name: 'Confirmar vínculo' });
+  await expect(confirm).toBeVisible();
+  await confirm.click();
+  await expect(page.getByRole('alert')).toContainText('Toque em Iniciar no bot');
+  startedInTelegram = true;
   await page.getByRole('button', { name: 'Confirmar vínculo' }).click();
   await expect(page.getByText(/Conta do Telegram conectada/)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Telegram conectado' })).toBeVisible();
   expect(confirmedToken).toBe('fixture-token-value-000000');
   // The consumed token leaves the browser immediately (single use).
   expect(
@@ -532,6 +544,7 @@ test('the Telegram step issues a single-use deep link and confirms it on the sit
   // Revocation is explicit and audited server-side.
   await page.getByRole('button', { name: 'Revogar vínculo' }).click();
   await expect(page.getByText(/Nenhuma conta do Telegram conectada/)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Conectar Telegram' })).toBeVisible();
   expect(links.filter((entry) => entry.method === 'DELETE')).toHaveLength(1);
 });
 

@@ -23,6 +23,7 @@ import {
   TipsterSection,
 } from './MiniAppSections.js';
 import { readTelegramInitData } from './miniapp-auth.js';
+import { requiresTelegramLink, TelegramLinkRequired } from './telegram-link.js';
 import './product.css';
 import { setSensitiveSurface } from '../lib/telemetry.js';
 
@@ -131,11 +132,14 @@ export function MiniAppPage() {
         <div className="notice warning product-error-alert" role="alert">
           <ProductErrorIcon />
           <div>
-            <p>
-              Não foi possível carregar a importação. Confirme que você abriu o link pela mensagem
-              do bot.
-            </p>
-            <Button onClick={() => void detail.refetch()}>Tentar novamente</Button>
+            {requiresTelegramLink(detail.error) ? (
+              <TelegramLinkRequired />
+            ) : (
+              <>
+                <p>Não foi possível carregar a importação. Abra o bilhete pela mensagem do bot.</p>
+                <Button onClick={() => void detail.refetch()}>Tentar novamente</Button>
+              </>
+            )}
           </div>
         </div>
       </div>

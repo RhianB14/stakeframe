@@ -4125,6 +4125,27 @@
   font-size: 17px;
   font-style: italic;
 }
+.telegram-link-indicator {
+  display: inline-flex;
+  min-height: var(--tap);
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+.telegram-link-indicator-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+.telegram-link-indicator[data-linked='true'] .telegram-link-indicator-dot {
+  color: var(--pos);
+}
+.telegram-link-indicator:hover {
+  color: var(--accent-ink);
+}
 .product-topbar-profile {
   min-height: var(--tap);
   display: inline-flex;
