@@ -576,31 +576,24 @@ export function createImportDraftService(database: Database) {
       );
       return { ...saved, automaticPolicy: automaticPolicyNotice() };
     },
-    /**
-     * Vínculo privado com o Telegram no recebimento da foto (idempotente).
-     *
-     * STK-F2-TELEGRAM-AUTO: aqui NÃO é enfileirada `send_processing_message`.
-     * A mensagem de preview foi removida da experiência — o usuário recebe
-     * apenas a resposta final, com os botões. Gravar a intenção sem nunca
-     * enviar faria a fila mentir sobre um envio que não aconteceu, então a
-     * linha foi removida em vez de suprimida apenas no executor.
-     *
-     * A coluna `telegram_processing_message_id` e as operações
-     * `send_processing_message`/`delete_processing_message` permanecem no
-     * contrato: itens já gravados antes desta mudança continuam sendo
-     * processados, e o `delete_processing_message` é no-op seguro quando a
-     * temporária nunca existiu (o próprio executor retorna cedo sem o id).
-     */
+    /** Vincula a foto e enfileira o aviso de recebimento na mesma transação. */
     async attachTelegram(
       context: OrganizationContext,
       id: string,
-      meta: { chatId: number; sourceMessageId: number; receivedAt: Date },
+      meta: {
+        chatId: number;
+        sourceMessageId: number;
+        receivedAt: Date;
+        notifyProcessing?: boolean;
+      },
     ) {
       return withOrg(context, async (client) => {
-        await client.query(
-          "update integration.inbox set telegram_chat_id=$2,telegram_source_message_id=$3,telegram_received_at=$4,telegram_sync_state='pending',version=version+1,updated_at=now() where organization_id=current_setting($$app.organization_id$$, true)::uuid and id=$1 and telegram_source_message_id is null",
+        const linked = await client.query<{ version: number }>(
+          "update integration.inbox set telegram_chat_id=$2,telegram_source_message_id=$3,telegram_received_at=$4,telegram_sync_state='pending',version=version+1,updated_at=now() where organization_id=current_setting($$app.organization_id$$, true)::uuid and id=$1 and telegram_source_message_id is null returning version",
           [id, meta.chatId, meta.sourceMessageId, meta.receivedAt],
         );
+        if (meta.notifyProcessing && linked.rows[0])
+          await enqueueOutbox(client, id, 'send_processing_message', linked.rows[0].version);
       });
     },
     /**
@@ -621,7 +614,7 @@ export function createImportDraftService(database: Database) {
           )
         ).rows[0];
         if (!row || !row.telegram_chat_id || row.telegram_result_message_id) return false;
-        if (row.state !== 'review' && row.state !== 'imported') return false;
+        if (!['review', 'imported', 'failed', 'discarded'].includes(row.state)) return false;
         await enqueueOutbox(client, id, 'send_result_message', row.version);
         return true;
       });
@@ -639,7 +632,16 @@ export async function claimOutboxItem(client: PoolClient) {
       version: number;
       attempts: number;
     }>(
-      "select id,inbox_id,operation,version,attempts from integration.telegram_outbox where organization_id=current_setting($$app.organization_id$$, true)::uuid and state='pending' and next_attempt_at <= now() order by created_at asc, id asc limit 1 for update skip locked",
+      `select item.id,item.inbox_id,item.operation,item.version,item.attempts
+         from integration.telegram_outbox item
+        where item.organization_id=current_setting($$app.organization_id$$, true)::uuid
+          and item.state='pending' and item.next_attempt_at <= now()
+          and (item.operation <> 'send_result_message' or not exists (
+            select 1 from integration.telegram_outbox receipt
+             where receipt.organization_id=item.organization_id and receipt.inbox_id=item.inbox_id
+               and receipt.operation='send_processing_message' and receipt.state in ('pending','processing')
+          ))
+        order by item.created_at asc, item.id asc limit 1 for update of item skip locked`,
     )
   ).rows[0];
   if (!row) return null;

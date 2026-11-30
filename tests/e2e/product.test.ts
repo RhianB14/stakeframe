@@ -534,6 +534,7 @@ test('bets page exposes game, market, ticket kind and result details responsivel
   const secondEventAt = todayLocal + 'T22:30:00Z';
   const scheduledBet: Bet = {
     ...currentBet,
+    odds: '2.0000',
     tipsterId,
     selections: [
       {
@@ -673,7 +674,7 @@ test('bets page exposes game, market, ticket kind and result details responsivel
       /Aurora × Central/,
       /Bet365/,
       /R\$ 100,00/,
-      /2\.00/,
+      '2,00',
       /Não liquidado/,
       /Pendente/,
       // A nona célula é a de abrir, como a nona coluna do cabeçalho.
@@ -2537,7 +2538,7 @@ test('opens the status section from the Telegram button and liquidates for real 
   });
   await page.goto(`/#miniapp?import=${importId}&section=status`);
   await expect(page.getByRole('heading', { name: 'Alterar status' })).toBeVisible();
-  await expect(page.getByText('Estado atual:', { exact: false })).toBeVisible();
+  await expect(page.getByText('Estado atual:', { exact: false })).toContainText('Odd 2,10');
   await page.getByLabel(/Ganhou/).check();
   await page.getByRole('button', { name: 'Continuar' }).click();
   // Confirmação explícita antes da gravação (dois passos).

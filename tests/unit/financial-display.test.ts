@@ -1,9 +1,19 @@
 import { describe, expect, it } from 'vitest';
+import { formatDisplayOdds } from '../../apps/web/src/product/preferences.js';
 import {
   betFinancialDisplay,
   journalNetEffect,
   centsLabel,
 } from '../../apps/web/src/product/financial-display.js';
+
+it.each([
+  ['2.5000', '2,50'],
+  ['2.1050', '2,11'],
+  ['1.0000', '1,00'],
+  [null, '—'],
+])('formats decimal odd %s for the Portuguese web interface', (value, display) => {
+  expect(formatDisplayOdds(value)).toBe(display);
+});
 
 describe('betFinancialDisplay', () => {
   it('does not present an untouched open bet as a green profit', () => {

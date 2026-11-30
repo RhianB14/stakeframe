@@ -1,4 +1,4 @@
-import { formatDisplayMoney } from './preferences.js';
+import { formatDisplayMoney, formatDisplayOdds } from './preferences.js';
 import { cloneElement, useEffect, useId, useState, type ReactElement } from 'react';
 import {
   cents,
@@ -655,7 +655,6 @@ export function BetForm({
         ? 'R$ 0,00'
         : potentialPayout;
   const previewSelection = selections[0];
-  const previewOdds = Number.isFinite(oddsNumber) && oddsNumber > 1 ? oddsNumber.toFixed(2) : '';
   const previewIsParlay = manualBetType === 'parlay' && selections.length > 1;
   const sportSuggestions = referenceLayout
     ? [
@@ -1997,7 +1996,7 @@ export function BetForm({
             <div className="bettrack-ticket-kind">
               <span>{ticketSportLabel(previewSelection?.sport ?? null)}</span>
               <small>{ticketMarket}</small>
-              <b>{previewOdds || previewSelection?.odds || '—'}</b>
+              <b>{formatDisplayOdds(effectiveOdds || previewSelection?.odds)}</b>
             </div>
             <strong className="bettrack-ticket-selection">
               {previewIsParlay || (bet && bet.ticketKind !== 'simple' && selections.length > 1)
@@ -2015,7 +2014,7 @@ export function BetForm({
                       <strong>{item.selection || '—'}</strong>
                       <small>{item.event}</small>
                     </p>
-                    <b>{item.odds || '—'}</b>
+                    <b>{formatDisplayOdds(item.odds)}</b>
                   </div>
                 ))}
               </div>

@@ -2,47 +2,14 @@ import { createHash } from 'node:crypto';
 import {
   createFinanceService,
   createImportService,
-  createTenantContext,
   systemOrganizationContext,
   type Database,
   type OrganizationContext,
   type TelegramTicketService,
 } from '@stakeframe/db';
 import { createTelegramTicketService } from '@stakeframe/db';
-import {
-  TelegramOperationError,
-  createTelegramClient,
-  telegramPreviewButtons,
-  type TelegramConfig,
-} from './telegram.js';
-import { buildPreviewMessage, type PreviewMessageRow } from './telegram-preview-message.js';
-
-/**
- * STK-F2-05 — o worker drena a fila do Telegram UMA FOTO POR VEZ e publica o
- * PREVIEW antes de qualquer escrita financeira.
- *
- * O laço é deliberadamente sequencial: enquanto existe um bilhete `admitted`,
- * nenhuma outra foto é admitida. A fila é drenada por `admitNext`, que devolve
- * `null` quando há uma foto em voo — não existe "processar em paralelo para
- * ganhar tempo", porque o produto pediu uma foto por vez.
- *
- * Nenhuma aposta é criada ao publicar o preview. O worker admite, extrai,
- * publica e avisa; a DECISÃO (confirmar, editar ou descartar) é do usuário, e a
- * escrita financeira nasce do `import.confirm` que essa decisão dispara.
- *
- * Retry é EXPLÍCITO: quando a extração não fica disponível, a vaga volta para
- * a fila e o bilhete fica `failed` com `retry` no preview. Não existe
- * temporizador que repete chamada paga.
- *
- * NADA DE CONTEÚDO VAI AO LOG. Bilhetes reais aparecem no preview, então todo
- * erro sai como código sanitizado, sem legenda, extração, valor, nome ou
- * identificador de mensagem.
- */
-
-type Client = ReturnType<typeof createTelegramClient>;
-/** Cadência da drenagem quando não há foto admitida. */
+// A fila libera o rascunho para revisão no Mini App e enfileira o resultado.
 const IDLE_POLL_MS = 2_000;
-/** Falha contínua no drain não pode virar loop apertado. */
 const FAILURE_BACKOFF_MS = 5_000;
 
 /** Chave idempotente determinística da decisão, por importação + versão. */
@@ -55,123 +22,10 @@ export const telegramPreviewDecisionKey = (inboxId: string, version: number) => 
 
 export function createTelegramPreviewFlow(
   database: Database,
-  client: Client,
-  config: TelegramConfig,
   tickets: TelegramTicketService = createTelegramTicketService(database),
 ) {
-  const tenant = createTenantContext(database);
   const finance = createFinanceService(database);
   const imports = createImportService(database);
-
-  /** Fotografia mínima do rascunho para a mensagem de preview (sem PII extra). */
-  async function readMessageRow(
-    context: OrganizationContext,
-    inboxId: string,
-  ): Promise<PreviewMessageRow | null> {
-    return tenant.withOrganizationTransaction(
-      context,
-      async (db) => {
-        const row = (
-          await db.query<{
-            telegram_chat_id: string | null;
-            telegram_source_message_id: string | null;
-            telegram_processing_message_id: string | null;
-          }>(
-            `select telegram_chat_id,telegram_source_message_id,telegram_processing_message_id
-               from integration.inbox
-              where organization_id=current_setting($1, true)::uuid and id=$2`,
-            ['app.organization_id', inboxId],
-          )
-        ).rows[0];
-        if (!row) return null;
-        // O bigint chega como string: a conversão só acontece para a chamada
-        // ao Telegram, e um id fora de `number` seguro vira `null` (a foto
-        // continua decidível pelo Mini App).
-        const toId = (value: string | null) => {
-          if (value === null) return null;
-          const parsed = Number(value);
-          return Number.isSafeInteger(parsed) ? parsed : null;
-        };
-        return {
-          chatId: toId(row.telegram_chat_id),
-          sourceMessageId: toId(row.telegram_source_message_id),
-          processingMessageId: toId(row.telegram_processing_message_id),
-        } satisfies PreviewMessageRow;
-      },
-      { isolation: 'repeatable read' },
-    );
-  }
-
-  /**
-   * Publica o preview no chat.
-   *
-   * A entrega é idempotente porNatureza: se o envio falhar, o preview continua
-   * decidível pelo Mini App e a temporária de processamento permanece — só é
-   * removida DEPOIS que o preview foi entregue. Falha de Telegram nunca desfaz
-   * registro nem escreve no financeiro.
-   */
-  async function announcePreview(
-    context: OrganizationContext,
-    inboxId: string,
-  ): Promise<{ delivered: boolean }> {
-    const preview = await tickets.publishPreview(context, inboxId);
-    const row = await readMessageRow(context, inboxId);
-    if (!row) return { delivered: false };
-    const chatId = row.chatId ?? Number(config.chatId);
-    const text = buildPreviewMessage({ ...row, preview });
-    try {
-      const sent = await client.sendMessage(chatId, text, {
-        ...(row.sourceMessageId === null ? {} : { replyToMessageId: Number(row.sourceMessageId) }),
-        buttons: telegramPreviewButtons(config.miniAppUrl, inboxId),
-      });
-      // STK-F2-07 — o botão Confirmar/Descartar do preview só é decidível se o
-      // servidor souber qual mensagem o carrega. Esse id mora em `metadata`
-      // (jsonb) e NÃO em `telegram_result_message_id`: aquela coluna é a da
-      // mensagem de resultado, e a outbox a usa para decidir se já entregou —
-      // gravá-la aqui faria a outbox pular a resposta final após a importação.
-      await tenant.withOrganizationTransaction(context, async (db) => {
-        await db.query(
-          `update integration.inbox
-              set metadata=jsonb_set(metadata,'{telegramPreviewMessageId}',to_jsonb($3::bigint),true),
-                  updated_at=now()
-            where organization_id=current_setting($1, true)::uuid and id=$2`,
-          ['app.organization_id', inboxId, String(sent.messageId)],
-        );
-      });
-    } catch (error) {
-      if (!(error instanceof TelegramOperationError)) throw error;
-      console.warn(`TELEGRAM_PREVIEW_SEND_FAILED ${error.code}`);
-      return { delivered: false };
-    }
-    await dropProcessingMessage(context, inboxId, row);
-    return { delivered: true };
-  }
-
-  /** Remove a temporária de processamento depois que o preview foi entregue. */
-  async function dropProcessingMessage(
-    context: OrganizationContext,
-    inboxId: string,
-    row: PreviewMessageRow,
-  ): Promise<void> {
-    if (row.processingMessageId === null) return;
-    try {
-      await client.deleteMessage(
-        row.chatId ?? Number(config.chatId),
-        Number(row.processingMessageId),
-      );
-    } catch (error) {
-      if (!(error instanceof TelegramOperationError)) throw error;
-      console.warn(`TELEGRAM_PREVIEW_CLEANUP_FAILED ${error.code}`);
-      return;
-    }
-    await tenant.withOrganizationTransaction(context, async (db) => {
-      await db.query(
-        `update integration.inbox set telegram_processing_message_id=null, updated_at=now()
-          where organization_id=current_setting($1, true)::uuid and id=$2`,
-        ['app.organization_id', inboxId],
-      );
-    });
-  }
 
   /**
    * Drena UM bilhete por vez. Devolve `true` quando houve trabalho, para que o
@@ -187,9 +41,9 @@ export function createTelegramPreviewFlow(
       const preview = await tickets.preview(context, inboxId);
       if (preview.state === 'pending' || preview.state === 'processing') {
         await tickets.releaseAdmission(context, inboxId);
-        return true;
+        return false;
       }
-      await announcePreview(context, inboxId);
+      await tickets.publishPreview(context, inboxId);
       return true;
     } catch (error) {
       // Nenhum detalhe do bilhete sai daqui: só o nome do erro.
@@ -261,7 +115,7 @@ export function createTelegramPreviewFlow(
     return tickets.restore(context, archiveId);
   }
 
-  return { drainOnce, announcePreview, confirm, discard, restore, preview: tickets.preview };
+  return { drainOnce, confirm, discard, restore, preview: tickets.preview };
 }
 
 export type TelegramPreviewFlow = ReturnType<typeof createTelegramPreviewFlow>;

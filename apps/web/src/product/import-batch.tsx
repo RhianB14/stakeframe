@@ -17,6 +17,7 @@ import { Button } from '../components/ui/button.js';
 import { ProductErrorIcon } from './product-error-icon.js';
 import { Field } from './forms.js';
 import { ApiFailure, request } from './api.js';
+import { formatDisplayOdds } from './preferences.js';
 
 // STK-F2-09 — a tela de importação por arquivo: dois caminhos, um preview.
 //
@@ -411,7 +412,8 @@ function BatchPreview({
             <span className="batch-line">Linha {row.line}</span>
             {row.bet ? (
               <span className="batch-bet">
-                {row.bet.bookmaker} · {row.bet.selection} · R$ {row.bet.stake} · {row.bet.odds}
+                {row.bet.bookmaker} · {row.bet.selection} · R$ {row.bet.stake} ·{' '}
+                {formatDisplayOdds(row.bet.odds)}
                 {row.bet.reference ? ` · ${row.bet.reference}` : ''}
               </span>
             ) : (

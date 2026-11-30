@@ -199,13 +199,12 @@ export async function startIntegrations(
       // STK-F2-04 — deep link de uso único no MESMO polling: o worker só
       // registra a conta observada; a confirmação é no site.
       const handleStart = createTelegramLinkHandler(database, telegramClient, telegram);
-      // STK-F2-05 — fila de UMA foto por vez + preview obrigatório. O
-      // recebimento grava a identidade determinística e enfileira; a
-      // extração e a publicação do preview acontecem depois, em série.
+      // Recebimento e resultado usam a outbox. A fila disponibiliza o
+      // rascunho no Mini App assim que a extração termina.
       const tickets = createTelegramTicketService(database);
-      const previewFlow = createTelegramPreviewFlow(database, telegramClient, telegram, tickets);
-      // STK-F2-07 — a fronteira de TEXTO no MESMO polling: os onze comandos e o
-      // registro em linguagem natural, que publica preview e NUNCA escreve. A
+      const previewFlow = createTelegramPreviewFlow(database, tickets);
+      // STK-F2-07 — a fronteira de TEXTO no MESMO polling: os comandos e o
+      // registro em linguagem natural, que deixa um rascunho no Mini App. A
       // chave de IA é a mesma do extrator de foto; sem ela, os comandos
       // continuam funcionando e o texto cai para ação manual — que é
       // exatamente o comportamento fail-closed exigido.
@@ -242,6 +241,7 @@ export async function startIntegrations(
             chatId: Number(telegram.chatId),
             sourceMessageId: image.messageId,
             receivedAt: image.receivedAt,
+            notifyProcessing: true,
           });
           // STK-F2-05: a fila assume aqui. `placedAt` é o instante da MENSAGEM
           // ORIGINAL (nunca o relógio do servidor), e a identidade determinística
@@ -249,12 +249,14 @@ export async function startIntegrations(
           // antes de qualquer extração. O sha256 lido é o que `store.accept`
           // gravou dos bytes validados, não um identificador do Telegram.
           const stored = await store.imageIdentity(telegramContext, inboxId);
-          await tickets.enqueue(telegramContext, {
+          const queued = await tickets.enqueue(telegramContext, {
             inboxId,
             imageSha256: stored,
             caption: image.caption,
             receivedAt: image.receivedAt,
           });
+          if (queued.state === 'duplicate')
+            await draft.queueResultMessage(telegramContext, inboxId);
         },
       };
       tasks.push(
@@ -270,10 +272,8 @@ export async function startIntegrations(
           }
         })(),
       );
-      // STK-F2-05 — drenagem da fila de bilhetes: estritamente UMA foto por
-      // vez. `drainOnce` só admite a próxima quando a anterior deixou a vaga,
-      // e publica o PREVIEW (sem nenhuma escrita financeira) antes de qualquer
-      // decisão do usuário. Nenhum conteúdo de bilhete é registrado: só códigos.
+      // Drenagem de uma foto por vez. Liberar a vaga preserva o rascunho para
+      // decisão do usuário e permite admitir a próxima foto.
       tasks.push(
         (async () => {
           while (!controller.signal.aborted) {

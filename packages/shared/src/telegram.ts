@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { formatDecimalOdds } from './decimal.js';
 import type { TicketKind } from './imports.js';
 
 // STK-G0-19-R5 — contrato compartilhado da sincronização Telegram.
@@ -146,7 +147,7 @@ export function renderImportMessage(input: ImportMessageInput): string {
     `🎰 Aposta: ${orPending(input.selection)}`,
     `🎯 Mercado: ${orPending(input.market)}`,
     `💰 Valor Apostado: ${input.stake ? `R$ ${displayMoney(input.stake)}` : 'pendente'}`,
-    `🎲 Odd: ${input.odds ? displayMoney(input.odds) : 'pendente'}`,
+    `🎲 Odd: ${(input.odds && formatDecimalOdds(input.odds, ',')) || 'pendente'}`,
     `💵 Retorno Potencial: ${input.potentialReturn ? `R$ ${displayMoney(input.potentialReturn)}` : 'pendente'}`,
     `📝 Tipo: ${ticketKindLabel[input.kind]}`,
     `📅 Enviado em: ${orPending(input.sentAt)}`,

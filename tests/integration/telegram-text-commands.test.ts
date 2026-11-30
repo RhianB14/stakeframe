@@ -228,15 +228,11 @@ describe('STK-F2-07 — o texto vira PREVIEW, nunca lançamento', () => {
     // NUNCA escreve no financeiro — a escrita nasce do toque em Confirmar.
     expect(await financialState()).toEqual(before);
 
-    // O preview diz, na primeira linha, que nada foi lançado.
-    const preview = spy.sent.at(-1)!.text;
-    expect(preview).toContain('nada foi lançado ainda');
-    expect(preview).toContain('R$ 50,00');
-    expect(preview).toContain('2,50');
-    expect(preview).toContain('Confirmar registra a aposta');
-    // O texto do usuário NÃO volta na resposta: o preview mostra o que foi
-    // lido, nunca o que foi digitado.
-    expect(preview).not.toContain(message);
+    expect(spy.sent).toHaveLength(1);
+    expect(spy.sent[0]).toMatchObject({
+      text: '✅ Leitura concluída. Revise e confirme a aposta no Mini App.',
+      buttons: [[{ text: '✏️ Revisar no Mini App' }]],
+    });
   });
 
   it('resolve a casa declarada por alias contra o catálogo ATIVO da organização', async () => {
@@ -296,7 +292,10 @@ describe('STK-F2-07 — o texto vira PREVIEW, nunca lançamento', () => {
     ).rows[0]!;
     // Nenhum cadastro nasce de texto livre: a casa é escolha do usuário.
     expect(after.count).toBe(before.count);
-    expect(spy.sent.at(-1)!.text).toContain('Casa: pendente');
+    if (outcome.kind === 'presented') {
+      const draft = await registration.preview(context, outcome.inboxId);
+      expect(draft?.bookmaker).toBeNull();
+    }
   });
 
   it('só o toque em Confirmar cria a aposta, e pelo comando canônico', async () => {
@@ -676,7 +675,7 @@ describe('STK-F2-07 — os onze comandos são de LEITURA', () => {
     expect(queue).toMatch(/FILA|Nada na fila/);
     if (queue.includes('FILA')) {
       expect(queue).toContain('aguardando decisão');
-      expect(queue).toContain('passa por preview antes de virar aposta');
+      expect(queue).toContain('podem ser revisados no Mini App');
     }
     // Há apostas abertas (o caso de confirmação deste arquivo), então o comando
     // pendentes as lista em vez de dizer que não há.
@@ -756,6 +755,24 @@ describe('STK-F2-07 — os onze comandos são de LEITURA', () => {
 });
 
 describe('STK-F2-07 — o roteador de texto', () => {
+  it('acknowledges the ticket before paid extraction and sends only the review link after it', async () => {
+    const spy = telegramSpy();
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => {
+      expect(spy.sent.map(({ text }) => text)).toEqual(['🤖 Sua aposta está sendo processada!']);
+      return completion();
+    });
+    const handler = createTelegramTextHandler(database, spy as never, config, {
+      apiKey: API_KEY,
+      fetchImpl,
+    });
+    await handler({ text: text('ordem'), messageId: 7432, receivedAt: new Date() });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(spy.sent.map(({ text }) => text)).toEqual([
+      '🤖 Sua aposta está sendo processada!',
+      '✅ Leitura concluída. Revise e confirme a aposta no Mini App.',
+    ]);
+  });
+
   it('devolve false para o deep link, para que a F2-04 o receba', async () => {
     const handler = createTelegramTextHandler(database, telegramSpy() as never, config, {
       apiKey: API_KEY,

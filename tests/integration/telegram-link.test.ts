@@ -431,8 +431,14 @@ describe('vínculo com a conta do Telegram', () => {
       'telegram.link_confirmed',
       'telegram.link_revoked',
     ]);
-    // A auditoria nunca carrega o identificador numérico da conta nem o token.
-    for (const row of audit) expect(JSON.stringify(row)).not.toMatch(/555|"token"/);
+    // Os campos auditados têm forma exata, inclusive quando o UUID do ator
+    // contém por acaso os mesmos dígitos do identificador do Telegram.
+    for (const row of audit) {
+      expect(row.actor).toBe(actor.userId);
+      expect(row.after).toEqual(
+        row.type === 'telegram.link_confirmed' ? { relinked: false, revokedLinkId: '' } : {},
+      );
+    }
   });
 
   it('relink para outra conta encerra a anterior e registra o relink', async () => {

@@ -407,7 +407,7 @@ export function createImportService(database: Database, storage?: ObjectStorage)
     attachTelegram(
       context: OrganizationContext,
       id: string,
-      meta: { chatId: number; sourceMessageId: number; receivedAt: Date },
+      meta: Parameters<typeof draft.attachTelegram>[2],
     ) {
       return draft.attachTelegram(context, id, meta);
     },

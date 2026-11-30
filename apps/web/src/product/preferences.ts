@@ -1,4 +1,4 @@
-import { formatBRL } from '@stakeframe/shared';
+import { formatBRL, formatDecimalOdds } from '@stakeframe/shared';
 
 export type DisplayPreferences = {
   language: 'en' | 'pt-BR';
@@ -140,10 +140,11 @@ export function formatDisplayMoney(value: string | null | undefined): string {
 /** Format stored decimal odds for display without changing the canonical value. */
 export function formatDisplayOdds(value: string | null | undefined): string {
   if (value == null || value.trim() === '') return '—';
+  const { language, odds: format } = readDisplayPreferences();
+  if (format === 'decimal')
+    return formatDecimalOdds(value, language === 'pt-BR' ? ',' : '.') ?? value;
   const decimalOdds = Number(value);
   if (!Number.isFinite(decimalOdds) || decimalOdds <= 1) return value;
-  const format = readDisplayPreferences().odds;
-  if (format === 'decimal') return value;
   if (format === 'american') {
     const american = decimalOdds >= 2 ? (decimalOdds - 1) * 100 : -100 / (decimalOdds - 1);
     const rounded = Math.round(american);

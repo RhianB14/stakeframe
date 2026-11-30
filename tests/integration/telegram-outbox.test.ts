@@ -5,6 +5,7 @@ import {
   createDatabase,
   createFinanceService,
   createImportService,
+  createTelegramTicketService,
   createTenantContext,
   enqueueOutbox,
   requireDatabaseUrl,
@@ -67,7 +68,7 @@ const extraction = {
   ],
   warnings: [],
 };
-async function boundInbox(): Promise<string> {
+async function boundInbox(notifyProcessing = false): Promise<string> {
   const { id } = await imports.upload(tenantContext, randomUUID(), {
     image: image.toString('base64'),
     caption: 'Tipster\nBet365',
@@ -80,17 +81,13 @@ async function boundInbox(): Promise<string> {
     chatId: 42,
     sourceMessageId: 900,
     receivedAt: new Date('2026-09-17T13:00:00Z'),
+    notifyProcessing,
   });
   return id;
 }
 const service = () => createTelegramOutboxService(database, config, fetchImpl);
 
-// STK-F2-TELEGRAM-AUTO — `attachTelegram` não enfileira mais a mensagem de
-// preview. A operação e o executor dela continuam no contrato porque itens já
-// gravados antes da mudança ainda podem estar na fila; por isso os testes do
-// executor enfileiram a preview EXPLICITAMENTE, cobrindo esse caminho
-// herdado. Nenhum teste pode voltar a depender de `attachTelegram` para
-// obtê-la — a trava está em telegram-sync.test.ts.
+// Permite testar operações de processamento isoladas das demais notificações.
 const queuePreview = async (id: string) => {
   const version = (
     await database.pool.query<{ version: number }>(
@@ -147,6 +144,41 @@ afterEach(async () => {
 afterAll(async () => admin.close());
 
 describe('telegram outbox executor', () => {
+  it('delivers the processing receipt before the review notice even after a retry', async () => {
+    const id = await boundInbox(true);
+    await database.pool.query(
+      "update integration.inbox set telegram_queue_state='admitted' where id=$1",
+      [id],
+    );
+    await createTelegramTicketService(database).publishPreview(tenantContext, id);
+    responses.push(json({ ok: false, error_code: 429 }, 429));
+    expect(await service().processOnce()).toBe(true);
+    expect(await service().processOnce()).toBe(false);
+    await database.pool.query(
+      "update integration.telegram_outbox set next_attempt_at=now() where inbox_id=$1 and operation='send_processing_message'",
+      [id],
+    );
+    responses.push(
+      json({ ok: true, result: { message_id: 111 } }),
+      json({ ok: true, result: { message_id: 222 } }),
+      json({ ok: true, result: true }),
+    );
+    while (await service().processOnce()) {
+      // Drain until all due operations have been delivered.
+    }
+    const messages = fetchImpl.mock.calls
+      .filter(([url]) => String(url).endsWith('/sendMessage'))
+      .map(([, init]) => JSON.parse(String((init as RequestInit).body)) as { text: string });
+    expect(messages.map(({ text }) => text.split('\n')[0])).toEqual([
+      '🤖 Sua aposta está sendo processada!',
+      '🤖 Sua aposta está sendo processada!',
+      '✅ Leitura concluída. Revise e confirme a aposta no Mini App.',
+    ]);
+    expect(messages[2]).toMatchObject({
+      reply_markup: { inline_keyboard: [[{ text: '✏️ Revisar no Mini App' }]] },
+    });
+  });
+
   it('sends the processing message once, storing its id and the source binding', async () => {
     const id = await boundInbox();
     await queuePreview(id);
