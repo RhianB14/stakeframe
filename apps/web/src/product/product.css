@@ -12184,6 +12184,11 @@
   min-height: 264px;
   border-top-color: var(--web-border-strong);
 }
+.bettrack-theme .bettrack-bet-edit-form .bettrack-ticket-paper > .bettrack-ticket-event {
+  display: block;
+  padding: 0 10px 10px;
+  overflow-wrap: anywhere;
+}
 .bettrack-theme
   .bettrack-edit-page
   .bettrack-bet-edit-form

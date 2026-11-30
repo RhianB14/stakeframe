@@ -936,7 +936,7 @@ test('bet-history filters stay as drafts until applied and active chips can be r
   );
 });
 
-test('history row actions open the editor and require confirmation before cancelling', async ({
+test('history row actions save edits without asking for a reason and confirm cancellation', async ({
   page,
 }) => {
   const settledBet: Bet = {
@@ -960,16 +960,31 @@ test('history row actions open the editor and require confirmation before cancel
   await expect(history.getByRole('button', { name: 'Excluir aposta Serra × Vale' })).toBeDisabled();
   await history.getByRole('button', { name: 'Editar aposta Aurora × Central' }).click();
   await expect(page).toHaveURL(new RegExp(`#bets/edit/${bet.id}$`));
-  await expect(page.locator('.bettrack-edit-page')).toBeVisible();
-  await page.locator('.bettrack-edit-back').click();
+  const editor = page.locator('.bettrack-edit-page');
+  const event = editor.getByLabel(/^(Event|Evento)$/i);
+  await event.fill('Aurora × Central revisado');
+  await expect(editor.getByLabel(/Reason for correction|Motivo da correção/i)).toHaveCount(0);
+  const eventPreview = editor.locator('.bettrack-ticket-event');
+  await expect(eventPreview).toHaveText('Aurora × Central revisado');
+  await expect(eventPreview).toHaveCSS('padding-left', '10px');
+  await editor.getByRole('button', { name: /save changes|salvar alterações/i }).click();
+  await expect(page).toHaveURL(/#bets$/);
+  expect(commands).toEqual([
+    expect.objectContaining({
+      type: 'bet.update',
+      id: bet.id,
+      reason: 'Aposta editada pelo formulário.',
+      selections: [expect.objectContaining({ event: 'Aurora × Central revisado' })],
+    }),
+  ]);
   await history.getByRole('button', { name: 'Excluir aposta Aurora × Central' }).click();
   const confirmation = page.getByRole('dialog', { name: 'Excluir aposta' });
   await expect(confirmation).toBeVisible();
-  expect(commands).toHaveLength(0);
+  expect(commands).toHaveLength(1);
   await confirmation.getByLabel('Motivo do estorno').fill('Registro duplicado');
   await confirmation.getByRole('button', { name: 'Confirmar estorno' }).click();
   await expect(confirmation).toHaveCount(0);
-  expect(commands).toEqual([
+  expect(commands.slice(1)).toEqual([
     expect.objectContaining({ type: 'bet.cancel', id: bet.id, reason: 'Registro duplicado' }),
   ]);
 });
