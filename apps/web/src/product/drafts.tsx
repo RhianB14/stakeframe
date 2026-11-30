@@ -2,9 +2,8 @@ import { formatDisplayDate, formatDisplayMoney } from './preferences.js';
 import { useEffect, useState } from 'react';
 import { deriveBetOrigin, type ImportDetail, type TicketKind } from '@stakeframe/shared';
 import { Button } from '../components/ui/button.js';
-import { Field } from './forms.js';
+import { Field } from './field.js';
 import { localInstant } from './api.js';
-import { MiniDraftEditor } from './MiniDraftEditor.js';
 
 // STK-G0-19-R5 — controles canônicos de origem e data, compartilhados entre o
 // formulário de revisão web e o Mini App do Telegram. Nenhuma opção de origem
@@ -43,7 +42,6 @@ const SPORT_OPTIONS = [
 ] as const;
 
 export type DraftControlsProps = {
-  mini?: boolean;
   detail: ImportDetail;
   sender: (body: DraftBody) => Promise<{
     version: number;
@@ -91,17 +89,7 @@ export type DraftControlsProps = {
   onSaved: (version: number) => void | Promise<void>;
 };
 
-export function DraftControls(props: DraftControlsProps) {
-  // O fluxo automático cria a aposta financeira imediatamente em estado
-  // incompleto. Isso não muda a tela do Mini App: enquanto a aposta não foi
-  // preenchida, o proprietário ainda precisa do editor completo para ajustar
-  // todos os campos e então promovê-la a completa. O editor legado continua
-  // reservado à tela de revisão Web.
-  if (props.mini) return <MiniDraftEditor {...props} />;
-  return <LegacyDraftControls {...props} />;
-}
-
-function LegacyDraftControls({
+export function DraftControls({
   detail,
   sender,
   originSender,

@@ -16,7 +16,7 @@ import {
   type FormValues,
 } from './confirmed-save.js';
 import type { DraftControlsProps } from './drafts.js';
-import { Field } from './forms.js';
+import { Field } from './field.js';
 import { MobilePicker } from './MobilePicker.js';
 import { COUNTRY_OPTIONS, SPORT_PICKER_OPTIONS, type PickerOption } from './miniapp-options.js';
 
@@ -30,6 +30,10 @@ const inputInstant = (value: string | null) => {
 };
 
 const formatExpiry = (value: string) => formatDisplayDate(value);
+const timeOptions = (count: number) =>
+  Array.from({ length: count }, (_, index) => String(index).padStart(2, '0'));
+const hours = timeOptions(24);
+const minutes = timeOptions(60);
 
 export function MiniDraftEditor({
   detail,
@@ -65,7 +69,9 @@ export function MiniDraftEditor({
   );
   const initialEvent = inputInstant(canonicalBet ? canonicalEventAt : (detail.eventAt ?? null));
   const [eventDate, setEventDate] = useState(initialEvent.date);
-  const [eventTime, setEventTime] = useState(initialEvent.time);
+  const [eventHour, setEventHour] = useState(initialEvent.time.slice(0, 2));
+  const [eventMinute, setEventMinute] = useState(initialEvent.time.slice(3, 5));
+  const eventTime = eventHour && eventMinute ? `${eventHour}:${eventMinute}` : '';
   const extractedSport =
     detail.extraction?.selections.find((item) => item.sport !== null)?.sport ?? null;
   // STK-G0-23 — aposta já registrada: o registro financeiro é a fonte e
@@ -282,7 +288,7 @@ export function MiniDraftEditor({
       if (!origin) throw new Error('Escolha a origem da aposta.');
       if (!status) throw new Error('Escolha o status da aposta.');
       if (!bookmaker) throw new Error('Escolha a casa de aposta.');
-      if ((eventDate && !eventTime) || (!eventDate && eventTime))
+      if ((eventDate || eventHour || eventMinute) && (!eventDate || !eventTime))
         throw new Error('Informe a data e a hora do jogo juntas.');
       if ((origin === 'freebet' || origin === 'hibrida') && !credit)
         throw new Error('Escolha um crédito de aposta grátis disponível para esta casa.');
@@ -411,7 +417,10 @@ export function MiniDraftEditor({
 
       let confirmed: Awaited<ReturnType<NonNullable<typeof confirmSender>>> | null = null;
       try {
-        confirmed = confirmSender ? await confirmSender({ version: result.version }) : null;
+        confirmed =
+          confirmSender && !plan.canonical
+            ? await confirmSender({ version: result.version })
+            : null;
       } catch (failure) {
         const reason = failure instanceof Error ? failure.message : 'Tente novamente.';
         if (applied.length) {
@@ -542,7 +551,7 @@ export function MiniDraftEditor({
             })}
           </p>
         ) : null}
-        <div className="mini-two-columns">
+        <div className="mini-event-fields">
           <Field label="Data do jogo">
             <input
               type="date"
@@ -550,13 +559,48 @@ export function MiniDraftEditor({
               onChange={(event) => setEventDate(event.target.value)}
             />
           </Field>
-          <Field label="Hora">
-            <input
-              type="time"
-              value={eventTime}
-              onChange={(event) => setEventTime(event.target.value)}
-            />
-          </Field>
+          <fieldset className="mini-event-time">
+            <legend className="mini-field-label">Hora do jogo · formato de 24 horas</legend>
+            <div className="mini-two-columns">
+              <Field label="Hora">
+                <select value={eventHour} onChange={(event) => setEventHour(event.target.value)}>
+                  <option value="">HH</option>
+                  {hours.map((hour) => (
+                    <option key={hour} value={hour}>
+                      {hour}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="Minuto">
+                <select
+                  value={eventMinute}
+                  onChange={(event) => setEventMinute(event.target.value)}
+                >
+                  <option value="">MM</option>
+                  {minutes.map((minute) => (
+                    <option key={minute} value={minute}>
+                      {minute}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+          </fieldset>
+          {eventDate || eventHour || eventMinute ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="small"
+              onClick={() => {
+                setEventDate('');
+                setEventHour('');
+                setEventMinute('');
+              }}
+            >
+              Limpar data e hora
+            </Button>
+          ) : null}
         </div>
         <MobilePicker
           label="Esporte"

@@ -351,6 +351,7 @@ export function ImportReview({
   const query = useQuery({
     queryKey: ['product', 'import', id, workspace.version],
     queryFn: () => request(`/api/v1/imports/${id}`, importDetailSchema),
+    refetchOnWindowFocus: 'always',
     refetchInterval: (query) => (query.state.data?.item.state === 'processing' ? 3000 : false),
   });
   if (query.isError)

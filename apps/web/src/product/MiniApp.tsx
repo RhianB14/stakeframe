@@ -15,14 +15,14 @@ import {
   applyImportEvent,
   getImportCredits,
 } from './api.js';
-import { DraftControls } from './drafts.js';
+import { MiniDraftEditor } from './MiniDraftEditor.js';
 import {
   BookmakerSection,
   CashoutSection,
   StatusSection,
   TipsterSection,
 } from './MiniAppSections.js';
-import { readTelegramInitData } from './miniapp-auth.js';
+import { loadTelegramSdk, readTelegramInitData } from './miniapp-auth.js';
 import { requiresTelegramLink, TelegramLinkRequired } from './telegram-link.js';
 import './product.css';
 import { setSensitiveSurface } from '../lib/telemetry.js';
@@ -31,9 +31,6 @@ import { setSensitiveSurface } from '../lib/telemetry.js';
 // initData validado no servidor (x-telegram-init-data). Nenhum identificador
 // Telegram é exibido; a edição viaja pelo backend, nunca direto entre Telegram e web.
 // A tipagem de `window.Telegram` é a canônica, em ./miniapp-auth.ts (STK-F2-12).
-
-const wait = (milliseconds: number) =>
-  new Promise<void>((resolve) => window.setTimeout(resolve, milliseconds));
 
 // O identificador e a seção chegam pelo link do botão da mensagem
 // (`#miniapp?import=<uuid>&section=status|bookmaker`), dentro do fragmento da
@@ -62,7 +59,7 @@ export function MiniAppPage() {
     return () => setSensitiveSurface('miniapp', false);
   }, []);
   const [initData, setInitData] = useState(() => readTelegramInitData());
-  const [feedback, setFeedback] = useState<'syncing' | 'success' | null>(null);
+  const [saved, setSaved] = useState(false);
   useEffect(() => {
     const syncInitData = () => setInitData(readTelegramInitData());
     if (window.Telegram?.WebApp) {
@@ -70,20 +67,11 @@ export function MiniAppPage() {
       syncInitData();
       return;
     }
-    let script = document.querySelector<HTMLScriptElement>(
-      'script[data-stakeframe-telegram-webapp="true"]',
-    );
+    const script = loadTelegramSdk();
     const onLoad = () => {
       window.Telegram?.WebApp?.ready?.();
       syncInitData();
     };
-    if (!script) {
-      script = document.createElement('script');
-      script.src = 'https://telegram.org/js/telegram-web-app.js';
-      script.async = true;
-      script.dataset.stakeframeTelegramWebapp = 'true';
-      document.head.appendChild(script);
-    }
     script.addEventListener('load', onLoad);
     // Start immediately from tgWebAppData when available; the SDK remains a
     // progressive enhancement instead of blocking the first authenticated GET.
@@ -102,14 +90,14 @@ export function MiniAppPage() {
         headers: { 'x-telegram-init-data': initData },
       }),
   });
-  const completeSave = async (_version: number) => {
+  const completeSave = () => {
     // PATCH/confirm enfileiram a sincronização do Telegram na mesma
     // transação. O Mini App não deve bloquear o usuário esperando o worker.
-    setFeedback('success');
+    setSaved(true);
     window.Telegram?.WebApp?.HapticFeedback?.notificationOccurred?.('success');
-    await wait(750);
-    window.Telegram?.WebApp?.close?.();
-    void detail.refetch();
+    const webApp = window.Telegram?.WebApp;
+    if (webApp?.close) webApp.close();
+    else void detail.refetch();
   };
   if (!initData)
     return (
@@ -208,8 +196,7 @@ export function MiniAppPage() {
         />
       ) : (
         <>
-          <DraftControls
-            mini
+          <MiniDraftEditor
             detail={detail.data}
             sender={(body) => patchImportDraft(id, body, initData)}
             confirmSender={(body) => confirmImport(id, body, initData)}
@@ -225,20 +212,15 @@ export function MiniAppPage() {
           />
         </>
       )}
-      {feedback ? (
+      {saved ? (
         <div className="mini-feedback-layer" role="presentation">
           <div className="mini-feedback" role="alertdialog" aria-live="assertive">
             <span className="mini-feedback-icon" aria-hidden="true">
-              {feedback === 'success' ? '✓' : <span className="mini-spinner" />}
+              ✓
             </span>
             <div>
-              <h2>{feedback === 'success' ? 'Alterações salvas' : 'Atualizando Telegram…'}</h2>
-              <p>
-                {feedback === 'success'
-                  ? 'A mensagem do Telegram será atualizada automaticamente.'
-                  : 'Salvando os dados…'}
-              </p>
-              {feedback === 'success' ? <small>Fechando…</small> : null}
+              <h2>Alterações salvas</h2>
+              <p>A mensagem do Telegram será atualizada automaticamente.</p>
             </div>
           </div>
         </div>

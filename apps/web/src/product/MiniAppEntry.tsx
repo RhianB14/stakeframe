@@ -4,7 +4,7 @@ import { telegramSessionSchema } from '@stakeframe/shared';
 import { Button } from '../components/ui/button.js';
 import { ProductErrorIcon } from './product-error-icon.js';
 import { request } from './api.js';
-import { readTelegramInitData } from './miniapp-auth.js';
+import { loadTelegramSdk, readTelegramInitData } from './miniapp-auth.js';
 import { setMiniAppInitData } from './miniapp-session.js';
 import { setSensitiveSurface } from '../lib/telemetry.js';
 import { ProductApp } from './ProductApp.js';
@@ -32,8 +32,6 @@ import './product.css';
  * rejeita) e sem guardar o initData em storage. Sem rede, o usuário recebe um
  * erro com "Tentar novamente" — nunca uma confirmação presumida.
  */
-const scriptAttribute = 'data-stakeframe-telegram-webapp';
-const scriptSource = 'https://telegram.org/js/telegram-web-app.js';
 
 export function MiniApp() {
   // STK-F1-10: o Mini App manipula bilhetes e saldos — superfície sensível
@@ -64,18 +62,11 @@ export function MiniApp() {
     }
     // O SDK é progressivo: se ele demorar, a primeira requisição autenticada
     // ainda usa o `tgWebAppData` do handoff, e a tela não fica bloqueada.
-    let script = document.querySelector<HTMLScriptElement>(`script[${scriptAttribute}]`);
+    const script = loadTelegramSdk();
     const onLoad = () => {
       window.Telegram?.WebApp?.ready?.();
       sync();
     };
-    if (!script) {
-      script = document.createElement('script');
-      script.src = scriptSource;
-      script.async = true;
-      script.setAttribute(scriptAttribute, 'true');
-      document.head.appendChild(script);
-    }
     script.addEventListener('load', onLoad);
     sync();
     return () => script?.removeEventListener('load', onLoad);

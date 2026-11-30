@@ -3005,8 +3005,8 @@ test.describe('STK-G0-23-R2 versao encadeada no salvamento completo', () => {
     // O PATCH precisa usar a versão DEVOLVIDA (3) — a do plano era 2.
     expect(calls.patches[0]!.version).toBe(3);
     await expect(page.locator('.mini-save-error')).toHaveCount(0);
-    await expect.poll(() => calls.confirm.length).toBe(1);
-    expect(calls.confirm[0]!.version).toBe(5);
+    await expect(page.getByRole('heading', { name: 'Alterações salvas' })).toBeVisible();
+    expect(calls.confirm).toHaveLength(0);
   });
 
   test('troca de origem/credito: o PATCH usa a versao devolvida pelo comando canonico', async ({
@@ -3033,9 +3033,15 @@ test.describe('STK-G0-23-R2 versao encadeada no salvamento completo', () => {
     const date = page.getByLabel('Data do jogo', { exact: true });
     await expect(date).toHaveValue(openDate);
     await date.fill(changedDate);
+    await page.getByLabel('Hora', { exact: true }).selectOption('18');
+    await page.getByLabel('Minuto', { exact: true }).selectOption('37');
     await saveButton(page).click();
     await expect.poll(() => calls.patches.length).toBe(1);
-    expect(calls.event[0]).toMatchObject({ version: 2, selectionId });
+    expect(calls.event[0]).toMatchObject({
+      version: 2,
+      selectionId,
+      eventAt: `${changedDate}T21:37:00.000Z`,
+    });
     expect(calls.patches[0]!.version).toBe(3);
     await expect(page.locator('.mini-save-error')).toHaveCount(0);
   });

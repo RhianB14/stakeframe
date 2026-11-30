@@ -6,8 +6,7 @@
 // cliente). Replay: desligado por padrão, mascarado e bloqueado em bilhetes,
 // finanças, configurações e no mini-app do Telegram.
 
-import * as Sentry from '@sentry/react';
-import posthog from 'posthog-js';
+import type { ErrorEvent } from '@sentry/react';
 import {
   scrubTelemetry,
   telemetryPublicConfigSchema,
@@ -29,7 +28,7 @@ export type { TelemetryConsent };
 const POSTHOG_EU_HOST = 'https://eu.i.posthog.com';
 
 let publicConfig: TelemetryPublicConfig | null = null;
-let posthogStarted = false;
+let posthog: (typeof import('posthog-js'))['default'] | null = null;
 const activeSensitiveSurfaces = new Set<string>();
 
 function storage(): Storage | undefined {
@@ -61,44 +60,50 @@ export async function initWebTelemetry(): Promise<void> {
     publicConfig = null;
     return;
   }
-  if (publicConfig.sentry) {
-    Sentry.init({
-      dsn: publicConfig.sentry.dsn,
-      environment: publicConfig.sentry.environment,
-      release: `stakeframe-web@${publicConfig.release.version}+${publicConfig.release.commit}`,
-      tracesSampleRate: 0.1,
-      beforeSend: (event) => scrubTelemetry(event) as Sentry.ErrorEvent,
-      // §4.6 (coleta restritiva no cliente): nada de dados pessoais, cookies,
-      // corpos ou query params coletados automaticamente; o scrubber ainda
-      // sanitiza tudo no beforeSend.
-      dataCollection: {
-        userInfo: false,
-        cookies: false,
-        httpHeaders: false,
-        httpBodies: [],
-        urlQueryParams: false,
-        genAI: { inputs: false, outputs: false },
-      },
-      integrations: (integrations) => [
-        ...integrations,
-        Sentry.replayIntegration({
-          maskAllText: true,
-          maskAllInputs: true,
-          blockAllMedia: true,
-          // A decisão é consultada a cada evento: o toggle de replay vale sem
-          // recarregar e nenhum quadro de superfície sensível é gravado.
-          beforeAddRecordingEvent: (event) =>
-            shouldRecordReplay({
-              pathname: window.location.pathname,
-              hash: window.location.hash,
-              activeSensitiveSurfaces,
-              consent: consent(),
-            })
-              ? event
-              : null,
+  const sentry = publicConfig.sentry;
+  const release = publicConfig.release;
+  if (sentry) {
+    void import('@sentry/react')
+      .then((Sentry) =>
+        Sentry.init({
+          dsn: sentry.dsn,
+          environment: sentry.environment,
+          release: `stakeframe-web@${release.version}+${release.commit}`,
+          tracesSampleRate: 0.1,
+          beforeSend: (event) => scrubTelemetry(event) as ErrorEvent,
+          // §4.6 (coleta restritiva no cliente): nada de dados pessoais, cookies,
+          // corpos ou query params coletados automaticamente; o scrubber ainda
+          // sanitiza tudo no beforeSend.
+          dataCollection: {
+            userInfo: false,
+            cookies: false,
+            httpHeaders: false,
+            httpBodies: [],
+            urlQueryParams: false,
+            genAI: { inputs: false, outputs: false },
+          },
+          integrations: (integrations) => [
+            ...integrations,
+            Sentry.replayIntegration({
+              maskAllText: true,
+              maskAllInputs: true,
+              blockAllMedia: true,
+              // A decisão é consultada a cada evento: o toggle de replay vale sem
+              // recarregar e nenhum quadro de superfície sensível é gravado.
+              beforeAddRecordingEvent: (event) =>
+                shouldRecordReplay({
+                  pathname: window.location.pathname,
+                  hash: window.location.hash,
+                  activeSensitiveSurfaces,
+                  consent: consent(),
+                })
+                  ? event
+                  : null,
+            }),
+          ],
         }),
-      ],
-    });
+      )
+      .catch(() => undefined);
   }
   applyAnalyticsConsent();
 }
@@ -107,20 +112,26 @@ export async function initWebTelemetry(): Promise<void> {
 export function applyAnalyticsConsent(): void {
   if (!publicConfig?.posthog) return;
   const current = consent();
-  if (current.analytics && !posthogStarted) {
-    posthog.init(publicConfig.posthog.key, {
-      api_host: POSTHOG_EU_HOST,
-      persistence: 'localStorage',
-      autocapture: false,
-      capture_pageview: false,
-      capture_pageleave: false,
-      disable_session_recording: true,
-      person_profiles: 'identified_only',
-    });
-    posthogStarted = true;
+  if (current.analytics && !posthog) {
+    const key = publicConfig.posthog.key;
+    void import('posthog-js')
+      .then(({ default: sdk }) => {
+        if (posthog || !consent().analytics) return;
+        sdk.init(key, {
+          api_host: POSTHOG_EU_HOST,
+          persistence: 'localStorage',
+          autocapture: false,
+          capture_pageview: false,
+          capture_pageleave: false,
+          disable_session_recording: true,
+          person_profiles: 'identified_only',
+        });
+        posthog = sdk;
+      })
+      .catch(() => undefined);
     return;
   }
-  if (posthogStarted) {
+  if (posthog) {
     if (current.analytics) posthog.opt_in_capturing();
     else posthog.opt_out_capturing();
   }
@@ -143,14 +154,14 @@ export function readConsent(): TelemetryConsent {
 
 /** Evento de navegação: nunca nas telas sensíveis; exige consentimento. */
 export function capturePageView(page: string): void {
-  if (!posthogStarted || !consent().analytics) return;
+  if (!posthog || !consent().analytics) return;
   if (SENSITIVE_PAGES.has(page)) return;
   posthog.capture('page_view', { page });
 }
 
 /** Identificação pseudônima: apenas o id interno — nunca e-mail, nome ou PII. */
 export function identifyOwner(ownerId: string): void {
-  if (!posthogStarted || !consent().analytics) return;
+  if (!posthog || !consent().analytics) return;
   posthog.identify(ownerId);
 }
 
@@ -160,7 +171,7 @@ export function identifyOwner(ownerId: string): void {
  * vivem no banco.
  */
 export function featureFlag(key: string, fallback: boolean): boolean {
-  if (!posthogStarted) return fallback;
+  if (!posthog) return fallback;
   try {
     const value = posthog.getFeatureFlag(key);
     return typeof value === 'boolean' ? value : fallback;

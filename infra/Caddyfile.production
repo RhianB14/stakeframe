@@ -9,6 +9,7 @@
 
 https://{$APP_DOMAIN} {
     import /etc/caddy/tls.conf
+    encode /assets/* zstd gzip
     header {
         X-Content-Type-Options nosniff
         Referrer-Policy no-referrer
