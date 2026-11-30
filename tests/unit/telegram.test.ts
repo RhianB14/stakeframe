@@ -229,6 +229,19 @@ describe('import message rendering (R5)', () => {
     expect(text).toContain('📅 Enviado em: 17/09/2026, 10:00');
     expect(text).toContain('🎮 Evento em: pendente');
   });
+  it.each([
+    ['2', '2,00'],
+    ['2.5', '2,50'],
+    ['1.9950', '2,00'],
+    ['1.9348', '1,93'],
+  ])('formats odd %s as %s in the Telegram message', (odds, expected) => {
+    const text = buildImportMessage(row({ extraction: { ...extraction, odds } }));
+    expect(text.split('\n')).toContain(`🎲 Odd: ${expected}`);
+  });
+  it('calculates the Telegram return using the full stored odd', () => {
+    const text = buildImportMessage(row({ extraction: { ...extraction, odds: '1.9950' } }));
+    expect(text).toContain('💵 Retorno Potencial: R$ 50,87');
+  });
   it('shows the confirmed event date and the declared bonus after confirmation', () => {
     const text = buildImportMessage(
       row({

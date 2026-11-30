@@ -141,13 +141,14 @@ afterEach(async () => {
 afterAll(async () => admin.close());
 
 describe('telegram sync canonical draft', () => {
-  // STK-F2-TELEGRAM-AUTO — a mensagem de preview saiu da experiência: o
-  // recebimento da foto NÃO grava mais `send_processing_message` na outbox.
-  // Gravar a intenção sem enviar faria a fila mentir sobre um envio que não
-  // aconteceu; a trava abaixo falha se a linha voltar.
-  it('binds the private identifiers idempotently and never queues the preview message', async () => {
+  it('binds the private identifiers and queues exactly one processing receipt', async () => {
     const id = await upload();
-    const meta = { chatId: 42, sourceMessageId: 900, receivedAt: new Date('2026-09-17T13:00:00Z') };
+    const meta = {
+      chatId: 42,
+      sourceMessageId: 900,
+      receivedAt: new Date('2026-09-17T13:00:00Z'),
+      notifyProcessing: true,
+    };
     await imports.attachTelegram(tenantContext, id, meta);
     await imports.attachTelegram(tenantContext, id, meta);
     const row = (
@@ -166,10 +167,7 @@ describe('telegram sync canonical draft', () => {
     expect(Number(row.telegram_source_message_id)).toBe(900);
     expect(row.telegram_sync_state).toBe('pending');
     const ops = await outbox();
-    expect(ops.filter((op) => op.operation === 'send_processing_message')).toHaveLength(0);
-    // Nenhuma operação de preview em absoluto: nem envio, nem remoção de uma
-    // mensagem que jamais existiu.
-    expect(ops).toHaveLength(0);
+    expect(ops.map((op) => op.operation)).toEqual(['send_processing_message']);
   });
 
   it('stores the declared origin, confirms the event date and preserves the received instant', async () => {

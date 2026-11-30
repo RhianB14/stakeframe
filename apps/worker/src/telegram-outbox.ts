@@ -10,7 +10,9 @@ import { deriveBetOrigin } from '@stakeframe/shared';
 import {
   TelegramOperationError,
   createTelegramClient,
+  telegramProcessingNotice,
   telegramResultButtons,
+  telegramReviewButtons,
   type TelegramConfig,
 } from './telegram.js';
 import { buildImportMessage, type ImportMessageRow } from './telegram-message.js';
@@ -37,6 +39,8 @@ type OutboxItem = {
 
 type InboxRow = ImportMessageRow & {
   telegram_chat_id: string | null;
+  telegram_queue_state: string;
+  telegram_duplicate_of: string | null;
   telegram_source_message_id: string | null;
   telegram_processing_message_id: string | null;
   telegram_result_message_id: string | null;
@@ -71,6 +75,26 @@ export function createTelegramOutboxService(
   const tenant = createTenantContext(database);
   const client: TelegramClient = createTelegramClient(config, fetchImpl);
 
+  function resultMessage(row: InboxRow) {
+    if (row.state === 'discarded' && row.telegram_duplicate_of)
+      return {
+        text: 'ℹ️ Este bilhete já foi recebido. Abra o original no Mini App.',
+        buttons: telegramReviewButtons(config.miniAppUrl, row.telegram_duplicate_of),
+      };
+    if (row.telegram_queue_state === 'preview' && !row.canonical)
+      return {
+        text:
+          row.state === 'failed'
+            ? '⚠️ Não consegui ler o bilhete. Abra o Mini App para corrigir ou reprocessar.'
+            : '✅ Leitura concluída. Revise e confirme a aposta no Mini App.',
+        buttons: telegramReviewButtons(config.miniAppUrl, row.id),
+      };
+    return {
+      text: buildImportMessage(row),
+      buttons: telegramResultButtons(config.miniAppUrl, row.id),
+    };
+  }
+
   const setSync = (
     db: { query: (text: string, values?: unknown[]) => Promise<unknown> },
     id: string,
@@ -88,7 +112,7 @@ export function createTelegramOutboxService(
   ) {
     const row = (
       await db.query(
-        `select i.id,i.state,i.version,i.caption,i.extraction,i.bet_origin,i.event_at,i.event_date_status,i.telegram_received_at,i.telegram_chat_id,i.telegram_source_message_id,i.telegram_processing_message_id,i.telegram_result_message_id,i.telegram_synced_version,i.telegram_deleted_at,
+        `select i.id,i.state,i.version,i.caption,i.extraction,i.bet_origin,i.event_at,i.event_date_status,i.telegram_received_at,i.telegram_chat_id,i.telegram_queue_state,i.telegram_duplicate_of,i.telegram_source_message_id,i.telegram_processing_message_id,i.telegram_result_message_id,i.telegram_synced_version,i.telegram_deleted_at,
                 c.name as override_bookmaker,ot.name as override_tipster,
                 i.metadata->'userOverrides'->>'sport' as override_sport,
                 i.metadata->'userOverrides'->>'tournament' as override_tournament,
@@ -108,7 +132,8 @@ export function createTelegramOutboxService(
          left join finance.freebet f on f.id=b.freebet_id and f.organization_id=b.organization_id
          left join finance.catalog bc on bc.id=b.bookmaker_id and bc.organization_id=b.organization_id
          left join finance.catalog t on t.id=b.tipster_id and t.organization_id=b.organization_id
-         where i.organization_id=current_setting($$app.organization_id$$, true)::uuid and i.id=$1`,
+         where i.organization_id=current_setting($$app.organization_id$$, true)::uuid and i.id=$1
+         for update of i`,
         [item.inbox_id],
       )
     ).rows[0] as InboxRow | undefined;
@@ -162,7 +187,7 @@ export function createTelegramOutboxService(
         const result = await client.sendMessage(
           chatId,
           [
-            '🤖 Sua aposta está sendo processada!',
+            telegramProcessingNotice,
             'Estamos analisando as informações enviadas. Caso ocorra alguma instabilidade, o sistema tentará novamente automaticamente. ⏳⚙️',
             '',
             'ID do processamento:',
@@ -187,11 +212,12 @@ export function createTelegramOutboxService(
       }
       case 'send_result_message': {
         if (row.telegram_result_message_id) return; // já entregue: idempotente
-        const result = await client.sendMessage(chatId, buildImportMessage(row), {
+        const reply = resultMessage(row);
+        const result = await client.sendMessage(chatId, reply.text, {
           ...(row.telegram_source_message_id !== null
             ? { replyToMessageId: Number(row.telegram_source_message_id) }
             : {}),
-          buttons: telegramResultButtons(config.miniAppUrl, row.id),
+          buttons: reply.buttons,
         });
         await setSync(
           db,
@@ -210,14 +236,10 @@ export function createTelegramOutboxService(
         // Evento antigo nunca sobrescreve versão mais nova.
         if (item.version !== row.version) return;
         if (row.telegram_synced_version === item.version) return;
-        await client.editMessageText(
-          chatId,
-          Number(row.telegram_result_message_id),
-          buildImportMessage(row),
-          {
-            buttons: telegramResultButtons(config.miniAppUrl, row.id),
-          },
-        );
+        const reply = resultMessage(row);
+        await client.editMessageText(chatId, Number(row.telegram_result_message_id), reply.text, {
+          buttons: reply.buttons,
+        });
         await setSync(
           db,
           row.id,

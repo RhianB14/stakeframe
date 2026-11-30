@@ -35,7 +35,7 @@ export function createTelegramPreviewDecisionHandler(
   deps: { apiKey: string | null; fetchImpl?: typeof fetch },
 ) {
   const tenant = createTenantContext(database);
-  const photo = createTelegramPreviewFlow(database, client, config);
+  const photo = createTelegramPreviewFlow(database);
   const text = createTelegramTextRegistration(database, client, config, {
     apiKey: deps.apiKey,
     ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}),

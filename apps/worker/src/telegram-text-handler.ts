@@ -1,6 +1,6 @@
 import { createTenantContext, systemOrganizationContext, type Database } from '@stakeframe/db';
-import { parseTelegramIntent } from '@stakeframe/shared';
-import { createTelegramClient, type TelegramConfig } from './telegram.js';
+import { parseTelegramIntent, telegramTextIsWithinBounds } from '@stakeframe/shared';
+import { createTelegramClient, telegramProcessingNotice, type TelegramConfig } from './telegram.js';
 import { createTelegramCommands } from './telegram-commands.js';
 import {
   createTelegramTextRegistration,
@@ -26,8 +26,7 @@ import {
  *  2. Texto que começa com `/` e não é dos onze é `unknown-command`: a
  *     resposta é a lista do que existe, e NUNCA texto livre. O usuário disse
  *     "comando", não "registre isto".
- *  3. Texto livre vai para o registro textual — que NUNCA escreve: publica
- *     preview e espera confirmação.
+ *  3. Texto livre vai para o registro textual e espera confirmação no Mini App.
  *  4. `/preview` não é comando: é o que o bot responde a uma foto quando o
  *     dono pergunta o que aconteceu. Ele devolve a lista, porque a única forma
  *     honesta de dizer "não tenho um comando para isso" é dizer quais existem.
@@ -94,8 +93,11 @@ export function createTelegramTextHandler(
       return true;
     }
 
-    // Texto livre. O registro NUNCA escreve: o serviço devolve o desfecho e a
-    // resposta fala do desfecho, nunca do conteúdo.
+    if (telegramTextIsWithinBounds(input.text))
+      await client.sendMessage(Number(config.chatId), telegramProcessingNotice, {
+        replyToMessageId: input.messageId,
+      });
+
     const outcome = await text.register({
       context,
       text: input.text,
@@ -108,18 +110,15 @@ export function createTelegramTextHandler(
   };
 
   /**
-   * A resposta do registro textual. NENHUMA delas carrega o texto lido, o
-   * rascunho ou o erro técnico: o usuário já viu o que foi lido no PREVIEW,
-   * e uma falha vira orientação para a mão — nunca detalhe de fornecedor.
+   * A resposta informa o desfecho. Os dados lidos e os campos editáveis
+   * ficam no Mini App.
    */
   async function respond(outcome: TextRegistration) {
     if (outcome.kind === 'presented') {
-      // O preview já foi enviado. Só se a entrega falhou há algo a dizer: a
-      // rascunho existe e continua decidível pelo Mini App.
       if (!outcome.delivered)
         await client.sendMessage(
           Number(config.chatId),
-          '⚠️ Não consegui entregar o preview agora. Abra o Mini App para revisar o que li.',
+          '⚠️ Abra o Mini App para revisar o rascunho do bilhete.',
         );
       return;
     }

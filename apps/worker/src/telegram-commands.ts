@@ -96,7 +96,7 @@ const HELP = [
   '/tipster — tipsters cadastrados',
   '/config — unitário e situação da conta',
   '',
-  'Você também pode descrever a aposta por escrito: eu leio o texto, mostro um preview e só registro depois que você confirmar.',
+  'Você também pode descrever a aposta por escrito e depois revisar e confirmar no Mini App.',
 ].join('\n');
 
 export function createTelegramCommands(
@@ -370,7 +370,7 @@ export function createTelegramCommands(
         '',
         ...queue.items,
         '',
-        'Nada foi lançado ainda: cada item passa por preview antes de virar aposta.',
+        'Os bilhetes pendentes de decisão podem ser revisados no Mini App.',
       ].join('\n');
     }
 

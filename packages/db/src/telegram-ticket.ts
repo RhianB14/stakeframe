@@ -13,6 +13,7 @@ import {
 } from '@stakeframe/shared';
 import type { Database } from './index.js';
 import { createTenantContext, type OrganizationContext } from './tenant-context.js';
+import { enqueueOutbox } from './telegram-sync.js';
 
 /**
  * STK-F2-05 — o caminho da foto até o bilhete, com o preview como fronteira
@@ -409,15 +410,19 @@ export function createTelegramTicketService(database: Database) {
   ): Promise<TelegramTicketPreview> {
     return withOrg(context, async (client) => {
       const preview = await buildPreview(client, inboxId);
-      await client.query(
+      const published = await client.query<{ version: number; telegram_chat_id: string | null }>(
         `update integration.inbox
             set telegram_preview_at=coalesce(telegram_preview_at, now()),
                 telegram_queue_state=case when telegram_queue_state in ('admitted','queued')
                                          then 'preview' else telegram_queue_state end,
                 updated_at=now()
-          where organization_id=current_setting($1, true)::uuid and id=$2`,
+          where organization_id=current_setting($1, true)::uuid and id=$2
+          returning version,telegram_chat_id`,
         [ORGANIZATION_SETTING, inboxId],
       );
+      const row = published.rows[0];
+      if (row?.telegram_chat_id && ['review', 'failed', 'imported'].includes(preview.state))
+        await enqueueOutbox(client, inboxId, 'send_result_message', row.version);
       return preview;
     });
   }

@@ -8,6 +8,20 @@ import {
 } from '@stakeframe/shared';
 import { IntegrationError, readBounded, readJson } from './http.js';
 import { authorizedStart, type TelegramStart } from './telegram-link.js';
+
+export const telegramProcessingNotice = '🤖 Sua aposta está sendo processada!';
+
+export function telegramReviewButtons(miniAppUrl: string, importId: string) {
+  const base = miniAppUrl.replace(/#.*$/, '').replace(/\/+$/, '');
+  return [
+    [
+      {
+        text: '✏️ Revisar no Mini App',
+        web_app: { url: `${base}/miniapp#miniapp?import=${importId}` },
+      },
+    ],
+  ];
+}
 // Botões da resposta final (R6/G0-20 B4): somente '✏️ Editar' abre o Mini App
 // pelo botão web_app com a URL HTTPS configurada e o UUID opaco do registro
 // canônico; os demais usam callback_data sem NENHUM identificador —

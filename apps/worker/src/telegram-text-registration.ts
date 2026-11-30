@@ -26,14 +26,10 @@ import {
   readTextBet,
   textRegistrationHashes,
 } from './telegram-text-reader.js';
-import {
-  createTelegramClient,
-  telegramTextConfirmButtons,
-  type TelegramConfig,
-} from './telegram.js';
+import { createTelegramClient, telegramReviewButtons, type TelegramConfig } from './telegram.js';
 
 /**
- * STK-F2-07 — o registro por texto em PT-BR, do texto do usuário até o PREVIEW.
+ * STK-F2-07 — o registro por texto em PT-BR até o rascunho no Mini App.
  *
  * Este módulo é a superfície nova, e ele tem exatamente uma regra que o
  * diferencia de todo o resto do worker:
@@ -47,8 +43,7 @@ import {
  *       incerta, cota debitada só na apresentação);
  *    3. GRAVAR um rascunho de texto — igual em natureza ao de foto, um
  *       `integration.inbox` em `review`, sem aposta e sem lançamento;
- *    4. PUBLICAR o preview com os mesmos botões da STK-F2-05 (Confirmar, Editar,
- *       Descartar), mais a identidade determinística para duplicata.
+ *    4. AVISAR que o rascunho está pronto e levar o usuário ao Mini App.
  *
  * A aposta nasce exclusivamente quando o USUÁRIO toca em Confirmar — o que
  * chama `confirmDraft`, o mesmo caminho do Mini App, que monta o comando
@@ -454,71 +449,18 @@ export function createTelegramTextRegistration(
     });
   }
 
-  /**
-   * Publica o preview do rascunho textual — os mesmos botões da STK-F2-05. A
-   * primeira linha diz, sem ambiguidade, que NADA foi lançado: o usuário precisa
-   * saber que a aposta existe só depois de Confirmar.
-   */
-  async function announce(context: OrganizationContext, inboxId: string): Promise<boolean> {
-    const data = await preview(context, inboxId);
-    if (!data) return false;
-    const instantFormat = new Intl.DateTimeFormat('pt-BR', {
-      timeZone: 'America/Sao_Paulo',
-      dateStyle: 'short',
-      timeStyle: 'short',
-    });
-    const money = (value: string) => (value.includes(',') ? value : value.replace('.', ','));
-    const orPending = (value: string | null) => value ?? 'pendente';
-    const text = [
-      '📝 REGISTRO POR TEXTO — nada foi lançado ainda',
-      'Confira o que li antes de confirmar.',
-      '',
-      `🏠 Casa: ${orPending(data.bookmaker)}`,
-      `🗣️ Tipster: ${orPending(data.tipster)}`,
-      `💰 Valor Apostado: ${data.stake ? `R$ ${money(data.stake)}` : 'pendente'}`,
-      `🎲 Odd: ${data.odds ? money(data.odds) : 'pendente'}`,
-      `💵 Retorno Potencial: ${
-        data.potentialReturn ? `R$ ${money(data.potentialReturn)}` : 'pendente'
-      }`,
-      `🔖 Referência: ${orPending(data.reference)}`,
-      `📅 Enviado em: ${data.sentAt ? instantFormat.format(new Date(data.sentAt)) : 'pendente'}`,
-      '',
-      ...data.selections.map(
-        (selection, index) =>
-          `${index + 1}. ${orPending(selection.market)} · ${orPending(selection.selection)}${
-            selection.event ? ` @ ${selection.event}` : ''
-          }`,
-      ),
-      ...(data.warnings.length ? ['', ...data.warnings.map((warning) => `⚠️ ${warning}`)] : []),
-      ...(data.duplicateDetected
-        ? ['', '⚠️ Possível duplicata. Confirmar aqui registra um segundo lançamento.']
-        : []),
-      '',
-      '✅ Confirmar registra a aposta e o lançamento financeiro.',
-      '✏️ Editar abre os campos para corrigir.',
-      '🗑️ Descartar arquiva por 30 dias (não é apagado).',
-    ].join('\n');
+  async function announce(inboxId: string, sourceMessageId: number): Promise<boolean> {
     try {
-      const sent = await client.sendMessage(Number(config.chatId), text, {
-        buttons: telegramTextConfirmButtons(config.miniAppUrl, inboxId),
-      });
-      // O id da mensagem de preview é o que torna o botão decidível: o
-      // callback chega com chat + message_id e nenhum outro vínculo. Ele mora
-      // em `metadata` (jsonb) porque `telegram_result_message_id` pertence à
-      // mensagem de resultado e a outbox a usa para decidir se já entregou.
-      await tenant.withOrganizationTransaction(context, async (db) => {
-        await db.query(
-          `update integration.inbox
-              set metadata=jsonb_set(metadata,'{telegramPreviewMessageId}',to_jsonb($3::bigint),true),
-                  updated_at=now()
-            where organization_id=current_setting($1, true)::uuid and id=$2`,
-          [ORGANIZATION_SETTING, inboxId, String(sent.messageId)],
-        );
-      });
+      await client.sendMessage(
+        Number(config.chatId),
+        '✅ Leitura concluída. Revise e confirme a aposta no Mini App.',
+        {
+          replyToMessageId: sourceMessageId,
+          buttons: telegramReviewButtons(config.miniAppUrl, inboxId),
+        },
+      );
       return true;
     } catch {
-      // Falha de entrega nunca desfaz o rascunho: ele continua decidível pelo
-      // Mini App e pelo preview do site.
       return false;
     }
   }
@@ -694,7 +636,7 @@ export function createTelegramTextRegistration(
       promptSha256: hashes.textSha256,
       responseSha256: hashes.responseSha256,
     });
-    const delivered = await announce(input.context, created.inboxId);
+    const delivered = await announce(created.inboxId, input.messageId);
     return {
       kind: 'presented',
       inboxId: created.inboxId,
