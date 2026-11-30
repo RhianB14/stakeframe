@@ -254,21 +254,28 @@ test('conta sem vínculo recebe orientação e nenhum dado de produto', async ({
   await openAsTelegram(page);
   await stubProduct(page);
   await page.unroute('**/api/v1/telegram/session');
-  await page.route('**/api/v1/telegram/session', (route) =>
-    route.fulfill({
-      status: 403,
-      json: {
-        error: {
-          code: 'TELEGRAM_SESSION_NOT_LINKED',
-          message: 'Esta conta do Telegram ainda não está vinculada.',
-          requestId: '11111111-1111-4111-8111-111111111111',
-        },
+  const refusal = {
+    status: 403,
+    json: {
+      error: {
+        code: 'TELEGRAM_SESSION_NOT_LINKED',
+        message: 'Esta conta do Telegram ainda não está vinculada.',
+        requestId: '11111111-1111-4111-8111-111111111111',
       },
-    }),
-  );
-  await page.goto('/miniapp');
-  await expect(page.getByRole('alert')).toContainText('ainda não está vinculada');
-  await expect(page.getByText('Banca real')).toHaveCount(0);
+    },
+  };
+  const id = '11111111-1111-4111-8111-111111111111';
+  await page.route('**/api/v1/telegram/session', (route) => route.fulfill(refusal));
+  await page.route(`**/api/v1/imports/${id}`, (route) => route.fulfill(refusal));
+  for (const path of ['/miniapp', `/miniapp#miniapp?import=${id}`]) {
+    await page.goto(path);
+    await expect(page.getByRole('alert')).toContainText('Conecte sua conta do Telegram');
+    await expect(page.getByRole('link', { name: 'Conectar no Stakeframe' })).toHaveAttribute(
+      'href',
+      '/#pm-telegram',
+    );
+    await expect(page.getByText('Banca real')).toHaveCount(0);
+  }
 });
 
 test('a escrita financeira do Mini App exige confirmação e usa o comando canônico', async ({

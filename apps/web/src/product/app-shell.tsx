@@ -5,6 +5,7 @@ import { Button } from '../components/ui/button.js';
 import { NavGlyph } from './nav-icons.js';
 import { SIDEBAR_MODES, writeSidebarMode, type SidebarMode } from './sidebar-mode.js';
 import { request } from './api.js';
+import { TelegramLinkIndicator } from './telegram-link.js';
 
 /** Cabeçalho do produto: marca, identidade conectada e saída de sessão. */
 
@@ -78,6 +79,7 @@ export function TopBar({
         )}
       </a>
       <div className="product-topbar-spacer" />
+      <TelegramLinkIndicator />
       {/* O cabecalho da skin e o unico visivel em todas as larguras (ela
           esconde .product-topbar a partir de 761px, e o CTA da sidebar saiu por
           decisao do dono): a acao principal mora aqui, com o mesmo estado
