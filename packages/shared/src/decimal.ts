@@ -31,6 +31,15 @@ export function roundedDivide(numerator: bigint, denominator: bigint): bigint {
   return sign * ((absolute + denominator / 2n) / denominator);
 }
 
+export function formatDecimalOdds(value: string, separator: '.' | ','): string | null {
+  const parts = /^(\d+)(?:[.,](\d+))?$/.exec(value);
+  if (!parts) return null;
+  const [, whole = '0', fraction = ''] = parts;
+  const hundredths = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0').slice(0, 2));
+  const rounded = Number(fraction[2] ?? '0') >= 5 ? hundredths + 1n : hundredths;
+  return `${rounded / 100n}${separator}${String(rounded % 100n).padStart(2, '0')}`;
+}
+
 export type StandardOutcome = 'win' | 'loss' | 'void' | 'half_win' | 'half_loss';
 export function suggestedReturn(
   stake: string,

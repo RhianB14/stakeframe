@@ -2612,7 +2612,7 @@ export function BetTrackBetDetailPage({
   };
   const shareBet = async () => {
     const url = window.location.href;
-    const text = `${heading} · ${kindLabel} · ${bet.odds ?? '—'}`;
+    const text = `${heading} · ${kindLabel} · ${formatDisplayOdds(bet.odds)}`;
     if (navigator.share) {
       try {
         await navigator.share({ title: 'StakeFrame', text, url });

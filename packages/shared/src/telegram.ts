@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { formatDecimalOdds } from './decimal.js';
 import type { TicketKind } from './imports.js';
 
 // STK-G0-19-R5 — contrato compartilhado da sincronização Telegram.
@@ -114,15 +115,6 @@ export type ImportMessageInput = {
 const displayMoney = (value: string) =>
   value.includes(',') ? value : value.replace('.', ',').replace(/,(\d)$/, ',$1');
 
-const displayOdds = (value: string) => {
-  const parts = /^(\d+)(?:[.,](\d+))?$/.exec(value);
-  if (!parts) return 'pendente';
-  const [, whole = '0', fraction = ''] = parts;
-  const hundredths = BigInt(whole) * 100n + BigInt(fraction.padEnd(2, '0').slice(0, 2));
-  const rounded = Number(fraction[2] ?? '0') >= 5 ? hundredths + 1n : hundredths;
-  return `${rounded / 100n},${String(rounded % 100n).padStart(2, '0')}`;
-};
-
 const BONUS_LABEL = {
   real: 'Não',
   freebet: 'Freebet',
@@ -155,7 +147,7 @@ export function renderImportMessage(input: ImportMessageInput): string {
     `🎰 Aposta: ${orPending(input.selection)}`,
     `🎯 Mercado: ${orPending(input.market)}`,
     `💰 Valor Apostado: ${input.stake ? `R$ ${displayMoney(input.stake)}` : 'pendente'}`,
-    `🎲 Odd: ${input.odds ? displayOdds(input.odds) : 'pendente'}`,
+    `🎲 Odd: ${(input.odds && formatDecimalOdds(input.odds, ',')) || 'pendente'}`,
     `💵 Retorno Potencial: ${input.potentialReturn ? `R$ ${displayMoney(input.potentialReturn)}` : 'pendente'}`,
     `📝 Tipo: ${ticketKindLabel[input.kind]}`,
     `📅 Enviado em: ${orPending(input.sentAt)}`,

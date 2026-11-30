@@ -2537,7 +2537,7 @@ test('opens the status section from the Telegram button and liquidates for real 
   });
   await page.goto(`/#miniapp?import=${importId}&section=status`);
   await expect(page.getByRole('heading', { name: 'Alterar status' })).toBeVisible();
-  await expect(page.getByText('Estado atual:', { exact: false })).toBeVisible();
+  await expect(page.getByText('Estado atual:', { exact: false })).toContainText('Odd 2,10');
   await page.getByLabel(/Ganhou/).check();
   await page.getByRole('button', { name: 'Continuar' }).click();
   // Confirmação explícita antes da gravação (dois passos).
