@@ -335,7 +335,7 @@ test('centers web pages in the available space', async ({ page, isMobile }) => {
     ['bets/new', 'bettrack-page-new-bet'],
     [`bets/${betId}`, 'bettrack-ticket-detail-route'],
     [`bets/edit/${betId}`, 'bettrack-ticket-edit-page'],
-  ];
+  ] as const;
   for (const [hash, pageClass] of routes) {
     await test.step(hash, async () => {
       await page.goto(`/#${hash}`);
