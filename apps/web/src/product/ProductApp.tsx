@@ -637,7 +637,8 @@ export function ProductApp({
   const workspace = useQuery({
     queryKey: ['product', 'workspace'],
     queryFn: () => request('/api/v1/workspace', workspaceSchema),
-    refetchInterval: 30_000,
+    refetchInterval: variant === 'web' ? 10_000 : 30_000,
+    refetchOnWindowFocus: 'always',
   });
   if (!workspace.data || workspace.isError)
     return (

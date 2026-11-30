@@ -244,6 +244,23 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
 }
+.mini-event-fields {
+  display: grid;
+  gap: 12px;
+}
+.mini-event-time {
+  min-width: 0;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+}
+.mini-event-time legend {
+  padding-inline: 6px;
+}
+.mini-event-fields > button {
+  justify-self: start;
+}
 .mini-received-at {
   padding: 9px 10px;
   border-radius: 9px;
@@ -649,20 +666,6 @@
 .mini-status-confirm-actions button {
   flex: 1;
   min-width: 0;
-}
-.mini-spinner {
-  width: 30px;
-  height: 30px;
-  margin: auto;
-  border: 3px solid var(--border-strong);
-  border-top-color: var(--accent-ink);
-  border-radius: 50%;
-  animation: miniSpin 0.8s linear infinite;
-}
-@keyframes miniSpin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 @keyframes miniFade {
   from {

@@ -35,3 +35,16 @@ export function readTelegramInitData(): string {
   const sdkValue = window.Telegram?.WebApp?.initData?.trim() ?? '';
   return sdkValue || telegramInitDataFromHash(window.location.hash);
 }
+
+export function loadTelegramSdk(): HTMLScriptElement {
+  const existing = document.querySelector<HTMLScriptElement>(
+    'script[data-stakeframe-telegram-webapp="true"]',
+  );
+  if (existing) return existing;
+  const script = document.createElement('script');
+  script.src = 'https://telegram.org/js/telegram-web-app.js';
+  script.async = true;
+  script.dataset.stakeframeTelegramWebapp = 'true';
+  document.head.appendChild(script);
+  return script;
+}

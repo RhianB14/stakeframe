@@ -1,5 +1,6 @@
 import { formatDisplayMoney, formatDisplayOdds } from './preferences.js';
-import { cloneElement, useEffect, useId, useState, type ReactElement } from 'react';
+import { useEffect, useState } from 'react';
+import { Field } from './field.js';
 import {
   cents,
   suggestedReturn,
@@ -22,32 +23,8 @@ import { Button } from '../components/ui/button.js';
 import { ticketSportLabel } from './sports.js';
 import { BET_MARKET_TYPES } from './bet-types.js';
 
-export function Field({
-  label,
-  hint,
-  children,
-}: {
-  label: string;
-  hint?: string | undefined;
-  children: ReactElement<{ id?: string; 'aria-describedby'?: string }>;
-}) {
-  const id = useId();
-  const hintId = `${id}-hint`;
-  const existing = children.props['aria-describedby'];
-  // O hint nunca sobrescreve referências de erro do filho: mescla e deduplica os IDs.
-  const describedBy = hint
-    ? Array.from(
-        new Set([existing, hintId].filter((value): value is string => typeof value === 'string')),
-      ).join(' ')
-    : existing;
-  return (
-    <div className="form-field">
-      <label htmlFor={id}>{label}</label>
-      {cloneElement(children, { id, ...(describedBy ? { 'aria-describedby': describedBy } : {}) })}
-      {hint ? <small id={hintId}>{hint}</small> : null}
-    </div>
-  );
-}
+export { Field } from './field.js';
+
 export function InitializeForm({
   workspace,
   onDone,

@@ -1,15 +1,24 @@
-import { useEffect, useState } from 'react';
+import { lazy, useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { systemStatusSchema } from '@stakeframe/shared';
 import { OwnerAccess, loadOwner } from './OwnerAccess.js';
 import { InviteAccess } from './InviteAccess.js';
 import { PasswordResetGate } from './PasswordReset.js';
 import { ConsentScreen } from './ConsentScreen.js';
-import { ProductApp } from './product/ProductApp.js';
-import { MiniAppPage } from './product/MiniApp.js';
-import { MiniApp } from './product/MiniAppEntry.js';
-import { AdminPanel } from './admin/AdminPanel.js';
 import './product/tokens.css';
+
+const ProductApp = lazy(() =>
+  import('./product/ProductApp.js').then(({ ProductApp }) => ({ default: ProductApp })),
+);
+const MiniAppPage = lazy(() =>
+  import('./product/MiniApp.js').then(({ MiniAppPage }) => ({ default: MiniAppPage })),
+);
+const MiniApp = lazy(() =>
+  import('./product/MiniAppEntry.js').then(({ MiniApp }) => ({ default: MiniApp })),
+);
+const AdminPanel = lazy(() =>
+  import('./admin/AdminPanel.js').then(({ AdminPanel }) => ({ default: AdminPanel })),
+);
 
 async function loadStatus() {
   const response = await fetch('/api/v1/system/status', { signal: AbortSignal.timeout(5_000) });
@@ -26,17 +35,18 @@ export function App() {
   useEffect(() => {
     if (resetToken) window.history.replaceState(null, '', window.location.pathname);
   }, [resetToken]);
+  const miniApp =
+    window.location.pathname === '/miniapp' || window.location.hash.startsWith('#miniapp');
   const status = useQuery({
     queryKey: ['system-status'],
     queryFn: loadStatus,
     refetchInterval: 15_000,
+    enabled: !miniApp,
   });
   const online = !status.isError && status.data?.database === 'available';
   // STK-F2-12 — o Mini App é autenticado pelo initData, não por cookie: a
   // consulta de sessão do navegador não tem o que resolver ali e só geraria
   // um 401 a cada 30 s. Fica desligada nessa superfície.
-  const miniApp =
-    window.location.pathname === '/miniapp' || window.location.hash.startsWith('#miniapp');
   const owner = useQuery({
     queryKey: ['owner-session'],
     queryFn: loadOwner,
