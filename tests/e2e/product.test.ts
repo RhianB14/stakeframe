@@ -849,7 +849,9 @@ test('mixed known and missing historical units never produce a partial unit summ
 
 test('bet-history filters stay as drafts until applied and active chips can be removed or cleared', async ({
   page,
+  isMobile,
 }) => {
+  if (!isMobile) await page.setViewportSize({ width: 1366, height: 1000 });
   const secondHistoryBet: Bet = {
     ...bet,
     id: '10000000-0000-4000-8000-000000000008',
@@ -886,6 +888,21 @@ test('bet-history filters stay as drafts until applied and active chips can be r
   await expect.poll(() => historyRequests.length).toBeGreaterThan(0);
   const historyTable = page.locator('.bets-history-table');
   await expect(historyTable.getByText('Pine × Harbor', { exact: true })).toBeVisible();
+  await expect(historyTable.getByRole('columnheader')).toHaveCount(12);
+  const historyRegion = page.locator('.bets-history-table-wrap');
+  const overflow = await historyRegion.evaluate((element) => {
+    element.scrollLeft = element.scrollWidth;
+    return { available: element.clientWidth, scrolled: element.scrollLeft };
+  });
+  if (isMobile) {
+    expect(overflow.scrolled).toBeGreaterThan(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+  } else {
+    expect(overflow.available).toBeGreaterThanOrEqual(1090);
+    expect(overflow.scrolled).toBe(0);
+  }
   const initialRequestCount = historyRequests.length;
 
   await page.getByRole('searchbox', { name: 'Buscar no histórico de apostas' }).fill('Aurora');

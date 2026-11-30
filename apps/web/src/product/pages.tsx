@@ -63,18 +63,18 @@ const outcomeLabels: Record<string, string> = {
   partial_cashout: 'Cashout parcial',
 };
 const BET_HISTORY_COLUMNS = [
-  { key: 'id', label: 'ID', width: 108 },
-  { key: 'dateTime', label: 'DATE / TIME', width: 180 },
-  { key: 'selection', label: 'SELECTION', width: 260 },
-  { key: 'bookmaker', label: 'BOOKMAKER', width: 125 },
-  { key: 'sport', label: 'SPORT / LEAGUE', width: 125 },
-  { key: 'event', label: 'EVENT', width: 210 },
-  { key: 'betType', label: 'BET TYPE', width: 150 },
-  { key: 'tipster', label: 'TIPSTER', width: 108 },
-  { key: 'stake', label: 'STAKE', width: 110 },
-  { key: 'odds', label: 'ODDS', width: 82 },
-  { key: 'status', label: 'STATUS', width: 116 },
-  { key: 'result', label: 'RESULT', width: 116 },
+  { key: 'id', label: 'ID', width: 60 },
+  { key: 'dateTime', label: 'DATE / TIME', width: 108 },
+  { key: 'selection', label: 'SELECTION', width: 155 },
+  { key: 'bookmaker', label: 'BOOKMAKER', width: 79 },
+  { key: 'sport', label: 'SPORT / LEAGUE', width: 88 },
+  { key: 'event', label: 'EVENT', width: 127 },
+  { key: 'betType', label: 'BET TYPE', width: 85 },
+  { key: 'tipster', label: 'TIPSTER', width: 68 },
+  { key: 'stake', label: 'STAKE', width: 71 },
+  { key: 'odds', label: 'ODDS', width: 51 },
+  { key: 'status', label: 'STATUS', width: 98 },
+  { key: 'result', label: 'RESULT', width: 80 },
 ] as const;
 type BetHistoryColumnKey = (typeof BET_HISTORY_COLUMNS)[number]['key'];
 const BET_HISTORY_COLUMN_KEYS = BET_HISTORY_COLUMNS.map((column) => column.key);
@@ -1312,17 +1312,17 @@ export function BetsPage({
             className={`product-table bet-detail-table bets-reference-table${history ? ' bets-history-table' : ''}`}
             style={
               history
-                ? ({
-                    '--bet-columns': String(historyColumns.length),
-                    minWidth: `${historyTableWidth}px`,
-                  } as CSSProperties)
+                ? { minWidth: historyTableWidth }
                 : ({ '--bet-columns': '6' } as CSSProperties)
             }
           >
             {history ? (
               <colgroup>
                 {historyColumns.map((column) => (
-                  <col key={column.key} style={{ width: `${column.width}px` }} />
+                  <col
+                    key={column.key}
+                    style={{ width: `${(column.width / historyTableWidth) * 100}%` }}
+                  />
                 ))}
               </colgroup>
             ) : null}

@@ -7182,16 +7182,15 @@
   table-layout: fixed;
 }
 .bettrack-theme .bets-history-table {
-  min-width: 1660px;
   table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
 }
-.bettrack-theme .bets-history-table th,
-.bettrack-theme .bets-history-table td {
-  overflow: hidden;
-  padding: 5px 9px;
-  text-overflow: ellipsis;
+.bettrack-theme .bets-reference-table.bets-history-table th,
+.bettrack-theme .bets-reference-table.bets-history-table td {
+  padding: 5px 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .bettrack-theme .bets-history-table td {
   height: 48px;
@@ -7204,21 +7203,6 @@
 .bettrack-theme .bets-history-table .bets-history-column-result {
   text-align: right;
 }
-.bettrack-theme .bets-history-date-time {
-  white-space: nowrap;
-}
-.bettrack-theme .bets-history-id {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.bettrack-theme .bets-history-sport,
-.bettrack-theme .bets-history-selection,
-.bettrack-theme .bets-history-event {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .bettrack-theme .bets-history-sport {
   color: var(--web-text-secondary);
 }
@@ -7230,10 +7214,6 @@
   align-items: center;
   gap: 7px;
   min-width: 0;
-}
-.bettrack-theme .bets-history-selection-content > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .bettrack-theme .bets-reference-table.bets-history-table .bets-history-expand {
   position: static;
@@ -7686,6 +7666,13 @@
   border-color: var(--web-accent);
   background: var(--web-accent);
   color: var(--web-ink);
+}
+.bettrack-theme .bets-history-table .bets-reference-status {
+  max-width: 100%;
+  min-height: 20px;
+  height: auto;
+  padding: 2px 4px;
+  line-height: 1.2;
 }
 .bettrack-theme .bets-reference-status.is-won {
   border-color: var(--web-accent);
@@ -11163,9 +11150,9 @@
 /* Bets: ticket slips follow the four-column BetTrack reference. */
 .bettrack-theme .product-main.bettrack-page-bets {
   width: 100%;
-  max-width: 1112px;
+  max-width: none;
   margin: 0 auto;
-  padding: 55px 0 38px;
+  padding: 55px 24px 38px;
   font-size: 16px;
 }
 @media (max-width: 760px) {
@@ -12291,11 +12278,7 @@
 /* Bets use the available content width at tablet and phone sizes. */
 @media (max-width: 1399px) {
   .bettrack-theme .product-main.bettrack-page-bets {
-    width: min(100%, 1112px);
-    max-width: 1112px;
-    margin: 0 auto;
-    padding: 42px 0 38px;
-    transform: none;
+    padding-top: 42px;
   }
   .bettrack-theme
     .product-main.bettrack-page-bets
