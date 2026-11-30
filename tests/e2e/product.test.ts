@@ -888,7 +888,7 @@ test('bet-history filters stay as drafts until applied and active chips can be r
   await expect.poll(() => historyRequests.length).toBeGreaterThan(0);
   const historyTable = page.locator('.bets-history-table');
   await expect(historyTable.getByText('Pine × Harbor', { exact: true })).toBeVisible();
-  await expect(historyTable.getByRole('columnheader')).toHaveCount(12);
+  await expect(historyTable.getByRole('columnheader')).toHaveCount(13);
   const historyRegion = page.locator('.bets-history-table-wrap');
   const overflow = await historyRegion.evaluate((element) => {
     element.scrollLeft = element.scrollWidth;
@@ -934,6 +934,44 @@ test('bet-history filters stay as drafts until applied and active chips can be r
   await expect(page.getByRole('searchbox', { name: 'Buscar no histórico de apostas' })).toHaveValue(
     '',
   );
+});
+
+test('history row actions open the editor and require confirmation before cancelling', async ({
+  page,
+}) => {
+  const settledBet: Bet = {
+    ...bet,
+    id: '10000000-0000-4000-8000-000000000014',
+    ticketNumber: 2,
+    state: 'settled',
+    latestOutcome: 'win',
+    remaining: '0.00',
+    selections: bet.selections.map((selection) => ({ ...selection, event: 'Serra × Vale' })),
+  };
+  await enabledProduct(page, fixture(), [bet, settledBet]);
+  const commands: unknown[] = [];
+  await page.route('**/api/v1/commands', (route) => {
+    commands.push(route.request().postDataJSON());
+    return route.fulfill({ json: { id: bet.id, version: 2 } });
+  });
+  await page.goto('/#bets');
+  const history = page.locator('.bets-history-table');
+  await expect(history.getByRole('button', { name: 'Editar aposta Serra × Vale' })).toBeEnabled();
+  await expect(history.getByRole('button', { name: 'Excluir aposta Serra × Vale' })).toBeDisabled();
+  await history.getByRole('button', { name: 'Editar aposta Aurora × Central' }).click();
+  await expect(page).toHaveURL(new RegExp(`#bets/edit/${bet.id}$`));
+  await expect(page.locator('.bettrack-edit-page')).toBeVisible();
+  await page.locator('.bettrack-edit-back').click();
+  await history.getByRole('button', { name: 'Excluir aposta Aurora × Central' }).click();
+  const confirmation = page.getByRole('dialog', { name: 'Excluir aposta' });
+  await expect(confirmation).toBeVisible();
+  expect(commands).toHaveLength(0);
+  await confirmation.getByLabel('Motivo do estorno').fill('Registro duplicado');
+  await confirmation.getByRole('button', { name: 'Confirmar estorno' }).click();
+  await expect(confirmation).toHaveCount(0);
+  expect(commands).toEqual([
+    expect.objectContaining({ type: 'bet.cancel', id: bet.id, reason: 'Registro duplicado' }),
+  ]);
 });
 
 test('history accepts a custom market type not present on the first page', async ({ page }) => {

@@ -7260,6 +7260,18 @@
 .bettrack-theme .bets-history-table .bets-history-column-result {
   text-align: right;
 }
+.bettrack-theme .bets-history-row-actions {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+}
+.bettrack-theme .bets-history-row-actions button {
+  width: 28px;
+  height: 28px;
+}
+.bettrack-theme .bets-history-row-actions .bets-history-delete:not(:disabled) {
+  color: var(--web-avatar-red);
+}
 .bettrack-theme .bets-history-sport {
   color: var(--web-text-secondary);
 }
@@ -12519,9 +12531,11 @@
   gap: 7px;
 }
 .bettrack-theme .bettrack-detail-actions button {
-  display: grid;
   width: 40px;
   height: 40px;
+}
+.bettrack-theme :is(.bettrack-detail-actions, .bets-history-row-actions) button {
+  display: grid;
   place-items: center;
   padding: 0;
   border: 1px solid var(--web-border);
@@ -12530,15 +12544,17 @@
   color: var(--web-text-secondary);
   cursor: pointer;
 }
-.bettrack-theme .bettrack-detail-actions button:hover:not(:disabled) {
+.bettrack-theme
+  :is(.bettrack-detail-actions, .bets-history-row-actions)
+  button:hover:not(:disabled) {
   border-color: var(--web-accent);
   color: var(--web-accent);
 }
-.bettrack-theme .bettrack-detail-actions button:disabled {
+.bettrack-theme :is(.bettrack-detail-actions, .bets-history-row-actions) button:disabled {
   opacity: 0.4;
   cursor: not-allowed;
 }
-.bettrack-theme .bettrack-detail-actions svg {
+.bettrack-theme :is(.bettrack-detail-actions, .bets-history-row-actions) svg {
   width: 16px;
   height: 16px;
   fill: none;
