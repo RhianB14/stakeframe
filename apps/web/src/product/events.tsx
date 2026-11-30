@@ -7,6 +7,7 @@ import {
   eventSearchSchema,
   eventSearchStatusSchema,
   eventSearchInputSchema,
+  roundedDivide,
   saoPauloDate,
   type Workspace,
   type CalendarItem,
@@ -133,6 +134,21 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
     () => new Map((monthQuery.data?.dailyResults ?? []).map((result) => [result.date, result])),
     [monthQuery.data],
   );
+  const monthlyTotal = monthQuery.data?.dailyResults.reduce<bigint | null>((total, result) => {
+    const value = resultMode === 'money' ? result.profit : result.profitUnits;
+    return value === null || total === null ? null : total + BigInt(value.replace('.', ''));
+  }, 0n);
+  let monthlyResult = '—';
+  let monthlyTone = '';
+  if (monthlyTotal === null) {
+    monthlyResult = 'Sem base em unidades';
+  } else if (monthlyTotal !== undefined) {
+    const hundredths = resultMode === 'money' ? monthlyTotal : roundedDivide(monthlyTotal, 10_000n);
+    const absolute = hundredths < 0n ? -hundredths : hundredths;
+    const decimal = `${hundredths < 0n ? '-' : ''}${absolute / 100n}.${String(absolute % 100n).padStart(2, '0')}`;
+    monthlyResult = resultMode === 'money' ? formatDisplayMoney(decimal) : formatUnits(decimal);
+    monthlyTone = hundredths < 0n ? ' is-negative' : hundredths > 0n ? ' is-positive' : '';
+  }
   return (
     <div className="calendar-layout">
       <section className="panel calendar-picker" aria-label="Escolher período">
@@ -177,6 +193,15 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
               <option value="money">Valor em moeda</option>
             </select>
           </Field>
+          <div className="calendar-month-summary">
+            <span>Resultado líquido do mês</span>
+            <output
+              aria-label="Resultado líquido do mês"
+              className={`calendar-month-total${monthlyTone}`}
+            >
+              {monthlyResult}
+            </output>
+          </div>
         </div>
         <div className="calendar-grid" aria-label="Dias do mês">
           {weekdayNames.map((label) => (

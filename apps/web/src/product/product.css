@@ -4450,10 +4450,40 @@
   min-width: 0;
 }
 .calendar-picker-toolbar {
-  display: grid;
-  grid-template-columns: minmax(0, 300px) minmax(0, 180px);
+  display: flex;
+  flex-wrap: wrap;
   gap: 16px;
   align-items: end;
+}
+.calendar-picker-toolbar > .form-field:where(:first-child) {
+  flex: 1 1 230px;
+  max-width: 300px;
+}
+.calendar-picker-toolbar > .form-field:where(:nth-child(2)) {
+  flex: 1 1 140px;
+  max-width: 180px;
+}
+.calendar-month-summary {
+  display: grid;
+  flex: 1 1 145px;
+  gap: 4px;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  text-align: right;
+}
+.calendar-month-total {
+  color: var(--text-primary);
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.calendar-month-total.is-positive {
+  color: var(--pos);
+}
+.calendar-month-total.is-negative {
+  color: var(--web-avatar-red);
 }
 .calendar-month-control {
   display: grid;
@@ -4703,8 +4733,15 @@
 }
 @media (max-width: 760px) {
   .calendar-picker-toolbar {
+    display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 8px;
+  }
+  .calendar-picker-toolbar > .form-field {
+    max-width: none;
+  }
+  .calendar-month-summary {
+    text-align: left;
   }
   .calendar-grid {
     gap: 3px;

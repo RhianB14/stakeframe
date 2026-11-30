@@ -1769,7 +1769,8 @@ function calendarItem(): CalendarItem {
 }
 async function calendarRoutes(page: Page, item = calendarItem()) {
   await page.route('**/api/v1/calendar?*', (route) => {
-    const pending = new URL(route.request().url()).searchParams.get('view') === 'pending';
+    const { searchParams } = new URL(route.request().url());
+    const pending = searchParams.get('view') === 'pending';
     return route.fulfill({
       json: {
         items: pending
@@ -1797,7 +1798,13 @@ async function calendarRoutes(page: Page, item = calendarItem()) {
             ],
         total: pending ? 1 : 2,
         distinctBets: 1,
-        dailyResults: [{ date: '2026-09-05', profit: '25.00', profitUnits: '2.500000' }],
+        dailyResults: [
+          { date: '2026-08-05', profit: '20.00', profitUnits: null },
+          { date: '2026-09-05', profit: '25.00', profitUnits: '2.500000' },
+          { date: '2026-09-10', profit: '-37.50', profitUnits: '-3.750000' },
+        ].filter(
+          ({ date }) => date >= searchParams.get('from')! && date <= searchParams.get('to')!,
+        ),
         pendingSelections: 1,
         page: 1,
         pageSize: 25,
@@ -1827,20 +1834,27 @@ test('calendar preserves counts and opens linked bets without date-review action
   await expect(page.getByText('2 seleções · 1 aposta distinta')).toBeVisible();
   const agenda = page.getByRole('region', { name: 'Agenda de eventos' });
   const calendar = page.getByRole('region', { name: 'Escolher período' });
+  const monthlyResult = calendar.getByRole('status', { name: 'Resultado líquido do mês' });
   if ((page.viewportSize()?.width ?? 0) > 1100) {
     const pickerSize = await calendar.boundingBox();
     const agendaSize = await agenda.boundingBox();
     expect(pickerSize!.width).toBeGreaterThan(agendaSize!.width);
   }
-  await expect(
-    calendar.getByRole('button', { name: /5 de setembro.*resultado 2,50 U/ }),
-  ).toBeVisible();
+  const firstResultDay = calendar.getByRole('button', { name: /5 de setembro.*resultado 2,50 U/ });
+  await expect(firstResultDay).toBeVisible();
+  await expect(monthlyResult).toHaveText('-1,25 U');
+  await firstResultDay.click();
+  await expect(monthlyResult).toHaveText('-1,25 U');
   await calendar.getByLabel('Exibir resultado em').selectOption('money');
+  await expect(monthlyResult).toHaveText(/R\$ 12,50/);
   await expect(
     calendar.getByRole('button', { name: /5 de setembro.*resultado R\$ 25,00/ }),
   ).toBeVisible();
   await calendar.getByRole('button', { name: 'Mês anterior' }).click();
   await expect(calendar.getByLabel('Mês do calendário')).toHaveValue('2026-08');
+  await expect(monthlyResult).toHaveText('R$ 20,00');
+  await calendar.getByLabel('Exibir resultado em').selectOption('units');
+  await expect(monthlyResult).toHaveText('Sem base em unidades');
   await calendar.getByRole('button', { name: 'Próximo mês' }).click();
   await expect(calendar.getByLabel('Mês do calendário')).toHaveValue('2026-09');
   await expect(agenda).not.toContainText('R$');
