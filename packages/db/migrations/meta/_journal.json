@@ -218,6 +218,13 @@
       "when": 1790900000030,
       "tag": "0030_polymarket_simulation",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1790900000031,
+      "tag": "0031_account_web_settings",
+      "breakpoints": true
     }
   ]
 }

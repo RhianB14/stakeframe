@@ -25,6 +25,7 @@ overrides:
   # GHSA-68fv-2mgg-jv7q: source-map-js <1.2.2 permite DoS no event loop via
   # offsets de seções indexadas; pin global na primeira versão corrigida.
   source-map-js: '1.2.2'
+  cross-spawn: '7.1.0'
 
 allowBuilds:
   esbuild: true

@@ -18,6 +18,7 @@
  * - Every error is the sanitized code itself — no SQL, table, host or personal data.
  */
 import { and, eq } from 'drizzle-orm';
+import { accountWebSettingsSchema, type AccountWebSettings } from '@stakeframe/shared';
 import { authSchema } from './auth-schema.js';
 import { onboardingState } from './core-schema.js';
 import { TenantContextError, createTenantContext } from './tenant-context.js';
@@ -207,7 +208,28 @@ export function createOnboardingService(database: Database) {
     return statusFor(userId);
   }
 
-  return { ensureContext, statusFor, updateProfile, finish };
+  async function webSettings(userId: string, settings?: AccountWebSettings) {
+    const { organizationId } = await ensureContext(userId);
+    if (settings) {
+      await database.orm
+        .insert(onboardingState)
+        .values({ userId, organizationId, webSettings: settings })
+        .onConflictDoUpdate({
+          target: onboardingState.userId,
+          set: { webSettings: settings, updatedAt: new Date() },
+          setWhere: eq(onboardingState.organizationId, organizationId),
+        });
+    }
+    const [row] = await database.orm
+      .select({ settings: onboardingState.webSettings })
+      .from(onboardingState)
+      .where(
+        and(eq(onboardingState.userId, userId), eq(onboardingState.organizationId, organizationId)),
+      );
+    return { settings: accountWebSettingsSchema.nullable().parse(row?.settings ?? null) };
+  }
+
+  return { ensureContext, statusFor, updateProfile, finish, webSettings };
 }
 
 export type OnboardingService = ReturnType<typeof createOnboardingService>;
