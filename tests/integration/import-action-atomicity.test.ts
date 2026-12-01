@@ -388,6 +388,7 @@ describe('schema, migration e upgrade da 0013 (R10)', () => {
 
   it('upgrades a database at 0012 state to 0014 cleanly', async () => {
     await database.pool.query('drop table integration.import_action_receipt');
+    await database.pool.query('alter table core.onboarding_state drop column web_settings');
     // A receipt é criada na 0013 e alterada na 0014; a 0015 também é removida
     // para que o migrador replaye uma sequência contígua a partir da 0013.
     // Todas as migrations posteriores entram no replay (0018 account_deletion,
