@@ -396,6 +396,23 @@ test('web navigation starts at the top and settings preserves sportsbook names',
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
 });
 
+test('saved web preferences load after clearing browser storage', async ({ page }) => {
+  await enabledProduct(page, fixture(), [], bet, null);
+  let settings: unknown = null;
+  await page.route('**/api/v1/account/web-settings', async (route) => {
+    if (route.request().method() === 'POST') settings = route.request().postDataJSON();
+    await route.fulfill({ json: { settings } });
+  });
+  await page.goto('/#settings');
+  const currency = page.locator('.bettrack-preference-grid select').nth(1);
+  await currency.selectOption('BRL');
+  await page.getByRole('button', { name: 'Salvar preferências na conta' }).click();
+  await expect(page.getByText('Preferências salvas na conta.')).toBeVisible();
+  await page.evaluate(() => localStorage.clear());
+  await page.reload();
+  await expect(currency).toHaveValue('BRL');
+});
+
 async function exerciseShowAmountsToggle(page: Page) {
   await page.getByRole('button', { name: 'Ocultar valores', exact: true }).click();
   await page.getByRole('button', { name: 'Mostrar valores', exact: true }).click();

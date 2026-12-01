@@ -17,6 +17,9 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   betPageSchema,
+  accountWebSettingsSchema,
+  accountWebSettingsResponseSchema,
+  type AccountWebSettings,
   betDetailSchema,
   journalPageSchema,
   cents,
@@ -3858,16 +3861,26 @@ export function FinancePage({ workspace, open }: { workspace: Workspace; open: O
 export function BetTrackSettingsPage({
   workspace,
   open,
+  savedSettings,
+  onSettingsSaved,
 }: {
   workspace: Workspace;
   open: OpenModal;
+  savedSettings: AccountWebSettings | null | undefined;
+  onSettingsSaved: (settings: AccountWebSettings) => void;
 }) {
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [settingsFeedback, setSettingsFeedback] = useState('');
   const [preferences, setPreferences] = useState<{
     language: string;
     currency: string;
     odds: string;
     timezone: string;
   }>(() => {
+    if (savedSettings) {
+      const { language, currency, odds, timezone } = savedSettings;
+      return { language, currency, odds, timezone };
+    }
     const defaults = {
       language: 'pt-BR',
       currency: 'USD',
@@ -3884,6 +3897,7 @@ export function BetTrackSettingsPage({
     }
   });
   const [selectedBooks, setSelectedBooks] = useState<string[]>(() => {
+    if (savedSettings) return savedSettings.selectedBooks;
     try {
       const saved = window.localStorage.getItem(betTrackBooksKey);
       return saved === null
@@ -3921,9 +3935,38 @@ export function BetTrackSettingsPage({
     setSelectedBooks((current) =>
       current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
     );
+  async function saveSettings() {
+    setSavingSettings(true);
+    setSettingsFeedback('');
+    try {
+      const settings = accountWebSettingsSchema.parse({ ...preferences, selectedBooks });
+      const result = await request(
+        '/api/v1/account/web-settings',
+        accountWebSettingsResponseSchema,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(settings),
+        },
+      );
+      if (!result.settings) throw new Error('Settings missing');
+      onSettingsSaved(result.settings);
+      setSettingsFeedback('Preferências salvas na conta.');
+    } catch {
+      setSettingsFeedback('Não foi possível salvar as preferências na conta. Tente novamente.');
+    } finally {
+      setSavingSettings(false);
+    }
+  }
 
   return (
     <div className="bettrack-settings">
+      <div className="button-row">
+        <Button type="button" disabled={savingSettings} onClick={() => void saveSettings()}>
+          {savingSettings ? 'Salvando…' : 'Salvar preferências na conta'}
+        </Button>
+        <span role="status">{settingsFeedback}</span>
+      </div>
       <section className="bettrack-settings-section bettrack-preferences">
         <header className="bettrack-settings-heading">
           <div>

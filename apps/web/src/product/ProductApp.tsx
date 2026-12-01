@@ -14,6 +14,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   workspaceSchema,
   onboardingStatusSchema,
+  accountWebSettingsResponseSchema,
   betPageSchema,
   reportSchema,
   saoPauloDate,
@@ -678,6 +679,25 @@ function ProductShell({
 }) {
   const releaseLabel = release && release.version !== 'unversioned' ? ` · v${release.version}` : '';
   const [page, setPage] = useState(currentPage);
+  const accountSettingsKey = ['product', 'account-web-settings', owner.id] as const;
+  const accountSettings = useQuery({
+    queryKey: accountSettingsKey,
+    enabled: variant === 'web',
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: () => request('/api/v1/account/web-settings', accountWebSettingsResponseSchema),
+  });
+  useLayoutEffect(() => {
+    if (!accountSettings.data?.settings) return;
+    const { selectedBooks, ...preferences } = accountSettings.data.settings;
+    try {
+      localStorage.setItem('bettrack.preview.preferences', JSON.stringify(preferences));
+      localStorage.setItem('bettrack.preview.books', JSON.stringify(selectedBooks));
+      window.dispatchEvent(new Event('bettrack:preferences'));
+    } catch {
+      // Settings remain available through the account response.
+    }
+  }, [accountSettings.data]);
   const [analyticsDetail, setAnalyticsDetail] = useState(false);
   const [betEditId, setBetEditId] = useState(currentBetEditId);
   const [betDetailId, setBetDetailId] = useState(currentBetDetailId);
@@ -1183,7 +1203,13 @@ function ProductShell({
               onSignOut={() => logout.mutate()}
             />
           ) : variant === 'web' ? (
-            <BetTrackSettingsPage workspace={workspace} open={open} />
+            <BetTrackSettingsPage
+              key={accountSettings.data === undefined ? 'local' : 'account'}
+              workspace={workspace}
+              open={open}
+              savedSettings={accountSettings.data?.settings}
+              onSettingsSaved={(settings) => client.setQueryData(accountSettingsKey, { settings })}
+            />
           ) : (
             <SettingsPage workspace={workspace} open={open} />
           )}

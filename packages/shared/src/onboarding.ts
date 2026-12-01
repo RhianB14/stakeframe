@@ -35,6 +35,17 @@ export const timeZoneSchema = z
   .meta({ id: 'TimeZone' });
 
 export const onboardingStepIdSchema = z.enum(['profile', 'bankroll', 'first_bet']);
+export const accountWebSettingsSchema = z.strictObject({
+  language: z.enum(['pt-BR', 'en']),
+  currency: z.enum(['USD', 'BRL', 'EUR', 'MXN']),
+  odds: z.enum(['decimal', 'fractional', 'american']),
+  timezone: timeZoneSchema,
+  selectedBooks: z.array(z.uuid()).max(1000),
+});
+export type AccountWebSettings = z.infer<typeof accountWebSettingsSchema>;
+export const accountWebSettingsResponseSchema = z.object({
+  settings: accountWebSettingsSchema.nullable(),
+});
 export type OnboardingStepId = z.infer<typeof onboardingStepIdSchema>;
 
 /**

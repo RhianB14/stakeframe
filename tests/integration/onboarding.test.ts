@@ -565,6 +565,21 @@ describe('onboarding with PostgreSQL', () => {
     expect(Number(otherRows.rows[0]?.count)).toBe(1);
   });
 
+  it('persists display preferences for the account that saved them', async () => {
+    const owner = await onboardingSession('web-settings@example.test');
+    const other = await onboardingSession('other-web-settings@example.test');
+    const settings = {
+      language: 'pt-BR',
+      currency: 'BRL',
+      odds: 'decimal',
+      timezone: 'America/Sao_Paulo',
+      selectedBooks: [],
+    } as const;
+    await onboardingService.webSettings(owner.userId, { ...settings, selectedBooks: [] });
+    expect(await onboardingService.webSettings(owner.userId)).toEqual({ settings });
+    expect(await onboardingService.webSettings(other.userId)).toEqual({ settings: null });
+  });
+
   it('refuses unauthenticated reads and cross-origin writes', async () => {
     const anonymous = await app.inject({
       url: '/api/v1/onboarding',

@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { fromNodeHeaders } from 'better-auth/node';
 import { OnboardingError, type OnboardingService, type OnboardingStatus } from '@stakeframe/db';
 import { apiErrorSchema, onboardingStatusSchema, onboardingUpdateSchema } from '@stakeframe/shared';
+import { accountWebSettingsSchema, accountWebSettingsResponseSchema } from '@stakeframe/shared';
 import type { OwnerAuth } from './auth.js';
 import { ownerSessionSecurity } from './openapi.js';
 import { sendApiError } from './api-errors.js';
@@ -61,6 +62,40 @@ export function registerOnboardingRoutes(
     if (!service) return sendApiError(request, reply, 503, 'AUTH_UNAVAILABLE');
     identities.set(request, owner.user.id);
   };
+  const settingsRoute = {
+    tags: ['Onboarding'],
+    security: ownerSessionSecurity,
+    response: { 200: accountWebSettingsResponseSchema, ...errors },
+  };
+  app.get(
+    '/api/v1/account/web-settings',
+    {
+      onRequest: authorize,
+      schema: {
+        ...settingsRoute,
+        operationId: 'getAccountWebSettings',
+        summary: 'Consultar preferências web da conta',
+      },
+    },
+    async (request, reply) => {
+      reply.header('cache-control', 'private, no-store');
+      return service!.webSettings(identities.get(request)!);
+    },
+  );
+  app.post(
+    '/api/v1/account/web-settings',
+    {
+      onRequest: authorize,
+      schema: {
+        ...settingsRoute,
+        operationId: 'saveAccountWebSettings',
+        summary: 'Salvar preferências web da conta',
+        body: accountWebSettingsSchema,
+      },
+    },
+    async (request) =>
+      service!.webSettings(identities.get(request)!, accountWebSettingsSchema.parse(request.body)),
+  );
   app.get(
     '/api/v1/onboarding',
     {
