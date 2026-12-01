@@ -9985,6 +9985,24 @@
 .bettrack-theme .bettrack-book-list button.is-selected .bettrack-book-check {
   border-color: var(--web-accent);
 }
+.bettrack-theme .bettrack-book-entry {
+  display: flex;
+}
+.bettrack-theme .bettrack-book-list .bettrack-book-edit {
+  min-width: 44px;
+  justify-content: center;
+  border-inline-start: 0;
+}
+.bettrack-theme .bettrack-book-edit:hover {
+  color: var(--web-accent);
+}
+.bettrack-theme .bettrack-book-edit svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
 .bettrack-theme .bettrack-see-books {
   margin-top: 10px;
   padding: 0;

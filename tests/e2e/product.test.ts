@@ -380,6 +380,12 @@ test('web navigation starts at the top and settings preserves sportsbook names',
   await stakeBook.click();
   await expect(stakeBook).toHaveAttribute('aria-pressed', 'false');
   await expect(books.getByText('Valor apostado', { exact: true })).toHaveCount(0);
+  await books.getByRole('button', { name: 'Editar casa STAKE' }).click();
+  const editor = page.getByRole('dialog', { name: 'Editar casa' });
+  await expect(editor.getByLabel('Nome da casa')).toHaveValue('STAKE');
+  await editor.getByRole('button', { name: 'Fechar', exact: true }).last().click();
+  await expect(editor).toHaveCount(0);
+  await expect(stakeBook).toHaveAttribute('aria-pressed', 'false');
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
   await openMobileProductNavigation(page);

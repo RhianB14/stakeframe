@@ -4017,18 +4017,28 @@ export function BetTrackSettingsPage({
         {books.length ? (
           <div className="bettrack-book-list">
             {visibleBooks.map((book) => (
-              <button
-                type="button"
-                key={book.id}
-                className={selectedBooks.includes(book.id) ? 'is-selected' : ''}
-                aria-pressed={selectedBooks.includes(book.id)}
-                onClick={() => toggleBook(book.id)}
-              >
-                <span className="bettrack-book-check" aria-hidden="true">
-                  {selectedBooks.includes(book.id) ? '✓' : ''}
-                </span>
-                <strong data-no-translate>{book.name}</strong>
-              </button>
+              <div className="bettrack-book-entry" key={book.id}>
+                <button
+                  type="button"
+                  className={selectedBooks.includes(book.id) ? 'is-selected' : ''}
+                  aria-pressed={selectedBooks.includes(book.id)}
+                  onClick={() => toggleBook(book.id)}
+                >
+                  <span className="bettrack-book-check" aria-hidden="true">
+                    {selectedBooks.includes(book.id) ? '✓' : ''}
+                  </span>
+                  <strong data-no-translate>{book.name}</strong>
+                </button>
+                <button
+                  type="button"
+                  className="bettrack-book-edit"
+                  aria-label={`Editar casa ${book.name}`}
+                  title="Editar casa"
+                  onClick={() => open({ kind: 'catalog', catalogKind: 'bookmaker', item: book })}
+                >
+                  <BetTrackActionIcon name="edit" />
+                </button>
+              </div>
             ))}
           </div>
         ) : (
