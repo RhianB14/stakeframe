@@ -940,8 +940,8 @@ function ProductShell({
         <main
           className={`product-main bettrack-page-${page}${betEditId ? ' bettrack-ticket-edit-page' : ''}${betDetailId ? ' bettrack-ticket-detail-route' : ''}`}
           id="product-main"
-          ref={mainRef}
           tabIndex={-1}
+          ref={mainRef}
         >
           <div
             className={`page-heading${page === 'bets' ? ' bets-page-heading' : ''}${page === 'finance' ? ' finance-page-heading' : ''}${page === 'analytics' ? ' analytics-page-heading' : ''}${page === 'settings' ? ' settings-page-heading' : ''}${page === 'new-bet' ? ' new-bet-page-heading' : ''}${page === 'hedge' ? ' hedge-page-heading' : ''}`}
