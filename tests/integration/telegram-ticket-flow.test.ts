@@ -95,7 +95,7 @@ async function receivePhoto(input: {
 async function seedExtraction(id: string) {
   const extraction = {
     reference: `F2-05-${randomUUID().slice(0, 8)}`,
-    placedAtText: new Date(Date.now() - 86_400_000).toISOString(),
+    placedAtText: new Date().toISOString(),
     currency: 'BRL',
     stake: '100.00',
     odds: '2.00',
