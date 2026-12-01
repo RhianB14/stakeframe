@@ -978,7 +978,7 @@ export function BetForm({
                   >
                     <option value="">Selecione</option>
                     {houses.map((item) => (
-                      <option value={item.id} key={item.id}>
+                      <option value={item.id} key={item.id} data-no-translate>
                         {item.name}
                       </option>
                     ))}
@@ -1616,7 +1616,7 @@ export function BetForm({
                     >
                       <option value="">Selecione</option>
                       {houses.map((item) => (
-                        <option value={item.id} key={item.id}>
+                        <option value={item.id} key={item.id} data-no-translate>
                           {item.name}
                         </option>
                       ))}
@@ -1727,7 +1727,7 @@ export function BetForm({
                 >
                   <option value="">Choose the book…</option>
                   {houses.map((item) => (
-                    <option value={item.id} key={item.id}>
+                    <option value={item.id} key={item.id} data-no-translate>
                       {item.name}
                     </option>
                   ))}
@@ -1802,7 +1802,7 @@ export function BetForm({
                 >
                   <option value="">Selecione</option>
                   {houses.map((item) => (
-                    <option value={item.id} key={item.id}>
+                    <option value={item.id} key={item.id} data-no-translate>
                       {item.name}
                     </option>
                   ))}

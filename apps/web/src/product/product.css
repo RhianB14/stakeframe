@@ -9963,24 +9963,27 @@
 }
 .bettrack-theme .bettrack-book-list button {
   display: inline-flex;
-  min-width: 92px;
+  min-width: 120px;
   min-height: 44px;
-  justify-content: center;
-  padding: 0 12px;
-  border: 1px solid transparent;
+  justify-content: flex-start;
+  padding: 8px 12px;
+  border: 1px solid var(--web-border);
   background: var(--web-panel);
   color: var(--web-text-secondary);
 }
 .bettrack-theme .bettrack-book-list button.is-selected {
-  border-color: transparent;
-  background: var(--web-text);
-  color: var(--web-bg);
+  border-color: var(--web-accent);
+  background: var(--web-accent-soft);
+  color: var(--web-text);
 }
 .bettrack-theme .bettrack-book-list strong {
   font-size: 12px;
 }
 .bettrack-theme .bettrack-book-check {
-  display: none;
+  flex: 0 0 19px;
+}
+.bettrack-theme .bettrack-book-list button.is-selected .bettrack-book-check {
+  border-color: var(--web-accent);
 }
 .bettrack-theme .bettrack-see-books {
   margin-top: 10px;
