@@ -333,7 +333,7 @@ function BetTableCell({
     case 'tipster':
       return <>{tipster}</>;
     case 'bookmaker':
-      return <>{bookmaker}</>;
+      return <span data-no-translate>{bookmaker}</span>;
     case 'stake': {
       if (hideAmounts) return <>••••</>;
       if (bet.stake === null) return <>A definir</>;
@@ -552,7 +552,9 @@ function BetTrackTicketCard({
       }}
     >
       <header className="bettrack-ticket-head">
-        <strong>{row.bookmaker === '—' ? 'NO BOOK' : row.bookmaker.toUpperCase()}</strong>
+        <strong data-no-translate={row.bookmaker === '—' ? undefined : true}>
+          {row.bookmaker === '—' ? 'NO BOOK' : row.bookmaker.toUpperCase()}
+        </strong>
         <span>#{bet.reference?.trim() || String(bet.ticketNumber).padStart(6, '0')}</span>
       </header>
       <div className="bettrack-ticket-meta">
@@ -1442,6 +1444,7 @@ export function BetsPage({
                                   key={column.key}
                                   className={historyColumnClass}
                                   title={row.bookmaker}
+                                  data-no-translate
                                 >
                                   {row.bookmaker}
                                 </td>
@@ -1790,7 +1793,7 @@ export function BetsPage({
               {workspace.catalog
                 .filter((item) => item.kind === 'bookmaker')
                 .map((item) => (
-                  <option key={item.id} value={item.id}>
+                  <option key={item.id} value={item.id} data-no-translate>
                     {item.name}
                   </option>
                 ))}
@@ -2854,7 +2857,9 @@ export function BetTrackBetDetailPage({
         <div className="bettrack-detail-left">
           <article className="bettrack-detail-ticket" data-sport={cardSport} data-state={bet.state}>
             <header>
-              <strong>{bookmaker === '—' ? 'NO BOOK' : bookmaker.toUpperCase()}</strong>
+              <strong data-no-translate={bookmaker === '—' ? undefined : true}>
+                {bookmaker === '—' ? 'NO BOOK' : bookmaker.toUpperCase()}
+              </strong>
               <span>#{bet.reference?.trim() || String(bet.ticketNumber).padStart(6, '0')}</span>
             </header>
             <div className="bettrack-detail-ticket-type">
@@ -3128,7 +3133,10 @@ export function BetTrackBetDetailPage({
                   <span className="bettrack-record-value">{tipster === '—' ? '—' : tipster}</span>
                 </label>
                 <label>
-                  Sportsbook<span className="bettrack-record-value">{bookmaker}</span>
+                  Sportsbook
+                  <span className="bettrack-record-value" data-no-translate>
+                    {bookmaker}
+                  </span>
                 </label>
               </>
             )}
@@ -3653,8 +3661,7 @@ export function FinancePage({ workspace, open }: { workspace: Workspace; open: O
           <div>
             <h2>Contas e saldos</h2>
             <p>
-              O saldo que cada casa mostra contra o valor confirmado aqui. A diferença entre as duas
-              colunas é a conciliação que ainda não foi feita.
+              Saldos registrados no Stakeframe. Use Conciliar saldo para corrigir uma diferença.
             </p>
           </div>
           <Button
@@ -3669,7 +3676,7 @@ export function FinancePage({ workspace, open }: { workspace: Workspace; open: O
         <div className="account-grid">
           {workspace.accounts.map((account) => (
             <div className="account-card account-vertical" key={account.id}>
-              <span>{account.name}</span>
+              <span data-no-translate>{account.name}</span>
               <strong className={account.balance.startsWith('-') ? 'negative' : ''}>
                 {formatDisplayMoney(account.balance)}
               </strong>
@@ -4004,8 +4011,8 @@ export function BetTrackSettingsPage({
         </header>
         <p className="bettrack-sportsbooks-copy">
           {preferences.language === 'pt-BR'
-            ? `O catálogo tem ${books.length} ${books.length === 1 ? 'casa' : 'casas'}. Selecione as que você usa; elas aparecerão no menu de captura.`
-            : `The catalogue has ${books.length} ${books.length === 1 ? 'book' : 'books'}. Pick the ones you use and the capture dropdown shows only those.`}
+            ? 'Marque as casas que você usa para exibi-las no formulário de registro de apostas.'
+            : 'Select the sportsbooks you use to show them in the bet entry form.'}
         </p>
         {books.length ? (
           <div className="bettrack-book-list">
@@ -4017,10 +4024,10 @@ export function BetTrackSettingsPage({
                 aria-pressed={selectedBooks.includes(book.id)}
                 onClick={() => toggleBook(book.id)}
               >
-                <span className="bettrack-book-check">
-                  {selectedBooks.includes(book.id) ? '✓' : '+'}
+                <span className="bettrack-book-check" aria-hidden="true">
+                  {selectedBooks.includes(book.id) ? '✓' : ''}
                 </span>
-                <strong>{book.name.toUpperCase()}</strong>
+                <strong data-no-translate>{book.name}</strong>
               </button>
             ))}
           </div>

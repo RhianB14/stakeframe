@@ -538,6 +538,9 @@ function translateValue(value: string, language: string) {
 }
 
 function translateNode(node: Node, language: string) {
+  const excluded = 'script,style,[data-no-translate]';
+  const scope = node instanceof Element ? node : node.parentElement;
+  if (scope?.closest(excluded)) return;
   const translateText = (textNode: Text) => {
     let state = originalText.get(textNode);
     const current = textNode.nodeValue ?? '';
@@ -555,13 +558,14 @@ function translateNode(node: Node, language: string) {
   let text = walker.nextNode();
   while (text) {
     const parent = text.parentElement;
-    if (parent && !parent.closest('script,style,[data-no-translate]')) {
+    if (parent && !parent.closest(excluded)) {
       translateText(text as Text);
     }
     text = walker.nextNode();
   }
   const elements = node instanceof Element ? [node, ...node.querySelectorAll('*')] : [];
   for (const element of elements) {
+    if (element.closest(excluded)) continue;
     for (const attribute of ['aria-label', 'title', 'placeholder']) {
       const value = element.getAttribute(attribute);
       if (value) {

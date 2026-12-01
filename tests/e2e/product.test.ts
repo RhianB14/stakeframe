@@ -360,6 +360,36 @@ test('centers web pages in the available space', async ({ page, isMobile }) => {
   }
 });
 
+test('web navigation starts at the top and settings preserves sportsbook names', async ({
+  page,
+}) => {
+  const workspace = fixture();
+  workspace.catalog.push({
+    id: '10000000-0000-4000-8000-00000000000b',
+    kind: 'bookmaker',
+    name: 'STAKE',
+    active: true,
+    aliases: [],
+  });
+  await enabledProduct(page, workspace);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/#settings');
+  const books = page.locator('.bettrack-sportsbooks');
+  const stakeBook = books.getByRole('button', { name: 'STAKE', exact: true });
+  await expect(stakeBook).toHaveAttribute('aria-pressed', 'true');
+  await stakeBook.click();
+  await expect(stakeBook).toHaveAttribute('aria-pressed', 'false');
+  await expect(books.getByText('Valor apostado', { exact: true })).toHaveCount(0);
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  await openMobileProductNavigation(page);
+  await page.getByRole('link', { name: 'Banca', exact: true }).click();
+  const main = page.locator('#product-main');
+  await expect(main).toHaveClass(/\bbettrack-page-finance\b/);
+  await expect(main).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
+
 async function exerciseShowAmountsToggle(page: Page) {
   await page.getByRole('button', { name: 'Ocultar valores', exact: true }).click();
   await page.getByRole('button', { name: 'Mostrar valores', exact: true }).click();

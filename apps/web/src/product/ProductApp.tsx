@@ -2,6 +2,8 @@ import {
   lazy,
   Suspense,
   useEffect,
+  useLayoutEffect,
+  useRef,
   useState,
   type ChangeEvent,
   type FormEvent,
@@ -682,6 +684,23 @@ function ProductShell({
   const [betEditAmountMode, setBetEditAmountMode] = useState(currentBetEditAmountMode);
   const [flowStep, setFlowStep] = useState(0);
   const [tipsterWallet, setTipsterWallet] = useState(currentTipsterWallet);
+  const mainRef = useRef<HTMLElement>(null);
+  const route = `${page}:${betEditId}:${betDetailId}:${tipsterWallet}`;
+  const previousRoute = useRef(route);
+  useLayoutEffect(() => {
+    if (previousRoute.current === route) return;
+    previousRoute.current = route;
+    const main = mainRef.current;
+    if (variant !== 'web' || !main) return;
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    main.focus({ preventScroll: true });
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const transition = main.animate([{ opacity: 0.94 }, { opacity: 1 }], {
+      duration: 150,
+      easing: 'ease-out',
+    });
+    return () => transition.cancel();
+  }, [route, variant]);
   const [modal, setModal] = useState<Modal | null>(null);
   const [, setPreferencesRevision] = useState(0);
   // STK-F3-01 — o modo da sidebar é estado do CASCA, não do conteúdo: sobrevive
@@ -845,7 +864,15 @@ function ProductShell({
         todas as telas do produto. Fica oculto até receber foco e some de
         novo ao perder.
       */}
-      <a className="skip-link" href="#product-main">
+      <a
+        className="skip-link"
+        href="#product-main"
+        onClick={(event) => {
+          if (!mainRef.current) return;
+          event.preventDefault();
+          mainRef.current.focus();
+        }}
+      >
         Pular para o conteúdo
       </a>
       {variant === 'web' ? (
@@ -914,6 +941,7 @@ function ProductShell({
           className={`product-main bettrack-page-${page}${betEditId ? ' bettrack-ticket-edit-page' : ''}${betDetailId ? ' bettrack-ticket-detail-route' : ''}`}
           id="product-main"
           tabIndex={-1}
+          ref={mainRef}
         >
           <div
             className={`page-heading${page === 'bets' ? ' bets-page-heading' : ''}${page === 'finance' ? ' finance-page-heading' : ''}${page === 'analytics' ? ' analytics-page-heading' : ''}${page === 'settings' ? ' settings-page-heading' : ''}${page === 'new-bet' ? ' new-bet-page-heading' : ''}${page === 'hedge' ? ' hedge-page-heading' : ''}`}
