@@ -1,7 +1,11 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { fromNodeHeaders } from 'better-auth/node';
 import { z } from 'zod';
-import { PolymarketAlertsError, type PolymarketAlertsService } from '@stakeframe/db';
+import {
+  PolymarketAlertsError,
+  type PolymarketAlertsService,
+  type PolymarketTradeStore,
+} from '@stakeframe/db';
 import type { FreebetService, OrganizationContext } from '@stakeframe/db';
 import {
   ALERT_DEFAULT_THRESHOLD,
@@ -16,6 +20,8 @@ import {
   polymarketFavoriteRemovedSchema,
   polymarketFavoritesResponseSchema,
   polymarketWalletSchema,
+  polymarketTradeFeedSchema,
+  polymarketTradeAlertSchema,
 } from '@stakeframe/shared';
 import type { OwnerAuth } from './auth.js';
 import { ownerSessionSecurity } from './openapi.js';
@@ -62,6 +68,7 @@ export function registerPolymarketAlertsRoutes(
    * a carteira pública, que é o identificador honesto.
    */
   traderName: (proxyWallet: string) => Promise<string> = async () => '',
+  trades?: PolymarketTradeStore,
 ) {
   const contexts = new WeakMap<FastifyRequest, OrganizationContext>();
   const errors = {
@@ -112,6 +119,52 @@ export function registerPolymarketAlertsRoutes(
   };
   const common = { tags: ['Integrações'], security: ownerSessionSecurity };
   const walletParams = z.object({ proxyWallet: polymarketWalletSchema });
+
+  app.get(
+    '/api/v1/polymarket/favorites/feed',
+    {
+      onRequest: authorize,
+      schema: {
+        ...common,
+        operationId: 'listPolymarketFavoriteTrades',
+        summary: 'Consultar operações recentes dos traders favoritos',
+        response: { 200: polymarketTradeFeedSchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      if (!trades) return sendApiError(request, reply, 503, 'AUTH_UNAVAILABLE');
+      const context = contexts.get(request)!;
+      const { favorites } = await service!.listFavorites(context, context.userId);
+      const [feed, preference] = await Promise.all([
+        trades.recent(favorites.map((favorite) => favorite.proxyWallet.toLowerCase())),
+        trades.alertPreference(context.organizationId, context.userId),
+      ]);
+      return { ...feed, alertMode: preference?.mode ?? 'off' };
+    },
+  );
+
+  app.put(
+    '/api/v1/polymarket/favorites/feed/alerts',
+    {
+      onRequest: authorize,
+      schema: {
+        ...common,
+        operationId: 'savePolymarketTradeAlerts',
+        summary: 'Configurar avisos de compras dos favoritos no Telegram',
+        body: polymarketTradeAlertSchema,
+        response: { 200: polymarketTradeAlertSchema, ...errors },
+      },
+    },
+    (request, reply) => {
+      if (!trades) return sendApiError(request, reply, 503, 'AUTH_UNAVAILABLE');
+      const context = contexts.get(request)!;
+      return trades.setAlertMode(
+        context.organizationId,
+        context.userId,
+        polymarketTradeAlertSchema.parse(request.body).mode,
+      );
+    },
+  );
 
   /**
    * A lista de favoritos com o uso do teto e o estado do alerta.

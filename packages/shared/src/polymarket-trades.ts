@@ -1,0 +1,31 @@
+import { z } from 'zod';
+
+const amount = z.number().finite().nonnegative();
+export const polymarketTradeSchema = z.object({
+  id: z.string(),
+  wallet: z.string(),
+  timestamp: z.number().int().nonnegative(),
+  market: z.string(),
+  eventSlug: z.string(),
+  tokenId: z.string(),
+  outcome: z.string(),
+  side: z.enum(['BUY', 'SELL']),
+  price: amount.max(1),
+  quantity: amount,
+});
+export type PolymarketTrade = z.infer<typeof polymarketTradeSchema>;
+export const polymarketTradeAlertModeSchema = z.enum(['off', 'all', 'above-average']);
+export type PolymarketTradeAlertMode = z.infer<typeof polymarketTradeAlertModeSchema>;
+export const polymarketTradeAlertSchema = z.object({ mode: polymarketTradeAlertModeSchema });
+
+export const polymarketTradeFeedSchema = z.object({
+  alertMode: polymarketTradeAlertModeSchema,
+  updatedAt: z.iso.datetime().nullable(),
+  trades: z
+    .array(
+      polymarketTradeSchema.extend({
+        exposure: z.object({ multiple: amount, sample: z.number().int().positive() }).nullable(),
+      }),
+    )
+    .max(250),
+});

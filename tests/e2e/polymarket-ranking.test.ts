@@ -83,3 +83,39 @@ test('a rota legada #ranking abre o Ranking global, sem Composite Score', async 
   const rendered = (await page.locator('body').innerText()).toLowerCase();
   expect(rendered).not.toContain('composite score');
 });
+
+test('o perfil abre posições reais do contrato e troca para o histórico', async ({ page }) => {
+  await page.route('**/api/v1/polymarket/traders/*/positions?*', (route) => {
+    const history = new URL(route.request().url()).searchParams.get('status') === 'CLOSED';
+    return route.fulfill({
+      json: {
+        name: 'Trader do teste',
+        positions: [
+          {
+            tokenId: '123',
+            title: history ? 'Mercado encerrado' : 'Mercado aberto',
+            outcome: 'Sim',
+            eventSlug: '',
+            activityAt: 1796200000,
+            entryPrice: 0.5,
+            currentPrice: history ? null : 0.6,
+            entryCost: 20,
+            pnl: history ? -5 : 4,
+          },
+        ],
+        nextCursor: null,
+      },
+    });
+  });
+  await openLegacyRanking(page);
+  await page.getByTestId('global-card').first().getByRole('link').click();
+  await expect(page.getByRole('heading', { name: 'Trader do teste' })).toBeVisible();
+  await expect(page.getByText('Mercado aberto')).toBeVisible();
+  await page.getByRole('tab', { name: 'Histórico' }).click();
+  await expect(page.getByText('Mercado encerrado')).toBeVisible();
+  await expect(page.getByText('Mercado aberto')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Simular em unidades' }).click();
+  await expect(
+    page.getByText('Histórico insuficiente para comparar os dois métodos.'),
+  ).toBeVisible();
+});

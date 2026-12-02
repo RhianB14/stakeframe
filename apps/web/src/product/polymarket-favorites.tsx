@@ -7,6 +7,11 @@ import {
   polymarketFavoriteCreatedSchema,
   polymarketFavoriteRemovedSchema,
   polymarketFavoritesResponseSchema,
+  polymarketTradeFeedSchema,
+  saoPauloDate,
+  polymarketTradeAlertSchema,
+  polymarketTradeAlertModeSchema,
+  type PolymarketTradeAlertMode,
   type PolymarketAlertConfig,
   type PolymarketFavorite,
 } from '@stakeframe/shared';
@@ -399,6 +404,157 @@ function AlertConfigPanel({
  * quebraria justamente o teste que prova que a tela está mostrando o teto
  * de favoritos.
  */
+const tradeTime = new Intl.DateTimeFormat('pt-BR', {
+  dateStyle: 'short',
+  timeStyle: 'medium',
+  timeZone: 'America/Sao_Paulo',
+});
+const usd = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' });
+const quote = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 2 });
+
+function FavoriteTradeFeed() {
+  const client = useQueryClient();
+  const [wallet, setWallet] = useState('');
+  const [from, setFrom] = useState('');
+  const [aboveAverage, setAboveAverage] = useState(false);
+  const favorites = useQuery({
+    queryKey: ['polymarket', 'favorites'],
+    queryFn: () => request('/api/v1/polymarket/favorites', polymarketFavoritesResponseSchema),
+  });
+  const feed = useQuery({
+    queryKey: ['polymarket', 'favorites', 'feed'],
+    queryFn: ({ signal }) =>
+      request(
+        '/api/v1/polymarket/favorites/feed',
+        polymarketTradeFeedSchema,
+
+        { signal },
+        { decorative: true },
+      ),
+    enabled: Boolean(favorites.data?.favorites.length),
+    refetchInterval: 5_000,
+    retry: false,
+  });
+  const alertMode = useMutation({
+    mutationFn: (mode: PolymarketTradeAlertMode) =>
+      request('/api/v1/polymarket/favorites/feed/alerts', polymarketTradeAlertSchema, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ mode }),
+      }),
+    onSuccess: () =>
+      void client.invalidateQueries({ queryKey: ['polymarket', 'favorites', 'feed'] }),
+  });
+  const names = new Map(
+    favorites.data?.favorites.map((favorite) => [favorite.proxyWallet, favorite.userName]),
+  );
+  const updated = feed.data?.updatedAt;
+  const delayed = updated && Date.now() - new Date(updated).getTime() > 30_000;
+  const activeWallet = names.has(wallet) ? wallet : '';
+  const rows =
+    feed.data?.trades.filter(
+      (trade) =>
+        (!activeWallet || trade.wallet === activeWallet) &&
+        (!from || saoPauloDate(new Date(trade.timestamp * 1000)) >= from) &&
+        (!aboveAverage || (trade.exposure?.multiple ?? 0) > 1),
+    ) ?? [];
+
+  if (!favorites.data?.favorites.length) return null;
+  return (
+    <section className="panel pm-feed" aria-labelledby="pm-feed-title">
+      <div className="section-heading">
+        <div>
+          <h2 id="pm-feed-title">Operações dos favoritos</h2>
+          <p>
+            {updated
+              ? `Atualizado em ${tradeTime.format(new Date(updated))}${delayed ? ' · Coleta atrasada' : ''}`
+              : 'Aguardando a primeira coleta de todos os favoritos.'}
+          </p>
+        </div>
+      </div>
+      <div className="global-filters">
+        <Field label="Trader">
+          <select value={activeWallet} onChange={(event) => setWallet(event.target.value)}>
+            <option value="">Todos</option>
+            {[...names].map(([address, name]) => (
+              <option key={address} value={address}>
+                {name || address}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="A partir de">
+          <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
+        </Field>
+        <label>
+          <input
+            type="checkbox"
+            checked={aboveAverage}
+            onChange={(event) => setAboveAverage(event.target.checked)}
+          />{' '}
+          Exposição acima da média
+        </label>
+      </div>
+      {feed.data ? (
+        <div className="form-actions">
+          <Field label="Telegram · avisos de compra">
+            <select
+              value={feed.data.alertMode}
+              disabled={alertMode.isPending}
+              onChange={(event) =>
+                alertMode.mutate(polymarketTradeAlertModeSchema.parse(event.target.value))
+              }
+            >
+              <option value="off">Desligado</option>
+              <option value="all">Todas as compras</option>
+              <option value="above-average">Apenas acima da média</option>
+            </select>
+          </Field>
+          <p className="panel-footnote">
+            Usa a conta Telegram vinculada, o horário de silêncio e o limite diário configurado.
+          </p>
+          {alertMode.isError ? <p role="alert">Não foi possível salvar os avisos.</p> : null}
+        </div>
+      ) : null}
+      {feed.isError ? (
+        <p role="alert">
+          Não foi possível atualizar as operações.{' '}
+          <button type="button" onClick={() => void feed.refetch()}>
+            Tentar novamente
+          </button>
+        </p>
+      ) : null}
+      {feed.isSuccess && !rows.length ? (
+        <p>Nenhuma operação disponível para esses filtros.</p>
+      ) : null}
+      <ul className="pm-feed-list">
+        {rows.map((trade) => (
+          <li key={trade.id}>
+            <div>
+              <a href={`#/polymarket/tipster/${trade.wallet}`}>
+                {names.get(trade.wallet) || trade.wallet}
+              </a>
+              <time dateTime={new Date(trade.timestamp * 1000).toISOString()}>
+                {tradeTime.format(trade.timestamp * 1000)}
+              </time>
+            </div>
+            <strong>{trade.market}</strong>
+            <span>
+              {trade.side === 'BUY' ? 'Compra' : 'Venda'} · {trade.outcome} ·{' '}
+              {quote.format(trade.price)} · {usd.format(trade.price * trade.quantity)}
+            </span>
+            {trade.exposure ? (
+              <span>
+                {trade.exposure.multiple.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}× a
+                média de {trade.exposure.sample} compras anteriores
+              </span>
+            ) : null}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 export function PolymarketFavoritesPage() {
   return (
     <>
@@ -413,6 +569,7 @@ export function PolymarketFavoritesPage() {
           </div>
         </div>
       </section>
+      <FavoriteTradeFeed />
       <PolymarketFavoritesSection />
     </>
   );

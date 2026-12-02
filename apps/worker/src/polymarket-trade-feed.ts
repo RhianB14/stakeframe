@@ -1,0 +1,276 @@
+import { createHash } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { z } from 'zod';
+import {
+  createNotificationService,
+  createTelegramLinkService,
+  createFreebetService,
+  createPolymarketAlertsService,
+  createPolymarketTradeStore,
+  createTenantContext,
+  systemOrganizationContext,
+  type Database,
+} from '@stakeframe/db';
+import {
+  polymarketTradeSchema,
+  isQuietHour,
+  localDayIn,
+  type PolymarketTrade,
+} from '@stakeframe/shared';
+
+import { createTelegramClient, type TelegramConfig } from './telegram.js';
+
+const tradePage = z.object({
+  data: z
+    .array(
+      z.object({
+        proxy_wallet: z.string(),
+        timestamp: z.number().int(),
+        title: z.string().nullish(),
+        event_slug: z.string().nullish(),
+        token_id: z.string(),
+        outcome: z.string().nullish(),
+        side: z.enum(['BUY', 'SELL']),
+        price: z.number(),
+        size: z.number(),
+        transaction_hash: z.string().min(1),
+      }),
+    )
+    .max(250)
+    .nullable(),
+  pagination: z.object({ next_cursor: z.string().min(1).max(4096).nullable() }),
+});
+
+const INTERVAL_MS = 5_000;
+const OVERLAP_SECONDS = 120;
+
+export function startPolymarketTradeFeed(database: Database, telegram: TelegramConfig | null) {
+  const store = createPolymarketTradeStore(database);
+  const alerts = createPolymarketAlertsService(database);
+  const notifications = createNotificationService(database);
+  const tenants = createTenantContext(database);
+  const controller = new AbortController();
+  let resumeAt = 0;
+
+  async function sync(wallet: string, cappedEnd?: number) {
+    const now = Math.floor(Date.now() / 1000);
+    const checkpoint = await store.cursor(wallet);
+    const start = checkpoint === null ? now - 86400 : Math.max(1, checkpoint - OVERLAP_SECONDS);
+    const end = cappedEnd ?? Math.min(now, checkpoint === null ? now : checkpoint + 3600);
+    const trades: PolymarketTrade[] = [];
+    const occurrences = new Map<string, number>();
+    const cursors = new Set<string>();
+    const url = new URL('https://data-api.polymarket.com/v2/trades');
+    url.search = new URLSearchParams({
+      user: wallet,
+      limit: '250',
+      start: String(start),
+      end: String(end),
+      taker_only: 'false',
+    }).toString();
+    for (let page = 0; page < 20; page += 1) {
+      const response = await fetch(url, {
+        redirect: 'error',
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]),
+      });
+      if (!response.ok) {
+        if (response.status === 429 || response.status === 503) {
+          const retry = response.headers.get('Retry-After');
+          const seconds = retry && /^\d+$/.test(retry) ? Number(retry) : 10;
+          resumeAt = Math.max(resumeAt, Date.now() + Math.max(5, seconds) * 1000);
+        }
+        await response.body?.cancel();
+        throw new Error('POLYMARKET_TRADE_FETCH_FAILED');
+      }
+      const result = tradePage.parse(await response.json());
+      for (const row of result.data ?? []) {
+        if (row.proxy_wallet.toLowerCase() !== wallet)
+          throw new Error('POLYMARKET_TRADE_WALLET_MISMATCH');
+        const fingerprint = createHash('sha256')
+          .update(
+            JSON.stringify([
+              wallet,
+              row.transaction_hash.toLowerCase(),
+              row.token_id,
+              row.side,
+              row.timestamp,
+              row.price,
+              row.size,
+            ]),
+          )
+          .digest('hex');
+        // A transaction can contain multiple otherwise identical fills.
+        const occurrence = (occurrences.get(fingerprint) ?? 0) + 1;
+        occurrences.set(fingerprint, occurrence);
+        const id = fingerprint + '-' + occurrence;
+        trades.push(
+          polymarketTradeSchema.parse({
+            id,
+            wallet,
+            timestamp: row.timestamp,
+            market: row.title || 'Mercado sem título',
+            eventSlug: row.event_slug ?? '',
+            tokenId: row.token_id,
+            outcome: row.outcome || '—',
+            side: row.side,
+            price: row.price,
+            quantity: row.size,
+          }),
+        );
+      }
+      const cursor = result.pagination.next_cursor;
+      if (cursor === null) {
+        await store.record(wallet, end, trades);
+        return;
+      }
+      if (cursors.has(cursor)) throw new Error('POLYMARKET_TRADE_CURSOR_LOOP');
+      cursors.add(cursor);
+      url.searchParams.set('cursor', cursor);
+    }
+    const midpoint = Math.floor((start + end) / 2);
+    if (midpoint <= (checkpoint ?? start)) throw new Error('POLYMARKET_TRADE_WINDOW_INCOMPLETE');
+    await sync(wallet, midpoint);
+  }
+
+  async function tick() {
+    const wallets = new Set<string>();
+    for (const org of await tenants.listOrganizations()) {
+      const context = systemOrganizationContext(org.organizationId);
+      const user = await notifications.recipientOf(context);
+      for (const favorite of (await alerts.listFavorites(context, user)).favorites) {
+        wallets.add(favorite.proxyWallet.toLowerCase());
+      }
+    }
+    const pending = [...wallets];
+    while (pending.length && !controller.signal.aborted && Date.now() >= resumeAt) {
+      await Promise.allSettled(
+        pending.splice(0, 4).map(async (wallet) => {
+          try {
+            await sync(wallet);
+          } catch {
+            if (!controller.signal.aborted) console.warn('POLYMARKET_TRADE_SYNC_FAILED');
+          }
+        }),
+      );
+    }
+  }
+
+  const task = (async () => {
+    while (!controller.signal.aborted) {
+      const started = Date.now();
+      if (started >= resumeAt) {
+        try {
+          await tick();
+        } catch {
+          console.warn('POLYMARKET_TRADE_TICK_FAILED');
+        }
+      }
+      await delay(
+        Math.max(0, started + INTERVAL_MS - Date.now(), resumeAt - Date.now()),
+        undefined,
+        {
+          signal: controller.signal,
+        },
+      ).catch(() => undefined);
+    }
+  })();
+  async function notify(config: TelegramConfig) {
+    const client = createTelegramClient(config);
+    const links = createTelegramLinkService(database);
+    const finance = createFreebetService(database);
+    const now = new Date();
+    const usd = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' });
+    for (const org of await tenants.listOrganizations()) {
+      const context = systemOrganizationContext(org.organizationId);
+      const userId = await notifications.recipientOf(context);
+      const { organizationId } = context;
+      const pref = await store.alertPreference(organizationId, userId);
+      if (!pref || pref.mode === 'off') continue;
+      const chat = await links.activeTelegramUserId({ organizationId, userId });
+      if (!chat || String(chat) !== config.userId) continue;
+      const settings = await finance.preferences(context, userId);
+      const day = localDayIn(now, settings.timezone);
+      if (
+        !day ||
+        isQuietHour(now, settings.timezone, settings.quietHoursStart, settings.quietHoursEnd)
+      )
+        continue;
+      const { dailyLimit } = await alerts.alertConfig(context, userId);
+      const { favorites } = await alerts.listFavorites(context, userId);
+      const byWallet = new Map(
+        favorites.map((favorite) => [favorite.proxyWallet.toLowerCase(), favorite]),
+      );
+      const { trades } = await store.recent([...byWallet.keys()]);
+      for (const trade of trades.reverse()) {
+        if (controller.signal.aborted) return;
+        const favorite = byWallet.get(trade.wallet);
+        if (
+          !favorite ||
+          trade.side !== 'BUY' ||
+          trade.timestamp * 1000 <
+            Math.max(
+              now.getTime() - 120_000,
+              pref.updated_at.getTime(),
+              Date.parse(favorite.createdAt),
+            ) ||
+          (pref.mode === 'above-average' && (trade.exposure?.multiple ?? 0) <= 1)
+        )
+          continue;
+        if (
+          !(await store.claimDelivery({
+            organizationId,
+            userId,
+            tradeId: trade.id,
+            day,
+            timezone: settings.timezone,
+            limit: dailyLimit,
+            mode: pref.mode,
+          }))
+        )
+          continue;
+        const url = new URL(config.miniAppUrl);
+        url.pathname = '/';
+        url.hash = '/polymarket/tipster/' + trade.wallet;
+        let delivered = false;
+        try {
+          await client.sendMessage(
+            chat,
+            [
+              'Polymarket · Compra de favorito',
+              favorite.userName || trade.wallet,
+              trade.market.slice(0, 500),
+              trade.outcome.slice(0, 150) + ' · ' + usd.format(trade.price * trade.quantity),
+              url.toString(),
+            ].join('\n'),
+            { stop: controller.signal },
+          );
+          delivered = true;
+        } catch {
+          // A transport failure can occur after Bot API acceptance.
+          console.warn('POLYMARKET_TRADE_DELIVERY_UNCONFIRMED');
+        }
+        await store.completeDelivery(organizationId, userId, trade.id, delivered);
+      }
+    }
+  }
+
+  const deliveries = telegram
+    ? (async () => {
+        while (!controller.signal.aborted) {
+          try {
+            await notify(telegram);
+          } catch {
+            if (!controller.signal.aborted) console.warn('POLYMARKET_TRADE_DELIVERY_TICK_FAILED');
+          }
+          await delay(5_000, undefined, { signal: controller.signal }).catch(() => undefined);
+        }
+      })()
+    : undefined;
+
+  return {
+    async stop() {
+      controller.abort();
+      await Promise.all([task, deliveries]);
+    },
+  };
+}

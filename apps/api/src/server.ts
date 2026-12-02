@@ -20,6 +20,7 @@ import {
   createPolymarketSimulationStore,
   createTenantContext,
   createPolymarketAlertsService,
+  createPolymarketTradeStore,
   readEventSearchConfig,
 } from '@stakeframe/db';
 import { createApp } from './app.js';
@@ -136,6 +137,7 @@ async function main() {
     // o invoca. Se a API o montasse, existiria um caminho de leitura que o
     // card proíbe.
     polymarketAlerts: createPolymarketAlertsService(database),
+    polymarketTrades: createPolymarketTradeStore(database),
     dashboardMinSample: config.dashboard.minSample,
     database,
     telemetry,
