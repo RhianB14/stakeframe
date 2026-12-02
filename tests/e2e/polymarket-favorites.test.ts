@@ -377,3 +377,47 @@ test('favoritos são um destino próprio da navegação', async ({ page }) => {
   // E a página não estoura a largura da tela com a nova coluna.
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+
+test('filtra as operações pelas categorias oficiais e salva a opção do Telegram', async ({
+  page,
+}) => {
+  const favorites = favoritesPayload(1, false);
+  await openFavorites(page, { ranking: rankingPayload(), favorites });
+  const wallet = favorites.favorites[0]!.proxyWallet;
+  let mode = 'off';
+  await page.route('**/api/v1/polymarket/favorites/feed/alerts', (route) => {
+    expect(route.request().method()).toBe('PUT');
+    mode = (route.request().postDataJSON() as { mode: string }).mode;
+    return route.fulfill({ json: { mode } });
+  });
+  await page.route('**/api/v1/polymarket/favorites/feed', (route) =>
+    route.fulfill({
+      json: {
+        updatedAt: new Date().toISOString(),
+        alertMode: mode,
+        trades: ['Esportes', 'Política'].map((category, index) => ({
+          id: String(index),
+          wallet,
+          timestamp: 1796200000 + index,
+          market: 'Mercado ' + category,
+          eventSlug: '',
+          tokenId: String(index),
+          outcome: 'Sim',
+          side: 'BUY',
+          price: 0.5,
+          quantity: 20,
+          exposure: null,
+          tags: [{ slug: String(index), label: category }],
+        })),
+      },
+    }),
+  );
+  await page.reload();
+  const feed = page.getByRole('region', { name: 'Operações dos favoritos' });
+  await expect(feed.getByText('Mercado Esportes')).toBeVisible();
+  await feed.getByLabel('Categoria').selectOption({ label: 'Política' });
+  await expect(feed.getByText('Mercado Esportes')).toHaveCount(0);
+  await expect(feed.getByText('Mercado Política')).toBeVisible();
+  await feed.getByLabel('Telegram · avisos de compra').selectOption('above-average');
+  await expect(feed.getByLabel('Telegram · avisos de compra')).toHaveValue('above-average');
+});

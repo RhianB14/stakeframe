@@ -282,7 +282,17 @@ export function PolymarketGlobalPage() {
                   <dl className="global-metrics">
                     <div>
                       <dt>Lucro · {periodLabels[period]}</dt>
-                      <dd>{formatExactDecimal(trader.pnl)}</dd>
+                      <dd
+                        className={
+                          trader.pnl.startsWith('-')
+                            ? 'pm-loss'
+                            : Number(trader.pnl) > 0
+                              ? 'pm-gain'
+                              : ''
+                        }
+                      >
+                        {formatExactDecimal(trader.pnl)}
+                      </dd>
                     </div>
                     <div>
                       <dt>Volume · {periodLabels[period]}</dt>
@@ -383,6 +393,9 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
     ).values(),
   ];
   const name = query.data?.pages.find((page) => page.name)?.name || wallet;
+  const sumPnl = rows.every((row) => row.pnl !== null)
+    ? rows.reduce((sum, row) => sum + (row.pnl ?? 0), 0)
+    : null;
   const value = (amount: number | null) => (amount === null ? '—' : money.format(amount));
   const price = (amount: number | null) => (amount === null ? '—' : probability.format(amount));
 
@@ -469,6 +482,26 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
         ) : null}
         {rows.length ? (
           <>
+            <dl className="global-metrics">
+              <div>
+                <dt>Posições carregadas</dt>
+                <dd>{rows.length}</dd>
+              </div>
+              <div>
+                <dt>
+                  {status === 'OPEN'
+                    ? 'Resultado estimado das posições carregadas'
+                    : 'Resultado realizado das posições carregadas'}
+                </dt>
+                <dd
+                  className={
+                    sumPnl === null || sumPnl === 0 ? '' : sumPnl > 0 ? 'pm-gain' : 'pm-loss'
+                  }
+                >
+                  {value(sumPnl)}
+                </dd>
+              </div>
+            </dl>
             <div className="form-actions">
               {status === 'CLOSED' ? (
                 <button
