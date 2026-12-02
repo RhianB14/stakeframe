@@ -13,8 +13,10 @@ import { startAttachments } from './attachments.js';
 import { startAccountPurge } from './account-purge.js';
 import { startEventSearch } from './event-providers.js';
 import { startFreebetAlerts } from './freebet-alerts.js';
+import { startPolymarketTradeFeed } from './polymarket-trade-feed.js';
 import { startPolymarketAlerts } from './polymarket-alerts.js';
 import { startReportCadence } from './report-cadence.js';
+import { readPolymarketTelegramConfig } from './polymarket-telegram.js';
 import { readTelegramConfig } from './telegram.js';
 import { createBudgetProbe } from './budget.js';
 import { initTelemetry, readTelemetryConfig } from './telemetry.js';
@@ -41,12 +43,14 @@ async function main() {
   // do Composite Score. Nasce desligado quando o canal de notificação não
   // existe — o mesmo fail-closed do job de freebet (F2-10), e o mesmo motivo:
   // nada se perde na fila, e nada é entregue sem canal.
+  let tradeFeed: ReturnType<typeof startPolymarketTradeFeed> | undefined;
   let polymarketAlerts = { stop: async () => {}, check: () => {} };
   // STK-F2-08: a cadência do relatório só existe quando o Telegram existe — o
   // canal é o ÚNICO destino do relatório (o card exclui e-mail, PDF e PNG). Sem
   // Telegram configurado, o job é um no-op declarado, e o relatório continua
   // disponível na página privada da conta.
   const telegram = readTelegramConfig(process.env);
+  const polymarketTelegram = readPolymarketTelegramConfig(process.env, telegram);
   const reports = telegram ? startReportCadence(database, telegram) : undefined;
   try {
     await assertRecoveryReviewed(database);
@@ -66,6 +70,7 @@ async function main() {
     events = startEventSearch(database, process.env);
     freebets = startFreebetAlerts(database, process.env);
     polymarketAlerts = startPolymarketAlerts(database, process.env);
+    tradeFeed = startPolymarketTradeFeed(database, polymarketTelegram);
   } catch (error) {
     await integrations.stop();
     await monthlyUnits.stop();
@@ -73,6 +78,7 @@ async function main() {
     await accountPurge.stop();
     await events.stop();
     await freebets.stop();
+    await tradeFeed?.stop();
     await polymarketAlerts.stop();
     await reports?.stop();
     await boss?.stop({ graceful: false });
@@ -117,6 +123,7 @@ async function main() {
     await accountPurge.stop();
     await events.stop();
     await freebets.stop();
+    await tradeFeed?.stop();
     await polymarketAlerts.stop();
     await boss.stop({ graceful: false });
     await database.close();
@@ -135,6 +142,7 @@ async function main() {
       .then(() => accountPurge.stop())
       .then(() => events.stop())
       .then(() => freebets.stop())
+      .then(() => tradeFeed?.stop())
       .then(() => polymarketAlerts.stop())
       .then(() => reports?.stop())
       .then(() => boss.stop({ graceful: true, timeout: 10_000 }))

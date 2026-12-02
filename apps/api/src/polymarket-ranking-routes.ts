@@ -9,10 +9,14 @@ import {
   POLYMARKET_RANKING_CATEGORIES,
   apiErrorSchema,
   polymarketRankingQuerySchema,
+  polymarketProfileQuerySchema,
+  polymarketProfileSchema,
+  polymarketWalletSchema,
   polymarketRankingSchema,
 } from '@stakeframe/shared';
 import type { OwnerAuth } from './auth.js';
 import { ownerSessionSecurity } from './openapi.js';
+import { readPolymarketProfile } from './polymarket-profile.js';
 import { sendApiError } from './api-errors.js';
 import { PolymarketRankingError, type PolymarketRankingStore } from '@stakeframe/db';
 
@@ -64,6 +68,34 @@ export function registerPolymarketRankingRoutes(
     if (!store) return sendApiError(request, reply, 503, 'AUTH_UNAVAILABLE');
   };
 
+  const traderParams = z.object({ wallet: polymarketWalletSchema });
+  app.get(
+    '/api/v1/polymarket/traders/:wallet/positions',
+    {
+      onRequest: authorize,
+      schema: {
+        tags: ['Integrações'],
+        security: ownerSessionSecurity,
+        operationId: 'listPolymarketTraderPositions',
+        summary: 'Consultar posições públicas de um trader da Polymarket',
+        params: traderParams,
+        querystring: polymarketProfileQuerySchema,
+        response: { 200: polymarketProfileSchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      const { wallet } = traderParams.parse(request.params);
+      const { status, cursor } = polymarketProfileQuerySchema.parse(request.query);
+      let profile;
+      try {
+        profile = await readPolymarketProfile(wallet, status, cursor);
+      } catch {
+        return sendApiError(request, reply, 503, 'AUTH_UNAVAILABLE');
+      }
+      if (!profile.name) profile.name = await store!.traderNameOf(wallet);
+      return reply.send(profile);
+    },
+  );
   app.get(
     '/api/v1/polymarket/ranking',
     {

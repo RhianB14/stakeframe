@@ -85,7 +85,7 @@ test('a tela Global renderiza os cards do ranking persistido e suas métricas of
   await expect(first.getByText('@alpha_odds', { exact: true })).toBeVisible();
   await expect(first.locator('.global-card-rank')).toHaveText('#1');
   await expect(first.locator('.global-card-scope')).toHaveText('OVERALL');
-  await expect(first.locator('dt')).toHaveText(['P&L · 30D', 'VOLUME · 30D']);
+  await expect(first.locator('dt')).toHaveText(['Lucro · 30 dias', 'Volume · 30 dias']);
   await expect(first.locator('dd')).toHaveText([
     'US$ 48.210,123456789012345678',
     'US$ 312.000,000000000000000001',
@@ -175,7 +175,7 @@ test('a tela renderiza apenas métricas fornecidas pelo contrato do ranking', as
   await expect(cards(page)).toHaveCount(6);
 
   for (const card of await cards(page).all()) {
-    await expect(card.locator('dt')).toHaveText(['P&L · 30D', 'VOLUME · 30D']);
+    await expect(card.locator('dt')).toHaveText(['Lucro · 30 dias', 'Volume · 30 dias']);
     for (const value of await card.locator('dd').allInnerTexts())
       expect(value.trim().length).toBeGreaterThan(0);
   }
@@ -286,11 +286,14 @@ test('detalhe de tipster não faz requisições externas de posições', async (
   });
   await openGlobal(page);
   await expect(cards(page)).toHaveCount(6);
+  await page.route('**/api/v1/polymarket/traders/*/positions?*', (route) =>
+    route.fulfill({ json: { name: 'Trader', positions: [], nextCursor: null } }),
+  );
   await cards(page).first().locator('.global-card-link').click();
   await expect(page).toHaveURL(/#\/polymarket\/tipster\/0x/);
-  await expect(page.getByRole('status')).toContainText('depende de autorização específica');
-  await page.getByRole('tab', { name: /Apostas fechadas/ }).click();
-  await expect(page.getByRole('tabpanel')).toContainText('posições fechadas');
+  await expect(page.getByRole('tabpanel')).toContainText('Nenhuma posição aberta');
+  await page.getByRole('tab', { name: 'Histórico' }).click();
+  await expect(page.getByRole('tabpanel')).toContainText('Nenhuma posição encerrada');
   expect(externalRequests).toEqual([]);
 });
 

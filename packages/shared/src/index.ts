@@ -15,6 +15,7 @@ export * from './telemetry.js';
 export * from './entitlements.js';
 export * from './polymarket.js';
 export * from './polymarket-ranking.js';
+export * from './polymarket-profile.js';
 export * from './polymarket-simulation.js';
 // STK-F2-16: favoritos, configuração de alertas de atividade e o job SILENCIOSO
 // do Composite Score. Nenhuma exportação daqui devolve o score: o serviço
@@ -294,3 +295,4 @@ export * from './telegram-commands.js';
 export * from './telegram-text.js';
 export * from './report-snapshots.js';
 export * from './report-snapshot-contract.js';
+export * from './polymarket-trades.js';

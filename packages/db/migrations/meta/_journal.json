@@ -225,6 +225,13 @@
       "when": 1790900000031,
       "tag": "0031_account_web_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1790900000032,
+      "tag": "0032_polymarket_trade_feed",
+      "breakpoints": true
     }
   ]
 }

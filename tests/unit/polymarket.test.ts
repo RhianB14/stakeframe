@@ -1,3 +1,5 @@
+import { readPolymarketTelegramConfig } from '../../apps/worker/src/polymarket-telegram.js';
+import { readPolymarketProfile } from '../../apps/api/src/polymarket-profile.js';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -464,5 +466,65 @@ describe('STK-F2-14 §15 — job parcial NAO e sucesso', () => {
   it('o teto de paginas existe e e finito: um backfill nao e infinito', () => {
     expect(LEADERBOARD_MAX_PAGES).toBeGreaterThan(0);
     expect(Number.isFinite(LEADERBOARD_MAX_PAGES)).toBe(true);
+  });
+});
+
+describe('perfil público Polymarket v2', () => {
+  it('mantém os filtros durante a paginação e usa o lucro realizado no histórico', async () => {
+    const wallet = '0x' + 'a'.repeat(40);
+    const fetchImpl = vi.fn(
+      async (_url: URL | RequestInfo) =>
+        new Response(
+          JSON.stringify({
+            data: [
+              {
+                proxy_wallet: wallet,
+                token_id: '123',
+                title: 'Mercado',
+                total_size: 50,
+                avg_price: 0.4,
+                realized_pnl: 10,
+                total_pnl: 12,
+              },
+            ],
+            pagination: { next_cursor: 'next' },
+          }),
+        ),
+    );
+    const result = await readPolymarketProfile(wallet, 'CLOSED', 'previous', fetchImpl);
+    expect(new URL(String(fetchImpl.mock.calls[0]?.[0])).searchParams.toString()).toBe(
+      `user=${wallet}&status=CLOSED&limit=50&cursor=previous`,
+    );
+    expect(result.positions[0]).toMatchObject({ entryCost: 20, pnl: 10, currentPrice: null });
+    expect(result.nextCursor).toBe('next');
+  });
+});
+
+describe('bot dedicado da Polymarket', () => {
+  it('fica desligado por padrão e exige bot distinto do recebimento de bilhetes', () => {
+    const ticket = {
+      token: '123456:' + 'x'.repeat(35),
+      chatId: '20',
+      userId: '20',
+      miniAppUrl: 'https://stakeframe.test',
+    };
+    expect(readPolymarketTelegramConfig({ TELEGRAM_ENABLED: 'true' }, ticket)).toBeNull();
+    const env = {
+      POLYMARKET_TELEGRAM_ENABLED: 'true',
+      POLYMARKET_TELEGRAM_BOT_TOKEN: '654321:' + 'a'.repeat(35),
+      POLYMARKET_TELEGRAM_CHAT_ID: '-10012345',
+      POLYMARKET_TELEGRAM_RECIPIENT_USER_ID: 'fixture-owner',
+      POLYMARKET_TELEGRAM_SITE_URL: 'https://stakeframe.test',
+    };
+    expect(readPolymarketTelegramConfig(env, ticket)).toMatchObject({
+      chatId: -10012345,
+      recipientUserId: 'fixture-owner',
+    });
+    expect(() =>
+      readPolymarketTelegramConfig(
+        { ...env, POLYMARKET_TELEGRAM_BOT_TOKEN: '123456:' + 'b'.repeat(35) },
+        ticket,
+      ),
+    ).toThrow('POLYMARKET_TELEGRAM_CONFIGURATION_INVALID');
   });
 });

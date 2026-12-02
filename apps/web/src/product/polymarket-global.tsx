@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   POLYMARKET_FAVORITES_LIMIT,
   POLYMARKET_GLOBAL_FILTER_LABELS,
@@ -10,6 +10,9 @@ import {
   polymarketFavoriteRemovedSchema,
   polymarketFavoritesResponseSchema,
   polymarketRankingSchema,
+  polymarketProfileSchema,
+  type PolymarketProfile,
+  type LeaderboardTimePeriod,
   formatExactDecimal,
   rankingSampleLabel,
   type PolymarketGlobalFilter,
@@ -24,6 +27,13 @@ import {
 import { ApiFailure, request } from './api.js';
 
 import { ProductErrorIcon } from './product-error-icon.js';
+
+const periodLabels = {
+  DAY: '24 horas',
+  WEEK: '7 dias',
+  MONTH: '30 dias',
+  ALL: 'Todo o período',
+} as const;
 
 const rankingSorts = [
   { value: 'PNL', label: 'PnL' },
@@ -66,6 +76,7 @@ const rankingSorts = [
  */
 export function PolymarketGlobalPage() {
   const [filter, setFilter] = useState<PolymarketGlobalFilter>('ALL');
+  const [period, setPeriod] = useState<LeaderboardTimePeriod>('MONTH');
   const [sort, setSort] = useState<PolymarketGlobalSort>('PNL');
   const [pageSize, setPageSize] = useState(12);
   const [page, setPage] = useState(1);
@@ -77,9 +88,9 @@ export function PolymarketGlobalPage() {
   const category = filter === 'ALL' ? 'OVERALL' : filter;
   const orderBy = sort === 'VOLUME' ? 'VOL' : 'PNL';
   const query = useQuery({
-    queryKey: ['polymarket', 'ranking', category, orderBy],
+    queryKey: ['polymarket', 'ranking', category, orderBy, period],
     queryFn: () => {
-      const params = new URLSearchParams({ category, timePeriod: 'MONTH', orderBy, limit: '100' });
+      const params = new URLSearchParams({ category, timePeriod: period, orderBy, limit: '100' });
       return request(`/api/v1/polymarket/ranking?${params}`, polymarketRankingSchema);
     },
     staleTime: 60_000,
@@ -115,10 +126,7 @@ export function PolymarketGlobalPage() {
       <div className="section-heading">
         <div>
           <h2 id="polymarket-global-title">{view?.title ?? 'Ranking global · Polymarket'}</h2>
-          <p>
-            {view?.subtitle ??
-              'Leaderboard mensal publicado pela Polymarket · valores em US$ da origem'}
-          </p>
+          <p>{view?.subtitle ?? 'Ranking oficial da Polymarket · valores em US$ da origem'}</p>
         </div>
         <span className="live-label" data-testid="global-count">
           {view
@@ -129,6 +137,24 @@ export function PolymarketGlobalPage() {
         </span>
       </div>
 
+      {!view ? (
+        <label>
+          Período
+          <select
+            value={period}
+            onChange={(event) => {
+              setPeriod(event.target.value as LeaderboardTimePeriod);
+              setPage(1);
+            }}
+          >
+            {Object.entries(periodLabels).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
       <div className="global-filters">
         <div className="global-filter-group" role="group" aria-label="Filtrar por categoria">
           {POLYMARKET_GLOBAL_FILTERS.map((option) => (
@@ -255,11 +281,21 @@ export function PolymarketGlobalPage() {
                   </header>
                   <dl className="global-metrics">
                     <div>
-                      <dt>P&amp;L · 30D</dt>
-                      <dd>{formatExactDecimal(trader.pnl)}</dd>
+                      <dt>Lucro · {periodLabels[period]}</dt>
+                      <dd
+                        className={
+                          trader.pnl.startsWith('-')
+                            ? 'pm-loss'
+                            : Number(trader.pnl) > 0
+                              ? 'pm-gain'
+                              : ''
+                        }
+                      >
+                        {formatExactDecimal(trader.pnl)}
+                      </dd>
                     </div>
                     <div>
-                      <dt>VOLUME · 30D</dt>
+                      <dt>Volume · {periodLabels[period]}</dt>
                       <dd>{formatExactDecimal(trader.vol)}</dd>
                     </div>
                   </dl>
@@ -323,9 +359,83 @@ export function PolymarketGlobalPage() {
   );
 }
 
+const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' });
+const probability = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 2 });
+const positionDate = new Intl.DateTimeFormat('pt-BR', {
+  dateStyle: 'short',
+  timeStyle: 'short',
+  timeZone: 'America/Sao_Paulo',
+});
+
 export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
   const [status, setStatus] = useState<'OPEN' | 'CLOSED'>('OPEN');
-  const displayName = wallet;
+  const [showSimulation, setShowSimulation] = useState(false);
+  const query = useInfiniteQuery({
+    queryKey: ['polymarket', 'positions', wallet, status],
+    initialPageParam: '',
+    queryFn: ({ pageParam, signal }) => {
+      const params = new URLSearchParams({ status });
+      if (pageParam) params.set('cursor', pageParam);
+      return request(
+        `/api/v1/polymarket/traders/${wallet}/positions?${params}`,
+        polymarketProfileSchema,
+
+        { signal },
+      );
+    },
+    getNextPageParam: (last, _pages, _param, params) =>
+      last.nextCursor && !params.includes(last.nextCursor) ? last.nextCursor : undefined,
+    staleTime: 30_000,
+  });
+  const rows = [
+    ...new Map(
+      query.data?.pages.flatMap((page) => page.positions.map((row) => [row.tokenId, row] as const)),
+    ).values(),
+  ];
+  const name = query.data?.pages.find((page) => page.name)?.name || wallet;
+  const sumPnl = rows.every((row) => row.pnl !== null)
+    ? rows.reduce((sum, row) => sum + (row.pnl ?? 0), 0)
+    : null;
+  const value = (amount: number | null) => (amount === null ? '—' : money.format(amount));
+  const price = (amount: number | null) => (amount === null ? '—' : probability.format(amount));
+
+  function exportPositions() {
+    const cell = (item: string | number | null) => {
+      const safe =
+        typeof item === 'string' && /^[\s]*[=+@-]|^[\t\r\n]/.test(item)
+          ? "'" + item
+          : String(item ?? '');
+      return '"' + safe.replaceAll('"', '""') + '"';
+    };
+    const csv = [
+      [
+        'Data da atividade',
+        'Mercado',
+        'Seleção',
+        'Preço de entrada',
+        'Cotação atual',
+        'Custo da posição (USD)',
+        'Resultado (USD)',
+      ],
+      ...rows.map((item) => [
+        item.activityAt === null ? null : new Date(item.activityAt * 1000).toISOString(),
+        item.title,
+        item.outcome,
+        item.entryPrice,
+        item.currentPrice,
+        item.entryCost,
+        item.pnl,
+      ]),
+    ]
+      .map((row) => row.map(cell).join(';'))
+      .join('\r\n');
+    const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8' }));
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `polymarket-${wallet}-${status.toLowerCase()}.csv`;
+    anchor.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 
   return (
     <section className="tipster-detail-page" aria-labelledby="tipster-detail-title">
@@ -334,49 +444,249 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
       </a>
       <header className="tipster-detail-heading">
         <div>
-          <span className="tipster-detail-kicker">PERFIL PÚBLICO · POLYMARKET</span>
-          <h2 id="tipster-detail-title">{displayName}</h2>
-          <p>CARTEIRA PÚBLICA · POLYMARKET</p>
+          <h2 id="tipster-detail-title">{name}</h2>
+          <p>{wallet}</p>
+          <a href={`https://polymarket.com/profile/${wallet}`} target="_blank" rel="noreferrer">
+            Ver na Polymarket ↗
+          </a>
         </div>
-        <span className="tipster-detail-rank">PERFIL</span>
+        <FavoriteStar proxyWallet={wallet} traderName={name} />
       </header>
-
-      <div className="tipster-position-tabs" role="tablist" aria-label="Apostas do tipster">
-        {(['OPEN', 'CLOSED'] as const).map((option) => {
-          const selected = status === option;
-          return (
-            <button
-              key={option}
-              id={`tipster-tab-${option.toLowerCase()}`}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              aria-controls="tipster-position-panel"
-              onClick={() => setStatus(option)}
-            >
-              {option === 'OPEN' ? 'Apostas abertas' : 'Apostas fechadas'}
-              <span>—</span>
-            </button>
-          );
-        })}
+      <div className="tipster-position-tabs" role="tablist" aria-label="Posições do tipster">
+        {(['OPEN', 'CLOSED'] as const).map((option) => (
+          <button
+            key={option}
+            id={`tipster-tab-${option}`}
+            type="button"
+            role="tab"
+            aria-selected={status === option}
+            aria-controls="tipster-position-panel"
+            onClick={() => setStatus(option)}
+          >
+            {option === 'OPEN' ? 'Posições abertas' : 'Histórico'}
+          </button>
+        ))}
       </div>
-
-      <div
-        className="tipster-position-panel"
-        id="tipster-position-panel"
-        role="tabpanel"
-        aria-labelledby={`tipster-tab-${status.toLowerCase()}`}
-        tabIndex={0}
-      >
-        <p className="tipster-position-state" role="status">
-          As posições {status === 'OPEN' ? 'abertas' : 'fechadas'} deste perfil não estão
-          disponíveis. A integração depende de autorização específica.
-        </p>
+      <div id="tipster-position-panel" role="tabpanel" aria-labelledby={`tipster-tab-${status}`}>
+        {query.isPending ? <p role="status">Carregando posições…</p> : null}
+        {query.isError ? (
+          <p role="alert">
+            Não foi possível carregar as posições.{' '}
+            <button type="button" onClick={() => void query.refetch()}>
+              Tentar novamente
+            </button>
+          </p>
+        ) : null}
+        {query.isSuccess && !rows.length ? (
+          <p>Nenhuma posição {status === 'OPEN' ? 'aberta' : 'encerrada'} encontrada.</p>
+        ) : null}
+        {rows.length ? (
+          <>
+            <dl className="global-metrics">
+              <div>
+                <dt>Posições carregadas</dt>
+                <dd>{rows.length}</dd>
+              </div>
+              <div>
+                <dt>
+                  {status === 'OPEN'
+                    ? 'Resultado estimado das posições carregadas'
+                    : 'Resultado realizado das posições carregadas'}
+                </dt>
+                <dd
+                  className={
+                    sumPnl === null || sumPnl === 0 ? '' : sumPnl > 0 ? 'pm-gain' : 'pm-loss'
+                  }
+                >
+                  {value(sumPnl)}
+                </dd>
+              </div>
+            </dl>
+            <div className="form-actions">
+              {status === 'CLOSED' ? (
+                <button
+                  type="button"
+                  aria-expanded={showSimulation}
+                  onClick={() => setShowSimulation((value) => !value)}
+                >
+                  Simular em unidades
+                </button>
+              ) : null}
+              <button type="button" onClick={exportPositions}>
+                Exportar CSV ({rows.length})
+              </button>
+            </div>
+            {status === 'CLOSED' && showSimulation ? <TraderSimulation rows={rows} /> : null}
+            <div className="pm-position-table pm-profile-positions">
+              <table className="product-table">
+                <thead>
+                  <tr>
+                    <th>Atividade</th>
+                    <th>Mercado</th>
+                    <th>Seleção</th>
+                    <th>Entrada</th>
+                    {status === 'OPEN' ? (
+                      <>
+                        <th>Cotação atual</th>
+                        <th>Custo da posição</th>
+                      </>
+                    ) : null}
+                    <th>{status === 'OPEN' ? 'Resultado estimado' : 'Resultado realizado'}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row) => (
+                    <tr key={row.tokenId}>
+                      <td data-label="Atividade">
+                        {row.activityAt === null ? '—' : positionDate.format(row.activityAt * 1000)}
+                      </td>
+                      <td data-label="Mercado">
+                        {row.eventSlug ? (
+                          <a
+                            href={`https://polymarket.com/event/${encodeURIComponent(row.eventSlug)}`}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            {row.title}
+                          </a>
+                        ) : (
+                          row.title
+                        )}
+                      </td>
+                      <td data-label="Seleção">{row.outcome}</td>
+                      <td data-label="Entrada">{price(row.entryPrice)}</td>
+                      {status === 'OPEN' ? (
+                        <>
+                          <td data-label="Cotação atual">{price(row.currentPrice)}</td>
+                          <td data-label="Custo da posição">{value(row.entryCost)}</td>
+                        </>
+                      ) : null}
+                      <td
+                        data-label="Resultado"
+                        className={
+                          row.pnl === null || row.pnl === 0
+                            ? ''
+                            : row.pnl > 0
+                              ? 'pm-gain'
+                              : 'pm-loss'
+                        }
+                      >
+                        {value(row.pnl)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        ) : null}
+        {query.hasNextPage ? (
+          <button
+            type="button"
+            disabled={query.isFetchingNextPage}
+            onClick={() => void query.fetchNextPage()}
+          >
+            {query.isFetchingNextPage ? 'Carregando…' : 'Carregar mais'}
+          </button>
+        ) : null}
       </div>
     </section>
   );
 }
+const monthOfPosition = new Intl.DateTimeFormat('pt-BR', {
+  month: 'short',
+  year: 'numeric',
+  timeZone: 'America/Sao_Paulo',
+});
+const units = new Intl.NumberFormat('pt-BR', {
+  maximumFractionDigits: 2,
+  minimumFractionDigits: 2,
+});
 
+function TraderSimulation({ rows }: { rows: PolymarketProfile['positions'] }) {
+  const eligible = rows
+    .flatMap((row) =>
+      row.activityAt === null || row.entryCost === null || row.entryCost <= 0 || row.pnl === null
+        ? []
+        : [{ date: row.activityAt, basis: row.entryCost, roi: row.pnl / row.entryCost }],
+    )
+    .sort((a, b) => a.date - b.date);
+  const historical: typeof eligible = [];
+  const comparable = eligible.flatMap((item) => {
+    const prior = historical.filter((entry) => entry.date < item.date).slice(-30);
+    historical.push(item);
+    if (prior.length < 10) return [];
+    const mean = prior.reduce((sum, entry) => sum + entry.basis, 0) / prior.length;
+    const relative = item.basis / mean;
+    const stake = relative < 0.75 ? 0.5 : relative > 1.25 ? 1.5 : 1;
+    return [{ ...item, stake }];
+  });
+  const monthly = new Map<string, { count: number; flat: number; weighted: number }>();
+  for (const item of comparable) {
+    const month = monthOfPosition.format(item.date * 1000);
+    const summary = monthly.get(month) ?? { count: 0, flat: 0, weighted: 0 };
+    summary.count += 1;
+    summary.flat += item.roi;
+    summary.weighted += item.roi * item.stake;
+    monthly.set(month, summary);
+  }
+  const flat = comparable.reduce((sum, item) => sum + item.roi, 0);
+  const risked = comparable.reduce((sum, item) => sum + item.stake, 0);
+  const weighted = comparable.reduce((sum, item) => sum + item.roi * item.stake, 0);
+  return (
+    <section className="panel" aria-label="Simulação histórica do perfil">
+      <h3>Simulação histórica em unidades</h3>
+      <p>
+        Considera as posições encerradas carregadas. O retorno usa o lucro realizado dividido pelo
+        custo estimado das compras, calculado com quantidade acumulada e preço médio de entrada. Usa
+        as condições históricas do trader, sem simular atraso ou custos adicionais de execução.
+      </p>
+      <p>
+        Na comparação por exposição, a entrada vale 0,50 U abaixo de 75% da média, 1,50 U acima de
+        125% e 1,00 U nos demais casos. A média usa até 30 posições anteriores da amostra, com
+        mínimo de 10.
+      </p>
+      {comparable.length ? (
+        <div className="pm-position-table">
+          <table className="product-table">
+            <thead>
+              <tr>
+                <th>Amostra comparável</th>
+                <th>1,00 U fixa</th>
+                <th>Por exposição</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th>
+                  {comparable.length} de {rows.length} posições
+                </th>
+                <td>
+                  {units.format(flat)} U · ROI {probability.format(flat / comparable.length)}
+                </td>
+                <td>
+                  {units.format(weighted)} U · ROI {probability.format(weighted / risked)}
+                </td>
+              </tr>
+              {[...monthly].map(([month, data]) => (
+                <tr key={month}>
+                  <th>
+                    {month} · {data.count}
+                  </th>
+                  <td>{units.format(data.flat)} U</td>
+                  <td>{units.format(data.weighted)} U</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="panel-footnote">Mês da última atividade da posição.</p>
+        </div>
+      ) : (
+        <p>Histórico insuficiente para comparar os dois métodos.</p>
+      )}
+    </section>
+  );
+}
 function TipsterCard({ card }: { card: GlobalCardView }) {
   return (
     <article

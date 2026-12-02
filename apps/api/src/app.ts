@@ -1,3 +1,4 @@
+import type { PolymarketTradeStore } from '@stakeframe/db';
 import { randomUUID } from 'node:crypto';
 import Fastify, { LogController } from 'fastify';
 import {
@@ -133,6 +134,7 @@ export function createApp(options: {
    * resposta inventada.
    */
   polymarketAlerts?: PolymarketAlertsService;
+  polymarketTrades?: PolymarketTradeStore;
   /** Handle do banco: a confirmação do preview precisa do serviço de importação. */
   database?: Database;
   telemetry?: TelemetryHandle;
@@ -356,6 +358,7 @@ export function createApp(options: {
       options.polymarketRanking
         ? (proxyWallet: string) => options.polymarketRanking!.traderNameOf(proxyWallet)
         : undefined,
+      options.polymarketTrades,
     );
     app.get('/api/openapi.json', { schema: { hide: true } }, async () => app.swagger());
   });

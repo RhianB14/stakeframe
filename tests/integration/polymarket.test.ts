@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { createDatabase, requireDatabaseUrl, type Database } from '../../packages/db/src/index.js';
 import { migrateLocalDatabase } from '../../packages/db/src/migrate.js';
 import { createPolymarketStore } from '../../packages/db/src/polymarket.js';
+import { createPolymarketTradeStore } from '../../packages/db/src/polymarket-trades.js';
 import { createPolymarketRankingStore } from '../../packages/db/src/polymarket-ranking.js';
 import { createApp } from '../../apps/api/src/app.js';
 import type { OwnerAuth } from '../../apps/api/src/auth.js';
@@ -143,6 +144,66 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
     } finally {
       await app.close();
     }
+  });
+  it('persiste checkpoint e operações deduplicadas e compara exposição com compras anteriores', async () => {
+    const trades = createPolymarketTradeStore(database);
+    const wallet = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const timestamp = 1796200000;
+    const operations = Array.from({ length: 11 }, (_, index) => ({
+      id: 'sample-' + index,
+      wallet,
+      timestamp: timestamp + index,
+      market: 'Mercado de teste',
+      eventSlug: 'mercado',
+      tokenId: '1',
+      outcome: 'Sim',
+      side: 'BUY' as const,
+      price: 0.5,
+      quantity: index === 10 ? 40 : 10,
+    }));
+    await trades.record(wallet, timestamp + 20, operations);
+    await trades.record(wallet, timestamp + 19, operations);
+    expect(await trades.cursor(wallet)).toBe(timestamp + 20);
+    const result = await trades.recent([wallet]);
+    expect(result.updatedAt).toBeTruthy();
+    expect(result.trades).toHaveLength(11);
+    expect(result.trades[0]?.exposure).toEqual({ multiple: 4, sample: 10 });
+    expect(result.trades[1]?.exposure).toBeNull();
+    expect((await trades.recent(['0x' + 'b'.repeat(40)])).trades).toEqual([]);
+  });
+  it('reserva no máximo uma entrega por operação e aplica a cota diária', async () => {
+    const trades = createPolymarketTradeStore(database);
+    const organizationId = randomUUID();
+    const userId = 'trade-alert-fixture';
+    await database.pool.query('insert into auth."user"(id,name,email) values ($1,$2,$3)', [
+      userId,
+      'Fixture',
+      'trade-alerts@stk.test',
+    ]);
+    await database.pool.query('insert into core.organization (id,name) values ($1,$2)', [
+      organizationId,
+      'Trade alerts',
+    ]);
+    await database.pool.query(
+      "insert into core.membership (organization_id,user_id,role) values ($1,$2,'owner')",
+      [organizationId, userId],
+    );
+    await trades.setAlertMode(organizationId, userId, 'all');
+    const day = new Date().toISOString().slice(0, 10);
+    const args = {
+      organizationId,
+      userId,
+      tradeId: 'once',
+      day,
+      timezone: 'UTC',
+      limit: 1,
+      mode: 'all' as const,
+    };
+    const claimed = await Promise.all([trades.claimDelivery(args), trades.claimDelivery(args)]);
+    expect(claimed.filter(Boolean)).toHaveLength(1);
+    expect(await trades.claimDelivery({ ...args, tradeId: 'another' })).toBe(false);
+    await trades.completeDelivery(organizationId, userId, args.tradeId, true);
+    expect(await trades.claimDelivery({ ...args, limit: 2 })).toBe(false);
   });
   beforeEach(async () => {
     await database.pool.query(
@@ -573,7 +634,7 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
       expect(retention.aggregate).toBeGreaterThan(retention.trade);
     });
 
-    it('o escopo excluido nao existe: nenhuma ordem, aposta ou trade gravado', async () => {
+    it('o schema de leitura inclui operações públicas sem tabelas de execução', async () => {
       // A ausencia e a prova do escopo excluido (§9.1): a unica entidade e
       // o trader do leaderboard.
       const tables = (
@@ -604,21 +665,17 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
         'polymarket_score_run',
         'polymarket_series',
         'polymarket_simulation',
+        'polymarket_trade_alert_preference',
+        'polymarket_trade_delivery',
+        'polymarket_trade_feed',
+        'polymarket_trade_sync',
         'polymarket_trader',
       ]);
       // E o que a F2-17 NAO pode ter criado: nenhuma tabela de ordem, aposta,
       // execucao ou wallet — `execute` entrou na lista de termos proibidos
       // exatamente por causa da 0030.
       for (const table of tables) {
-        for (const forbidden of [
-          'order',
-          'bet',
-          'trade',
-          'position',
-          'kalshi',
-          'wallet',
-          'execute',
-        ]) {
+        for (const forbidden of ['order', 'bet', 'position', 'kalshi', 'wallet', 'execute']) {
           expect(table.split('_')).not.toContain(forbidden);
         }
       }
