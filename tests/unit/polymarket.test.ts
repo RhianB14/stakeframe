@@ -51,7 +51,10 @@ const REAL_ENTRY = {
 
 /** O corpo bruto real, com os numeros COMO TEXTO — o que a origem escreve. */
 const REAL_BODY = JSON.stringify([REAL_ENTRY]);
-const v2Body = (rows: (typeof REAL_ENTRY)[], cursor: string | null = null) =>
+const v2Body = (
+  rows: (Omit<typeof REAL_ENTRY, 'rank' | 'proxyWallet'> & { rank: string; proxyWallet: string })[],
+  cursor: string | null = null,
+) =>
   JSON.stringify({
     data: rows.map((row) => ({
       rank: row.rank,
