@@ -10,43 +10,11 @@ import {
 } from '@stakeframe/shared';
 import { IntegrationError, readBounded } from './http.js';
 
-/**
- * STK-F2-14 — o cliente da API oficial do leaderboard Polymarket.
- *
- * O contrato deste arquivo foi VERIFICADO contra a origem, e as conclusoes
- * estao comentadas aqui e em `packages/shared/src/polymarket.ts`. O resumo do
- * que os probes viram de verdade:
- *
- *   host      data-api.polymarket.com   (gamma/clob devolvem 404 neste path)
- *   path      /v1/leaderboard
- *   resposta  ARRAY JSON direto, sem envelope
- *   limite    50 por chamada (teto duro; limit=51 devolve 50)
- *   orderBy   PNL | VOL   (VOLUME/PROFIT/RATIO => 400)
- *   category  OVERALL     (qualquer outro => 400)
- *
- * O que este cliente NAO faz, deliberadamente:
- *
- *  - NAO serializa numeros. A resposta e lida do TEXTO do corpo e cada
- *    `vol`/`pnl` e capturado como LITERAL. Um `JSON.parse` normal ja teria
- *    degradado `2666493.7190210004` para o double mais proximo, e esse
- *    double, reformatado, nao volta ao literal.
- *
- *  - NAO da `float` para o banco, em nenhuma hipotese. O que sai daqui e
- *    string decimal exata.
- *
- *  - NAO confia em pagina cheia para dizer que acabou. A origem entrega
- *    pagina cheia em `offset=5000`, entao a ultima pagina CURTA e o unico
- *    sinal de fim — e ainda assim e um sinal OBSERVADO, nao declarado.
- *
- *  - NAO repete chamada cujo resultado e incerto. Um timeout depois do envio
- *    pode ter gravado algo; repetir seria duplicar por ignorancia. O codigo
- *    `POLYMARKET_UNCERTAIN` e distinto do erro de status justamente para que
- *    o chamador decida com essa distincao a vista.
- */
+/** Cliente da Data API v2 do Polymarket. Preserva os literais decimais e segue o cursor retornado pela origem. */
 
 // O host que RESPONDEU. Os outros dois devolvem 404 neste mesmo path.
 const LEADERBOARD_ORIGIN = 'https://data-api.polymarket.com';
-const LEADERBOARD_PATH = '/v1/leaderboard';
+const LEADERBOARD_PATH = '/v2/leaderboard';
 
 /** Teto de corpo: uma pagina de 50 linhas cabe folgadamente em 1 MiB. */
 const MAX_BODY_BYTES = 1_048_576;
@@ -57,7 +25,7 @@ const DEFAULT_TIMEOUT_MS = 20_000;
 /** Token numerico aceito como decimal exato: ate 18 inteiros e 18 decimais. */
 const EXACT_DECIMAL = /^-?(?:0|[1-9][0-9]{0,17})(?:\.[0-9]{1,18})?$/;
 
-/** Forma de um numero JSON, incluindo notacao cientifica (que recusamos). */
+/** Forma de um numero JSON, incluindo notacao cientifica. */
 const JSON_NUMBER = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/;
 
 export type LeaderboardClientOptions = {
@@ -71,7 +39,7 @@ export type LeaderboardClientOptions = {
 export type FetchedPage = {
   offset: number;
   entries: LeaderboardPage;
-  /** A pagina veio com menos registros que o teto? So entao observamos fim. */
+  nextCursor: string | null;
   observedEnd: boolean;
 };
 
@@ -79,6 +47,7 @@ export type LeaderboardClient = {
   fetchPage(params: {
     window: LeaderboardWindow;
     offset: number;
+    cursor?: string | undefined;
     limit?: number;
   }): Promise<FetchedPage>;
   window(
@@ -88,6 +57,35 @@ export type LeaderboardClient = {
   ): LeaderboardWindow;
 };
 
+function normalizeNumberToken(token: string): string {
+  if (EXACT_DECIMAL.test(token)) return token;
+  const [coefficient, exponent] = token.toLowerCase().split('e');
+  const shift = Number(exponent ?? '0');
+  if (!coefficient || !Number.isSafeInteger(shift) || Math.abs(shift) > 100) return token;
+  const negative = coefficient.startsWith('-');
+  const [integer = '', fraction = ''] = coefficient.replace(/^-/, '').split('.');
+  const digits = integer + fraction;
+  const point = integer.length + shift;
+  const whole = (point > 0 ? digits.slice(0, point).padEnd(point, '0') : '0').replace(
+    /^0+(?=\d)/,
+    '',
+  );
+  if (whole.length > 18) return token;
+  const decimals = point < 0 ? '0'.repeat(-point) + digits : digits.slice(point);
+  if (decimals.length <= 18)
+    return (negative ? '-' : '') + whole + (decimals ? '.' + decimals : '');
+
+  // Match PostgreSQL numeric(38, 18) rounding without converting the value to a float.
+  const retained = BigInt(whole + decimals.slice(0, 18));
+  const rounded = retained + (decimals.charAt(18) >= '5' ? 1n : 0n);
+  const serialized = rounded.toString().padStart(19, '0');
+  const fractional = serialized.slice(-18).replace(/0+$/, '');
+  return (
+    (negative && rounded !== 0n ? '-' : '') +
+    serialized.slice(0, -18) +
+    (fractional ? '.' + fractional : '')
+  );
+}
 /**
  * Reescreve o corpo para que um `JSON.parse` devolva os numeros como TEXTO.
  *
@@ -136,15 +134,14 @@ export function withLiteralDecimals(body: string): unknown {
     if (char === '-' || (char >= '0' && char <= '9')) {
       const rest = body.slice(cursor);
       const token = JSON_NUMBER.exec(rest)?.[0];
-      if (token && EXACT_DECIMAL.test(token)) {
-        literals.push(token);
+      const normalized = token && normalizeNumberToken(token);
+      if (token && normalized && EXACT_DECIMAL.test(normalized)) {
+        literals.push(normalized);
         out += `"__pm${nonce}l${literals.length - 1}__"`;
         cursor += token.length;
         continue;
       }
-      // Token fora do formato (notacao cientifica, gigante demais): fica
-      // como numero e o schema vai recusar a linha, que e o comportamento
-      // correto quando a origem sai do contrato.
+      // Valores fora da faixa continuam numéricos e são recusados pelo schema.
       out += token ?? char;
       cursor += token ? token.length : 1;
       continue;
@@ -205,6 +202,7 @@ export function createPolymarketLeaderboardClient(
   async function fetchPage(params: {
     window: LeaderboardWindow;
     offset: number;
+    cursor?: string | undefined;
     limit?: number;
   }): Promise<FetchedPage> {
     const { window: win, offset } = params;
@@ -214,10 +212,10 @@ export function createPolymarketLeaderboardClient(
     const limit = Math.min(params.limit ?? LEADERBOARD_PAGE_LIMIT, LEADERBOARD_PAGE_LIMIT);
     const url = new URL(LEADERBOARD_PATH, LEADERBOARD_ORIGIN);
     url.searchParams.set('category', win.category);
-    url.searchParams.set('timePeriod', win.timePeriod);
-    url.searchParams.set('orderBy', win.orderBy);
+    url.searchParams.set('time_period', win.timePeriod);
+    url.searchParams.set('sort_by', win.orderBy === 'VOL' ? 'VOLUME' : win.orderBy);
     url.searchParams.set('limit', String(limit));
-    url.searchParams.set('offset', String(offset));
+    if (params.cursor) url.searchParams.set('cursor', params.cursor);
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -255,7 +253,34 @@ export function createPolymarketLeaderboardClient(
     const body = (await readBounded(response, maxBodyBytes)).toString('utf8');
 
     // So aqui os numeros viram LITERAL. O `readBounded` ja garantiu o teto.
-    const result = leaderboardPageSchema.safeParse(withLiteralDecimals(body));
+    const envelope = withLiteralDecimals(body) as {
+      data?: Record<string, unknown>[];
+      pagination?: { next_cursor?: unknown; has_more?: unknown };
+    } | null;
+    const nextCursor = envelope?.pagination?.next_cursor;
+    if (
+      !Array.isArray(envelope?.data) ||
+      envelope.data.length > limit ||
+      !(nextCursor === null || (typeof nextCursor === 'string' && nextCursor.length > 0)) ||
+      envelope.pagination?.has_more !== (nextCursor !== null)
+    ) {
+      throw new IntegrationError('POLYMARKET_CONTRACT_VIOLATION', { offset });
+    }
+    const result = leaderboardPageSchema.safeParse(
+      envelope.data.map(
+        (row) =>
+          row && {
+            rank: row.rank,
+            proxyWallet: row.user_id,
+            userName: row.user_name,
+            xUsername: row.x_username,
+            verifiedBadge: row.verified,
+            profileImage: row.profile_image,
+            vol: row.volume,
+            pnl: row.pnl,
+          },
+      ),
+    );
     if (!result.success) {
       throw new IntegrationError('POLYMARKET_CONTRACT_VIOLATION', {
         offset,
@@ -269,10 +294,8 @@ export function createPolymarketLeaderboardClient(
     return {
       offset,
       entries,
-      // So uma pagina MENOR que o limite observado sugere fim. Uma pagina
-      // cheia nunca prova que acabou: a origem entrega pagina cheia em
-      // offset arbitrario.
-      observedEnd: entries.length < limit,
+      nextCursor,
+      observedEnd: nextCursor === null,
     };
   }
 

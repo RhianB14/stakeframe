@@ -148,6 +148,9 @@ export function createPolymarketIngestJob(database: Database, options: Options =
     });
 
     const pages: IngestedPage[] = [];
+    const seenWallets = new Set<string>();
+    const seenCursors = new Set<string>();
+    let nextCursor: string | undefined;
     const errors: string[] = [];
     let accepted = 0;
     const rejected = 0;
@@ -165,7 +168,17 @@ export function createPolymarketIngestJob(database: Database, options: Options =
       while (attempt < MAX_ATTEMPTS_PER_PAGE) {
         attempt += 1;
         try {
-          const page = await client.fetchPage({ window, offset });
+          const page = await client.fetchPage({ window, offset, cursor: nextCursor });
+          if (page.nextCursor !== null && seenCursors.has(page.nextCursor)) {
+            throw new IntegrationError('POLYMARKET_CURSOR_LOOP');
+          }
+          const wallets = new Set(page.entries.map((entry) => entry.proxyWallet.toLowerCase()));
+          if (
+            wallets.size !== page.entries.length ||
+            [...wallets].some((wallet) => seenWallets.has(wallet))
+          ) {
+            throw new IntegrationError('POLYMARKET_PAGE_OVERLAP');
+          }
           const inserted = await store.recordPage({
             seriesId,
             page: {
@@ -180,9 +193,9 @@ export function createPolymarketIngestJob(database: Database, options: Options =
             window,
           });
           accepted += inserted;
-          // Uma pagina inteira que volta vazia e um resultado VALIDO: a
-          // origem pode legitimately ter menos trader que o limite nesse
-          // offset, e isso e o sinal de fim observado.
+          for (const wallet of wallets) seenWallets.add(wallet);
+          if (page.nextCursor !== null) seenCursors.add(page.nextCursor);
+          nextCursor = page.nextCursor ?? undefined;
           cursor = offset;
           pages.push({
             offset,
@@ -199,7 +212,12 @@ export function createPolymarketIngestJob(database: Database, options: Options =
           const code = error instanceof IntegrationError ? error.code : 'POLYMARKET_UNCERTAIN';
           // Incerto nao se repete: a resposta pode ter sido processada pela
           // origem e repeticao seria duplicar por ignorancia.
-          if (code === 'POLYMARKET_UNCERTAIN' || attempt >= MAX_ATTEMPTS_PER_PAGE) {
+          if (
+            code === 'POLYMARKET_UNCERTAIN' ||
+            code === 'POLYMARKET_PAGE_OVERLAP' ||
+            code === 'POLYMARKET_CURSOR_LOOP' ||
+            attempt >= MAX_ATTEMPTS_PER_PAGE
+          ) {
             failedPages += 1;
             const retryAfter =
               error instanceof IntegrationError

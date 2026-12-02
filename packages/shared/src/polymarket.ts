@@ -1,52 +1,6 @@
 import { z } from 'zod';
 
-/**
- * STK-F2-14 — o CONTRATO VERIFICADO da ingestão Polymarket.
- *
- * Este arquivo é a tradução do que foi OBSERVADO no endpoint oficial, não do
- * que a documentação promete. Cada afirmação abaixo tem um probe atrás dela:
- *
- *  - O HOST é `data-api.polymarket.com`. Os hosts `gamma-api.polymarket.com`
- *    e `clob.polymarket.com` devolvem `404 page not found` no MESMO caminho
- *    `/v1/leaderboard` (verificado). O cliente aponta para o host que respondeu.
- *
- *  - O PATH é `/v1/leaderboard` e a resposta 200 é um ARRAY JSON puro, sem
- *    envelope: `[{...}, {...}]` (verificado — a documentação descreve apenas o
- *    array também, e a resposta real concorda).
- *
- *  - `limit` é TETO DURO de 50. `limit=51` NÃO dá erro: devolve 50 itens. O
- *    cliente pede 50 e trata qualquer resposta maior como violação de contrato
- *    (`LEADERBOARD_PAGE_TOO_LARGE`), em vez de confiar no corte silencioso.
- *
- - `offset` NÃO é validado pela origem. `offset=1001` e `offset=5000`
-   respondem `200` com a página cheia, o que prova que existe uma parede de
-   paginação que a origem não documenta: ela entrega páginas até um offset
-   arbitrário sem nunca declarar fim. Por isso a COMPLETUDE é um estado
-   nosso (`truncated` / `partial`), nunca a ausência de linhas.
- *
- *  - `orderBy` ACEITA apenas `PNL` e `VOL`. `VOLUME`, `PROFIT`, `RATIO`,
- *    `AMOUNT` devolvem `400 {"error":"invalid order by parameter"}` (verificado).
- *    `category` aceita apenas `OVERALL` — qualquer outro valor devolve
- *    `400 {"error":"invalid category parameter"}` (verificado).
- *
- *  - `vol` e `pnl` chegam como NÚMERO JSON — isto é, já approveitados por IEEE-754
- *    antes de qualquer código nosso. A resposta real traz `2666493.7190210004`,
- *    um valor que NÃO sobrevive a um `number` do JavaScript sem perda. Por isso o
- *    campo do contrato é `decimalToken`: o LITERAL DE TEXTO do JSON, capturado
- *    antes do parse, e é ele — nunca um float — que vai para o banco. Ver
- *    `decimalTokenSchema` e o teste de exatidão.
- *
- *  - `rank` chega como STRING (`"1"`, `"2"`), não como número. Isso importa:
- *    `rank` é uma posição declarada pela origem e entra como texto, porque um
- *    inteiro de ordenação não pode ser reinterpretado como medida.
- *
- *  - `proxyWallet` é a identidade do trader (`^0x[a-fA-F0-9]{40}$`). É ela que
- *    compõe a chave de origem: NUNCA o `txHash`, que é anulável e, sozinho,
- *    não distingue duas observações da MESMA entidade.
- *
- * Não há chave de API: a API é pública. Não há PII no payload — a carteira é
- * um identificador público on-chain.
- */
+/** Contrato normalizado do ranking. O cliente adapta a resposta da Data API antes da validação. */
 
 // ---------------------------------------------------------------------------
 // Literais decimais exatos
@@ -122,11 +76,7 @@ export const leaderboardEntrySchema = z.strictObject({
 });
 export type LeaderboardEntry = z.infer<typeof leaderboardEntrySchema>;
 
-/**
- * A resposta da origem é um ARRAY direto. O envelope
- * `{error: "..."}` (400/500) é recusado por este schema, e o cliente trata
- * corpo não-lista como erro de contrato, não como lista vazia.
- */
+/** Valida as linhas normalizadas extraídas de data no envelope da API. */
 export const leaderboardPageSchema = z
   .array(leaderboardEntrySchema)
   .max(50, 'LEADERBOARD_PAGE_TOO_LARGE');
