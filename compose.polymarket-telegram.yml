@@ -1,0 +1,20 @@
+services:
+  worker:
+    environment:
+      POLYMARKET_TELEGRAM_ENABLED: 'true'
+      POLYMARKET_TELEGRAM_SITE_URL: ${POLYMARKET_TELEGRAM_SITE_URL:?StakeFrame HTTPS URL required}
+      POLYMARKET_TELEGRAM_BOT_TOKEN_FILE: /run/secrets/polymarket_telegram_bot_token
+      POLYMARKET_TELEGRAM_CHAT_ID_FILE: /run/secrets/polymarket_telegram_chat_id
+      POLYMARKET_TELEGRAM_RECIPIENT_USER_ID_FILE: /run/secrets/polymarket_telegram_recipient_user_id
+    secrets:
+      - polymarket_telegram_bot_token
+      - polymarket_telegram_chat_id
+      - polymarket_telegram_recipient_user_id
+
+secrets:
+  polymarket_telegram_bot_token:
+    file: ${POLYMARKET_TELEGRAM_BOT_TOKEN_SECRET_FILE:?Dedicated bot token file required}
+  polymarket_telegram_chat_id:
+    file: ${POLYMARKET_TELEGRAM_CHAT_ID_SECRET_FILE:?Destination chat file required}
+  polymarket_telegram_recipient_user_id:
+    file: ${POLYMARKET_TELEGRAM_RECIPIENT_USER_ID_SECRET_FILE:?StakeFrame user ID file required}

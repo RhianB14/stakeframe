@@ -320,7 +320,10 @@ function object(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-export function createTelegramClient(config: TelegramConfig, fetchImpl: typeof fetch = fetch) {
+export function createTelegramClient(
+  config: Pick<TelegramConfig, 'token'>,
+  fetchImpl: typeof fetch = fetch,
+) {
   async function call(method: 'getUpdates' | 'getFile', body: object, stop: AbortSignal) {
     const signal = AbortSignal.any([stop, AbortSignal.timeout(40_000)]);
     try {

@@ -16,6 +16,7 @@ import { startFreebetAlerts } from './freebet-alerts.js';
 import { startPolymarketTradeFeed } from './polymarket-trade-feed.js';
 import { startPolymarketAlerts } from './polymarket-alerts.js';
 import { startReportCadence } from './report-cadence.js';
+import { readPolymarketTelegramConfig } from './polymarket-telegram.js';
 import { readTelegramConfig } from './telegram.js';
 import { createBudgetProbe } from './budget.js';
 import { initTelemetry, readTelemetryConfig } from './telemetry.js';
@@ -49,6 +50,7 @@ async function main() {
   // Telegram configurado, o job é um no-op declarado, e o relatório continua
   // disponível na página privada da conta.
   const telegram = readTelegramConfig(process.env);
+  const polymarketTelegram = readPolymarketTelegramConfig(process.env, telegram);
   const reports = telegram ? startReportCadence(database, telegram) : undefined;
   try {
     await assertRecoveryReviewed(database);
@@ -68,7 +70,7 @@ async function main() {
     events = startEventSearch(database, process.env);
     freebets = startFreebetAlerts(database, process.env);
     polymarketAlerts = startPolymarketAlerts(database, process.env);
-    tradeFeed = startPolymarketTradeFeed(database, telegram);
+    tradeFeed = startPolymarketTradeFeed(database, polymarketTelegram);
   } catch (error) {
     await integrations.stop();
     await monthlyUnits.stop();

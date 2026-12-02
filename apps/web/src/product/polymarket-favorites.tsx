@@ -528,7 +528,8 @@ function FavoriteTradeFeed() {
             </select>
           </Field>
           <p className="panel-footnote">
-            Usa a conta Telegram vinculada, o horário de silêncio e o limite diário configurado.
+            Usa o Telegram dedicado à Polymarket, com o horário de silêncio e o limite diário
+            configurado.
           </p>
           {alertMode.isError ? <p role="alert">Não foi possível salvar os avisos.</p> : null}
         </div>

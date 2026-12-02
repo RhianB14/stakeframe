@@ -1,3 +1,4 @@
+import { readPolymarketTelegramConfig } from '../../apps/worker/src/polymarket-telegram.js';
 import { readPolymarketProfile } from '../../apps/api/src/polymarket-profile.js';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
@@ -496,5 +497,34 @@ describe('perfil público Polymarket v2', () => {
     );
     expect(result.positions[0]).toMatchObject({ entryCost: 20, pnl: 10, currentPrice: null });
     expect(result.nextCursor).toBe('next');
+  });
+});
+
+describe('bot dedicado da Polymarket', () => {
+  it('fica desligado por padrão e exige bot distinto do recebimento de bilhetes', () => {
+    const ticket = {
+      token: '123456:' + 'x'.repeat(35),
+      chatId: '20',
+      userId: '20',
+      miniAppUrl: 'https://stakeframe.test',
+    };
+    expect(readPolymarketTelegramConfig({ TELEGRAM_ENABLED: 'true' }, ticket)).toBeNull();
+    const env = {
+      POLYMARKET_TELEGRAM_ENABLED: 'true',
+      POLYMARKET_TELEGRAM_BOT_TOKEN: '654321:' + 'a'.repeat(35),
+      POLYMARKET_TELEGRAM_CHAT_ID: '-10012345',
+      POLYMARKET_TELEGRAM_RECIPIENT_USER_ID: 'fixture-owner',
+      POLYMARKET_TELEGRAM_SITE_URL: 'https://stakeframe.test',
+    };
+    expect(readPolymarketTelegramConfig(env, ticket)).toMatchObject({
+      chatId: -10012345,
+      recipientUserId: 'fixture-owner',
+    });
+    expect(() =>
+      readPolymarketTelegramConfig(
+        { ...env, POLYMARKET_TELEGRAM_BOT_TOKEN: '123456:' + 'b'.repeat(35) },
+        ticket,
+      ),
+    ).toThrow('POLYMARKET_TELEGRAM_CONFIGURATION_INVALID');
   });
 });

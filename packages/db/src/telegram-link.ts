@@ -419,17 +419,6 @@ export function createTelegramLinkService(database: Database) {
   }
 
   /** Estado do próprio vínculo; nunca o de terceiros. Ausente é `unknown`, não erro. */
-  async function activeTelegramUserId(input: {
-    userId: string;
-    organizationId: string;
-  }): Promise<number | null> {
-    assertUserId(input.userId);
-    return inTransaction(input.organizationId, async (client) => {
-      const link = await readActiveLink(client, input.organizationId, input.userId);
-      const id = Number(link?.telegram_user_id);
-      return Number.isSafeInteger(id) && id > 0 ? id : null;
-    });
-  }
   async function linkStatus(input: {
     userId: string;
     organizationId: string;
@@ -557,7 +546,6 @@ export function createTelegramLinkService(database: Database) {
     claimTelegramAccount,
     revokeLink,
     linkStatus,
-    activeTelegramUserId,
     resolveSession,
     recordBotUsername,
     botUsername,

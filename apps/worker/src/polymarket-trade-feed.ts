@@ -3,7 +3,6 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import {
   createNotificationService,
-  createTelegramLinkService,
   createFreebetService,
   createPolymarketAlertsService,
   createPolymarketTradeStore,
@@ -18,7 +17,8 @@ import {
   type PolymarketTrade,
 } from '@stakeframe/shared';
 
-import { createTelegramClient, type TelegramConfig } from './telegram.js';
+import { createTelegramClient } from './telegram.js';
+import type { PolymarketTelegramConfig } from './polymarket-telegram.js';
 
 const tradePage = z.object({
   data: z
@@ -44,7 +44,10 @@ const tradePage = z.object({
 const INTERVAL_MS = 5_000;
 const OVERLAP_SECONDS = 120;
 
-export function startPolymarketTradeFeed(database: Database, telegram: TelegramConfig | null) {
+export function startPolymarketTradeFeed(
+  database: Database,
+  telegram: PolymarketTelegramConfig | null,
+) {
   const store = createPolymarketTradeStore(database);
   const alerts = createPolymarketAlertsService(database);
   const notifications = createNotificationService(database);
@@ -174,9 +177,9 @@ export function startPolymarketTradeFeed(database: Database, telegram: TelegramC
       ).catch(() => undefined);
     }
   })();
-  async function notify(config: TelegramConfig) {
+  async function notify(config: PolymarketTelegramConfig) {
     const client = createTelegramClient(config);
-    const links = createTelegramLinkService(database);
+
     const finance = createFreebetService(database);
     const now = new Date();
     const usd = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' });
@@ -186,8 +189,7 @@ export function startPolymarketTradeFeed(database: Database, telegram: TelegramC
       const { organizationId } = context;
       const pref = await store.alertPreference(organizationId, userId);
       if (!pref || pref.mode === 'off') continue;
-      const chat = await links.activeTelegramUserId({ organizationId, userId });
-      if (!chat || String(chat) !== config.userId) continue;
+      if (userId !== config.recipientUserId) continue;
       const settings = await finance.preferences(context, userId);
       const day = localDayIn(now, settings.timezone);
       if (
@@ -228,13 +230,13 @@ export function startPolymarketTradeFeed(database: Database, telegram: TelegramC
           }))
         )
           continue;
-        const url = new URL(config.miniAppUrl);
+        const url = new URL(config.siteUrl);
         url.pathname = '/';
         url.hash = '/polymarket/tipster/' + trade.wallet;
         let delivered = false;
         try {
           await client.sendMessage(
-            chat,
+            config.chatId,
             [
               'Polymarket · Compra de favorito',
               favorite.userName || trade.wallet,
