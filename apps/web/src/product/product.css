@@ -13251,10 +13251,10 @@
   margin-block: 1rem;
 }
 .pm-gain {
-  color: #a3e635;
+  color: var(--web-accent);
 }
 .pm-loss {
-  color: #ff6467;
+  color: var(--web-negative);
 }
 .pm-feed-list {
   display: grid;
