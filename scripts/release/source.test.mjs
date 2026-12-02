@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { validateSource, requiredChecks } from './source.mjs';
+import { findPushCi, validateSource, requiredChecks } from './source.mjs';
 
 const sha = 'a'.repeat(40);
 const branch = { commit: { sha } };
@@ -54,4 +54,21 @@ test('refuses missing, skipped, duplicate and unsuccessful architecture evidence
         jobs.map((job) => (job.name === 'browser-arm64-check' ? { ...job, conclusion } : job)),
       ),
     );
+});
+
+test('finds the exact CI run through commit checks when the workflow index is empty', async () => {
+  const details = 'https://github.com/RhianB14/stakeframe/actions/runs/123/job/456';
+  const check = { name: 'format-check', app: { slug: 'github-actions' }, details_url: details };
+  const lookup = (checks) => async (path) => {
+    if (path.startsWith('actions/workflows/')) return { workflow_runs: [] };
+    if (path === `commits/${sha}/check-runs?per_page=100`) return { check_runs: checks };
+    assert.equal(path, 'actions/runs/123');
+    return run;
+  };
+  const found = await findPushCi(lookup([check]), sha);
+  assert.equal(validateSource(sha, branch, found, jobs).ciRunId, 123);
+  await assert.rejects(findPushCi(lookup([{ ...check, app: { slug: 'other-app' } }]), sha));
+  await assert.rejects(
+    findPushCi(lookup([check, { ...check, details_url: details.replace('/123/', '/124/') }]), sha),
+  );
 });

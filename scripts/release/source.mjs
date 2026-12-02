@@ -33,6 +33,26 @@ export function validateSource(sha, branch, runs, jobs) {
   return { version: 1, sourceSha: sha, ciRunId: run.id, checks: requiredChecks };
 }
 
+export async function findPushCi(api, sha) {
+  const result = await api(`actions/workflows/ci.yml/runs?head_sha=${sha}&event=push&per_page=1`);
+  if (result.workflow_runs.length !== 0) return result.workflow_runs;
+
+  const checkRuns = await api(`commits/${sha}/check-runs?per_page=100`);
+  const ids = new Set();
+  for (const check of checkRuns.check_runs) {
+    if (check.app?.slug !== 'github-actions' || !requiredChecks.includes(check.name)) continue;
+    const match =
+      /^https:\/\/github\.com\/RhianB14\/stakeframe\/actions\/runs\/([1-9]\d*)\/job\/[1-9]\d*$/.exec(
+        check.details_url ?? '',
+      );
+    if (match) ids.add(match[1]);
+  }
+  assert.equal(ids.size, 1, 'RELEASE_CI_RUN_REQUIRED');
+  const [id] = ids;
+  const run = await api(`actions/runs/${id}`);
+  assert.equal(String(run.id), id, 'RELEASE_CI_RUN_MISMATCH');
+  return [run];
+}
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const sha = process.env.SOURCE_SHA;
   assert.match(sha ?? '', /^[a-f0-9]{40}$/);
@@ -50,11 +70,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     assert.ok(response.ok, 'RELEASE_GITHUB_READ_FAILED');
     return response.json();
   };
-  const [branch, result] = await Promise.all([
-    api('branches/main'),
-    api(`actions/workflows/ci.yml/runs?head_sha=${sha}&event=push&per_page=1`),
-  ]);
-  const runs = result.workflow_runs;
+  const [branch, runs] = await Promise.all([api('branches/main'), findPushCi(api, sha)]);
   assert.equal(runs.length, 1);
   const jobs = await api(`actions/runs/${runs[0].id}/jobs?filter=latest&per_page=100`);
   const report = validateSource(sha, branch, runs, jobs.jobs);
