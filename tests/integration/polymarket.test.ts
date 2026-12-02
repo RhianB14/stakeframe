@@ -310,11 +310,17 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
     });
 
     it('pagina cheia ate o teto fecha como TRUNCATED, nunca como complete', async () => {
-      const full = Array.from({ length: 50 }, (_, index) =>
-        entry({ rank: String(index + 1), proxyWallet: `0x${String(index).padStart(40, '0')}` }),
-      );
       const job = createPolymarketIngestJob(database, {
-        fetchImpl: vi.fn(async () => jsonResponse(pageBody(full))) as unknown as typeof fetch,
+        fetchImpl: vi.fn(async (url: URL) => {
+          const offset = Number(new URL(url).searchParams.get('offset'));
+          const full = Array.from({ length: 50 }, (_, index) =>
+            entry({
+              rank: String(offset + index + 1),
+              proxyWallet: `0x${String(offset + index).padStart(40, '0')}`,
+            }),
+          );
+          return jsonResponse(pageBody(full));
+        }) as unknown as typeof fetch,
         sleep: async () => undefined,
         now: () => new Date('2026-03-01T12:00:00Z'),
       });
@@ -337,6 +343,23 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
       await expect(
         database.pool.query("update integration.polymarket_series set status='completa'"),
       ).rejects.toThrow();
+    });
+
+    it('recusa uma página final curta que repete uma carteira da página anterior', async () => {
+      const full = Array.from({ length: 50 }, (_, index) =>
+        entry({ rank: String(index + 1), proxyWallet: `0x${String(index).padStart(40, '0')}` }),
+      );
+      const fetchPage = vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse(pageBody(full)))
+        .mockResolvedValueOnce(jsonResponse(pageBody([{ ...full[0], rank: '51' }])));
+      const job = createPolymarketIngestJob(database, { fetchImpl: fetchPage });
+      const result = await job.runOnce(WINDOW);
+      expect(result.status).toBe('partial');
+      expect(result.succeeded).toBe(false);
+      expect(result.accepted).toBe(50);
+      expect(result.errors).toContain('POLYMARKET_PAGE_OVERLAP');
+      expect(fetchPage).toHaveBeenCalledTimes(2);
     });
 
     it('a serie recem-criada comecam como UNKNOWN, antes do primeiro desfecho', async () => {
