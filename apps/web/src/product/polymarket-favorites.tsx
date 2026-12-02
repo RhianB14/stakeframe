@@ -416,6 +416,7 @@ function FavoriteTradeFeed() {
   const client = useQueryClient();
   const [wallet, setWallet] = useState('');
   const [from, setFrom] = useState('');
+  const [category, setCategory] = useState('');
   const [aboveAverage, setAboveAverage] = useState(false);
   const favorites = useQuery({
     queryKey: ['polymarket', 'favorites'],
@@ -450,12 +451,16 @@ function FavoriteTradeFeed() {
   );
   const updated = feed.data?.updatedAt;
   const delayed = updated && Date.now() - new Date(updated).getTime() > 30_000;
+  const tags = new Map(
+    feed.data?.trades.flatMap((trade) => trade.tags.map((tag) => [tag.slug, tag.label] as const)),
+  );
   const activeWallet = names.has(wallet) ? wallet : '';
   const rows =
     feed.data?.trades.filter(
       (trade) =>
         (!activeWallet || trade.wallet === activeWallet) &&
         (!from || saoPauloDate(new Date(trade.timestamp * 1000)) >= from) &&
+        (!category || trade.tags.some((tag) => tag.slug === category)) &&
         (!aboveAverage || (trade.exposure?.multiple ?? 0) > 1),
     ) ?? [];
 
@@ -481,6 +486,18 @@ function FavoriteTradeFeed() {
                 {name || address}
               </option>
             ))}
+          </select>
+        </Field>
+        <Field label="Categoria">
+          <select value={category} onChange={(event) => setCategory(event.target.value)}>
+            <option value="">Todas</option>
+            {[...tags]
+              .sort((a, b) => a[1].localeCompare(b[1], 'pt-BR'))
+              .map(([slug, label]) => (
+                <option key={slug} value={slug}>
+                  {label}
+                </option>
+              ))}
           </select>
         </Field>
         <Field label="A partir de">

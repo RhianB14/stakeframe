@@ -24,6 +24,7 @@ export const polymarketTradeFeedSchema = z.object({
   trades: z
     .array(
       polymarketTradeSchema.extend({
+        tags: z.array(z.object({ slug: z.string(), label: z.string() })),
         exposure: z.object({ multiple: amount, sample: z.number().int().positive() }).nullable(),
       }),
     )

@@ -21166,6 +21166,18 @@
                           "side": { "type": "string", "enum": ["BUY", "SELL"] },
                           "price": { "type": "number", "minimum": 0, "maximum": 1 },
                           "quantity": { "type": "number", "minimum": 0 },
+                          "tags": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "slug": { "type": "string" },
+                                "label": { "type": "string" }
+                              },
+                              "required": ["slug", "label"],
+                              "additionalProperties": false
+                            }
+                          },
                           "exposure": {
                             "nullable": true,
                             "type": "object",
@@ -21193,6 +21205,7 @@
                           "side",
                           "price",
                           "quantity",
+                          "tags",
                           "exposure"
                         ],
                         "additionalProperties": false

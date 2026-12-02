@@ -25,6 +25,7 @@ import {
 } from '@stakeframe/shared';
 import type { OwnerAuth } from './auth.js';
 import { ownerSessionSecurity } from './openapi.js';
+import { createPolymarketMarketTags } from './polymarket-market-tags.js';
 import { sendApiError } from './api-errors.js';
 
 /**
@@ -70,6 +71,7 @@ export function registerPolymarketAlertsRoutes(
   traderName: (proxyWallet: string) => Promise<string> = async () => '',
   trades?: PolymarketTradeStore,
 ) {
+  const marketTags = createPolymarketMarketTags();
   const contexts = new WeakMap<FastifyRequest, OrganizationContext>();
   const errors = {
     400: apiErrorSchema,
@@ -139,7 +141,12 @@ export function registerPolymarketAlertsRoutes(
         trades.recent(favorites.map((favorite) => favorite.proxyWallet.toLowerCase())),
         trades.alertPreference(context.organizationId, context.userId),
       ]);
-      return { ...feed, alertMode: preference?.mode ?? 'off' };
+      const tagsOf = marketTags(feed.trades.map((trade) => trade.eventSlug));
+      return {
+        ...feed,
+        trades: feed.trades.map((trade) => ({ ...trade, tags: tagsOf(trade.eventSlug) })),
+        alertMode: preference?.mode ?? 'off',
+      };
     },
   );
 
