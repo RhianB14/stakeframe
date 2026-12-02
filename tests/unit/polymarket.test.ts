@@ -51,6 +51,17 @@ const REAL_ENTRY = {
 
 /** O corpo bruto real, com os numeros COMO TEXTO — o que a origem escreve. */
 const REAL_BODY = JSON.stringify([REAL_ENTRY]);
+const v2Body = (rows: (typeof REAL_ENTRY)[], cursor: string | null = null) =>
+  JSON.stringify({
+    data: rows.map((row) => ({
+      rank: row.rank,
+      user_id: row.proxyWallet,
+      volume: row.vol,
+      pnl: row.pnl,
+      user_name: row.userName,
+    })),
+    pagination: { has_more: cursor !== null, next_cursor: cursor },
+  });
 
 /** Resposta `fetch` de mentira com corpo e cabecalhos sob controle. */
 const jsonResponse = (
@@ -71,7 +82,7 @@ describe('STK-F2-14 §15 — contrato verificado da origem', () => {
       'utf8',
     );
     expect(source).toContain("const LEADERBOARD_ORIGIN = 'https://data-api.polymarket.com'");
-    expect(source).toContain("const LEADERBOARD_PATH = '/v1/leaderboard'");
+    expect(source).toContain("const LEADERBOARD_PATH = '/v2/leaderboard'");
     // Os hosts que NAO servem este path nao podem aparecer como origem.
     expect(source).not.toMatch(/ORIGIN = 'https:\/\/gamma-api/);
     expect(source).not.toMatch(/ORIGIN = 'https:\/\/clob\./);
@@ -216,26 +227,31 @@ describe('STK-F2-14 §15 — dedup deterministica com chave nao nula', () => {
 });
 
 describe('STK-F2-14 §15 — paginacao e limites de recurso', () => {
-  it('o cliente pede 50 e respeita o offset', async () => {
+  it('o cliente envia o cursor sem repassar o offset local', async () => {
     // O mock recebe a URL ja montada como `URL`; a anotacao do parameetro
     // mantem o `calls[0]` tipado sem `as unknown as` no meio da expressao.
-    const fetchImpl = vi.fn(async (_url: URL | string) => jsonResponse(REAL_BODY));
+    const fetchImpl = vi.fn(async (_url: URL | string) => jsonResponse(v2Body([REAL_ENTRY])));
     const client = createPolymarketLeaderboardClient({
       fetchImpl: fetchImpl as unknown as typeof fetch,
     });
-    const page = await client.fetchPage({ window: WINDOW, offset: 100 });
+    const page = await client.fetchPage({
+      window: { ...WINDOW, orderBy: 'VOL' },
+      offset: 100,
+      cursor: 'opaque-token',
+    });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     const url = new URL(String(fetchImpl.mock.calls[0]![0]));
     expect(url.searchParams.get('limit')).toBe('50');
-    expect(url.searchParams.get('offset')).toBe('100');
-    expect(url.searchParams.get('orderBy')).toBe('PNL');
-    expect(url.searchParams.get('timePeriod')).toBe('ALL');
+    expect(url.searchParams.has('offset')).toBe(false);
+    expect(url.searchParams.get('cursor')).toBe('opaque-token');
+    expect(url.searchParams.get('sort_by')).toBe('VOLUME');
+    expect(url.searchParams.get('time_period')).toBe('ALL');
     expect(url.searchParams.get('category')).toBe('OVERALL');
     expect(page.offset).toBe(100);
   });
 
-  it('uma pagina cheia NAO prova fim: so a pagina curta observa o fim', async () => {
-    const full = JSON.stringify(
+  it('usa o cursor para determinar o fim independentemente do tamanho da página', async () => {
+    const full = v2Body(
       Array.from({ length: 50 }, (_, index) => ({
         ...REAL_ENTRY,
         rank: String(index + 1),
@@ -243,14 +259,16 @@ describe('STK-F2-14 §15 — paginacao e limites de recurso', () => {
       })),
     );
     const fullClient = createPolymarketLeaderboardClient({
-      fetchImpl: vi.fn(async () => jsonResponse(full)) as unknown as typeof fetch,
+      fetchImpl: vi.fn(async () =>
+        jsonResponse(v2Body([REAL_ENTRY], 'next')),
+      ) as unknown as typeof fetch,
     });
     // Pagina cheia => observedEnd FALSO. E o que impede "truncado" de virar
     // "completo" por accidento.
     expect((await fullClient.fetchPage({ window: WINDOW, offset: 0 })).observedEnd).toBe(false);
 
     const shortClient = createPolymarketLeaderboardClient({
-      fetchImpl: vi.fn(async () => jsonResponse(REAL_BODY)) as unknown as typeof fetch,
+      fetchImpl: vi.fn(async () => jsonResponse(full)) as unknown as typeof fetch,
     });
     expect((await shortClient.fetchPage({ window: WINDOW, offset: 0 })).observedEnd).toBe(true);
   });

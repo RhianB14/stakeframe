@@ -56,8 +56,24 @@ const entry = (over: Record<string, unknown> = {}) => ({
 });
 
 /** O corpo JSON de uma pagina, montada a partir de TEXTO (sem float). */
-const pageBody = (entries: Array<Record<string, unknown>>) =>
-  `[${entries.map((item) => JSON.stringify(item)).join(',')}]`;
+const pageBody = (
+  entries: Array<Record<string, unknown>>,
+  cursor = entries.length === 50 ? 'next-page' : null,
+) =>
+  JSON.stringify({
+    data: entries.map(
+      ({ proxyWallet, vol, userName, xUsername, verifiedBadge, profileImage, ...item }) => ({
+        ...item,
+        user_id: proxyWallet,
+        volume: vol,
+        user_name: userName,
+        x_username: xUsername,
+        verified: verifiedBadge,
+        profile_image: profileImage,
+      }),
+    ),
+    pagination: { next_cursor: cursor, has_more: cursor !== null },
+  });
 
 const jsonResponse = (
   body: string,
@@ -312,14 +328,14 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
     it('pagina cheia ate o teto fecha como TRUNCATED, nunca como complete', async () => {
       const job = createPolymarketIngestJob(database, {
         fetchImpl: vi.fn(async (url: URL) => {
-          const offset = Number(new URL(url).searchParams.get('offset'));
+          const offset = Number(new URL(url).searchParams.get('cursor'));
           const full = Array.from({ length: 50 }, (_, index) =>
             entry({
               rank: String(offset + index + 1),
               proxyWallet: `0x${String(offset + index).padStart(40, '0')}`,
             }),
           );
-          return jsonResponse(pageBody(full));
+          return jsonResponse(pageBody(full, String(offset + 50)));
         }) as unknown as typeof fetch,
         sleep: async () => undefined,
         now: () => new Date('2026-03-01T12:00:00Z'),

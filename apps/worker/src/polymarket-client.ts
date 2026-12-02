@@ -10,43 +10,11 @@ import {
 } from '@stakeframe/shared';
 import { IntegrationError, readBounded } from './http.js';
 
-/**
- * STK-F2-14 — o cliente da API oficial do leaderboard Polymarket.
- *
- * O contrato deste arquivo foi VERIFICADO contra a origem, e as conclusoes
- * estao comentadas aqui e em `packages/shared/src/polymarket.ts`. O resumo do
- * que os probes viram de verdade:
- *
- *   host      data-api.polymarket.com   (gamma/clob devolvem 404 neste path)
- *   path      /v1/leaderboard
- *   resposta  ARRAY JSON direto, sem envelope
- *   limite    50 por chamada (teto duro; limit=51 devolve 50)
- *   orderBy   PNL | VOL   (VOLUME/PROFIT/RATIO => 400)
- *   category  OVERALL     (qualquer outro => 400)
- *
- * O que este cliente NAO faz, deliberadamente:
- *
- *  - NAO serializa numeros. A resposta e lida do TEXTO do corpo e cada
- *    `vol`/`pnl` e capturado como LITERAL. Um `JSON.parse` normal ja teria
- *    degradado `2666493.7190210004` para o double mais proximo, e esse
- *    double, reformatado, nao volta ao literal.
- *
- *  - NAO da `float` para o banco, em nenhuma hipotese. O que sai daqui e
- *    string decimal exata.
- *
- *  - NAO confia em pagina cheia para dizer que acabou. A origem entrega
- *    pagina cheia em `offset=5000`, entao a ultima pagina CURTA e o unico
- *    sinal de fim — e ainda assim e um sinal OBSERVADO, nao declarado.
- *
- *  - NAO repete chamada cujo resultado e incerto. Um timeout depois do envio
- *    pode ter gravado algo; repetir seria duplicar por ignorancia. O codigo
- *    `POLYMARKET_UNCERTAIN` e distinto do erro de status justamente para que
- *    o chamador decida com essa distincao a vista.
- */
+/** Cliente da Data API v2 do Polymarket. Preserva os literais decimais e segue o cursor retornado pela origem. */
 
 // O host que RESPONDEU. Os outros dois devolvem 404 neste mesmo path.
 const LEADERBOARD_ORIGIN = 'https://data-api.polymarket.com';
-const LEADERBOARD_PATH = '/v1/leaderboard';
+const LEADERBOARD_PATH = '/v2/leaderboard';
 
 /** Teto de corpo: uma pagina de 50 linhas cabe folgadamente em 1 MiB. */
 const MAX_BODY_BYTES = 1_048_576;
@@ -71,7 +39,7 @@ export type LeaderboardClientOptions = {
 export type FetchedPage = {
   offset: number;
   entries: LeaderboardPage;
-  /** A pagina veio com menos registros que o teto? So entao observamos fim. */
+  nextCursor: string | null;
   observedEnd: boolean;
 };
 
@@ -79,6 +47,7 @@ export type LeaderboardClient = {
   fetchPage(params: {
     window: LeaderboardWindow;
     offset: number;
+    cursor?: string | undefined;
     limit?: number;
   }): Promise<FetchedPage>;
   window(
@@ -205,6 +174,7 @@ export function createPolymarketLeaderboardClient(
   async function fetchPage(params: {
     window: LeaderboardWindow;
     offset: number;
+    cursor?: string | undefined;
     limit?: number;
   }): Promise<FetchedPage> {
     const { window: win, offset } = params;
@@ -214,10 +184,10 @@ export function createPolymarketLeaderboardClient(
     const limit = Math.min(params.limit ?? LEADERBOARD_PAGE_LIMIT, LEADERBOARD_PAGE_LIMIT);
     const url = new URL(LEADERBOARD_PATH, LEADERBOARD_ORIGIN);
     url.searchParams.set('category', win.category);
-    url.searchParams.set('timePeriod', win.timePeriod);
-    url.searchParams.set('orderBy', win.orderBy);
+    url.searchParams.set('time_period', win.timePeriod);
+    url.searchParams.set('sort_by', win.orderBy === 'VOL' ? 'VOLUME' : win.orderBy);
     url.searchParams.set('limit', String(limit));
-    url.searchParams.set('offset', String(offset));
+    if (params.cursor) url.searchParams.set('cursor', params.cursor);
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -255,7 +225,34 @@ export function createPolymarketLeaderboardClient(
     const body = (await readBounded(response, maxBodyBytes)).toString('utf8');
 
     // So aqui os numeros viram LITERAL. O `readBounded` ja garantiu o teto.
-    const result = leaderboardPageSchema.safeParse(withLiteralDecimals(body));
+    const envelope = withLiteralDecimals(body) as {
+      data?: Record<string, unknown>[];
+      pagination?: { next_cursor?: unknown; has_more?: unknown };
+    } | null;
+    const nextCursor = envelope?.pagination?.next_cursor;
+    if (
+      !Array.isArray(envelope?.data) ||
+      envelope.data.length > limit ||
+      !(nextCursor === null || (typeof nextCursor === 'string' && nextCursor.length > 0)) ||
+      envelope.pagination?.has_more !== (nextCursor !== null)
+    ) {
+      throw new IntegrationError('POLYMARKET_CONTRACT_VIOLATION', { offset });
+    }
+    const result = leaderboardPageSchema.safeParse(
+      envelope.data.map(
+        (row) =>
+          row && {
+            rank: row.rank,
+            proxyWallet: row.user_id,
+            userName: row.user_name,
+            xUsername: row.x_username,
+            verifiedBadge: row.verified,
+            profileImage: row.profile_image,
+            vol: row.volume,
+            pnl: row.pnl,
+          },
+      ),
+    );
     if (!result.success) {
       throw new IntegrationError('POLYMARKET_CONTRACT_VIOLATION', {
         offset,
@@ -269,10 +266,8 @@ export function createPolymarketLeaderboardClient(
     return {
       offset,
       entries,
-      // So uma pagina MENOR que o limite observado sugere fim. Uma pagina
-      // cheia nunca prova que acabou: a origem entrega pagina cheia em
-      // offset arbitrario.
-      observedEnd: entries.length < limit,
+      nextCursor,
+      observedEnd: nextCursor === null,
     };
   }
 
