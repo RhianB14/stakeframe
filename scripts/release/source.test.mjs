@@ -61,7 +61,7 @@ test('finds the exact CI run through commit checks when the workflow index is em
   const check = { name: 'format-check', app: { slug: 'github-actions' }, details_url: details };
   const lookup = (checks) => async (path) => {
     if (path.startsWith('actions/workflows/')) return { workflow_runs: [] };
-    if (path === `commits/${sha}/check-runs?per_page=100`) return { check_runs: checks };
+    if (path === `commits/${sha}/check-runs?filter=all&per_page=100`) return { check_runs: checks };
     assert.equal(path, 'actions/runs/123');
     return run;
   };

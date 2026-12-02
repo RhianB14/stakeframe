@@ -37,7 +37,7 @@ export async function findPushCi(api, sha) {
   const result = await api(`actions/workflows/ci.yml/runs?head_sha=${sha}&event=push&per_page=1`);
   if (result.workflow_runs.length !== 0) return result.workflow_runs;
 
-  const checkRuns = await api(`commits/${sha}/check-runs?per_page=100`);
+  const checkRuns = await api(`commits/${sha}/check-runs?filter=all&per_page=100`);
   const ids = new Set();
   for (const check of checkRuns.check_runs) {
     if (check.app?.slug !== 'github-actions' || !requiredChecks.includes(check.name)) continue;
