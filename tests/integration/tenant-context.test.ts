@@ -129,7 +129,7 @@ describe('organization context resolution with a real PostgreSQL', () => {
   it('returns a sanitized membership lookup failure when the query itself fails', async () => {
     const tenant = await createFreshDatabase();
     await insertUser('tenant-user-1', 'Pessoa Um', 'tenant-user-1@example.test');
-    await database.pool.query('DROP TABLE core.membership');
+    await database.pool.query('ALTER TABLE core.membership RENAME TO membership_unavailable');
     let failure: unknown = null;
     try {
       await tenant.resolveOrganizationContext('tenant-user-1');
