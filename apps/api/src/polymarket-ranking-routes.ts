@@ -51,8 +51,9 @@ export function registerPolymarketRankingRoutes(
 
   const authorize = async (request: FastifyRequest, reply: FastifyReply) => {
     if (!auth) return sendApiError(request, reply, 503, 'AUTH_NOT_CONFIGURED');
+    const origin = request.headers.origin;
     if (
-      request.headers.origin !== auth.origin ||
+      (origin !== undefined && origin !== auth.origin) ||
       request.headers['sec-fetch-site'] === 'cross-site'
     )
       return sendApiError(request, reply, 403, 'ORIGIN_NOT_ALLOWED');

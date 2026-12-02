@@ -101,7 +101,7 @@ export type LeaderboardTimePeriod = (typeof LEADERBOARD_TIME_PERIODS)[number];
 export const LEADERBOARD_PAGE_LIMIT = 50;
 
 /** O teto de PÁGINAS por backfill. Ver `backfillStatus` para o porquê. */
-export const LEADERBOARD_MAX_PAGES = 36;
+export const LEADERBOARD_MAX_PAGES = 72;
 
 /** A janela de retenção do backfill: 180 dias, o limite do card. */
 export const POLYMARKET_BACKFILL_DAYS = 180;

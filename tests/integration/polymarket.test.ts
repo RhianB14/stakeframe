@@ -4,6 +4,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { createDatabase, requireDatabaseUrl, type Database } from '../../packages/db/src/index.js';
 import { migrateLocalDatabase } from '../../packages/db/src/migrate.js';
 import { createPolymarketStore } from '../../packages/db/src/polymarket.js';
+import { createPolymarketRankingStore } from '../../packages/db/src/polymarket-ranking.js';
+import { createApp } from '../../apps/api/src/app.js';
+import type { OwnerAuth } from '../../apps/api/src/auth.js';
 import { createPolymarketIngestJob } from '../../apps/worker/src/polymarket-ingest.js';
 import { backfillSucceeded, type LeaderboardWindow } from '../../packages/shared/src/index.js';
 
@@ -102,6 +105,45 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
     await admin.close();
   });
 
+  it('entrega o ranking mensal para GET autenticado sem Origin e recusa origens externas', async () => {
+    const window = { ...WINDOW, timePeriod: 'MONTH' } as const;
+    const job = createPolymarketIngestJob(database, {
+      fetchImpl: async () => jsonResponse(pageBody([entry()])),
+    });
+    await job.runOnce(window);
+    const ownerAuth = {
+      origin: 'https://stakeframe.test',
+      getOwner: vi.fn(async (headers: Headers) =>
+        headers.get('cookie') === 'session=fixture' ? { status: 'active' } : null,
+      ),
+    } as unknown as OwnerAuth;
+    const app = createApp({
+      checkDatabase: database.check,
+      ownerAuth,
+      polymarketRanking: createPolymarketRankingStore(database),
+    });
+    const url = '/api/v1/polymarket/ranking?timePeriod=MONTH';
+    try {
+      const result = await app.inject({
+        url,
+        headers: { cookie: 'session=fixture', 'sec-fetch-site': 'same-origin' },
+      });
+      expect(result.statusCode).toBe(200);
+      expect(result.json().rows).toHaveLength(1);
+      expect((await app.inject({ url })).statusCode).toBe(401);
+      for (const headers of [
+        { origin: 'https://external.test' },
+        { 'sec-fetch-site': 'cross-site' },
+      ]) {
+        expect(
+          (await app.inject({ url, headers: { ...headers, cookie: 'session=fixture' } }))
+            .statusCode,
+        ).toBe(403);
+      }
+    } finally {
+      await app.close();
+    }
+  });
   beforeEach(async () => {
     await database.pool.query(
       'truncate integration.polymarket_page, integration.polymarket_aggregate, integration.polymarket_trader, integration.polymarket_series restart identity cascade',

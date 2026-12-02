@@ -83,7 +83,8 @@ export function createPolymarketRankingStore(database: Database) {
         failed_pages: string;
         backfill_from: string;
       }>(
-        `select status, quantity, pages, failed_pages, backfill_from
+        `select status, quantity, pages, failed_pages,
+                to_char(backfill_from, 'YYYY-MM-DD') as backfill_from
            from integration.polymarket_series
           where category = $1 and time_period = $2 and order_by = $3`,
         [input.category, input.timePeriod, input.orderBy],
