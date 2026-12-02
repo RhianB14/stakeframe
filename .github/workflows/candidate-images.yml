@@ -49,6 +49,7 @@ jobs:
     permissions:
       contents: read
       actions: read
+      checks: read
       packages: write
     env:
       SOURCE_SHA: ${{ inputs.source_sha || github.event.workflow_run.head_sha }}
