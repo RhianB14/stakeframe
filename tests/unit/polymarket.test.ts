@@ -168,14 +168,15 @@ describe('STK-F2-14 §15 — exatidão decimal (nunca float persistido)', () => 
     expect(entry!.vol).toBe('2666493.7190210004');
   });
 
-  it('um valor em notacao cientifica nao entra: o schema recusa a linha', () => {
+  it('normaliza notação científica na escala do banco', () => {
     const body =
       '[{"rank":"1","proxyWallet":"0x' +
       'a'.repeat(40) +
-      '","vol":1e5,"pnl":1,"userName":"x","xUsername":"","verifiedBadge":false,"profileImage":""}]';
-    // `1e5` nao sobrevive como decimal exato, entao a pagina viola o
-    // contrato em vez de virar 100000 silenciosamente.
-    expect(leaderboardPageSchema.safeParse(withLiteralDecimals(body)).success).toBe(false);
+      '","vol":1e5,"pnl":-1.8189894035458565e-12,"userName":"x","xUsername":"","verifiedBadge":false,"profileImage":""}]';
+    expect(leaderboardPageSchema.parse(withLiteralDecimals(body))[0]).toMatchObject({
+      vol: '100000',
+      pnl: '-0.000000000001818989',
+    });
   });
 });
 

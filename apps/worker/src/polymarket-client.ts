@@ -25,7 +25,7 @@ const DEFAULT_TIMEOUT_MS = 20_000;
 /** Token numerico aceito como decimal exato: ate 18 inteiros e 18 decimais. */
 const EXACT_DECIMAL = /^-?(?:0|[1-9][0-9]{0,17})(?:\.[0-9]{1,18})?$/;
 
-/** Forma de um numero JSON, incluindo notacao cientifica (que recusamos). */
+/** Forma de um numero JSON, incluindo notacao cientifica. */
 const JSON_NUMBER = /^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/;
 
 export type LeaderboardClientOptions = {
@@ -57,6 +57,35 @@ export type LeaderboardClient = {
   ): LeaderboardWindow;
 };
 
+function normalizeNumberToken(token: string): string {
+  if (EXACT_DECIMAL.test(token)) return token;
+  const [coefficient, exponent] = token.toLowerCase().split('e');
+  const shift = Number(exponent ?? '0');
+  if (!coefficient || !Number.isSafeInteger(shift) || Math.abs(shift) > 100) return token;
+  const negative = coefficient.startsWith('-');
+  const [integer = '', fraction = ''] = coefficient.replace(/^-/, '').split('.');
+  const digits = integer + fraction;
+  const point = integer.length + shift;
+  const whole = (point > 0 ? digits.slice(0, point).padEnd(point, '0') : '0').replace(
+    /^0+(?=\d)/,
+    '',
+  );
+  if (whole.length > 18) return token;
+  const decimals = point < 0 ? '0'.repeat(-point) + digits : digits.slice(point);
+  if (decimals.length <= 18)
+    return (negative ? '-' : '') + whole + (decimals ? '.' + decimals : '');
+
+  // Match PostgreSQL numeric(38, 18) rounding without converting the value to a float.
+  const retained = BigInt(whole + decimals.slice(0, 18));
+  const rounded = retained + (decimals.charAt(18) >= '5' ? 1n : 0n);
+  const serialized = rounded.toString().padStart(19, '0');
+  const fractional = serialized.slice(-18).replace(/0+$/, '');
+  return (
+    (negative && rounded !== 0n ? '-' : '') +
+    serialized.slice(0, -18) +
+    (fractional ? '.' + fractional : '')
+  );
+}
 /**
  * Reescreve o corpo para que um `JSON.parse` devolva os numeros como TEXTO.
  *
@@ -105,15 +134,14 @@ export function withLiteralDecimals(body: string): unknown {
     if (char === '-' || (char >= '0' && char <= '9')) {
       const rest = body.slice(cursor);
       const token = JSON_NUMBER.exec(rest)?.[0];
-      if (token && EXACT_DECIMAL.test(token)) {
-        literals.push(token);
+      const normalized = token && normalizeNumberToken(token);
+      if (token && normalized && EXACT_DECIMAL.test(normalized)) {
+        literals.push(normalized);
         out += `"__pm${nonce}l${literals.length - 1}__"`;
         cursor += token.length;
         continue;
       }
-      // Token fora do formato (notacao cientifica, gigante demais): fica
-      // como numero e o schema vai recusar a linha, que e o comportamento
-      // correto quando a origem sai do contrato.
+      // Valores fora da faixa continuam numéricos e são recusados pelo schema.
       out += token ?? char;
       cursor += token ? token.length : 1;
       continue;
