@@ -216,7 +216,7 @@ test('categoria e ordenação consultam respostas distintas do ranking', async (
   await group.getByRole('button', { name: 'Todos' }).click();
   await expect(cards(page)).toHaveCount(6);
   const order = page.getByRole('group', { name: 'Ordenar por' });
-  await expect(order.getByRole('button')).toHaveText(['PnL', 'Volume']);
+  await expect(order.getByRole('button')).toHaveText(['Lucro', 'Volume']);
   const pnlOrder = await cards(page).evaluateAll((nodes) =>
     nodes.map((node) => node.getAttribute('data-wallet')),
   );
@@ -318,4 +318,25 @@ test('a tela não escreve Composite Score, avaliação nem conselho de aposta', 
   expect((await page.locator('.product-sidebar nav').innerText()).toLowerCase()).not.toContain(
     'score',
   );
+});
+
+test('atalhos de período e limites do ranking podem ser aplicados e limpos', async ({ page }) => {
+  await openGlobal(page);
+  await expect(cards(page)).toHaveCount(6);
+  const request = page.waitForRequest(
+    (req) => new URL(req.url()).searchParams.get('timePeriod') === 'WEEK',
+  );
+  await page
+    .getByRole('group', { name: 'Período' })
+    .getByRole('button', { name: '7 dias' })
+    .click();
+  await request;
+  await page.getByRole('button', { name: 'Limpar filtros' }).click();
+  await expect(cards(page)).toHaveCount(6);
+  await page.getByLabel('Volume mínimo (US$)').fill('1000000000');
+  await expect(
+    page.getByRole('heading', { name: 'Nenhum trader com esses filtros' }),
+  ).toBeVisible();
+  await page.getByRole('button', { name: 'Limpar filtros' }).click();
+  await expect(cards(page)).toHaveCount(6);
 });

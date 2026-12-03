@@ -44,8 +44,23 @@ function compactUsd(amount: string) {
   return `US$ ${cardAmount.format(Number(amount))}`;
 }
 
+const rankingRanges = {
+  minPnl: 'Lucro mínimo',
+  maxPnl: 'Lucro máximo',
+  minVolume: 'Volume mínimo',
+  maxVolume: 'Volume máximo',
+} as const;
+type RankingRange = keyof typeof rankingRanges;
+const rangeKeys = Object.keys(rankingRanges) as RankingRange[];
+const emptyRanges = { minPnl: '', maxPnl: '', minVolume: '', maxVolume: '' };
+
+function inRange(value: string, min: string, max: string) {
+  const amount = Number(value);
+  return (!min || amount >= Number(min)) && (!max || amount <= Number(max));
+}
+
 const rankingSorts = [
-  { value: 'PNL', label: 'PnL' },
+  { value: 'PNL', label: 'Lucro' },
   { value: 'VOLUME', label: 'Volume' },
 ] as const;
 
@@ -89,6 +104,8 @@ export function PolymarketGlobalPage() {
   const [sort, setSort] = useState<PolymarketGlobalSort>('PNL');
   const [pageSize, setPageSize] = useState(12);
   const [page, setPage] = useState(1);
+  const [ranges, setRanges] = useState(emptyRanges);
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const isDemo =
     import.meta.env.DEV &&
     typeof window !== 'undefined' &&
@@ -105,7 +122,25 @@ export function PolymarketGlobalPage() {
     staleTime: 60_000,
     enabled: !isDemo,
   });
-  const rows = query.data?.rows ?? [];
+  const favorites = useQuery({
+    queryKey: ['polymarket', 'favorites'],
+    queryFn: () =>
+      request(
+        '/api/v1/polymarket/favorites',
+        polymarketFavoritesResponseSchema,
+        {},
+        { decorative: true },
+      ),
+    enabled: !isDemo && favoritesOnly,
+  });
+  const wallets = new Set(favorites.data?.favorites.map((item) => item.proxyWallet.toLowerCase()));
+  const filtersActive = favoritesOnly || rangeKeys.some((key) => ranges[key] !== '');
+  const rows = (query.data?.rows ?? []).filter(
+    (trader) =>
+      (!favoritesOnly || wallets.has(trader.proxyWallet.toLowerCase())) &&
+      inRange(trader.pnl, ranges.minPnl, ranges.maxPnl) &&
+      inRange(trader.vol, ranges.minVolume, ranges.maxVolume),
+  );
   const rowCount = view?.cards.length ?? rows.length;
   const pageCount = Math.max(1, Math.ceil(rowCount / pageSize));
   const currentPage = Math.min(page, pageCount);
@@ -141,44 +176,31 @@ export function PolymarketGlobalPage() {
           {view
             ? `${view.shown} de ${view.total} tipsters`
             : query.data
-              ? `${query.data.returned} de ${query.data.requested} traders`
+              ? `${rows.length} de ${query.data.requested} traders`
               : 'RANKING'}
         </span>
       </div>
 
-      {!view ? (
-        <label>
-          Período
-          <select
-            value={period}
-            onChange={(event) => {
-              setPeriod(event.target.value as LeaderboardTimePeriod);
-              setPage(1);
-            }}
-          >
-            {Object.entries(periodLabels).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
+      <div className="global-filters global-ranking-filters">
+        {!view ? (
+          <div className="global-filter-group" role="group" aria-label="Período">
+            <span className="global-filter-label">Período</span>
+            {(['ALL', 'MONTH', 'WEEK', 'DAY'] as const).map((option) => (
+              <button
+                key={option}
+                type="button"
+                className={`global-chip${period === option ? ' is-active' : ''}`}
+                aria-pressed={period === option}
+                onClick={() => {
+                  setPeriod(option);
+                  setPage(1);
+                }}
+              >
+                {periodLabels[option]}
+              </button>
             ))}
-          </select>
-        </label>
-      ) : null}
-      <div className="global-filters">
-        <div className="global-filter-group" role="group" aria-label="Filtrar por categoria">
-          {POLYMARKET_GLOBAL_FILTERS.map((option) => (
-            <button
-              key={option}
-              type="button"
-              className={`global-chip${filter === option ? ' is-active' : ''}`}
-              aria-pressed={filter === option}
-              onClick={() => changeFilter(option)}
-            >
-              {POLYMARKET_GLOBAL_FILTER_LABELS[option]}
-              {view ? <span className="global-chip-count">{view.counts[option]}</span> : null}
-            </button>
-          ))}
-        </div>
+          </div>
+        ) : null}
         <div className="global-filter-group" role="group" aria-label="Ordenar por">
           {sortOptions.map(({ value, label }) => (
             <button
@@ -192,7 +214,90 @@ export function PolymarketGlobalPage() {
             </button>
           ))}
         </div>
+        <div
+          className="global-filter-group global-category-filters"
+          role="group"
+          aria-label="Filtrar por categoria"
+        >
+          {POLYMARKET_GLOBAL_FILTERS.map((option) => (
+            <button
+              key={option}
+              type="button"
+              className={`global-chip${filter === option ? ' is-active' : ''}`}
+              aria-pressed={filter === option}
+              onClick={() => changeFilter(option)}
+            >
+              {POLYMARKET_GLOBAL_FILTER_LABELS[option]}
+              {view ? <span className="global-chip-count">{view.counts[option]}</span> : null}
+            </button>
+          ))}
+        </div>
       </div>
+
+      {!view ? (
+        <div className="global-ranking-ranges">
+          <div className="global-ranking-range-fields" role="group" aria-label="Valores em dólares">
+            {rangeKeys.map((key) => (
+              <label key={key} className="global-page-size">
+                <span>{rankingRanges[key]} (US$)</span>
+                <input
+                  type="number"
+                  step="any"
+                  {...(key.endsWith('Volume') ? { min: 0 } : {})}
+                  value={ranges[key]}
+                  placeholder="Sem limite"
+                  onChange={(event) => {
+                    setRanges((current) => ({ ...current, [key]: event.target.value }));
+                    setPage(1);
+                  }}
+                />
+              </label>
+            ))}
+          </div>
+          <div className="global-filter-group">
+            <button
+              className={`global-chip${favoritesOnly ? ' is-active' : ''}`}
+              type="button"
+              aria-pressed={favoritesOnly}
+              onClick={() => {
+                setFavoritesOnly(!favoritesOnly);
+                setPage(1);
+              }}
+            >
+              Só favoritos
+            </button>
+            <button
+              className="global-chip"
+              type="button"
+              disabled={!filtersActive && filter === 'ALL' && period === 'MONTH' && sort === 'PNL'}
+              onClick={() => {
+                setRanges(emptyRanges);
+                setFavoritesOnly(false);
+                setPeriod('MONTH');
+                setFilter('ALL');
+                setSort('PNL');
+                setPage(1);
+              }}
+            >
+              Limpar filtros
+            </button>
+          </div>
+          {filtersActive ? (
+            <p className="panel-footnote">
+              Os filtros de valor e favoritos se aplicam aos traders retornados pelo ranking.
+            </p>
+          ) : null}
+          {favoritesOnly && favorites.isPending ? <p role="status">Carregando favoritos…</p> : null}
+          {favoritesOnly && favorites.isError ? (
+            <p role="alert">
+              Não foi possível carregar os favoritos.{' '}
+              <button type="button" onClick={() => void favorites.refetch()}>
+                Tentar novamente
+              </button>
+            </p>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="global-list-controls">
         <label className="global-page-size">
@@ -253,10 +358,16 @@ export function PolymarketGlobalPage() {
           <p>{query.data.completeness.detail}</p>
         </div>
       ) : null}
-      {!view && !query.isError && query.data?.series.available && rows.length === 0 ? (
+      {!view &&
+      !query.isError &&
+      query.data?.series.available &&
+      rows.length === 0 &&
+      (!favoritesOnly || favorites.isSuccess) ? (
         <div className="empty-state">
-          <h3>Nenhum trader nesta série</h3>
-          <p>A coleta está disponível, mas não trouxe linhas para esta categoria.</p>
+          <h3>{filtersActive ? 'Nenhum trader com esses filtros' : 'Nenhum trader nesta série'}</h3>
+          {!filtersActive ? (
+            <p>A coleta está disponível, mas não trouxe linhas para esta categoria.</p>
+          ) : null}
         </div>
       ) : !view && query.data?.series.available ? (
         <ul className="global-grid" data-testid="global-grid">
