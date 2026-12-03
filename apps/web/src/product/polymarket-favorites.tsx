@@ -385,54 +385,9 @@ function FavoritePurchaseAlerts() {
       </ul>
       <p className="panel-footnote">
         O modo vale para todos os favoritos. As tips usam o bot da Polymarket e respeitam o horário
-        de silêncio e o limite diário.
+        de silêncio.
       </p>
-      <TipDeliveryHistory entries={feed.data.deliveries ?? []} />
     </div>
-  );
-}
-
-const tipDeliveryLabels = {
-  sent: 'Enviada',
-  unconfirmed: 'Envio sem confirmação',
-  claimed: 'Envio reservado',
-  exposure: 'Fora do filtro de exposição',
-  quiet_hours: 'Horário de silêncio',
-  daily_limit: 'Limite diário atingido',
-} as const;
-
-function TipDeliveryHistory({
-  entries,
-}: {
-  entries: { id: string; market: string; at: string; status: keyof typeof tipDeliveryLabels }[];
-}) {
-  const latestSent = entries.find((entry) => entry.status === 'sent');
-  const date = (value: string) => new Date(value).toLocaleString('pt-BR');
-  return (
-    <section aria-labelledby="tips-history-title">
-      <h3 id="tips-history-title">Histórico de entrega</h3>
-      {latestSent && (
-        <p>
-          Última tip enviada: {latestSent.market} · {date(latestSent.at)}
-        </p>
-      )}
-      {entries.length ? (
-        <ul className="telegram-tips-favorites">
-          {entries.map((entry) => (
-            <li key={entry.id}>
-              <div>
-                <strong>{entry.market}</strong>
-                <br />
-                <time dateTime={entry.at}>{date(entry.at)}</time>
-              </div>
-              <span>{tipDeliveryLabels[entry.status]}</span>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="muted">Ainda não há eventos de entrega registrados.</p>
-      )}
-    </section>
   );
 }
 

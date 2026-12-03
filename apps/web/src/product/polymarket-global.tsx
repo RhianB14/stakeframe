@@ -32,6 +32,7 @@ import {
   polymarketExposureStake,
   polymarketFavoritesResponseSchema,
   polymarketRankingSchema,
+  polymarketRecentVolumeSchema,
   polymarketProfileSchema,
   type PolymarketProfile,
   type LeaderboardTimePeriod,
@@ -178,6 +179,192 @@ function useRealizedRoi(wallets: string[], enabled: boolean) {
     if (typeof value === 'number' || value === null) data[wallet] = value;
   });
   return { ...batch, data, statuses };
+}
+
+const recommendationSampleSize = 24;
+const recommendationCategories = [
+  { value: 'OVERALL', label: 'Todos' },
+  { value: 'SPORTS', label: 'Esportes' },
+  { value: 'ESPORTS', label: 'E-sports' },
+] as const;
+
+export function PolymarketRecommendationsPage() {
+  const [category, setCategory] =
+    useState<(typeof recommendationCategories)[number]['value']>('OVERALL');
+  const query = useQuery({
+    queryKey: ['polymarket', 'recommendations', category],
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({
+        category,
+        timePeriod: 'MONTH',
+        orderBy: 'PNL',
+        limit: String(recommendationSampleSize),
+      });
+      return request(`/api/v1/polymarket/ranking?${params}`, polymarketRankingSchema, { signal });
+    },
+    staleTime: 60_000,
+  });
+  const candidates = (query.data?.rows ?? []).filter((trader) => Number(trader.pnl) > 0);
+  const volumes = useQueries({
+    queries: candidates.map(({ proxyWallet }) => ({
+      queryKey: ['polymarket', 'recent-volume-14', proxyWallet],
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        request(
+          `/api/v1/polymarket/traders/${proxyWallet}/recent-volume`,
+          polymarketRecentVolumeSchema,
+          { signal },
+        ),
+      staleTime: 5 * 60_000,
+      refetchInterval: 10 * 60_000,
+      retry: false,
+    })),
+  });
+  const volumeLoading = volumes.some((item) => item.isPending);
+  const volumeFailures = volumes.filter((item) => item.isError);
+  const activeCandidates = candidates.flatMap((trader, index) => {
+    const observed = volumes[index]?.data;
+    return observed && observed.volume > 0
+      ? [
+          {
+            trader,
+            profit: Number(trader.pnl),
+            volume: observed.volume,
+            complete: observed.complete,
+          },
+        ]
+      : [];
+  });
+  const roi = useRealizedRoi(
+    activeCandidates.map(({ trader }) => trader.proxyWallet),
+    !volumeLoading,
+  );
+  const eligible = activeCandidates.flatMap((candidate) => {
+    const realized = roi.data[candidate.trader.proxyWallet];
+    return realized != null && realized > 0 ? [{ ...candidate, realized }] : [];
+  });
+  const suggestions = eligible
+    .map((item) => {
+      const rank = (metric: 'profit' | 'volume' | 'realized') =>
+        1 + eligible.filter((other) => other[metric] > item[metric]).length;
+      return { ...item, combinedRank: rank('profit') + rank('volume') + rank('realized') };
+    })
+    .sort(
+      (a, b) =>
+        a.combinedRank - b.combinedRank ||
+        b.profit - a.profit ||
+        a.trader.proxyWallet.localeCompare(b.trader.proxyWallet),
+    );
+
+  return (
+    <section className="panel" aria-labelledby="pm-recommendations-title">
+      <div className="section-heading">
+        <div>
+          <h2 id="pm-recommendations-title">Tipsters para acompanhar</h2>
+          <p>Perfis ativos nos últimos 14 dias, com lucro e ROI real positivos.</p>
+        </div>
+      </div>
+      <div className="global-filter-group" role="group" aria-label="Categoria das recomendações">
+        {recommendationCategories.map(({ value, label }) => (
+          <button
+            key={value}
+            type="button"
+            className={`global-chip${category === value ? ' is-active' : ''}`}
+            aria-pressed={category === value}
+            onClick={() => setCategory(value)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <p className="panel-footnote">
+        Analisamos até {recommendationSampleSize} perfis do ranking por lucro nos últimos 30 dias. O
+        volume dos últimos 14 dias vem das negociações da carteira em todas as categorias. O ROI
+        real usa posições encerradas. As três métricas têm o mesmo peso na lista. Quando a coleta
+        for parcial, mostramos o volume confirmado como mínimo.
+      </p>
+      {(query.isPending || volumeLoading || roi.isFetching) && (
+        <p role="status">Analisando perfis… A ordem pode mudar conforme os ROIs chegam.</p>
+      )}
+      {query.isError && (
+        <div className="notice warning" role="alert">
+          <p>Não foi possível carregar o ranking da categoria.</p>
+          <Button
+            onClick={() => {
+              if (query.isError) void query.refetch();
+            }}
+          >
+            Tentar novamente
+          </Button>
+        </div>
+      )}
+      {query.isSuccess && !volumeLoading && !roi.isFetching && suggestions.length === 0 && (
+        <p>
+          Nenhum perfil nesta amostra reúne atividade nos últimos 14 dias e lucro e ROI real
+          positivos.
+        </p>
+      )}
+      {(Object.values(roi.statuses).includes('error') || volumeFailures.length > 0) && (
+        <div className="notice warning">
+          <p>Algumas consultas de ROI ou volume ficaram indisponíveis.</p>
+          <Button
+            variant="secondary"
+            disabled={roi.isFetching}
+            onClick={() => {
+              if (Object.values(roi.statuses).includes('error')) void roi.refetch();
+              for (const failed of volumeFailures) void failed.refetch();
+            }}
+          >
+            Tentar novamente
+          </Button>
+        </div>
+      )}
+      {suggestions.length > 0 && (
+        <ul className="global-grid global-grid-ranking" aria-label="Tipsters recomendados">
+          {suggestions.map(({ trader, profit, volume, realized, complete }, index) => {
+            const name = trader.userName?.trim().replace(/^@+/, '') || trader.proxyWallet;
+            return (
+              <li key={trader.proxyWallet}>
+                <article className="global-card global-card-ranking">
+                  <FavoriteStar proxyWallet={trader.proxyWallet} traderName={name} />
+                  <a
+                    className="global-card-link"
+                    href={`#/polymarket/tipster/${trader.proxyWallet}`}
+                  >
+                    <header className="global-card-head">
+                      <span className="global-card-identity">
+                        <span className="global-card-title">
+                          <span className="global-card-rank">#{index + 1}</span>
+                          <span className="global-card-name">{name}</span>
+                        </span>
+                        <small className="global-card-scope">Atividade nos últimos 14 dias</small>
+                      </span>
+                    </header>
+                    <dl className="global-metrics">
+                      <div>
+                        <dt>ROI real</dt>
+                        <dd>{probability.format(realized)}</dd>
+                      </div>
+                      <div>
+                        <dt>Lucro</dt>
+                        <dd>{compactUsd(String(profit))}</dd>
+                      </div>
+                      <div>
+                        <dt>Volume em 14 dias</dt>
+                        <dd>
+                          {!complete && '≥ '}
+                          {compactUsd(String(volume))}
+                        </dd>
+                      </div>
+                    </dl>
+                  </a>
+                </article>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
 }
 
 const rankingSorts = [

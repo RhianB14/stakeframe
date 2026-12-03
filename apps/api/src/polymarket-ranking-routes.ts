@@ -13,10 +13,12 @@ import {
   polymarketProfileSchema,
   polymarketWalletSchema,
   polymarketRankingSchema,
+  polymarketRecentVolumeSchema,
 } from '@stakeframe/shared';
 import type { OwnerAuth } from './auth.js';
 import { ownerSessionSecurity } from './openapi.js';
 import { readCachedPolymarketProfile } from './polymarket-profile.js';
+import { readRecentVolume } from './polymarket-recent-volume.js';
 import { sendApiError } from './api-errors.js';
 import { PolymarketRankingError, type PolymarketRankingStore } from '@stakeframe/db';
 
@@ -102,6 +104,28 @@ export function registerPolymarketRankingRoutes(
       return reply.send(
         profile.name ? profile : { ...profile, name: await store!.traderNameOf(wallet) },
       );
+    },
+  );
+  app.get(
+    '/api/v1/polymarket/traders/:wallet/recent-volume',
+    {
+      onRequest: authorize,
+      schema: {
+        tags: ['Integrações'],
+        security: ownerSessionSecurity,
+        operationId: 'readPolymarketRecentVolume',
+        summary: 'Consultar volume negociado por carteira nos últimos 14 dias',
+        params: traderParams,
+        response: { 200: polymarketRecentVolumeSchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      const { wallet } = traderParams.parse(request.params);
+      try {
+        return await readRecentVolume(wallet);
+      } catch {
+        return sendApiError(request, reply, 503, 'AUTH_UNAVAILABLE');
+      }
     },
   );
   app.get(

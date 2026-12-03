@@ -21,6 +21,7 @@ import {
   type PolymarketTrade,
 } from '@stakeframe/shared';
 
+import { favoriteTradeIntervalMs, remainingDelay, tradeRetryDelay } from './polymarket-cadence.js';
 import { createTelegramClient } from './telegram.js';
 import type { PolymarketTelegramConfig } from './polymarket-telegram.js';
 
@@ -45,7 +46,6 @@ const tradePage = z.object({
   pagination: z.object({ next_cursor: z.string().min(1).max(4096).nullable() }),
 });
 
-const INTERVAL_MS = 5_000;
 const OVERLAP_SECONDS = 120;
 
 export function startPolymarketTradeFeed(
@@ -84,9 +84,11 @@ export function startPolymarketTradeFeed(
       });
       if (!response.ok) {
         if (response.status === 429 || response.status === 503) {
-          const retry = response.headers.get('Retry-After');
-          const seconds = retry && /^\d+$/.test(retry) ? Number(retry) : 10;
-          resumeAt = Math.max(resumeAt, Date.now() + Math.max(5, seconds) * 1000);
+          const now = Date.now();
+          resumeAt = Math.max(
+            resumeAt,
+            now + tradeRetryDelay(response.headers.get('Retry-After'), now),
+          );
         }
         await response.body?.cancel();
         throw new Error('POLYMARKET_TRADE_FETCH_FAILED');
@@ -176,7 +178,7 @@ export function startPolymarketTradeFeed(
         }
       }
       await delay(
-        Math.max(0, started + INTERVAL_MS - Date.now(), resumeAt - Date.now()),
+        remainingDelay(Date.now(), started, favoriteTradeIntervalMs, resumeAt),
         undefined,
         {
           signal: controller.signal,
@@ -218,7 +220,6 @@ export function startPolymarketTradeFeed(
         settings.quietHoursStart,
         settings.quietHoursEnd,
       );
-      const { dailyLimit } = await alerts.alertConfig(context, userId);
       const { favorites } = await alerts.listFavorites(context, userId);
       const byWallet = new Map(
         favorites.map((favorite) => [favorite.proxyWallet.toLowerCase(), favorite]),
@@ -253,25 +254,10 @@ export function startPolymarketTradeFeed(
             organizationId,
             userId,
             tradeId: trade.id,
-            day,
-            timezone: settings.timezone,
-            limit: dailyLimit,
             mode: pref.mode,
           }))
-        ) {
-          if (
-            await store.tipDailyLimitReached(
-              organizationId,
-              userId,
-              day,
-              settings.timezone,
-              dailyLimit,
-            )
-          ) {
-            await store.recordTipDecision(organizationId, userId, trade.id, 'daily_limit');
-          }
+        )
           continue;
-        }
         const units =
           trade.exposure && trade.exposure.sample >= 10
             ? polymarketExposureStake(trade.exposure.multiple)
@@ -303,6 +289,12 @@ export function startPolymarketTradeFeed(
           console.warn('POLYMARKET_TRADE_DELIVERY_UNCONFIRMED');
         }
         await store.completeDelivery(organizationId, userId, trade.id, delivered);
+        if (delivered) {
+          console.info(
+            'POLYMARKET_TIP_DELIVERY_LATENCY_MS',
+            Math.max(0, Date.now() - trade.timestamp * 1000),
+          );
+        }
       }
     }
   }
@@ -353,7 +345,9 @@ export function startPolymarketTradeFeed(
           } catch {
             if (!controller.signal.aborted) console.warn('POLYMARKET_TRADE_DELIVERY_TICK_FAILED');
           }
-          await delay(5_000, undefined, { signal: controller.signal }).catch(() => undefined);
+          await delay(favoriteTradeIntervalMs, undefined, { signal: controller.signal }).catch(
+            () => undefined,
+          );
         }
       })()
     : undefined;

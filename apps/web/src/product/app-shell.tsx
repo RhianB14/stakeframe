@@ -207,6 +207,7 @@ export function BetTrackSidebar({
           <div className="bettrack-subnav" aria-label="Polymarket navigation">
             {[
               ['pm-global', 'GLOBAL RANKING'],
+              ['pm-recommendations', 'Recomendações'],
               ['pm-favorites', 'FAVORITES'],
               ['pm-telegram', 'Telegram · Tips'],
               ['pm-simulation', 'SIMULATION'],

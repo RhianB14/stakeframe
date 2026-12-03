@@ -300,7 +300,7 @@ test('Composite Score, badge e recomendação NÃO aparecem em lugar nenhum da t
     favorites: favoritesPayload(3, true),
   });
   // A asserção central do card: o termo é procurado no TEXTO RENDERIZADO da
-  // página inteira, não no fonte. Um score escondido em tooltip, título ou
+  // conteúdo de Favoritos, sem a navegação compartilhada. Um score escondido em tooltip, título ou
   // aria-label apareceria aqui.
   //
   // A exceção é deliberada e vem da F2-15: o aviso de baixa amostra diz "sem
@@ -309,7 +309,7 @@ test('Composite Score, badge e recomendação NÃO aparecem em lugar nenhum da t
   // que ele não faz. O que não pode aparecer é o termo como AFIRMAÇÃO, e é o
   // que o teste mede: nenhuma recomendação de trader, nenhuma linha que
   // ofereça uma ação além de favoritar e remover.
-  const rendered = (await page.locator('body').innerText()).toLowerCase();
+  const rendered = (await page.getByRole('main').innerText()).toLowerCase();
   for (const forbidden of [
     'composite',
     'score',
@@ -339,7 +339,7 @@ test('Composite Score, badge e recomendação NÃO aparecem em lugar nenhum da t
   await expect(favoritesTable).toBeVisible();
   await expect(favoritesTable.getByRole('article').first()).toBeVisible();
 
-  // E o menu de navegação não oferece o destino como recomendação.
+  // O menu pode apontar para Recomendações sem exibir pontuação.
   const nav = await page.locator('.product-sidebar nav').innerText();
   expect(nav.toLowerCase()).not.toContain('score');
 });

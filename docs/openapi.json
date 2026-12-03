@@ -20383,6 +20383,76 @@
         }
       }
     },
+    "/api/v1/polymarket/traders/{wallet}/recent-volume": {
+      "get": {
+        "operationId": "readPolymarketRecentVolume",
+        "summary": "Consultar volume negociado por carteira nos últimos 14 dias",
+        "tags": ["Integrações"],
+        "parameters": [
+          {
+            "schema": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" },
+            "in": "path",
+            "name": "wallet",
+            "required": true
+          }
+        ],
+        "security": [{ "localOwnerSession": [] }, { "secureOwnerSession": [] }],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "volume": { "type": "number", "minimum": 0 },
+                    "complete": { "type": "boolean" }
+                  },
+                  "required": ["volume", "complete"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/polymarket/ranking": {
       "get": {
         "operationId": "getPolymarketRanking",
