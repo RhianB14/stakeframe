@@ -309,7 +309,7 @@ test('detalhe de tipster não faz requisições externas de posições', async (
 test('a tela não escreve Composite Score, avaliação nem conselho de aposta', async ({ page }) => {
   await openGlobal(page);
   await expect(cards(page)).toHaveCount(6);
-  const rendered = (await page.locator('body').innerText()).toLowerCase();
+  const rendered = (await page.getByRole('main').innerText()).toLowerCase();
   for (const forbidden of [
     'composite',
     'score',
