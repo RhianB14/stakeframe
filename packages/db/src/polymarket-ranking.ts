@@ -8,6 +8,7 @@ import {
   type LeaderboardOrderBy,
   type LeaderboardTimePeriod,
   type PolymarketRanking,
+  type PolymarketProfile,
   type PolymarketRankingCategory,
   type PolymarketRankingQuery,
   type PolymarketRankingRow,
@@ -229,5 +230,110 @@ export function createPolymarketRankingStore(database: Database) {
     return row?.user_name ?? '';
   }
 
-  return { seriesOf, topOf, ranking, traderNameOf };
+  type PositionPage = { cursor: string | null; data: PolymarketProfile };
+
+  async function saveClosedPositionSnapshot(
+    wallet: string,
+    pages: PositionPage[],
+    complete: boolean,
+  ) {
+    await database.pool.query(
+      `insert into integration.polymarket_history_snapshot(wallet,pages,complete)
+       values($1,$2,$3)
+       on conflict(wallet) do update set pages=excluded.pages, complete=excluded.complete, refreshed_at=now()`,
+      [wallet, JSON.stringify(pages), complete],
+    );
+  }
+
+  async function closedPositionSnapshot(wallet: string, cursor: string | undefined) {
+    const row = (
+      await database.pool.query<{
+        pages: PositionPage[];
+        complete: boolean;
+        refreshed_at: Date;
+      }>(
+        `select pages,complete,refreshed_at from integration.polymarket_history_snapshot
+       where wallet=$1 and refreshed_at > now() - interval '25 minutes'`,
+        [wallet],
+      )
+    ).rows[0];
+    if (!row) return undefined;
+    const page = row.pages.find((entry) => entry.cursor === (cursor ?? null));
+    if (!page) return undefined;
+    let cost = 0;
+    let pnl = 0;
+    let valid = row.complete;
+    if (valid && !cursor) {
+      const positions = new Map(
+        row.pages.flatMap(({ data }) =>
+          data.positions.map((position) => [position.tokenId, position] as const),
+        ),
+      );
+      for (const item of positions.values()) {
+        if (item.entryCost === null || item.entryCost <= 0 || item.pnl === null) {
+          valid = false;
+          break;
+        }
+        cost += item.entryCost;
+        pnl += item.pnl;
+      }
+    }
+    const roi = valid && cost > 0 && Number.isFinite(pnl / cost) ? pnl / cost : null;
+    return {
+      ...page.data,
+      snapshot: { refreshedAt: row.refreshed_at.toISOString(), complete: row.complete, roi },
+    };
+  }
+
+  async function noteClosedPositionDemand(wallet: string) {
+    await database.pool.query(
+      `insert into integration.polymarket_history_demand(wallet) values($1)
+       on conflict(wallet) do update set views=integration.polymarket_history_demand.views+1,
+         viewed_at=now()`,
+      [wallet],
+    );
+  }
+
+  async function positionSnapshotCandidates(favorites: string[], limit: number) {
+    const result = await database.pool.query<{ wallet: string }>(
+      `with favorite as (select unnest($1::text[]) as wallet),
+       ranked as (
+         select t.proxy_wallet as wallet
+         from integration.polymarket_series s
+         cross join lateral (
+           select proxy_wallet from integration.polymarket_trader
+           where category=s.category and time_period=s.time_period and order_by=s.order_by
+             and source_key=any(s.ranking_source_keys)
+           order by rank asc nulls last limit 10
+         ) t
+         where s.category='OVERALL' and s.time_period='MONTH' and s.order_by='PNL'
+       ), candidates as (
+         select wallet, min(priority) as priority, max(views) as views from (
+           select wallet, 0 as priority, 0::bigint as views from favorite
+           union all select wallet, 2, 0 from ranked
+           union all select wallet, 1, views from (
+             select wallet, views from integration.polymarket_history_demand
+             where viewed_at > now() - interval '7 days'
+             order by views desc, viewed_at desc limit 20
+           ) demand
+         ) wallets group by wallet
+       )
+       select c.wallet from candidates c left join integration.polymarket_history_snapshot p using(wallet)
+       where p.refreshed_at is null or p.refreshed_at < now() - interval '15 minutes'
+       order by c.priority, p.refreshed_at nulls first, c.views desc, c.wallet limit $2`,
+      [favorites, limit],
+    );
+    return result.rows.map(({ wallet }) => wallet);
+  }
+
+  return {
+    seriesOf,
+    topOf,
+    ranking,
+    traderNameOf,
+    saveClosedPositionSnapshot,
+    closedPositionSnapshot,
+    positionSnapshotCandidates,
+    noteClosedPositionDemand,
+  };
 }

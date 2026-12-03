@@ -1173,6 +1173,8 @@ function ProductShell({
             // `limit` não entra: ele limita a QUANTIDADE de linhas do
             // leaderboard, que é do ranking, e a simulação não pede tabela.
             <PolymarketSimulationPage
+              key={location.hash}
+              initialWallet={new URLSearchParams(location.hash.split('?')[1]).get('wallet') ?? ''}
               window={{
                 ...POLYMARKET_DEFAULT_WINDOW,
                 limit: POLYMARKET_RANKING_LIMIT,

@@ -6,12 +6,15 @@ import {
   createFreebetService,
   createPolymarketAlertsService,
   createPolymarketTradeStore,
+  createPolymarketRankingStore,
+  readPolymarketProfile,
   createTenantContext,
   systemOrganizationContext,
   type Database,
 } from '@stakeframe/db';
 import {
   polymarketTradeSchema,
+  type PolymarketProfile,
   isQuietHour,
   localDayIn,
   polymarketExposureStake,
@@ -50,6 +53,8 @@ export function startPolymarketTradeFeed(
   telegram: PolymarketTelegramConfig | null,
 ) {
   const store = createPolymarketTradeStore(database);
+  const rankings = createPolymarketRankingStore(database);
+  let favoriteWallets: string[] = [];
   const alerts = createPolymarketAlertsService(database);
   const notifications = createNotificationService(database);
   const tenants = createTenantContext(database);
@@ -145,6 +150,7 @@ export function startPolymarketTradeFeed(
         wallets.add(favorite.proxyWallet.toLowerCase());
       }
     }
+    favoriteWallets = [...wallets];
     const pending = [...wallets];
     while (pending.length && !controller.signal.aborted && Date.now() >= resumeAt) {
       await Promise.allSettled(
@@ -205,11 +211,13 @@ export function startPolymarketTradeFeed(
       if (userId !== config.recipientUserId) continue;
       const settings = await finance.preferences(context, userId);
       const day = localDayIn(now, settings.timezone);
-      if (
-        !day ||
-        isQuietHour(now, settings.timezone, settings.quietHoursStart, settings.quietHoursEnd)
-      )
-        continue;
+      if (!day) continue;
+      const quiet = isQuietHour(
+        now,
+        settings.timezone,
+        settings.quietHoursStart,
+        settings.quietHoursEnd,
+      );
       const { dailyLimit } = await alerts.alertConfig(context, userId);
       const { favorites } = await alerts.listFavorites(context, userId);
       const byWallet = new Map(
@@ -227,10 +235,19 @@ export function startPolymarketTradeFeed(
               now.getTime() - 120_000,
               pref.updated_at.getTime(),
               Date.parse(favorite.createdAt),
-            ) ||
-          (pref.mode === 'above-average' && (trade.exposure?.multiple ?? 0) <= 1)
+            )
         )
           continue;
+        const skip =
+          pref.mode === 'above-average' && (trade.exposure?.multiple ?? 0) <= 1
+            ? 'exposure'
+            : quiet
+              ? 'quiet_hours'
+              : null;
+        if (skip) {
+          await store.recordTipDecision(organizationId, userId, trade.id, skip);
+          continue;
+        }
         if (
           !(await store.claimDelivery({
             organizationId,
@@ -241,11 +258,20 @@ export function startPolymarketTradeFeed(
             limit: dailyLimit,
             mode: pref.mode,
           }))
-        )
+        ) {
+          if (
+            await store.tipDailyLimitReached(
+              organizationId,
+              userId,
+              day,
+              settings.timezone,
+              dailyLimit,
+            )
+          ) {
+            await store.recordTipDecision(organizationId, userId, trade.id, 'daily_limit');
+          }
           continue;
-        const url = new URL(config.siteUrl);
-        url.pathname = '/';
-        url.hash = '/polymarket/tipster/' + trade.wallet;
+        }
         const units =
           trade.exposure && trade.exposure.sample >= 10
             ? polymarketExposureStake(trade.exposure.multiple)
@@ -267,9 +293,7 @@ export function startPolymarketTradeFeed(
               units === null
                 ? '<b>Confiança:</b> Sem base'
                 : `<b>Confiança:</b> ${confidence[units]} · <b>${decimal.format(units)} U</b>`,
-              '',
-              ...(marketLink ? [`🔗 <a href="${escapeHtml(marketLink)}">Ver mercado</a>`] : []),
-              `👤 <a href="${escapeHtml(url.toString())}">Ver tipster</a>`,
+              ...(marketLink ? ['', `🔗 <a href="${escapeHtml(marketLink)}">Ver mercado</a>`] : []),
             ].join('\n'),
             { html: true, stop: controller.signal },
           );
@@ -283,6 +307,44 @@ export function startPolymarketTradeFeed(
     }
   }
 
+  const snapshots = (async () => {
+    while (!controller.signal.aborted) {
+      await delay(60_000, undefined, { signal: controller.signal }).catch(() => undefined);
+      if (controller.signal.aborted) break;
+      try {
+        for (const wallet of await rankings.positionSnapshotCandidates(favoriteWallets, 2)) {
+          if (controller.signal.aborted) break;
+          try {
+            const pages: { cursor: string | null; data: PolymarketProfile }[] = [];
+            const visited = new Set<string>();
+            let cursor: string | null = null;
+            do {
+              if (cursor && visited.has(cursor)) throw new Error('POLYMARKET_POSITION_CURSOR_LOOP');
+              if (cursor) visited.add(cursor);
+              const data = await readPolymarketProfile(
+                wallet,
+                'CLOSED',
+                cursor ?? undefined,
+                (url, init) =>
+                  fetch(url, {
+                    ...init,
+                    signal: AbortSignal.any([controller.signal, init!.signal!]),
+                  }),
+              );
+              pages.push({ cursor, data });
+              cursor = data.nextCursor;
+            } while (cursor && pages.length < 16 && !controller.signal.aborted);
+            if (!controller.signal.aborted)
+              await rankings.saveClosedPositionSnapshot(wallet, pages, cursor === null);
+          } catch {
+            if (!controller.signal.aborted) console.warn('POLYMARKET_POSITION_SNAPSHOT_FAILED');
+          }
+        }
+      } catch {
+        if (!controller.signal.aborted) console.warn('POLYMARKET_POSITION_SNAPSHOT_TICK_FAILED');
+      }
+    }
+  })();
   const deliveries = telegram
     ? (async () => {
         while (!controller.signal.aborted) {
@@ -299,7 +361,7 @@ export function startPolymarketTradeFeed(
   return {
     async stop() {
       controller.abort();
-      await Promise.all([task, deliveries]);
+      await Promise.all([task, deliveries, snapshots]);
     },
   };
 }

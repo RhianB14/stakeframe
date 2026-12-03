@@ -16,7 +16,7 @@ import {
 } from '@stakeframe/shared';
 import type { OwnerAuth } from './auth.js';
 import { ownerSessionSecurity } from './openapi.js';
-import { readPolymarketProfile } from './polymarket-profile.js';
+import { readCachedPolymarketProfile } from './polymarket-profile.js';
 import { sendApiError } from './api-errors.js';
 import { PolymarketRankingError, type PolymarketRankingStore } from '@stakeframe/db';
 
@@ -86,14 +86,22 @@ export function registerPolymarketRankingRoutes(
     async (request, reply) => {
       const { wallet } = traderParams.parse(request.params);
       const { status, cursor } = polymarketProfileQuerySchema.parse(request.query);
+      if (status === 'CLOSED' && !cursor) {
+        void store!.noteClosedPositionDemand(wallet).catch(() => {
+          request.log.warn('POLYMARKET_POSITION_DEMAND_NOT_RECORDED');
+        });
+      }
       let profile;
       try {
-        profile = await readPolymarketProfile(wallet, status, cursor);
+        profile =
+          (status === 'CLOSED' ? await store!.closedPositionSnapshot(wallet, cursor) : undefined) ??
+          (await readCachedPolymarketProfile(wallet, status, cursor));
       } catch {
         return sendApiError(request, reply, 503, 'AUTH_UNAVAILABLE');
       }
-      if (!profile.name) profile.name = await store!.traderNameOf(wallet);
-      return reply.send(profile);
+      return reply.send(
+        profile.name ? profile : { ...profile, name: await store!.traderNameOf(wallet) },
+      );
     },
   );
   app.get(

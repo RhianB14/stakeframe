@@ -11,7 +11,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   infiniteQueryOptions,
   useInfiniteQuery,
@@ -100,11 +100,16 @@ async function realizedRoi(wallet: string, signal: AbortSignal): Promise<RoiResu
   for (let page = 0; page < ROI_HISTORY_PAGE_LIMIT && !signal.aborted; page += 1) {
     const params = new URLSearchParams({ status: 'CLOSED' });
     if (cursor) params.set('cursor', cursor);
-    const { positions: batch, nextCursor } = await request(
+    const {
+      positions: batch,
+      nextCursor,
+      snapshot,
+    } = await request(
       `/api/v1/polymarket/traders/${wallet}/positions?${params}`,
       polymarketProfileSchema,
       { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) },
     );
+    if (!cursor && snapshot?.complete) return snapshot.roi;
     for (const row of batch) positions.set(row.tokenId, row);
     if (!nextCursor) {
       let pnl = 0;
@@ -876,6 +881,7 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
           <a href={`https://polymarket.com/profile/${wallet}`} target="_blank" rel="noreferrer">
             Ver na Polymarket ↗
           </a>
+          <a href={`#pm-simulation?wallet=${wallet}`}>Simular este tipster</a>
         </div>
         <FavoriteStar proxyWallet={wallet} traderName={name} />
       </header>
@@ -1065,29 +1071,43 @@ const units = new Intl.NumberFormat('pt-BR', {
 });
 
 export function TipsterHistoricalSimulation({ wallet }: { wallet: string }) {
-  const history = useInfiniteQuery(tipsterPositions(wallet, 'CLOSED'));
+  const { data, fetchNextPage, hasNextPage, isFetching, isError, isPending, refetch } =
+    useInfiniteQuery(tipsterPositions(wallet, 'CLOSED'));
+  const loadedPages = data?.pages.length ?? 0;
+  const autoLoading = loadedPages > 0 && loadedPages < 4 && hasNextPage && !isError;
+
+  useEffect(() => {
+    if (autoLoading && !isFetching) void fetchNextPage();
+  }, [autoLoading, fetchNextPage, isFetching]);
   const positions = new Map(
-    history.data?.pages.flatMap((page) => page.positions.map((row) => [row.tokenId, row] as const)),
+    data?.pages.flatMap((page) => page.positions.map((row) => [row.tokenId, row] as const)),
   );
   return (
     <>
-      {history.isPending && <p role="status">Carregando posições encerradas…</p>}
-      {history.isError && <p role="alert">Não foi possível carregar o histórico completo.</p>}
-      {history.data && <TraderSimulation rows={[...positions.values()]} />}
-      {history.hasNextPage && (
+      {isPending && <p role="status">Carregando posições encerradas…</p>}
+      {isError && <p role="alert">Não foi possível carregar o histórico completo.</p>}
+      {data?.pages[0]?.snapshot && (
+        <p className="muted">
+          Histórico coletado em{' '}
+          {new Date(data.pages[0].snapshot.refreshedAt).toLocaleString('pt-BR')}
+          {' · '}
+          {data.pages[0].snapshot.complete ? 'Coleta completa' : 'Coleta parcial'}
+        </p>
+      )}
+      {data && <TraderSimulation rows={[...positions.values()]} />}
+      {hasNextPage && (
         <>
-          <p className="muted">Resultado parcial. Ainda há posições para carregar.</p>
-          <Button
-            disabled={history.isFetchingNextPage}
-            onClick={() => void history.fetchNextPage()}
-          >
-            {history.isFetchingNextPage ? 'Carregando…' : 'Carregar mais posições'}
+          <p className="muted" role="status">
+            {autoLoading
+              ? 'Resultado parcial. Carregando mais posições automaticamente…'
+              : 'Resultado parcial. Ainda há posições para carregar.'}
+          </p>
+          <Button disabled={isFetching || autoLoading} onClick={() => void fetchNextPage()}>
+            {isFetching ? 'Carregando…' : 'Carregar mais posições'}
           </Button>
         </>
       )}
-      {history.isError && !history.data && (
-        <Button onClick={() => void history.refetch()}>Tentar novamente</Button>
-      )}
+      {isError && !data && <Button onClick={() => void refetch()}>Tentar novamente</Button>}
     </>
   );
 }
@@ -1120,13 +1140,16 @@ function TraderSimulation({ rows }: { rows: PolymarketProfile['positions'] }) {
   });
   const periodRows = eligible.filter((item) => item.date >= cutoff && item.date <= now);
   const periodComparisons = comparable.filter((item) => item.date >= cutoff && item.date <= now);
-  const weighted = periodComparisons.length > 0 && mode === 'weighted';
+  const weighted = mode === 'weighted';
   const groups = [
     { key: 1.5, label: 'Alta', color: '#88bf5c' },
     { key: 1, label: 'Média', color: '#e4af62' },
     { key: 0.5, label: 'Baixa', color: '#e17d89' },
   ] as const;
-  const sample = weighted ? periodComparisons : periodRows.map((item) => ({ ...item, stake: 0 }));
+  const sample =
+    weighted || periodComparisons.length > 0
+      ? periodComparisons
+      : periodRows.map((item) => ({ ...item, stake: 0 }));
   const positions = sample.map((item) => {
     const invested = weighted ? item.stake : 1;
     return { ...item, invested, profit: item.roi * invested };
@@ -1137,6 +1160,24 @@ function TraderSimulation({ rows }: { rows: PolymarketProfile['positions'] }) {
     return { profit, invested, roi: invested ? profit / invested : null };
   };
   const total = summarize(positions);
+  const modelComparison = ([false, true] as const).map((byExposure) => {
+    let balance = 0;
+    let peak = 0;
+    let drawdown = 0;
+    const items = periodComparisons.map((item) => {
+      const invested = byExposure ? item.stake : 1;
+      const profit = item.roi * invested;
+      balance += profit;
+      peak = Math.max(peak, balance);
+      drawdown = Math.max(drawdown, peak - balance);
+      return { ...item, invested, profit };
+    });
+    return {
+      label: byExposure ? 'Por exposição' : 'Stake fixa',
+      ...summarize(items),
+      drawdown,
+    };
+  });
   const months = new Map<string, typeof positions>();
   for (const item of positions) {
     const month = monthOfPosition.format(item.date * 1000);
@@ -1181,7 +1222,6 @@ function TraderSimulation({ rows }: { rows: PolymarketProfile['positions'] }) {
           type="button"
           className={`global-chip${weighted ? ' is-active' : ''}`}
           aria-pressed={weighted}
-          disabled={!periodComparisons.length}
           onClick={() => setMode('weighted')}
         >
           Por exposição · 0,50 / 1 / 1,50 U
@@ -1290,11 +1330,39 @@ function TraderSimulation({ rows }: { rows: PolymarketProfile['positions'] }) {
             </ResponsiveContainer>
           </div>
         </>
+      ) : weighted && periodRows.length > 0 ? (
+        <p role="status">
+          O modelo por exposição precisa de 10 posições anteriores comparáveis. Carregue mais
+          posições se houver histórico disponível, ou selecione stake fixa para analisar este
+          período com os dados atuais.
+        </p>
       ) : (
-        <p>Nenhuma posição encerrada com custo e resultado disponíveis.</p>
+        <p>Nenhuma posição encerrada com custo e resultado disponíveis neste período.</p>
       )}
-      {!periodComparisons.length && positions.length > 0 && (
-        <p>A comparação por exposição precisa de pelo menos 10 posições anteriores à entrada.</p>
+      {periodComparisons.length > 0 && (
+        <div className="table-scroll">
+          <table className="product-table">
+            <caption>Comparação dos modelos · {periodComparisons.length} posições em comum</caption>
+            <thead>
+              <tr>
+                <th scope="col">Modelo</th>
+                <th scope="col">Lucro</th>
+                <th scope="col">ROI</th>
+                <th scope="col">Pior queda</th>
+              </tr>
+            </thead>
+            <tbody>
+              {modelComparison.map((item) => (
+                <tr key={item.label}>
+                  <th scope="row">{item.label}</th>
+                  <td>{signedUnits(item.profit)}</td>
+                  <td>{item.roi === null ? '—' : probability.format(item.roi)}</td>
+                  <td>{units.format(item.drawdown)} U</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       <details>
         <summary>Como a simulação é calculada</summary>
