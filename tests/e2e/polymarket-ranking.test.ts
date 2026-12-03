@@ -115,6 +115,10 @@ test('o perfil abre posições reais do contrato e troca para o histórico', asy
   await expect(page.getByText('Mercado encerrado')).toBeVisible();
   await expect(page.getByText('Mercado aberto')).toHaveCount(0);
   await page.getByRole('button', { name: 'Analisar em unidades' }).click();
-  await expect(page.getByRole('button', { name: 'Por exposição', exact: false })).toBeDisabled();
+  const exposure = page.getByRole('button', { name: 'Por exposição', exact: false });
+  await exposure.click();
+  await expect(exposure).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText(/O modelo por exposição precisa de 10 posições/)).toBeVisible();
+  await page.getByRole('button', { name: 'Stake fixa', exact: false }).click();
   await expect(page.getByText('-0,25 U', { exact: true }).first()).toBeVisible();
 });
