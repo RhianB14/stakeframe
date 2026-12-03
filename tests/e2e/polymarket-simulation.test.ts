@@ -288,24 +288,14 @@ test('os avisos de jogo responsável estão na tela nos DOIS desfechos', async (
   }
 });
 
-test('a página não estoura a largura e a navegação mantém os DEZ destinos', async ({ page }) => {
+test('a página cabe na tela e mantém os dois destinos do Telegram', async ({ page }) => {
   await openSimulation(page, refused());
   await expect(page.getByTestId('simulacao-resultado')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  // STK-F3-01: a simulação deixou de ser SEÇÃO do ranking e virou
-  // DESTINO, e a contagem subiu de OITO para DEZ. O número continua
-  // LITERAL e continua sendo verificado — o que mudou foi o número, com a
-  // justificativa escrita na asserção de `product.test.ts` e no corpo do
-  // commit, não a asserção.
-  //
-  // STK-F3-04: `pm-global` deixou de ser RESERVADO e passou a ser destino
-  // de verdade — a tela existe, em cards. Isso troca UM `<span
-  // class="sidebar-reserved">` por UM `<a>`, e o contador deste teste mede
-  // `<a>`, não destinos. Onze, portanto: os dez de antes mais o Global. O
-  // `pm-telegram` continua reservado e continuafora da contagem, porque um
-  // destino desligado não é link.
   const nav = page.locator('.product-sidebar nav');
-  await expect(nav.locator('a')).toHaveCount(11);
+  await expect(nav.locator('a')).toHaveCount(12);
+  await expect(nav.locator('a[href="#telegram-bilhetes"]')).toHaveText(/Telegram · Bilhetes/i);
+  await expect(nav.locator('a[href="#pm-telegram"]')).toHaveText(/Telegram · Tips/i);
   // E a janela é mostrada em TEXTO, e é a janela padrão do produto.
   //
   // STK-F3-04: `getByText(/Janela:/)` virou AMBÍGUO. A tela passou a
