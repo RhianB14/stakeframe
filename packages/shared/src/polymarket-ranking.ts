@@ -138,7 +138,7 @@ export const POLYMARKET_DEFAULT_WINDOW = {
 
 /** Limite padrão de clientes que omitem o parâmetro de consulta. */
 export const POLYMARKET_RANKING_LIMIT = 100;
-export const POLYMARKET_RANKING_MAX_LIMIT = 500;
+export const POLYMARKET_RANKING_MAX_LIMIT = 1000;
 
 // ---------------------------------------------------------------------------
 // A consulta (filtros)

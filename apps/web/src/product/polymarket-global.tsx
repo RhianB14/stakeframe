@@ -64,11 +64,15 @@ function compactUsd(amount: string) {
   return `US$ ${cardAmount.format(Number(amount))}`;
 }
 
+const ROI_TRADER_LIMIT = 80;
+const ROI_HISTORY_PAGE_LIMIT = 8;
+const ROI_CONCURRENCY = 4;
+
 async function realizedRoi(wallet: string, signal: AbortSignal): Promise<number | null> {
   const cursors = new Set<string>();
   const positions = new Map<string, PolymarketProfile['positions'][number]>();
   let cursor: string | undefined;
-  for (let page = 0; page < 4; page += 1) {
+  for (let page = 0; page < ROI_HISTORY_PAGE_LIMIT && !signal.aborted; page += 1) {
     const params = new URLSearchParams({ status: 'CLOSED' });
     if (cursor) params.set('cursor', cursor);
     const { positions: batch, nextCursor } = await request(
@@ -194,8 +198,8 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
           }))
       : [];
   const candidateRows = [...ranked, ...unranked];
-  const roiWallets = (onlyFavorites ? candidateRows : (query.data?.rows ?? []))
-    .slice(0, 24)
+  const roiWallets = (showFavorites ? candidateRows : (query.data?.rows ?? []))
+    .slice(0, ROI_TRADER_LIMIT)
     .map((row) => row.proxyWallet);
   const roi = useQuery({
     queryKey: ['polymarket', 'realized-roi', roiWallets],
@@ -204,9 +208,9 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
     retry: false,
     queryFn: async ({ signal }) => {
       const results: Record<string, number | null> = {};
-      for (let index = 0; index < roiWallets.length && !signal.aborted; index += 2) {
+      for (let index = 0; index < roiWallets.length && !signal.aborted; index += ROI_CONCURRENCY) {
         await Promise.all(
-          roiWallets.slice(index, index + 2).map(async (wallet) => {
+          roiWallets.slice(index, index + ROI_CONCURRENCY).map(async (wallet) => {
             results[wallet] = await realizedRoi(wallet, signal).catch(() => null);
           }),
         );
@@ -214,6 +218,7 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
       return results;
     },
   });
+  const roiAvailable = Object.values(roi.data ?? {}).filter((value) => value !== null).length;
   const rows =
     sort === 'ROI'
       ? candidateRows
@@ -388,8 +393,13 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
       {!view && sort === 'ROI' ? (
         <p className="panel-footnote" role="status">
           {roi.isFetching ? 'Calculando ROI das posições encerradas… ' : ''}
-          ROI realizado sobre o custo das compras, em todo o período. Considera até 24 traders do
-          ranking por lucro e exibe somente históricos completos dentro do limite de consulta.
+          ROI realizado sobre o custo das compras, em todo o período. Avalia até {
+            ROI_TRADER_LIMIT
+          }{' '}
+          tipsters, com até {ROI_HISTORY_PAGE_LIMIT} páginas de posições encerradas por perfil.
+          {roi.isSuccess
+            ? ` ROI calculado para ${roiAvailable} de ${roiWallets.length} perfis consultados.`
+            : ' O cálculo exige o histórico completo dentro desse limite.'}
         </p>
       ) : null}
       <div className="global-list-controls">
@@ -402,7 +412,7 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
               setPage(1);
             }}
           >
-            {[3, 6, 12, 24, 48].map((size) => (
+            {[3, 6, 12, 24, 48, 96].map((size) => (
               <option key={size} value={size}>
                 {size}
               </option>

@@ -241,7 +241,7 @@ test('categoria e ordenação consultam respostas distintas do ranking', async (
   expect(rankingRequests.some((url) => url.searchParams.get('category') === 'ESPORTS')).toBe(true);
   expect(rankingRequests.some((url) => url.searchParams.get('orderBy') === 'VOL')).toBe(true);
   expect(new Set(rankingRequests.map((url) => url.searchParams.get('limit')))).toEqual(
-    new Set(['500']),
+    new Set(['1000']),
   );
 });
 
@@ -338,14 +338,15 @@ test('atalhos de período do ranking podem ser aplicados e limpos', async ({ pag
   await expect(cards(page)).toHaveCount(6);
 });
 
-test('ROI real usa posições encerradas', async ({ page }) => {
-  await page.route('**/api/v1/polymarket/traders/*/positions?*', (route) =>
-    route.fulfill({
+test('ROI real calcula posições encerradas além da quarta página', async ({ page }) => {
+  await page.route('**/api/v1/polymarket/traders/*/positions?*', (route) => {
+    const cursor = Number(new URL(route.request().url()).searchParams.get('cursor') ?? 0);
+    return route.fulfill({
       json: {
         name: 'Trader',
         positions: [
           {
-            tokenId: '1',
+            tokenId: String(cursor + 1),
             title: 'Mercado',
             outcome: 'Sim',
             eventSlug: '',
@@ -356,10 +357,10 @@ test('ROI real usa posições encerradas', async ({ page }) => {
             pnl: 25,
           },
         ],
-        nextCursor: null,
+        nextCursor: cursor < 4 ? String(cursor + 1) : null,
       },
-    }),
-  );
+    });
+  });
   await openGlobal(page);
   await page.getByRole('button', { name: 'ROI real' }).click();
   await expect(cards(page).first().getByText('25%', { exact: true })).toBeVisible();

@@ -138,10 +138,10 @@ describe('STK-F2-15 §15 — os enums são os OFICIAIS da API', () => {
     expect(POLYMARKET_PERIOD_LABELS.MONTH).toBe('30 dias');
   });
 
-  it('mantém 100 como padrão e aceita explicitamente até 500 tipsters', () => {
+  it('mantém 100 como padrão e aceita explicitamente até 1.000 tipsters', () => {
     expect(polymarketRankingQuerySchema.parse({}).limit).toBe(100);
-    expect(polymarketRankingQuerySchema.parse({ limit: 500 }).limit).toBe(500);
-    expect(polymarketRankingQuerySchema.safeParse({ limit: 501 }).success).toBe(false);
+    expect(polymarketRankingQuerySchema.parse({ limit: 1000 }).limit).toBe(1000);
+    expect(polymarketRankingQuerySchema.safeParse({ limit: 1001 }).success).toBe(false);
   });
 });
 
