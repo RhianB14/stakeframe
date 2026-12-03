@@ -136,10 +136,11 @@ export function createPolymarketRankingStore(database: Database) {
         rank: string;
         proxy_wallet: string;
         user_name: string;
+        profile_image: string;
         pnl: string;
         vol: string;
       }>(
-        `select rank, proxy_wallet, user_name, pnl::text as pnl, vol::text as vol
+        `select rank, proxy_wallet, user_name, profile_image, pnl::text as pnl, vol::text as vol
            from integration.polymarket_trader
           where category = $1 and time_period = $2 and order_by = $3
           order by rank::bigint asc
@@ -151,6 +152,7 @@ export function createPolymarketRankingStore(database: Database) {
       rank: row.rank,
       proxyWallet: row.proxy_wallet,
       userName: row.user_name,
+      ...(row.profile_image ? { profileImage: row.profile_image } : {}),
       // `pnl` e `vol` são repassados como TEXTO, e o TEXTO que volta do
       // Postgres é o `numeric(38, 18)` com a escala CHEIA. A normalização
       // abaixo remove apenas os zeros à direita do padding — nenhum dígito

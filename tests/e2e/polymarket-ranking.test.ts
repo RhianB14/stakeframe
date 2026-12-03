@@ -114,8 +114,7 @@ test('o perfil abre posições reais do contrato e troca para o histórico', asy
   await page.getByRole('tab', { name: 'Histórico' }).click();
   await expect(page.getByText('Mercado encerrado')).toBeVisible();
   await expect(page.getByText('Mercado aberto')).toHaveCount(0);
-  await page.getByRole('button', { name: 'Simular em unidades' }).click();
-  await expect(
-    page.getByText('Histórico insuficiente para comparar os dois métodos.'),
-  ).toBeVisible();
+  await page.getByRole('button', { name: 'Analisar em unidades' }).click();
+  await expect(page.getByRole('button', { name: 'Por exposição', exact: false })).toBeDisabled();
+  await expect(page.getByText('-0,25 U', { exact: true }).first()).toBeVisible();
 });

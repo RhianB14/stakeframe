@@ -5,10 +5,8 @@ import {
   polymarketAlertConfigInputSchema,
   polymarketAlertConfigSchema,
   polymarketFavoriteCreatedSchema,
-  polymarketFavoriteRemovedSchema,
   polymarketFavoritesResponseSchema,
   polymarketTradeFeedSchema,
-  saoPauloDate,
   polymarketTradeAlertSchema,
   polymarketTradeAlertModeSchema,
   type PolymarketTradeAlertMode,
@@ -16,7 +14,6 @@ import {
   type PolymarketFavorite,
 } from '@stakeframe/shared';
 import { Button } from '../components/ui/button.js';
-import { ProductErrorIcon } from './product-error-icon.js';
 import { Field } from './forms.js';
 import { ApiFailure, request } from './api.js';
 import { alertFieldLabels, favoritesView } from './favorites-view.js';
@@ -119,23 +116,11 @@ export function FavoriteButton({ proxyWallet }: { proxyWallet: string }) {
  * implementação — duas telas de favoritos divergiriam na primeira mudança
  * de regra.
  */
-export function PolymarketFavoritesSection() {
-  const client = useQueryClient();
-  const [error, setError] = useState<string | null>(null);
+function FavoriteActivityAlerts() {
   const query = useQuery({
     queryKey: ['polymarket', 'favorites'],
     queryFn: () => request('/api/v1/polymarket/favorites', polymarketFavoritesResponseSchema),
   });
-
-  const remove = useMutation({
-    mutationFn: (proxyWallet: string) =>
-      request(`/api/v1/polymarket/favorites/${proxyWallet}`, polymarketFavoriteRemovedSchema, {
-        method: 'DELETE',
-      }),
-    onSuccess: () => void client.invalidateQueries({ queryKey: ['polymarket', 'favorites'] }),
-    onError: () => setError('Não foi possível remover o favorito.'),
-  });
-
   const data = query.data;
   const view = data
     ? favoritesView({
@@ -154,114 +139,16 @@ export function PolymarketFavoritesSection() {
       })
     : null;
 
-  return (
-    <section className="panel">
-      <div className="section-heading">
-        <div>
-          <h2>Favoritos do ranking Polymarket</h2>
-          <p>
-            Guarde até {POLYMARKET_FAVORITES_LIMIT} traders do leaderboard público. Favoritar não
-            liga alerta: a ativação é separada, abaixo.
-          </p>
-        </div>
-        {data ? <span className="live-label">{view?.usage}</span> : null}
-      </div>
-      {query.isPending ? (
-        <p className="loading-note" role="status">
-          Carregando os favoritos…
-        </p>
-      ) : null}
-      {query.isError ? (
-        <div className="notice warning product-error-alert" role="alert">
-          <ProductErrorIcon />
-          <div>
-            <p>Não foi possível carregar os favoritos.</p>
-            <Button variant="secondary" onClick={() => void query.refetch()}>
-              Tentar novamente
-            </Button>
-          </div>
-        </div>
-      ) : null}
-      {error ? (
-        <div className="notice warning" role="alert">
-          {error}
-        </div>
-      ) : null}
-      {view?.limitNotice ? (
-        <div className="notice warning" role="status">
-          {view.limitNotice}
-        </div>
-      ) : null}
-      {view ? (
-        <p className="panel-footnote">
-          {view.usage}. O limite é de {POLYMARKET_FAVORITES_LIMIT} favoritos por conta e o excedente
-          é recusado, com aviso para remover um antes de adicionar outro.
-        </p>
-      ) : null}
-      {view ? (
-        view.rows.length === 0 ? (
-          <div className="empty-state">
-            <span aria-hidden="true">★</span>
-            <h3>{view.emptyTitle}</h3>
-            <p>{view.emptyDetail}</p>
-          </div>
-        ) : (
-          <div
-            className="table-scroll"
-            role="region"
-            aria-label="Favoritos do ranking Polymarket"
-            tabIndex={0}
-          >
-            <table className="product-table">
-              <caption className="sr-only">
-                Traders favoritos e a carteira pública de cada um
-              </caption>
-              <thead>
-                <tr>
-                  <th>Trader</th>
-                  <th>Carteira pública</th>
-                  <th>Favoritado em</th>
-                  <th>Ação</th>
-                </tr>
-              </thead>
-              <tbody>
-                {view.rows.map((row) => (
-                  <tr key={row.key}>
-                    <td>
-                      <strong>{row.trader}</strong>
-                    </td>
-                    <td className="tabular">
-                      <code className="bet-id-compact">{row.wallet}</code>
-                    </td>
-                    <td className="tabular">{row.favoritedAt.slice(0, 19).replace('T', ' ')}</td>
-                    <td>
-                      <Button
-                        variant="secondary"
-                        onClick={() => remove.mutate(row.wallet)}
-                        aria-label={`Remover ${row.trader} dos favoritos`}
-                      >
-                        Remover
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )
-      ) : null}
-      {view ? (
-        <AlertConfigPanel
-          rule={view.alertRule}
-          initial={{
-            enabled: data!.alertEnabled,
-            threshold: data!.alertThreshold,
-            dailyLimit: data!.alertDailyLimit,
-          }}
-        />
-      ) : null}
-    </section>
-  );
+  return view ? (
+    <AlertConfigPanel
+      rule={view.alertRule}
+      initial={{
+        enabled: data!.alertEnabled,
+        threshold: data!.alertThreshold,
+        dailyLimit: data!.alertDailyLimit,
+      }}
+    />
+  ) : null;
 }
 
 /**
@@ -388,36 +275,8 @@ function AlertConfigPanel({
   );
 }
 
-/**
- * STK-F3-01 — a tela de Favoritos como DESTINO (`#pm-favorites`).
- *
- * É um ENVOLTÓRIO, e não uma segunda implementação: ele monta a MESMA
- * `PolymarketFavoritesSection` que o ranking renderiza. A tela de ranking
- * continua contendo a seção — mudar isso seria tirar uma função de onde a
- * pessoa já estava — e o destino novo é o mesmo componente, promoted.
- *
- * A única coisa que a página acrescenta é o enquadramento: um cabeçalho
- * PRÓPRIO, que diz a que destino a pessoa chegou. O título do cabeçalho é
- * deliberadamente DIFERENTE do `h2` da seção abaixo (`Favoritos do
- * ranking Polymarket`): dois `heading` com o mesmo nome acessível na mesma
- * tela tornam `getByRole('heading', { name })` ambíguo, e essa ambiguidade
- * quebraria justamente o teste que prova que a tela está mostrando o teto
- * de favoritos.
- */
-const tradeTime = new Intl.DateTimeFormat('pt-BR', {
-  dateStyle: 'short',
-  timeStyle: 'medium',
-  timeZone: 'America/Sao_Paulo',
-});
-const usd = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' });
-const quote = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 2 });
-
-function FavoriteTradeFeed() {
+function FavoritePurchaseAlerts() {
   const client = useQueryClient();
-  const [wallet, setWallet] = useState('');
-  const [from, setFrom] = useState('');
-  const [category, setCategory] = useState('');
-  const [aboveAverage, setAboveAverage] = useState(false);
   const favorites = useQuery({
     queryKey: ['polymarket', 'favorites'],
     queryFn: () => request('/api/v1/polymarket/favorites', polymarketFavoritesResponseSchema),
@@ -433,7 +292,6 @@ function FavoriteTradeFeed() {
         { decorative: true },
       ),
     enabled: Boolean(favorites.data?.favorites.length),
-    refetchInterval: 5_000,
     retry: false,
   });
   const alertMode = useMutation({
@@ -446,149 +304,61 @@ function FavoriteTradeFeed() {
     onSuccess: () =>
       void client.invalidateQueries({ queryKey: ['polymarket', 'favorites', 'feed'] }),
   });
-  const names = new Map(
-    favorites.data?.favorites.map((favorite) => [favorite.proxyWallet, favorite.userName]),
-  );
-  const updated = feed.data?.updatedAt;
-  const delayed = updated && Date.now() - new Date(updated).getTime() > 30_000;
-  const tags = new Map(
-    feed.data?.trades.flatMap((trade) => trade.tags.map((tag) => [tag.slug, tag.label] as const)),
-  );
-  const activeWallet = names.has(wallet) ? wallet : '';
-  const rows =
-    feed.data?.trades.filter(
-      (trade) =>
-        (!activeWallet || trade.wallet === activeWallet) &&
-        (!from || saoPauloDate(new Date(trade.timestamp * 1000)) >= from) &&
-        (!category || trade.tags.some((tag) => tag.slug === category)) &&
-        (!aboveAverage || (trade.exposure?.multiple ?? 0) > 1),
-    ) ?? [];
-
-  if (!favorites.data?.favorites.length) return null;
+  if (favorites.isPending) return <p role="status">Carregando favoritos…</p>;
+  if (favorites.isError) return <p role="alert">Não foi possível carregar os favoritos.</p>;
+  if (!favorites.data?.favorites.length)
+    return (
+      <p>
+        Marque um tipster no <a href="#pm-global">Ranking Global</a> para receber suas tips.
+      </p>
+    );
+  if (feed.isError)
+    return (
+      <p role="alert">
+        Não foi possível carregar os avisos.{' '}
+        <Button variant="secondary" onClick={() => void feed.refetch()}>
+          Tentar novamente
+        </Button>
+      </p>
+    );
+  if (!feed.data) return <p role="status">Carregando avisos de compra…</p>;
   return (
-    <section className="panel pm-feed" aria-labelledby="pm-feed-title">
-      <div className="section-heading">
-        <div>
-          <h2 id="pm-feed-title">Operações dos favoritos</h2>
-          <p>
-            {updated
-              ? `Atualizado em ${tradeTime.format(new Date(updated))}${delayed ? ' · Coleta atrasada' : ''}`
-              : 'Aguardando a primeira coleta de todos os favoritos.'}
-          </p>
-        </div>
-      </div>
-      <div className="global-filters">
-        <Field label="Trader">
-          <select value={activeWallet} onChange={(event) => setWallet(event.target.value)}>
-            <option value="">Todos</option>
-            {[...names].map(([address, name]) => (
-              <option key={address} value={address}>
-                {name || address}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Categoria">
-          <select value={category} onChange={(event) => setCategory(event.target.value)}>
-            <option value="">Todas</option>
-            {[...tags]
-              .sort((a, b) => a[1].localeCompare(b[1], 'pt-BR'))
-              .map(([slug, label]) => (
-                <option key={slug} value={slug}>
-                  {label}
-                </option>
-              ))}
-          </select>
-        </Field>
-        <Field label="A partir de">
-          <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} />
-        </Field>
-        <label>
-          <input
-            type="checkbox"
-            checked={aboveAverage}
-            onChange={(event) => setAboveAverage(event.target.checked)}
-          />{' '}
-          Exposição acima da média
-        </label>
-      </div>
-      {feed.data ? (
-        <div className="form-actions">
-          <Field label="Telegram · avisos de compra">
-            <select
-              value={feed.data.alertMode}
-              disabled={alertMode.isPending}
-              onChange={(event) =>
-                alertMode.mutate(polymarketTradeAlertModeSchema.parse(event.target.value))
-              }
-            >
-              <option value="off">Desligado</option>
-              <option value="all">Todas as compras</option>
-              <option value="above-average">Apenas acima da média</option>
-            </select>
-          </Field>
-          <p className="panel-footnote">
-            Usa o Telegram dedicado à Polymarket, com o horário de silêncio e o limite diário
-            configurado.
-          </p>
-          {alertMode.isError ? <p role="alert">Não foi possível salvar os avisos.</p> : null}
-        </div>
-      ) : null}
-      {feed.isError ? (
-        <p role="alert">
-          Não foi possível atualizar as operações.{' '}
-          <button type="button" onClick={() => void feed.refetch()}>
-            Tentar novamente
-          </button>
-        </p>
-      ) : null}
-      {feed.isSuccess && !rows.length ? (
-        <p>Nenhuma operação disponível para esses filtros.</p>
-      ) : null}
-      <ul className="pm-feed-list">
-        {rows.map((trade) => (
-          <li key={trade.id}>
-            <div>
-              <a href={`#/polymarket/tipster/${trade.wallet}`}>
-                {names.get(trade.wallet) || trade.wallet}
-              </a>
-              <time dateTime={new Date(trade.timestamp * 1000).toISOString()}>
-                {tradeTime.format(trade.timestamp * 1000)}
-              </time>
-            </div>
-            <strong>{trade.market}</strong>
-            <span>
-              {trade.side === 'BUY' ? 'Compra' : 'Venda'} · {trade.outcome} ·{' '}
-              {quote.format(trade.price)} · {usd.format(trade.price * trade.quantity)}
-            </span>
-            {trade.exposure ? (
-              <span>
-                {trade.exposure.multiple.toLocaleString('pt-BR', { maximumFractionDigits: 2 })}× a
-                média de {trade.exposure.sample} compras anteriores
-              </span>
-            ) : null}
-          </li>
-        ))}
-      </ul>
-    </section>
+    <div className="form-actions">
+      <Field label="Telegram · avisos de compra">
+        <select
+          value={feed.data.alertMode}
+          disabled={alertMode.isPending}
+          onChange={(event) =>
+            alertMode.mutate(polymarketTradeAlertModeSchema.parse(event.target.value))
+          }
+        >
+          <option value="off">Desligado</option>
+          <option value="all">Todas as compras</option>
+          <option value="above-average">Apenas acima da média</option>
+        </select>
+      </Field>
+      <p className="panel-footnote">
+        Usa o Telegram dedicado à Polymarket, com o horário de silêncio e o limite diário
+        configurado.
+      </p>
+      {alertMode.isError ? <p role="alert">Não foi possível salvar os avisos.</p> : null}
+    </div>
   );
 }
-export function PolymarketFavoritesPage() {
+
+export function PolymarketTelegramPage() {
   return (
-    <>
-      <section className="panel">
-        <div className="section-heading">
-          <div>
-            <h2>Seus favoritos da Polymarket</h2>
-            <p>
-              As carteiras públicas que você guardou do leaderboard, com o uso do teto e o alerta de
-              atividade. Favoritar não liga alerta: a ativação é separada, abaixo.
-            </p>
-          </div>
+    <section className="panel" aria-labelledby="polymarket-telegram-title">
+      <div className="section-heading">
+        <div>
+          <h2 id="polymarket-telegram-title">Tips dos favoritos</h2>
+          <p>
+            Escolha quais compras dos seus tipsters favoritos quer receber no bot da Polymarket.
+          </p>
         </div>
-      </section>
-      <FavoriteTradeFeed />
-      <PolymarketFavoritesSection />
-    </>
+      </div>
+      <FavoritePurchaseAlerts />
+      <FavoriteActivityAlerts />
+    </section>
   );
 }

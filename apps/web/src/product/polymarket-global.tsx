@@ -1,5 +1,23 @@
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { useState } from 'react';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  infiniteQueryOptions,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import {
   POLYMARKET_FAVORITES_LIMIT,
   POLYMARKET_GLOBAL_FILTER_LABELS,
@@ -8,6 +26,7 @@ import {
   POLYMARKET_GLOBAL_SORTS,
   polymarketFavoriteCreatedSchema,
   polymarketFavoriteRemovedSchema,
+  polymarketExposureStake,
   polymarketFavoritesResponseSchema,
   polymarketRankingSchema,
   polymarketProfileSchema,
@@ -35,8 +54,47 @@ const periodLabels = {
   ALL: 'Todo o período',
 } as const;
 
+const cardAmount = new Intl.NumberFormat('pt-BR', {
+  notation: 'compact',
+  maximumFractionDigits: 2,
+});
+
+function compactUsd(amount: string) {
+  return `US$ ${cardAmount.format(Number(amount))}`;
+}
+
+async function realizedRoi(wallet: string, signal: AbortSignal): Promise<number | null> {
+  const cursors = new Set<string>();
+  const positions = new Map<string, PolymarketProfile['positions'][number]>();
+  let cursor: string | undefined;
+  for (let page = 0; page < 4; page += 1) {
+    const params = new URLSearchParams({ status: 'CLOSED' });
+    if (cursor) params.set('cursor', cursor);
+    const { positions: batch, nextCursor } = await request(
+      `/api/v1/polymarket/traders/${wallet}/positions?${params}`,
+      polymarketProfileSchema,
+      { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) },
+    );
+    for (const row of batch) positions.set(row.tokenId, row);
+    if (!nextCursor) {
+      let pnl = 0;
+      let cost = 0;
+      for (const row of positions.values()) {
+        if (row.pnl === null || row.entryCost === null || row.entryCost <= 0) return null;
+        pnl += row.pnl;
+        cost += row.entryCost;
+      }
+      return cost > 0 && Number.isFinite(pnl / cost) ? pnl / cost : null;
+    }
+    if (cursors.has(nextCursor)) return null;
+    cursors.add(nextCursor);
+    cursor = nextCursor;
+  }
+  return null;
+}
 const rankingSorts = [
-  { value: 'PNL', label: 'PnL' },
+  { value: 'PNL', label: 'Lucro' },
+  { value: 'ROI', label: 'ROI real' },
   { value: 'VOLUME', label: 'Volume' },
 ] as const;
 
@@ -74,13 +132,15 @@ const rankingSorts = [
  * explicitamente `?previewPolymarket=true`. A navegação normal, inclusive em
  * localhost com banco real, sempre consulta o ranking persistido pela API.
  */
-export function PolymarketGlobalPage() {
+export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?: boolean }) {
   const [filter, setFilter] = useState<PolymarketGlobalFilter>('ALL');
   const [period, setPeriod] = useState<LeaderboardTimePeriod>('MONTH');
   const [sort, setSort] = useState<PolymarketGlobalSort>('PNL');
   const [pageSize, setPageSize] = useState(12);
   const [page, setPage] = useState(1);
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const isDemo =
+    !onlyFavorites &&
     import.meta.env.DEV &&
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('previewPolymarket') === 'true';
@@ -96,7 +156,67 @@ export function PolymarketGlobalPage() {
     staleTime: 60_000,
     enabled: !isDemo,
   });
-  const rows = query.data?.rows ?? [];
+  const showFavorites = onlyFavorites || favoritesOnly;
+  const favorites = useQuery({
+    queryKey: ['polymarket', 'favorites'],
+    queryFn: () =>
+      request(
+        '/api/v1/polymarket/favorites',
+        polymarketFavoritesResponseSchema,
+        {},
+        { decorative: true },
+      ),
+    enabled: !isDemo && showFavorites,
+  });
+  const wallets = new Set(favorites.data?.favorites.map((item) => item.proxyWallet.toLowerCase()));
+  const filtersActive = favoritesOnly;
+  const ranked = (query.data?.rows ?? []).filter(
+    (trader) => !showFavorites || wallets.has(trader.proxyWallet.toLowerCase()),
+  );
+  const rankedWallets = new Set(ranked.map((row) => row.proxyWallet.toLowerCase()));
+  const unranked =
+    onlyFavorites && filter === 'ALL'
+      ? (favorites.data?.favorites ?? [])
+          .filter((item) => !rankedWallets.has(item.proxyWallet.toLowerCase()))
+          .map((item) => ({
+            proxyWallet: item.proxyWallet,
+            userName: item.userName,
+            rank: null,
+            pnl: null,
+            vol: null,
+            profileImage: undefined,
+          }))
+      : [];
+  const candidateRows = [...ranked, ...unranked];
+  const roiWallets = (onlyFavorites ? candidateRows : (query.data?.rows ?? []))
+    .slice(0, 24)
+    .map((row) => row.proxyWallet);
+  const roi = useQuery({
+    queryKey: ['polymarket', 'realized-roi', roiWallets],
+    enabled: !isDemo && sort === 'ROI' && roiWallets.length > 0,
+    staleTime: 300_000,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const results: Record<string, number | null> = {};
+      for (let index = 0; index < roiWallets.length && !signal.aborted; index += 2) {
+        await Promise.all(
+          roiWallets.slice(index, index + 2).map(async (wallet) => {
+            results[wallet] = await realizedRoi(wallet, signal).catch(() => null);
+          }),
+        );
+      }
+      return results;
+    },
+  });
+  const rows =
+    sort === 'ROI'
+      ? candidateRows
+          .filter((row) => onlyFavorites || roi.data?.[row.proxyWallet] != null)
+          .sort(
+            (a, b) =>
+              (roi.data?.[b.proxyWallet] ?? -Infinity) - (roi.data?.[a.proxyWallet] ?? -Infinity),
+          )
+      : candidateRows;
   const rowCount = view?.cards.length ?? rows.length;
   const pageCount = Math.max(1, Math.ceil(rowCount / pageSize));
   const currentPage = Math.min(page, pageCount);
@@ -114,10 +234,15 @@ export function PolymarketGlobalPage() {
 
   const changeFilter = (next: PolymarketGlobalFilter) => {
     setFilter(next);
+    if (sort === 'ROI' && next !== 'ALL') setSort('PNL');
     setPage(1);
   };
   const changeSort = (next: PolymarketGlobalSort) => {
     setSort(next);
+    if (!isDemo && next === 'ROI') {
+      setPeriod('ALL');
+      setFilter('ALL');
+    }
     setPage(1);
   };
 
@@ -125,38 +250,73 @@ export function PolymarketGlobalPage() {
     <section className="panel" aria-labelledby="polymarket-global-title">
       <div className="section-heading">
         <div>
-          <h2 id="polymarket-global-title">{view?.title ?? 'Ranking global · Polymarket'}</h2>
+          <h2 id="polymarket-global-title">
+            {view?.title ??
+              (onlyFavorites ? 'Favoritos do ranking Polymarket' : 'Ranking global · Polymarket')}
+          </h2>
           <p>{view?.subtitle ?? 'Ranking oficial da Polymarket · valores em US$ da origem'}</p>
         </div>
-        <span className="live-label" data-testid="global-count">
+        <span
+          className={onlyFavorites ? 'panel-footnote' : 'live-label'}
+          data-testid="global-count"
+        >
           {view
             ? `${view.shown} de ${view.total} tipsters`
-            : query.data
-              ? `${query.data.returned} de ${query.data.requested} traders`
-              : 'RANKING'}
+            : onlyFavorites && favorites.data
+              ? `${favorites.data.used} de ${favorites.data.limit} favoritos`
+              : query.data
+                ? `${rows.length} de ${query.data.requested} traders`
+                : 'RANKING'}
         </span>
       </div>
 
-      {!view ? (
-        <label>
-          Período
-          <select
-            value={period}
-            onChange={(event) => {
-              setPeriod(event.target.value as LeaderboardTimePeriod);
-              setPage(1);
-            }}
-          >
-            {Object.entries(periodLabels).map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
+      {onlyFavorites && favorites.data && favorites.data.used >= favorites.data.limit && (
+        <p className="notice warning" role="status">
+          Limite de {favorites.data.limit} favoritos atingido. Remova um favorito para adicionar
+          outro.
+        </p>
+      )}
+      <div className={view ? 'global-filters' : 'global-filters global-ranking-filters'}>
+        {!view ? (
+          <div className="global-filter-group" role="group" aria-label="Período">
+            <span className="global-filter-label">Período</span>
+            {(['ALL', 'MONTH', 'WEEK', 'DAY'] as const).map((option) => (
+              <button
+                key={option}
+                type="button"
+                className={`global-chip${period === option ? ' is-active' : ''}`}
+                aria-pressed={period === option}
+                onClick={() => {
+                  setPeriod(option);
+                  if (sort === 'ROI' && option !== 'ALL') setSort('PNL');
+                  setPage(1);
+                }}
+              >
+                {periodLabels[option]}
+              </button>
             ))}
-          </select>
-        </label>
-      ) : null}
-      <div className="global-filters">
-        <div className="global-filter-group" role="group" aria-label="Filtrar por categoria">
+          </div>
+        ) : null}
+        <div className="global-filter-group" role="group" aria-label="Ordenar por">
+          {!view && <span className="global-filter-label">Ordenar por</span>}
+          {sortOptions.map(({ value, label }) => (
+            <button
+              key={value}
+              type="button"
+              className={`global-chip${sort === value ? ' is-active' : ''}`}
+              aria-pressed={sort === value}
+              onClick={() => changeSort(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div
+          className="global-filter-group global-category-filters"
+          role="group"
+          aria-label="Filtrar por categoria"
+        >
+          {!view && <span className="global-filter-label">Categoria</span>}
           {POLYMARKET_GLOBAL_FILTERS.map((option) => (
             <button
               key={option}
@@ -170,21 +330,64 @@ export function PolymarketGlobalPage() {
             </button>
           ))}
         </div>
-        <div className="global-filter-group" role="group" aria-label="Ordenar por">
-          {sortOptions.map(({ value, label }) => (
+        {!view && (
+          <div
+            className="global-filter-group global-ranking-actions"
+            role="group"
+            aria-label="Favoritos e filtros"
+          >
+            {!onlyFavorites && (
+              <button
+                className={`global-chip${favoritesOnly ? ' is-active' : ''}`}
+                type="button"
+                aria-pressed={favoritesOnly}
+                onClick={() => {
+                  setFavoritesOnly(!favoritesOnly);
+                  setPage(1);
+                }}
+              >
+                Só favoritos
+              </button>
+            )}
             <button
-              key={value}
+              className="global-chip"
               type="button"
-              className={`global-chip${sort === value ? ' is-active' : ''}`}
-              aria-pressed={sort === value}
-              onClick={() => changeSort(value)}
+              disabled={!filtersActive && filter === 'ALL' && period === 'MONTH' && sort === 'PNL'}
+              onClick={() => {
+                setFavoritesOnly(false);
+                setPeriod('MONTH');
+                setFilter('ALL');
+                setSort('PNL');
+                setPage(1);
+              }}
             >
-              {label}
+              Limpar filtros
             </button>
-          ))}
-        </div>
+          </div>
+        )}
       </div>
 
+      {!view ? (
+        <div>
+          {showFavorites && favorites.isPending ? <p role="status">Carregando favoritos…</p> : null}
+          {showFavorites && favorites.isError ? (
+            <p role="alert">
+              Não foi possível carregar os favoritos.{' '}
+              <button type="button" onClick={() => void favorites.refetch()}>
+                Tentar novamente
+              </button>
+            </p>
+          ) : null}
+        </div>
+      ) : null}
+
+      {!view && sort === 'ROI' ? (
+        <p className="panel-footnote" role="status">
+          {roi.isFetching ? 'Calculando ROI das posições encerradas… ' : ''}
+          ROI realizado sobre o custo das compras, em todo o período. Considera até 24 traders do
+          ranking por lucro e exibe somente históricos completos dentro do limite de consulta.
+        </p>
+      ) : null}
       <div className="global-list-controls">
         <label className="global-page-size">
           <span>Tipsters por página</span>
@@ -244,66 +447,124 @@ export function PolymarketGlobalPage() {
           <p>{query.data.completeness.detail}</p>
         </div>
       ) : null}
-      {!view && !query.isError && query.data?.series.available && rows.length === 0 ? (
+      {!view &&
+      !query.isError &&
+      query.data?.series.available &&
+      rows.length === 0 &&
+      (!showFavorites || favorites.isSuccess) &&
+      (sort !== 'ROI' || !roi.isFetching) ? (
         <div className="empty-state">
-          <h3>Nenhum trader nesta série</h3>
-          <p>A coleta está disponível, mas não trouxe linhas para esta categoria.</p>
+          <h3>
+            {onlyFavorites && !wallets.size
+              ? 'Você ainda não tem favoritos'
+              : showFavorites
+                ? 'Nenhum trader com esses filtros'
+                : sort === 'ROI'
+                  ? 'Nenhum trader com ROI calculável'
+                  : 'Nenhum trader nesta série'}
+          </h3>
+          {!showFavorites && sort !== 'ROI' ? (
+            <p>A coleta está disponível, mas não trouxe linhas para esta categoria.</p>
+          ) : null}
         </div>
-      ) : !view && query.data?.series.available ? (
-        <ul className="global-grid" data-testid="global-grid">
-          {liveCards.map((trader) => (
-            <li key={trader.proxyWallet}>
-              <article
-                className="global-card"
-                data-testid="global-card"
-                data-wallet={trader.proxyWallet}
-              >
-                <FavoriteStar
-                  proxyWallet={trader.proxyWallet}
-                  traderName={trader.userName || trader.proxyWallet}
-                />
-                <a
-                  className="global-card-link"
-                  href={`#/polymarket/tipster/${trader.proxyWallet}`}
-                  aria-label={`${trader.userName || trader.proxyWallet}, rank ${trader.rank}, P and L ${formatExactDecimal(trader.pnl)}, volume ${formatExactDecimal(trader.vol)}`}
+      ) : !view && (query.data?.series.available || (onlyFavorites && rows.length > 0)) ? (
+        <ul className="global-grid global-grid-ranking" data-testid="global-grid">
+          {liveCards.map((trader, index) => {
+            const name = trader.userName.trim().replace(/^@+\s*/, '') || trader.proxyWallet;
+            const avatar = trader.profileImage?.startsWith(
+              'https://polymarket-upload.s3.us-east-2.amazonaws.com/',
+            )
+              ? trader.profileImage
+              : undefined;
+            return (
+              <li key={trader.proxyWallet}>
+                <article
+                  className="global-card global-card-ranking"
+                  data-testid="global-card"
+                  data-wallet={trader.proxyWallet}
                 >
-                  <header className="global-card-head">
-                    <span className="global-avatar" aria-hidden="true">
-                      {(trader.userName.trim()[0] || '?').toUpperCase()}
-                    </span>
-                    <span className="global-card-identity">
-                      <span className="global-card-name">
-                        {trader.userName || trader.proxyWallet}
+                  <FavoriteStar proxyWallet={trader.proxyWallet} traderName={name} />
+                  <a
+                    className="global-card-link"
+                    href={`#/polymarket/tipster/${trader.proxyWallet}`}
+                    aria-label={`${name}, rank ${sort === 'ROI' && roi.data?.[trader.proxyWallet] != null ? firstIndex + index + 1 : (trader.rank ?? '—')}, P and L ${trader.pnl === null ? 'Sem base' : formatExactDecimal(trader.pnl)}, volume ${trader.vol === null ? 'Sem base' : formatExactDecimal(trader.vol)}`}
+                  >
+                    <header className="global-card-head">
+                      <span className="global-avatar" aria-hidden="true">
+                        {avatar && (
+                          <img
+                            key={avatar}
+                            src={avatar}
+                            alt=""
+                            loading="lazy"
+                            referrerPolicy="no-referrer"
+                            onError={(event) => {
+                              event.currentTarget.hidden = true;
+                            }}
+                          />
+                        )}
                       </span>
-                      <span className="global-card-scope">{category}</span>
-                    </span>
-                    <span className="global-card-rank">#{trader.rank}</span>
-                  </header>
-                  <dl className="global-metrics">
-                    <div>
-                      <dt>Lucro · {periodLabels[period]}</dt>
-                      <dd
-                        className={
-                          trader.pnl.startsWith('-')
-                            ? 'pm-loss'
-                            : Number(trader.pnl) > 0
-                              ? 'pm-gain'
-                              : ''
-                        }
-                      >
-                        {formatExactDecimal(trader.pnl)}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Volume · {periodLabels[period]}</dt>
-                      <dd>{formatExactDecimal(trader.vol)}</dd>
-                    </div>
-                  </dl>
-                  <span className="global-card-wallet">{trader.proxyWallet}</span>
-                </a>
-              </article>
-            </li>
-          ))}
+                      <span className="global-card-identity">
+                        <span className="global-card-title">
+                          {(sort === 'ROI'
+                            ? roi.data?.[trader.proxyWallet] != null
+                            : trader.rank !== null) && (
+                            <span className="global-card-rank">
+                              #{sort === 'ROI' ? firstIndex + index + 1 : trader.rank}
+                            </span>
+                          )}
+                          <span className="global-card-name">{name}</span>
+                        </span>
+                        <span className="global-card-scope" title={trader.proxyWallet}>
+                          {trader.proxyWallet.slice(0, 6)}…{trader.proxyWallet.slice(-4)}
+                        </span>
+                      </span>
+                    </header>
+                    <dl className="global-metrics" aria-label={periodLabels[period]}>
+                      <div>
+                        <dt>Lucro</dt>
+                        <dd
+                          title={trader.pnl === null ? 'Sem base' : formatExactDecimal(trader.pnl)}
+                          className={
+                            trader.pnl?.startsWith('-')
+                              ? 'pm-loss'
+                              : Number(trader.pnl) > 0
+                                ? 'pm-gain'
+                                : ''
+                          }
+                        >
+                          {trader.pnl === null ? 'Sem base' : compactUsd(trader.pnl)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>ROI</dt>
+                        <dd
+                          className="global-card-no-metric"
+                          title={
+                            roi.data?.[trader.proxyWallet] == null
+                              ? 'ROI ainda indisponível'
+                              : 'Lucro realizado dividido pelo custo das compras das posições encerradas'
+                          }
+                        >
+                          {roi.data?.[trader.proxyWallet] == null
+                            ? 'Sem base'
+                            : probability.format(roi.data[trader.proxyWallet]!)}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt>Volume</dt>
+                        <dd
+                          title={trader.vol === null ? 'Sem base' : formatExactDecimal(trader.vol)}
+                        >
+                          {trader.vol === null ? 'Sem base' : compactUsd(trader.vol)}
+                        </dd>
+                      </div>
+                    </dl>
+                  </a>
+                </article>
+              </li>
+            );
+          })}
         </ul>
       ) : null}
 
@@ -367,10 +628,8 @@ const positionDate = new Intl.DateTimeFormat('pt-BR', {
   timeZone: 'America/Sao_Paulo',
 });
 
-export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
-  const [status, setStatus] = useState<'OPEN' | 'CLOSED'>('OPEN');
-  const [showSimulation, setShowSimulation] = useState(false);
-  const query = useInfiniteQuery({
+function tipsterPositions(wallet: string, status: 'OPEN' | 'CLOSED') {
+  return infiniteQueryOptions({
     queryKey: ['polymarket', 'positions', wallet, status],
     initialPageParam: '',
     queryFn: ({ pageParam, signal }) => {
@@ -387,12 +646,67 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
       last.nextCursor && !params.includes(last.nextCursor) ? last.nextCursor : undefined,
     staleTime: 30_000,
   });
+}
+
+function stakeByExposure(date: number, basis: number, history: { date: number; basis: number }[]) {
+  const prior = history.filter((entry) => entry.date < date).slice(-30);
+  if (prior.length < 10) return null;
+  const mean = prior.reduce((sum, entry) => sum + entry.basis, 0) / prior.length;
+  return polymarketExposureStake(basis / mean);
+}
+
+const exposureLabels = { 0.5: 'Baixa', 1: 'Média', 1.5: 'Alta' } as const;
+
+export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
+  const [status, setStatus] = useState<'OPEN' | 'CLOSED'>('OPEN');
+  const [showSimulation, setShowSimulation] = useState(false);
+  const open = useInfiniteQuery({
+    ...tipsterPositions(wallet, 'OPEN'),
+    enabled: status === 'OPEN',
+  });
+  const closed = useInfiniteQuery({
+    ...tipsterPositions(wallet, 'CLOSED'),
+    enabled: status === 'CLOSED' || Boolean(open.data?.pages.some((page) => page.positions.length)),
+  });
+  const query = status === 'OPEN' ? open : closed;
   const rows = [
     ...new Map(
       query.data?.pages.flatMap((page) => page.positions.map((row) => [row.tokenId, row] as const)),
     ).values(),
   ];
-  const name = query.data?.pages.find((page) => page.name)?.name || wallet;
+  const history = [
+    ...new Map(
+      closed.data?.pages.flatMap((page) =>
+        page.positions.map((row) => [row.tokenId, row] as const),
+      ),
+    ).values(),
+  ]
+    .flatMap((row) =>
+      row.activityAt !== null && row.entryCost !== null && row.entryCost > 0 && row.pnl !== null
+        ? [{ date: row.activityAt, basis: row.entryCost, tokenId: row.tokenId }]
+        : [],
+    )
+    .sort((a, b) => a.date - b.date);
+  const suggestedStakes = new Map(
+    rows.map((row) => [
+      row.tokenId,
+      row.activityAt !== null && row.entryCost !== null && row.entryCost > 0
+        ? stakeByExposure(
+            row.activityAt,
+            row.entryCost,
+            history.filter((item) => item.tokenId !== row.tokenId),
+          )
+        : null,
+    ]),
+  );
+  const name =
+    query.data?.pages
+      .find((page) => page.name)
+      ?.name.trim()
+      .replace(/^@+\s*/, '') || wallet;
+  const invested = rows.every((row) => row.entryCost !== null)
+    ? rows.reduce((sum, row) => sum + (row.entryCost ?? 0), 0)
+    : null;
   const sumPnl = rows.every((row) => row.pnl !== null)
     ? rows.reduce((sum, row) => sum + (row.pnl ?? 0), 0)
     : null;
@@ -416,6 +730,7 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
         'Cotação atual',
         'Custo da posição (USD)',
         'Resultado (USD)',
+        'Unidade por exposição (U)',
       ],
       ...rows.map((item) => [
         item.activityAt === null ? null : new Date(item.activityAt * 1000).toISOString(),
@@ -425,6 +740,7 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
         item.currentPrice,
         item.entryCost,
         item.pnl,
+        suggestedStakes.get(item.tokenId) ?? null,
       ]),
     ]
       .map((row) => row.map(cell).join(';'))
@@ -443,7 +759,10 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
         ← Ranking global
       </a>
       <header className="tipster-detail-heading">
-        <div>
+        <span className="tipster-profile-monogram" aria-hidden="true">
+          {name === wallet ? '•' : name[0]?.toUpperCase()}
+        </span>
+        <div className="tipster-profile-identity">
           <h2 id="tipster-detail-title">{name}</h2>
           <p>{wallet}</p>
           <a href={`https://polymarket.com/profile/${wallet}`} target="_blank" rel="noreferrer">
@@ -452,6 +771,26 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
         </div>
         <FavoriteStar proxyWallet={wallet} traderName={name} />
       </header>
+      {rows.length > 0 && (
+        <dl className="tipster-profile-summary" aria-label="Resumo das posições carregadas">
+          <div>
+            <dt>ROI {status === 'OPEN' ? 'estimado' : 'realizado'}</dt>
+            <dd>
+              {price(
+                invested !== null && invested > 0 && sumPnl !== null ? sumPnl / invested : null,
+              )}
+            </dd>
+          </div>
+          <div>
+            <dt>Resultado {status === 'OPEN' ? 'estimado' : 'realizado'}</dt>
+            <dd className={sumPnl ? (sumPnl > 0 ? 'pm-gain' : 'pm-loss') : ''}>{value(sumPnl)}</dd>
+          </div>
+          <div>
+            <dt>Total investido</dt>
+            <dd>{value(invested)}</dd>
+          </div>
+        </dl>
+      )}
       <div className="tipster-position-tabs" role="tablist" aria-label="Posições do tipster">
         {(['OPEN', 'CLOSED'] as const).map((option) => (
           <button
@@ -482,34 +821,17 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
         ) : null}
         {rows.length ? (
           <>
-            <dl className="global-metrics">
-              <div>
-                <dt>Posições carregadas</dt>
-                <dd>{rows.length}</dd>
-              </div>
-              <div>
-                <dt>
-                  {status === 'OPEN'
-                    ? 'Resultado estimado das posições carregadas'
-                    : 'Resultado realizado das posições carregadas'}
-                </dt>
-                <dd
-                  className={
-                    sumPnl === null || sumPnl === 0 ? '' : sumPnl > 0 ? 'pm-gain' : 'pm-loss'
-                  }
-                >
-                  {value(sumPnl)}
-                </dd>
-              </div>
-            </dl>
-            <div className="form-actions">
+            <div className="form-actions tipster-profile-tools">
+              <span>
+                {rows.length} {rows.length === 1 ? 'posição carregada' : 'posições carregadas'}
+              </span>
               {status === 'CLOSED' ? (
                 <button
                   type="button"
                   aria-expanded={showSimulation}
                   onClick={() => setShowSimulation((value) => !value)}
                 >
-                  Simular em unidades
+                  {showSimulation ? 'Fechar análise' : 'Analisar em unidades'}
                 </button>
               ) : null}
               <button type="button" onClick={exportPositions}>
@@ -528,56 +850,87 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
                     {status === 'OPEN' ? (
                       <>
                         <th>Cotação atual</th>
-                        <th>Custo da posição</th>
                       </>
                     ) : null}
+                    <th>Confiança / Unidade</th>
+                    <th>Investido</th>
+                    <th>ROI</th>
                     <th>{status === 'OPEN' ? 'Resultado estimado' : 'Resultado realizado'}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {rows.map((row) => (
-                    <tr key={row.tokenId}>
-                      <td data-label="Atividade">
-                        {row.activityAt === null ? '—' : positionDate.format(row.activityAt * 1000)}
-                      </td>
-                      <td data-label="Mercado">
-                        {row.eventSlug ? (
-                          <a
-                            href={`https://polymarket.com/event/${encodeURIComponent(row.eventSlug)}`}
-                            target="_blank"
-                            rel="noreferrer"
-                          >
-                            {row.title}
-                          </a>
-                        ) : (
-                          row.title
-                        )}
-                      </td>
-                      <td data-label="Seleção">{row.outcome}</td>
-                      <td data-label="Entrada">{price(row.entryPrice)}</td>
-                      {status === 'OPEN' ? (
-                        <>
-                          <td data-label="Cotação atual">{price(row.currentPrice)}</td>
-                          <td data-label="Custo da posição">{value(row.entryCost)}</td>
-                        </>
-                      ) : null}
-                      <td
-                        data-label="Resultado"
-                        className={
-                          row.pnl === null || row.pnl === 0
-                            ? ''
-                            : row.pnl > 0
-                              ? 'pm-gain'
-                              : 'pm-loss'
-                        }
-                      >
-                        {value(row.pnl)}
-                      </td>
-                    </tr>
-                  ))}
+                  {rows.map((row) => {
+                    const stake = suggestedStakes.get(row.tokenId);
+                    return (
+                      <tr key={row.tokenId}>
+                        <td data-label="Atividade">
+                          {row.activityAt === null
+                            ? '—'
+                            : positionDate.format(row.activityAt * 1000)}
+                        </td>
+                        <td data-label="Mercado">
+                          {row.eventSlug ? (
+                            <a
+                              href={`https://polymarket.com/event/${encodeURIComponent(row.eventSlug)}`}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              {row.title}
+                            </a>
+                          ) : (
+                            row.title
+                          )}
+                        </td>
+                        <td data-label="Seleção">{row.outcome}</td>
+                        <td data-label="Entrada">{price(row.entryPrice)}</td>
+                        {status === 'OPEN' ? (
+                          <>
+                            <td data-label="Cotação atual">{price(row.currentPrice)}</td>
+                          </>
+                        ) : null}
+                        <td data-label="Confiança / Unidade">
+                          {stake == null ? (
+                            status === 'OPEN' && closed.isPending ? (
+                              'Calculando…'
+                            ) : (
+                              'Sem base'
+                            )
+                          ) : (
+                            <>
+                              <strong>{units.format(stake)} U</strong> · {exposureLabels[stake]}
+                            </>
+                          )}
+                        </td>
+                        <td data-label="Investido">{value(row.entryCost)}</td>
+                        <td data-label="ROI">
+                          {price(
+                            row.entryCost !== null && row.entryCost > 0 && row.pnl !== null
+                              ? row.pnl / row.entryCost
+                              : null,
+                          )}
+                        </td>
+                        <td
+                          data-label="Resultado"
+                          className={
+                            row.pnl === null || row.pnl === 0
+                              ? ''
+                              : row.pnl > 0
+                                ? 'pm-gain'
+                                : 'pm-loss'
+                          }
+                        >
+                          {value(row.pnl)}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
+            <p className="panel-footnote">
+              A confiança é estimada pelo tamanho da posição em relação a até 30 posições encerradas
+              anteriores. São necessárias pelo menos 10 para calcular a unidade.
+            </p>
           </>
         ) : null}
         {query.hasNextPage ? (
@@ -604,6 +957,7 @@ const units = new Intl.NumberFormat('pt-BR', {
 });
 
 function TraderSimulation({ rows }: { rows: PolymarketProfile['positions'] }) {
+  const [mode, setMode] = useState<'weighted' | 'flat'>('weighted');
   const eligible = rows
     .flatMap((row) =>
       row.activityAt === null || row.entryCost === null || row.entryCost <= 0 || row.pnl === null
@@ -613,80 +967,189 @@ function TraderSimulation({ rows }: { rows: PolymarketProfile['positions'] }) {
     .sort((a, b) => a.date - b.date);
   const historical: typeof eligible = [];
   const comparable = eligible.flatMap((item) => {
-    const prior = historical.filter((entry) => entry.date < item.date).slice(-30);
+    const stake = stakeByExposure(item.date, item.basis, historical);
     historical.push(item);
-    if (prior.length < 10) return [];
-    const mean = prior.reduce((sum, entry) => sum + entry.basis, 0) / prior.length;
-    const relative = item.basis / mean;
-    const stake = relative < 0.75 ? 0.5 : relative > 1.25 ? 1.5 : 1;
-    return [{ ...item, stake }];
+    return stake === null ? [] : [{ ...item, stake }];
   });
-  const monthly = new Map<string, { count: number; flat: number; weighted: number }>();
-  for (const item of comparable) {
+  const weighted = comparable.length > 0 && mode === 'weighted';
+  const groups = [
+    { key: 1.5, label: 'Alta', color: '#88bf5c' },
+    { key: 1, label: 'Média', color: '#e4af62' },
+    { key: 0.5, label: 'Baixa', color: '#e17d89' },
+  ] as const;
+  const sample = comparable.length ? comparable : eligible.map((item) => ({ ...item, stake: 0 }));
+  const positions = sample.map((item) => {
+    const invested = weighted ? item.stake : 1;
+    return { ...item, invested, profit: item.roi * invested };
+  });
+  const summarize = (items: typeof positions) => {
+    const profit = items.reduce((sum, item) => sum + item.profit, 0);
+    const invested = items.reduce((sum, item) => sum + item.invested, 0);
+    return { profit, invested, roi: invested ? profit / invested : null };
+  };
+  const total = summarize(positions);
+  const months = new Map<string, typeof positions>();
+  for (const item of positions) {
     const month = monthOfPosition.format(item.date * 1000);
-    const summary = monthly.get(month) ?? { count: 0, flat: 0, weighted: 0 };
-    summary.count += 1;
-    summary.flat += item.roi;
-    summary.weighted += item.roi * item.stake;
-    monthly.set(month, summary);
+    const entries = months.get(month) ?? [];
+    entries.push(item);
+    months.set(month, entries);
   }
-  const flat = comparable.reduce((sum, item) => sum + item.roi, 0);
-  const risked = comparable.reduce((sum, item) => sum + item.stake, 0);
-  const weighted = comparable.reduce((sum, item) => sum + item.roi * item.stake, 0);
+  const monthly = [...months].map(([month, items]) => ({
+    month,
+    ...summarize(items),
+    ...Object.fromEntries(
+      groups.map(({ key, label }) => [
+        label,
+        summarize(items.filter((item) => item.stake === key)).profit,
+      ]),
+    ),
+  }));
+  const best = monthly.reduce<(typeof monthly)[number] | undefined>(
+    (current, item) => (!current || item.profit > current.profit ? item : current),
+    undefined,
+  );
+  const signedUnits = (value: number) => `${value > 0 ? '+' : ''}${units.format(value)} U`;
+  const tone = (value: number | null) => (value ? (value > 0 ? 'pm-gain' : 'pm-loss') : '');
   return (
-    <section className="panel" aria-label="Simulação histórica do perfil">
-      <h3>Simulação histórica em unidades</h3>
-      <p>
-        Considera as posições encerradas carregadas. O retorno usa o lucro realizado dividido pelo
-        custo estimado das compras, calculado com quantidade acumulada e preço médio de entrada. Usa
-        as condições históricas do trader, sem simular atraso ou custos adicionais de execução.
-      </p>
-      <p>
-        Na comparação por exposição, a entrada vale 0,50 U abaixo de 75% da média, 1,50 U acima de
-        125% e 1,00 U nos demais casos. A média usa até 30 posições anteriores da amostra, com
-        mínimo de 10.
-      </p>
-      {comparable.length ? (
-        <div className="pm-position-table">
-          <table className="product-table">
-            <thead>
-              <tr>
-                <th>Amostra comparável</th>
-                <th>1,00 U fixa</th>
-                <th>Por exposição</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th>
-                  {comparable.length} de {rows.length} posições
-                </th>
-                <td>
-                  {units.format(flat)} U · ROI {probability.format(flat / comparable.length)}
-                </td>
-                <td>
-                  {units.format(weighted)} U · ROI {probability.format(weighted / risked)}
-                </td>
-              </tr>
-              {[...monthly].map(([month, data]) => (
-                <tr key={month}>
-                  <th>
-                    {month} · {data.count}
-                  </th>
-                  <td>{units.format(data.flat)} U</td>
-                  <td>{units.format(data.weighted)} U</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p className="panel-footnote">Mês da última atividade da posição.</p>
-        </div>
+    <section className="panel tipster-analysis" aria-label="Simulação histórica do perfil">
+      <h3>Análise em unidades</h3>
+      <div className="global-filter-group" role="group" aria-label="Modelo de stake">
+        <button
+          type="button"
+          className={`global-chip${weighted ? ' is-active' : ''}`}
+          aria-pressed={weighted}
+          disabled={!comparable.length}
+          onClick={() => setMode('weighted')}
+        >
+          Por exposição · 0,50 / 1 / 1,50 U
+        </button>
+        <button
+          type="button"
+          className={`global-chip${!weighted ? ' is-active' : ''}`}
+          aria-pressed={!weighted}
+          onClick={() => setMode('flat')}
+        >
+          Stake fixa · 1 U
+        </button>
+      </div>
+      {positions.length > 0 ? (
+        <>
+          <dl className="tipster-profile-summary">
+            <div>
+              <dt>Lucro total</dt>
+              <dd className={tone(total.profit)}>{signedUnits(total.profit)}</dd>
+            </div>
+            <div>
+              <dt>ROI</dt>
+              <dd className={tone(total.roi)}>
+                {total.roi === null ? '—' : probability.format(total.roi)}
+              </dd>
+            </div>
+            <div>
+              <dt>Melhor mês</dt>
+              <dd>{best?.month}</dd>
+            </div>
+            <div>
+              <dt>Posições analisadas</dt>
+              <dd>
+                {positions.length} de {rows.length}
+              </dd>
+            </div>
+          </dl>
+          {comparable.length > 0 && (
+            <>
+              <h4>Por nível de exposição</h4>
+              <dl className="tipster-profile-summary">
+                {groups.map(({ key, label, color }) => {
+                  const items = positions.filter((item) => item.stake === key);
+                  const group = summarize(items);
+                  return (
+                    <div key={key} style={{ borderTopColor: color }}>
+                      <dt>
+                        {label} · {units.format(weighted ? key : 1)} U
+                      </dt>
+                      <dd className={tone(group.profit)}>
+                        {items.length ? signedUnits(group.profit) : '—'}
+                      </dd>
+                      <dt>
+                        {items.length} posições · ROI{' '}
+                        {group.roi === null ? '—' : probability.format(group.roi)}
+                      </dt>
+                    </div>
+                  );
+                })}
+              </dl>
+            </>
+          )}
+          <h4>Lucro em unidades por mês</h4>
+          <div className="tipster-analysis-chart">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={monthly}>
+                <CartesianGrid vertical={false} stroke="var(--border-strong)" />
+                <XAxis dataKey="month" tick={{ fill: 'var(--text-secondary)' }} />
+                <YAxis tick={{ fill: 'var(--text-secondary)' }} />
+                <Tooltip
+                  contentStyle={{
+                    background: 'var(--surface-2)',
+                    borderColor: 'var(--border-strong)',
+                  }}
+                />
+                {comparable.length > 0 && <Legend />}
+                {comparable.length > 0 ? (
+                  groups.map(({ label, color }) => <Bar key={label} dataKey={label} fill={color} />)
+                ) : (
+                  <Bar name="Lucro" dataKey="profit" fill="#88bf5c" />
+                )}
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+          <h4>ROI por mês</h4>
+          <div className="tipster-analysis-chart">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={monthly}>
+                <CartesianGrid vertical={false} stroke="var(--border-strong)" />
+                <XAxis dataKey="month" tick={{ fill: 'var(--text-secondary)' }} />
+                <YAxis
+                  tickFormatter={(value: number) => probability.format(value)}
+                  tick={{ fill: 'var(--text-secondary)' }}
+                />
+                <Tooltip
+                  formatter={(value) =>
+                    typeof value === 'number' ? probability.format(value) : '—'
+                  }
+                  contentStyle={{
+                    background: 'var(--surface-2)',
+                    borderColor: 'var(--border-strong)',
+                  }}
+                />
+                <Line name="ROI" dataKey="roi" stroke="#88bf5c" strokeWidth={2} />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </>
       ) : (
-        <p>Histórico insuficiente para comparar os dois métodos.</p>
+        <p>Nenhuma posição encerrada com custo e resultado disponíveis.</p>
       )}
+      {!comparable.length && positions.length > 0 && (
+        <p>A comparação por exposição precisa de pelo menos 10 posições anteriores à entrada.</p>
+      )}
+      <details>
+        <summary>Como a simulação é calculada</summary>
+        <p>
+          Usa as posições encerradas carregadas e o mês da última atividade. O retorno de cada
+          posição é o lucro dividido pelo custo estimado das compras.
+        </p>
+        <p>
+          A exposição é calculada pelo tamanho relativo da posição. Aplica 0,50 U abaixo de 75% da
+          média de até 30 posições anteriores, 1,50 U acima de 125% e 1 U nos demais casos. A
+          comparação usa a mesma amostra nos dois modos e exige pelo menos 10 posições anteriores.
+        </p>
+      </details>
     </section>
   );
 }
+
 function TipsterCard({ card }: { card: GlobalCardView }) {
   return (
     <article

@@ -188,7 +188,7 @@ async function openFavorites(
   // espera o dado: sem esta espera, a asserção pode rodar contra a casca de
   // carregamento e falhar por motivo que não é o do card.
   await page
-    .getByRole('heading', { name: 'Seus favoritos da Polymarket' })
+    .getByRole('heading', { name: 'Favoritos do ranking Polymarket' })
     .waitFor({ state: 'visible' });
 }
 
@@ -206,7 +206,7 @@ test('a tela mostra o uso do teto de favoritos e diz que o excedente é RECUSADO
   // aparece em DOIS lugares por desenho — a etiqueta do cabeçalho (que some no
   // mobile) e o rodapé da lista (que não some) — e a asserção é EXATA sobre o
   // rodapé, que é o que o usuário confere nos dois tamanhos de tela.
-  await expect(page.getByText('3 de 10 favoritos. O limite', { exact: false })).toBeVisible();
+  await expect(page.getByText('3 de 10 favoritos', { exact: true })).toBeVisible();
   // Abaixo do teto, não há aviso de limite.
   await expect(page.getByText(/Limite de 10 favoritos atingido/)).toHaveCount(0);
 
@@ -217,9 +217,10 @@ test('a tela mostra o uso do teto de favoritos e diz que o excedente é RECUSADO
   });
   const notice = page.getByText(/Limite de 10 favoritos atingido/).first();
   await expect(notice).toBeVisible();
-  await expect(notice).toContainText('remova um favorito');
+  await expect(notice).toContainText(/remova um favorito/i);
   // E o formulário de alerta, que é SEPARADO, mostra a configuração gravada
   // (desligado) em vez do padrão do produto — o usuário vê o que configurou.
+  await page.goto('/#pm-telegram');
   const config = page.getByTestId('alert-config');
   await expect(config.getByRole('checkbox')).not.toBeChecked();
   const rendered = (await page.locator('body').innerText()).toLowerCase();
@@ -235,7 +236,8 @@ test('favoritar NÃO liga o alerta: a tela mostra os dois estados separados', as
     favorites: favoritesPayload(POLYMARKET_FAVORITES_LIMIT, false),
   });
   // A mesma contagem, pelo rodapé — a etiqueta do cabeçalho some no mobile.
-  await expect(page.getByText('10 de 10 favoritos. O limite', { exact: false })).toBeVisible();
+  await expect(page.getByText('10 de 10 favoritos', { exact: true })).toBeVisible();
+  await page.goto('/#pm-telegram');
   const config = page.getByTestId('alert-config');
   await expect(config).toBeVisible();
   await expect(config.getByRole('heading', { name: 'Alerta de atividade' })).toBeVisible();
@@ -254,6 +256,7 @@ test('o alerta LIGADO é descrito com a cota diária, e a lista continua à part
     ranking: rankingPayload(),
     favorites: favoritesPayload(2, true, '2500.50'),
   });
+  await page.goto('/#pm-telegram');
   const config = page.getByTestId('alert-config');
   await expect(config.getByRole('heading', { name: 'Alerta de atividade' })).toBeVisible();
   // O limiar AJUSTÁVEL que o usuário gravado é o que a tela escreve.
@@ -268,7 +271,8 @@ test('o alerta LIGADO é descrito com a cota diária, e a lista continua à part
   // rodapé de contagem fica FORA do `data-testid` de propósito: ele descreve o
   // TETO do produto, não o conteúdo da lista, e a asserção do rodapé é feita na
   // página — a lista em si é o que o `region` da tabela prova.
-  await expect(page.getByText('2 de 10 favoritos. O limite', { exact: false })).toBeVisible();
+  await page.goto('/#pm-favorites');
+  await expect(page.getByText('2 de 10 favoritos', { exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Favoritos do ranking Polymarket' })).toBeVisible();
 });
 
@@ -279,20 +283,10 @@ test('a lista de favoritos mostra a carteira pública e nada derivado', async ({
   });
   const region = page.getByRole('region', { name: 'Favoritos do ranking Polymarket' });
   await expect(region).toBeVisible();
-  // A carteira pública identifica sem interpretar.
-  await expect(region.getByText('0x0000000000000000000000000000000000000001')).toBeVisible();
-  // Os cabeçalhos são só os da origem + a ação de remover. Nenhuma coluna de
-  // pontuação, avaliação ou recomendação.
-  const headers = await region.locator('th').allInnerTexts();
-  // A folha aplica `text-transform: uppercase` nestes cabeçalhos, e o
-  // `innerText` devolve o texto RENDERIZADO: normalizar a caixa preserva a
-  // exigência do conjunto de colunas sem depender da apresentação.
-  expect(headers.map((text) => text.trim().toLowerCase())).toEqual([
-    'trader',
-    'carteira pública',
-    'favoritado em',
-    'ação',
-  ]);
+  await expect(
+    region.locator('a[href="#/polymarket/tipster/0x0000000000000000000000000000000000000001"]'),
+  ).toBeVisible();
+  await expect(region.getByRole('article')).toHaveCount(2);
 });
 
 test('Composite Score, badge e recomendação NÃO aparecem em lugar nenhum da tela', async ({
@@ -340,16 +334,7 @@ test('Composite Score, badge e recomendação NÃO aparecem em lugar nenhum da t
   // colunas de pontuação ou recomendação.
   const favoritesTable = page.getByRole('region', { name: 'Favoritos do ranking Polymarket' });
   await expect(favoritesTable).toBeVisible();
-  const headers = await favoritesTable.locator('th').allInnerTexts();
-  // A folha aplica `text-transform: uppercase` nestes cabeçalhos, e o
-  // `innerText` devolve o texto RENDERIZADO: normalizar a caixa preserva a
-  // exigência do conjunto de colunas sem depender da apresentação.
-  expect(headers.map((text) => text.trim().toLowerCase())).toEqual([
-    'trader',
-    'carteira pública',
-    'favoritado em',
-    'ação',
-  ]);
+  await expect(favoritesTable.getByRole('article').first()).toBeVisible();
 
   // E o menu de navegação não oferece o destino como recomendação.
   const nav = await page.locator('.product-sidebar nav').innerText();
@@ -367,10 +352,14 @@ test('favoritos são um destino próprio da navegação', async ({ page }) => {
   const nav = await page.locator('.product-sidebar nav a').allInnerTexts();
   // Os links da navegação também são renderizados em caixa alta.
   expect(nav.join(' ').toLowerCase()).toContain('favoritos');
-  await expect(page.getByRole('heading', { name: 'Seus favoritos da Polymarket' })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Favoritos do ranking Polymarket' }),
+  ).toBeVisible();
   // O link da navegação leva ao destino próprio, que também monta a seção real.
   await page.getByRole('link', { name: 'Favoritos', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Seus favoritos da Polymarket' })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Favoritos do ranking Polymarket' }),
+  ).toBeVisible();
   await expect(
     page.getByRole('heading', { name: 'Favoritos do ranking Polymarket' }),
   ).toBeVisible();
@@ -378,7 +367,7 @@ test('favoritos são um destino próprio da navegação', async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('filtra as operações pelas categorias oficiais e salva a opção do Telegram', async ({
+test('mantém as operações fora de Favoritos e salva a opção no Telegram de tips', async ({
   page,
 }) => {
   const favorites = favoritesPayload(1, false);
@@ -413,11 +402,10 @@ test('filtra as operações pelas categorias oficiais e salva a opção do Teleg
     }),
   );
   await page.reload();
-  const feed = page.getByRole('region', { name: 'Operações dos favoritos' });
-  await expect(feed.getByText('Mercado Esportes')).toBeVisible();
-  await feed.getByLabel('Categoria').selectOption({ label: 'Política' });
-  await expect(feed.getByText('Mercado Esportes')).toHaveCount(0);
-  await expect(feed.getByText('Mercado Política')).toBeVisible();
-  await feed.getByLabel('Telegram · avisos de compra').selectOption('above-average');
-  await expect(feed.getByLabel('Telegram · avisos de compra')).toHaveValue('above-average');
+  await expect(page.getByText('Mercado Esportes')).toHaveCount(0);
+  await expect(page.getByText('Mercado Política')).toHaveCount(0);
+  await page.goto('/#pm-telegram');
+  const purchaseAlerts = page.getByLabel('Telegram · avisos de compra');
+  await purchaseAlerts.selectOption('above-average');
+  await expect(purchaseAlerts).toHaveValue('above-average');
 });

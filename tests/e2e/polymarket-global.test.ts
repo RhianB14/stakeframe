@@ -82,14 +82,15 @@ test('a tela Global renderiza os cards do ranking persistido e suas métricas of
   await expect(page.getByTestId('global-count')).toHaveText('6 de 100 traders');
 
   const first = cards(page).first();
-  await expect(first.getByText('@alpha_odds', { exact: true })).toBeVisible();
+  await expect(first.getByText('alpha_odds', { exact: true })).toBeVisible();
   await expect(first.locator('.global-card-rank')).toHaveText('#1');
-  await expect(first.locator('.global-card-scope')).toHaveText('OVERALL');
-  await expect(first.locator('dt')).toHaveText(['Lucro · 30 dias', 'Volume · 30 dias']);
-  await expect(first.locator('dd')).toHaveText([
+  await expect(first.locator('.global-card-scope')).toHaveText(/^0x[0-9a-f]{4}…[0-9a-f]{4}$/);
+  await expect(first.locator('dt')).toHaveText(['Lucro', 'ROI', 'Volume']);
+  await expect(first.locator('dd')).toHaveText(['US$ 48,21 mil', 'Sem base', 'US$ 312 mil']);
+  await expect(first.locator('dd').first()).toHaveAttribute(
+    'title',
     'US$ 48.210,123456789012345678',
-    'US$ 312.000,000000000000000001',
-  ]);
+  );
   await expect(page.getByTestId('polymarket-ranking-sample')).toHaveText(
     'N = 6 traders · mínimo 30 · Amostra baixa',
   );
@@ -119,8 +120,8 @@ test('a cobertura truncada e seu motivo ficam visíveis sem ocultar os dados rec
   const coverage = page.locator('.panel-footnote').filter({ hasText: 'Série truncada' });
   await expect(coverage).toContainText('1000 registros ingeridos em 20 páginas');
   await expect(coverage).toContainText('NÃO representa o ranking inteiro');
-  await expect(cards(page).first().getByText('@alpha_odds', { exact: true })).toBeVisible();
-  await expect(cards(page).first().locator('dt')).toHaveCount(2);
+  await expect(cards(page).first().getByText('alpha_odds', { exact: true })).toBeVisible();
+  await expect(cards(page).first().locator('dt')).toHaveText(['Lucro', 'ROI', 'Volume']);
   await expect(page.getByTestId('polymarket-aggregate-blocked')).toContainText(
     'Métrica bloqueada:',
   );
@@ -175,11 +176,11 @@ test('a tela renderiza apenas métricas fornecidas pelo contrato do ranking', as
   await expect(cards(page)).toHaveCount(6);
 
   for (const card of await cards(page).all()) {
-    await expect(card.locator('dt')).toHaveText(['Lucro · 30 dias', 'Volume · 30 dias']);
+    await expect(card.locator('dt')).toHaveText(['Lucro', 'ROI', 'Volume']);
     for (const value of await card.locator('dd').allInnerTexts())
       expect(value.trim().length).toBeGreaterThan(0);
   }
-  await expect(page.getByText('ROI', { exact: true })).toHaveCount(0);
+  await expect(cards(page).getByText('Sem base', { exact: true })).toHaveCount(6);
   await expect(page.getByText('Taxa de acerto', { exact: true })).toHaveCount(0);
 });
 
@@ -201,7 +202,7 @@ test('categoria e ordenação consultam respostas distintas do ranking', async (
 
   await group.getByRole('button', { name: 'Esportes' }).click();
   await expect(cards(page)).toHaveCount(5);
-  await expect(cards(page).filter({ hasText: '@pro_polymarket' })).toHaveCount(0);
+  await expect(cards(page).filter({ hasText: 'pro_polymarket' })).toHaveCount(0);
   await expect(group.getByRole('button', { name: 'Esportes' })).toHaveAttribute(
     'aria-pressed',
     'true',
@@ -209,13 +210,13 @@ test('categoria e ordenação consultam respostas distintas do ranking', async (
 
   await group.getByRole('button', { name: 'E-sports' }).click();
   await expect(cards(page)).toHaveCount(2);
-  await expect(cards(page).filter({ hasText: '@csgo_arb' })).toHaveCount(1);
-  await expect(cards(page).filter({ hasText: '@pro_polymarket' })).toHaveCount(1);
+  await expect(cards(page).filter({ hasText: 'csgo_arb' })).toHaveCount(1);
+  await expect(cards(page).filter({ hasText: 'pro_polymarket' })).toHaveCount(1);
 
   await group.getByRole('button', { name: 'Todos' }).click();
   await expect(cards(page)).toHaveCount(6);
   const order = page.getByRole('group', { name: 'Ordenar por' });
-  await expect(order.getByRole('button')).toHaveText(['PnL', 'Volume']);
+  await expect(order.getByRole('button')).toHaveText(['Lucro', 'ROI real', 'Volume']);
   const pnlOrder = await cards(page).evaluateAll((nodes) =>
     nodes.map((node) => node.getAttribute('data-wallet')),
   );
@@ -270,7 +271,7 @@ test('o card é clicável, focável e anuncia a identidade e as métricas do ran
   expect(Number.parseFloat(focusStyle.width)).toBeGreaterThanOrEqual(2);
 
   const label = (await first.getAttribute('aria-label')) ?? '';
-  expect(label).toContain('@alpha_odds');
+  expect(label).toContain('alpha_odds');
   expect(label).toContain('rank 1');
   expect(label).toContain('P and L');
   expect(label).toContain('volume');
@@ -316,5 +317,51 @@ test('a tela não escreve Composite Score, avaliação nem conselho de aposta', 
     expect(rendered).not.toContain(forbidden);
   expect((await page.locator('.product-sidebar nav').innerText()).toLowerCase()).not.toContain(
     'score',
+  );
+});
+
+test('atalhos de período do ranking podem ser aplicados e limpos', async ({ page }) => {
+  await openGlobal(page);
+  await expect(cards(page)).toHaveCount(6);
+  const request = page.waitForRequest(
+    (req) => new URL(req.url()).searchParams.get('timePeriod') === 'WEEK',
+  );
+  await page
+    .getByRole('group', { name: 'Período' })
+    .getByRole('button', { name: '7 dias' })
+    .click();
+  await request;
+  await page.getByRole('button', { name: 'Limpar filtros' }).click();
+  await expect(cards(page)).toHaveCount(6);
+});
+
+test('ROI real usa posições encerradas', async ({ page }) => {
+  await page.route('**/api/v1/polymarket/traders/*/positions?*', (route) =>
+    route.fulfill({
+      json: {
+        name: 'Trader',
+        positions: [
+          {
+            tokenId: '1',
+            title: 'Mercado',
+            outcome: 'Sim',
+            eventSlug: '',
+            activityAt: null,
+            entryPrice: 0.5,
+            currentPrice: null,
+            entryCost: 100,
+            pnl: 25,
+          },
+        ],
+        nextCursor: null,
+      },
+    }),
+  );
+  await openGlobal(page);
+  await page.getByRole('button', { name: 'ROI real' }).click();
+  await expect(cards(page).first().getByText('25%', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Todo o período' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
   );
 });

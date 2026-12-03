@@ -20535,6 +20535,7 @@
                           "rank": { "type": "string", "pattern": "^\\d{1,9}$" },
                           "proxyWallet": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" },
                           "userName": { "type": "string", "maxLength": 200 },
+                          "profileImage": { "type": "string", "maxLength": 2048 },
                           "pnl": {
                             "type": "string",
                             "pattern": "^-?(?:0|[1-9]\\d{0,17})(?:\\.\\d{1,18})?$"

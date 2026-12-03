@@ -73,7 +73,7 @@ import { OverviewReport } from './overview-report.js';
 import { OnboardingPage } from './onboarding.js';
 // STK-F3-04: a tela Global em cards de tipster (esportes e e-sports).
 import { PolymarketGlobalPage, PolymarketTipsterPage } from './polymarket-global.js';
-import { PolymarketFavoritesPage } from './polymarket-favorites.js';
+import { PolymarketTelegramPage } from './polymarket-favorites.js';
 import { PolymarketSimulationPage } from './polymarket-simulation.js';
 import { TelegramLinkPanel } from './telegram-link.js';
 import { NavGlyph, type NavIcon } from './nav-icons.js';
@@ -133,6 +133,7 @@ type Page =
   | 'imports'
   | 'pm-global'
   | 'pm-favorites'
+  | 'telegram-bilhetes'
   | 'pm-telegram'
   | 'pm-simulation'
   | 'pm-tipster';
@@ -149,6 +150,7 @@ const navigation = [
   { id: 'finance', title: 'Banca', icon: 'finance' },
   { id: 'profile', title: 'Perfil', icon: 'settings' },
   { id: 'settings', title: 'Configurações', icon: 'settings' },
+  { id: 'telegram-bilhetes', title: 'Telegram · Bilhetes', icon: 'telegram' },
   /* STK-F3-01: Favoritos e Simulação NÃO estão nesta lista. Eles são
      destinos de primeira classe (as telas da F2-16 e da F2-17, promovidas a
      página sem reescrita), mas a navegação os desenha a partir de
@@ -196,7 +198,7 @@ const polymarketItems = [
   // destino honesto para "ainda não existe".
   { id: 'pm-global', title: 'Ranking global', icon: 'global' },
   { id: 'pm-favorites', title: 'Favoritos', icon: 'favorite', count: true },
-  { id: 'pm-telegram', title: 'Telegram', icon: 'telegram' },
+  { id: 'pm-telegram', title: 'Telegram · Tips', icon: 'telegram' },
   { id: 'pm-simulation', title: 'Simulação', icon: 'simulation' },
 ] as const satisfies ReadonlyArray<{
   id: Page;
@@ -238,7 +240,7 @@ const pageTitles: Partial<Record<Page, { title: string }>> = {
   // continua precisando do rótulo.
   'pm-global': { title: 'Ranking global' },
   'pm-tipster': { title: 'Tipster' },
-  'pm-telegram': { title: 'Telegram' },
+  'pm-telegram': { title: 'Telegram · Tips' },
 };
 
 /**
@@ -998,7 +1000,8 @@ function ProductShell({
                         imports: 'INBOX',
                         'pm-global': 'GLOBAL RANKING',
                         'pm-favorites': 'FAVORITES',
-                        'pm-telegram': 'TELEGRAM',
+                        'telegram-bilhetes': 'Telegram · Bilhetes',
+                        'pm-telegram': 'Telegram · Tips',
                         'pm-simulation': 'SIMULATION',
                         'pm-tipster': 'TIPSTER',
                       }[page]
@@ -1158,7 +1161,7 @@ function ProductShell({
             // aparece na navegação. Continua sem `workspace` pelo mesmo
             // motivo do ranking: quem guarda uma carteira pública escolhe uma
             // carteira, não um espaço de trabalho.
-            <PolymarketFavoritesPage />
+            <PolymarketGlobalPage key="favorites" onlyFavorites />
           ) : page === 'pm-simulation' ? (
             // STK-F3-01: a simulação também vira destino. A JANELA é a padrão
             // do produto (a mesma de `POLYMARKET_DEFAULT_WINDOW`) porque a
@@ -1185,9 +1188,11 @@ function ProductShell({
             //
             // A página consulta a série autenticada do backend. Sem ingestão,
             // a própria tela informa que o leaderboard ainda não está disponível.
-            <PolymarketGlobalPage />
-          ) : page === 'pm-telegram' ? (
+            <PolymarketGlobalPage key="global" />
+          ) : page === 'telegram-bilhetes' ? (
             <TelegramLinkPanel />
+          ) : page === 'pm-telegram' ? (
+            <PolymarketTelegramPage />
           ) : reservedPages.has(page) ? (
             <ReservedPage title={pageTitles[page as Page]!.title} />
           ) : page === 'reports' ? (
