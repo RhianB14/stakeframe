@@ -7,4 +7,4 @@ ALTER TABLE integration.polymarket_series
   ADD CONSTRAINT polymarket_series_category_check CHECK (category IN ('OVERALL', 'SPORTS', 'ESPORTS'));
 --> statement-breakpoint
 ALTER TABLE integration.polymarket_series
-  ADD COLUMN ranking_source_keys text[];
+  ADD COLUMN IF NOT EXISTS ranking_source_keys text[];
