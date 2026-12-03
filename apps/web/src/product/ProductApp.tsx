@@ -72,7 +72,11 @@ import { ReportsPage } from './reports.js';
 import { OverviewReport } from './overview-report.js';
 import { OnboardingPage } from './onboarding.js';
 // STK-F3-04: a tela Global em cards de tipster (esportes e e-sports).
-import { PolymarketGlobalPage, PolymarketTipsterPage } from './polymarket-global.js';
+import {
+  PolymarketGlobalPage,
+  PolymarketRecommendationsPage,
+  PolymarketTipsterPage,
+} from './polymarket-global.js';
 import { PolymarketTelegramPage } from './polymarket-favorites.js';
 import { PolymarketSimulationPage } from './polymarket-simulation.js';
 import { TelegramLinkPanel } from './telegram-link.js';
@@ -132,6 +136,7 @@ type Page =
   | 'settings'
   | 'imports'
   | 'pm-global'
+  | 'pm-recommendations'
   | 'pm-favorites'
   | 'telegram-bilhetes'
   | 'pm-telegram'
@@ -197,6 +202,7 @@ const polymarketItems = [
   // reservado: nenhuma tela dele foi pedida aqui, e continua sendo o
   // destino honesto para "ainda não existe".
   { id: 'pm-global', title: 'Ranking global', icon: 'global' },
+  { id: 'pm-recommendations', title: 'Recomendações', icon: 'global' },
   { id: 'pm-favorites', title: 'Favoritos', icon: 'favorite', count: true },
   { id: 'pm-telegram', title: 'Telegram · Tips', icon: 'telegram' },
   { id: 'pm-simulation', title: 'Simulação', icon: 'simulation' },
@@ -833,6 +839,7 @@ function ProductShell({
         // Ranking global e perfis exibem posições e resultados públicos de
         // terceiros, então essa navegação também não entra em replay.
         page === 'pm-global' ||
+        page === 'pm-recommendations' ||
         page === 'pm-tipster' ||
         page === 'settings' ||
         modal !== null,
@@ -999,6 +1006,7 @@ function ProductShell({
                         reports: 'REPORTS',
                         imports: 'INBOX',
                         'pm-global': 'GLOBAL RANKING',
+                        'pm-recommendations': 'Recomendações',
                         'pm-favorites': 'FAVORITES',
                         'telegram-bilhetes': 'Telegram · Bilhetes',
                         'pm-telegram': 'Telegram · Tips',
@@ -1182,6 +1190,8 @@ function ProductShell({
             />
           ) : page === 'pm-tipster' ? (
             <PolymarketTipsterPage wallet={tipsterWallet} />
+          ) : page === 'pm-recommendations' ? (
+            <PolymarketRecommendationsPage />
           ) : page === 'pm-global' ? (
             // STK-F3-04: a tela Global do Polymarket em CARDS de tipster, só
             // esportes e e-sports. Sem `workspace` pelo mesmo motivo do

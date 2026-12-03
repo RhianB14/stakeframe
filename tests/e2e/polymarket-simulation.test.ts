@@ -293,7 +293,8 @@ test('a página cabe na tela e mantém os dois destinos do Telegram', async ({ p
   await expect(page.getByTestId('simulacao-resultado')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const nav = page.locator('.product-sidebar nav');
-  await expect(nav.locator('a')).toHaveCount(12);
+  await expect(nav.locator('a')).toHaveCount(13);
+  await expect(nav.locator('a[href="#pm-recommendations"]')).toHaveText(/Recomendações/i);
   await expect(nav.locator('a[href="#telegram-bilhetes"]')).toHaveText(/Telegram · Bilhetes/i);
   await expect(nav.locator('a[href="#pm-telegram"]')).toHaveText(/Telegram · Tips/i);
   // E a janela é mostrada em TEXTO, e é a janela padrão do produto.

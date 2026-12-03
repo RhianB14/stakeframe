@@ -24,43 +24,16 @@ export function createPolymarketTradeStore(database: Database) {
       organizationId: string;
       userId: string;
       tradeId: string;
-      day: string;
-      timezone: string;
-      limit: number;
       mode: PolymarketTradeAlertMode;
     }) {
-      const client = await database.pool.connect();
-      try {
-        await client.query('BEGIN');
-        await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [
-          `polymarket-trade-alert:${input.organizationId}:${input.userId}`,
-        ]);
-        const result = await client.query(
-          `insert into integration.polymarket_trade_delivery(organization_id,user_id,source_key)
-           select $1,$2,$3 from integration.polymarket_trade_alert_preference p
-           where p.organization_id=$1 and p.user_id=$2 and p.mode=$7 and p.mode<>'off'
-             and (select count(*) from integration.polymarket_trade_delivery d
-                   where d.organization_id=$1 and d.user_id=$2
-                     and (d.claimed_at at time zone $4)::date=$5::date) < $6
-           on conflict do nothing`,
-          [
-            input.organizationId,
-            input.userId,
-            input.tradeId,
-            input.timezone,
-            input.day,
-            input.limit,
-            input.mode,
-          ],
-        );
-        await client.query('COMMIT');
-        return result.rowCount === 1;
-      } catch (error) {
-        await client.query('ROLLBACK');
-        throw error;
-      } finally {
-        client.release();
-      }
+      const result = await database.pool.query(
+        `insert into integration.polymarket_trade_delivery(organization_id,user_id,source_key)
+         select $1,$2,$3 from integration.polymarket_trade_alert_preference p
+         where p.organization_id=$1 and p.user_id=$2 and p.mode=$4 and p.mode<>'off'
+         on conflict do nothing`,
+        [input.organizationId, input.userId, input.tradeId, input.mode],
+      );
+      return result.rowCount === 1;
     },
     async completeDelivery(
       organizationId: string,
@@ -74,25 +47,11 @@ export function createPolymarketTradeStore(database: Database) {
       );
     },
 
-    async tipDailyLimitReached(
-      organizationId: string,
-      userId: string,
-      day: string,
-      timezone: string,
-      limit: number,
-    ) {
-      const result = await database.pool.query<{ reached: boolean }>(
-        `select count(*) >= $5 as reached from integration.polymarket_trade_delivery
-         where organization_id=$1 and user_id=$2 and (claimed_at at time zone $4)::date=$3::date`,
-        [organizationId, userId, day, timezone, limit],
-      );
-      return result.rows[0]?.reached === true;
-    },
     async recordTipDecision(
       organizationId: string,
       userId: string,
       sourceKey: string,
-      reason: 'exposure' | 'quiet_hours' | 'daily_limit',
+      reason: 'exposure' | 'quiet_hours',
     ) {
       await database.pool.query(
         `insert into integration.polymarket_tip_decision(organization_id,user_id,source_key,reason)

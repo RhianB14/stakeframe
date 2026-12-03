@@ -202,7 +202,7 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
     expect(result.trades[1]?.exposure).toBeNull();
     expect((await trades.recent(['0x' + 'b'.repeat(40)])).trades).toEqual([]);
   });
-  it('reserva no máximo uma entrega por operação e aplica a cota diária', async () => {
+  it('reserva uma entrega por operação sem cota diária para tips', async () => {
     const trades = createPolymarketTradeStore(database);
     const organizationId = randomUUID();
     const userId = 'trade-alert-fixture';
@@ -220,21 +220,24 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
       [organizationId, userId],
     );
     await trades.setAlertMode(organizationId, userId, 'all');
-    const day = new Date().toISOString().slice(0, 10);
     const args = {
       organizationId,
       userId,
       tradeId: 'once',
-      day,
-      timezone: 'UTC',
-      limit: 1,
       mode: 'all' as const,
     };
     const claimed = await Promise.all([trades.claimDelivery(args), trades.claimDelivery(args)]);
     expect(claimed.filter(Boolean)).toHaveLength(1);
-    expect(await trades.claimDelivery({ ...args, tradeId: 'another' })).toBe(false);
+    const otherClaims = await Promise.all(
+      Array.from({ length: 11 }, (_, index) =>
+        trades.claimDelivery({ ...args, tradeId: `another-${index}` }),
+      ),
+    );
+    expect(otherClaims.every(Boolean)).toBe(true);
     await trades.completeDelivery(organizationId, userId, args.tradeId, true);
-    expect(await trades.claimDelivery({ ...args, limit: 2 })).toBe(false);
+    expect(await trades.claimDelivery(args)).toBe(false);
+    await trades.setAlertMode(organizationId, userId, 'off');
+    expect(await trades.claimDelivery({ ...args, tradeId: 'paused' })).toBe(false);
   });
   beforeEach(async () => {
     await database.pool.query(

@@ -24,6 +24,11 @@ import {
   type LeaderboardTimePeriod,
 } from '@stakeframe/shared';
 import { createPolymarketLeaderboardClient, type LeaderboardClient } from './polymarket-client.js';
+import {
+  rankingRefreshMs,
+  recommendationRefreshMs,
+  recommendationWindows,
+} from './polymarket-cadence.js';
 import { IntegrationError } from './http.js';
 
 /**
@@ -349,19 +354,42 @@ export function startPolymarketRankingIngest(database: Database) {
     maxPages: Math.ceil(POLYMARKET_RANKING_MAX_LIMIT / LEADERBOARD_PAGE_LIMIT),
   });
   const task = (async () => {
+    let nextFull = 0;
+    let nextRecommendations = 0;
     while (!controller.signal.aborted) {
-      for (const period of ['MONTH', 'ALL', 'WEEK', 'DAY'] satisfies LeaderboardTimePeriod[]) {
-        if (controller.signal.aborted) break;
-        try {
-          const series = await job.tick(period);
-          if (series.some((result) => result.failedPages > 0) && !controller.signal.aborted)
-            console.warn('POLYMARKET_RANKING_COLLECTION_PARTIAL', period);
-        } catch {
-          if (!controller.signal.aborted)
-            console.warn('POLYMARKET_RANKING_COLLECTION_FAILED', period);
+      const started = Date.now();
+      const full = started >= nextFull;
+      if (full) {
+        nextFull = started + rankingRefreshMs;
+        nextRecommendations = started + recommendationRefreshMs;
+        for (const period of ['MONTH', 'ALL', 'WEEK', 'DAY'] satisfies LeaderboardTimePeriod[]) {
+          if (controller.signal.aborted) break;
+          try {
+            const series = await job.tick(period);
+            if (series.some((result) => result.failedPages > 0) && !controller.signal.aborted)
+              console.warn('POLYMARKET_RANKING_COLLECTION_PARTIAL', period);
+          } catch {
+            if (!controller.signal.aborted)
+              console.warn('POLYMARKET_RANKING_COLLECTION_FAILED', period);
+          }
+        }
+      } else if (started >= nextRecommendations) {
+        nextRecommendations = started + recommendationRefreshMs;
+        for (const window of recommendationWindows()) {
+          if (controller.signal.aborted) break;
+          try {
+            const result = await job.runOnce(window);
+            if (result.failedPages > 0 && !controller.signal.aborted)
+              console.warn('POLYMARKET_RECOMMENDATION_COLLECTION_PARTIAL', window.category);
+          } catch {
+            if (!controller.signal.aborted)
+              console.warn('POLYMARKET_RECOMMENDATION_COLLECTION_FAILED', window.category);
+          }
         }
       }
-      await delay(6 * 60 * 60_000, undefined, { signal: controller.signal }).catch(() => undefined);
+      await delay(Math.max(0, Math.min(nextFull, nextRecommendations) - Date.now()), undefined, {
+        signal: controller.signal,
+      }).catch(() => undefined);
     }
   })();
   return {
