@@ -74,6 +74,61 @@ export function createPolymarketTradeStore(database: Database) {
       );
     },
 
+    async tipDailyLimitReached(
+      organizationId: string,
+      userId: string,
+      day: string,
+      timezone: string,
+      limit: number,
+    ) {
+      const result = await database.pool.query<{ reached: boolean }>(
+        `select count(*) >= $5 as reached from integration.polymarket_trade_delivery
+         where organization_id=$1 and user_id=$2 and (claimed_at at time zone $4)::date=$3::date`,
+        [organizationId, userId, day, timezone, limit],
+      );
+      return result.rows[0]?.reached === true;
+    },
+    async recordTipDecision(
+      organizationId: string,
+      userId: string,
+      sourceKey: string,
+      reason: 'exposure' | 'quiet_hours' | 'daily_limit',
+    ) {
+      await database.pool.query(
+        `insert into integration.polymarket_tip_decision(organization_id,user_id,source_key,reason)
+         values($1,$2,$3,$4) on conflict do nothing`,
+        [organizationId, userId, sourceKey, reason],
+      );
+    },
+    async tipDeliveries(organizationId: string, userId: string) {
+      const result = await database.pool.query<{
+        id: string;
+        market: string;
+        at: Date;
+        status: 'sent' | 'unconfirmed' | 'claimed' | 'exposure' | 'quiet_hours' | 'daily_limit';
+      }>(
+        `with events as (
+           select source_key, claimed_at as at, state as status
+           from integration.polymarket_trade_delivery where organization_id=$1 and user_id=$2
+           union all
+           select d.source_key, d.detected_at, d.reason
+           from integration.polymarket_tip_decision d where d.organization_id=$1 and d.user_id=$2
+             and not exists (select 1 from integration.polymarket_trade_delivery t
+                where t.organization_id=d.organization_id and t.user_id=d.user_id and t.source_key=d.source_key)
+         ), visible as (
+           (select * from events order by at desc limit 20)
+           union
+           (select * from events where status='sent' order by at desc limit 1)
+         )
+         select e.source_key as id, coalesce(f.payload->>'market','Mercado indisponível') as market,
+                e.at, e.status from visible e
+         left join lateral (select payload from integration.polymarket_trade_feed
+                            where source_key=e.source_key limit 1) f on true
+         order by at desc`,
+        [organizationId, userId],
+      );
+      return result.rows.map((row) => ({ ...row, at: row.at.toISOString() }));
+    },
     async cursor(wallet: string) {
       const row = (
         await database.pool.query<{ synced_through: Date }>(

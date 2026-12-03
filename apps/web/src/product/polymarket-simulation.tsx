@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import {
   POLYMARKET_CATEGORY_LABELS,
   POLYMARKET_ORDER_LABELS,
   POLYMARKET_PERIOD_LABELS,
+  polymarketFavoritesResponseSchema,
+  polymarketWalletSchema,
   polymarketSimulationSchema,
   simulationInputSchema,
   type PolymarketRankingQuery,
@@ -297,13 +299,45 @@ function SimulationResult({ simulation }: { simulation: PolymarketSimulation }) 
   );
 }
 
-export function PolymarketSimulationPage({ window }: { window: PolymarketRankingQuery }) {
-  const [wallet, setWallet] = useState('');
-  const [selectedWallet, setSelectedWallet] = useState('');
+export function PolymarketSimulationPage({
+  window,
+  initialWallet = '',
+}: {
+  window: PolymarketRankingQuery;
+  initialWallet?: string;
+}) {
+  const validInitialWallet = polymarketWalletSchema.safeParse(initialWallet.toLowerCase());
+  const [wallet, setWallet] = useState(validInitialWallet.data ?? '');
+  const [selectedWallet, setSelectedWallet] = useState(validInitialWallet.data ?? '');
+  const favorites = useQuery({
+    queryKey: ['polymarket', 'favorites'],
+    queryFn: () => request('/api/v1/polymarket/favorites', polymarketFavoritesResponseSchema),
+  });
   return (
     <>
       <section className="panel" aria-labelledby="simulacao-tipster">
         <h3 id="simulacao-tipster">Simulação por tipster</h3>
+        {Boolean(favorites.data?.favorites.length) && (
+          <Field label="Escolher um favorito">
+            <select
+              value={
+                favorites.data?.favorites.some((item) => item.proxyWallet === wallet) ? wallet : ''
+              }
+              onChange={(event) => {
+                const selected = event.target.value;
+                setWallet(selected);
+                setSelectedWallet(selected);
+              }}
+            >
+              <option value="">Selecione um tipster</option>
+              {favorites.data?.favorites.map((favorite) => (
+                <option key={favorite.proxyWallet} value={favorite.proxyWallet}>
+                  {favorite.userName.replace(/^@+/, '') || favorite.proxyWallet}
+                </option>
+              ))}
+            </select>
+          </Field>
+        )}
         <form
           onSubmit={(event) => {
             event.preventDefault();

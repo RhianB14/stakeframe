@@ -21,6 +21,23 @@ export const polymarketTradeAlertSchema = z.object({ mode: polymarketTradeAlertM
 export const polymarketTradeFeedSchema = z.object({
   alertMode: polymarketTradeAlertModeSchema,
   updatedAt: z.iso.datetime().nullable(),
+  deliveries: z
+    .array(
+      z.object({
+        id: z.string(),
+        market: z.string(),
+        at: z.iso.datetime(),
+        status: z.enum([
+          'sent',
+          'unconfirmed',
+          'claimed',
+          'exposure',
+          'quiet_hours',
+          'daily_limit',
+        ]),
+      }),
+    )
+    .optional(),
   trades: z
     .array(
       polymarketTradeSchema.extend({

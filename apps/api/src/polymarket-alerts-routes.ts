@@ -137,15 +137,17 @@ export function registerPolymarketAlertsRoutes(
       if (!trades) return sendApiError(request, reply, 503, 'AUTH_UNAVAILABLE');
       const context = contexts.get(request)!;
       const { favorites } = await service!.listFavorites(context, context.userId);
-      const [feed, preference] = await Promise.all([
+      const [feed, preference, deliveries] = await Promise.all([
         trades.recent(favorites.map((favorite) => favorite.proxyWallet.toLowerCase())),
         trades.alertPreference(context.organizationId, context.userId),
+        trades.tipDeliveries(context.organizationId, context.userId),
       ]);
       const tagsOf = marketTags(feed.trades.map((trade) => trade.eventSlug));
       return {
         ...feed,
         trades: feed.trades.map((trade) => ({ ...trade, tags: tagsOf(trade.eventSlug) })),
         alertMode: preference?.mode ?? 'off',
+        deliveries,
       };
     },
   );

@@ -300,7 +300,6 @@ function FavoritePurchaseAlerts() {
         { signal },
         { decorative: true },
       ),
-    enabled: Boolean(favorites.data?.favorites.length),
     retry: false,
   });
   const alertMode = useMutation({
@@ -319,12 +318,6 @@ function FavoritePurchaseAlerts() {
   });
   if (favorites.isPending) return <p role="status">Carregando favoritos…</p>;
   if (favorites.isError) return <p role="alert">Não foi possível carregar os favoritos.</p>;
-  if (!favorites.data?.favorites.length)
-    return (
-      <p>
-        Marque um tipster no <a href="#pm-global">Ranking Global</a> para receber suas tips.
-      </p>
-    );
   if (feed.isError)
     return (
       <p role="alert">
@@ -336,7 +329,8 @@ function FavoritePurchaseAlerts() {
     );
   if (!feed.data) return <p role="status">Carregando avisos de compra…</p>;
   const { alertMode: savedMode } = feed.data;
-  const count = favorites.data.favorites.length;
+  const tracked = favorites.data?.favorites ?? [];
+  const count = tracked.length;
   const active = savedMode !== 'off';
   const selectedMode = purchaseModes.find(({ value }) => value === savedMode);
   return (
@@ -344,9 +338,11 @@ function FavoritePurchaseAlerts() {
       <div className="notice" role="status">
         <strong>{active ? 'Tips ativadas' : 'Tips pausadas'}</strong>
         <p>
-          {active
-            ? `${count} ${count === 1 ? 'favorito incluído' : 'favoritos incluídos'} · ${selectedMode?.label}`
-            : 'Selecione um modo de envio para ativar as tips dos seus favoritos.'}
+          {count === 0
+            ? 'Nenhum favorito para acompanhar.'
+            : active
+              ? `${count} ${count === 1 ? 'favorito incluído' : 'favoritos incluídos'} · ${selectedMode?.label}`
+              : 'Selecione um modo de envio para ativar as tips dos seus favoritos.'}
         </p>
       </div>
       <fieldset className="notice">
@@ -378,7 +374,7 @@ function FavoritePurchaseAlerts() {
         <a href="#pm-favorites">Gerenciar favoritos</a>
       </div>
       <ul aria-label="Status dos favoritos" className="telegram-tips-favorites">
-        {favorites.data.favorites.map(({ proxyWallet, userName }) => (
+        {tracked.map(({ proxyWallet, userName }) => (
           <li key={proxyWallet}>
             <a href={`#/polymarket/tipster/${proxyWallet}`}>
               {userName.replace(/^@+/, '') || `${proxyWallet.slice(0, 8)}…${proxyWallet.slice(-4)}`}
@@ -391,7 +387,52 @@ function FavoritePurchaseAlerts() {
         O modo vale para todos os favoritos. As tips usam o bot da Polymarket e respeitam o horário
         de silêncio e o limite diário.
       </p>
+      <TipDeliveryHistory entries={feed.data.deliveries ?? []} />
     </div>
+  );
+}
+
+const tipDeliveryLabels = {
+  sent: 'Enviada',
+  unconfirmed: 'Envio sem confirmação',
+  claimed: 'Envio reservado',
+  exposure: 'Fora do filtro de exposição',
+  quiet_hours: 'Horário de silêncio',
+  daily_limit: 'Limite diário atingido',
+} as const;
+
+function TipDeliveryHistory({
+  entries,
+}: {
+  entries: { id: string; market: string; at: string; status: keyof typeof tipDeliveryLabels }[];
+}) {
+  const latestSent = entries.find((entry) => entry.status === 'sent');
+  const date = (value: string) => new Date(value).toLocaleString('pt-BR');
+  return (
+    <section aria-labelledby="tips-history-title">
+      <h3 id="tips-history-title">Histórico de entrega</h3>
+      {latestSent && (
+        <p>
+          Última tip enviada: {latestSent.market} · {date(latestSent.at)}
+        </p>
+      )}
+      {entries.length ? (
+        <ul className="telegram-tips-favorites">
+          {entries.map((entry) => (
+            <li key={entry.id}>
+              <div>
+                <strong>{entry.market}</strong>
+                <br />
+                <time dateTime={entry.at}>{date(entry.at)}</time>
+              </div>
+              <span>{tipDeliveryLabels[entry.status]}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted">Ainda não há eventos de entrega registrados.</p>
+      )}
+    </section>
   );
 }
 

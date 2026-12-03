@@ -291,3 +291,5 @@ export function requireDatabaseUrl(value: string | undefined): string {
   return value as string;
 }
 export { createPolymarketTradeStore, type PolymarketTradeStore } from './polymarket-trades.js';
+
+export * from './polymarket-position-source.js';
