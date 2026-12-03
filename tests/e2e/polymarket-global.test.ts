@@ -4,6 +4,7 @@ import { mockPolymarketRanking } from './polymarket-ranking-fixture.js';
 async function openGlobal(
   page: Page,
   rankingOptions: Parameters<typeof mockPolymarketRanking>[1] = {},
+  useEmptyPositions = true,
 ) {
   await page.addInitScript(() => {
     localStorage.setItem('bettrack.preview.preferences', JSON.stringify({ language: 'pt-BR' }));
@@ -65,6 +66,10 @@ async function openGlobal(
       },
     }),
   );
+  if (useEmptyPositions)
+    await page.route('**/api/v1/polymarket/traders/*/positions?*', (route) =>
+      route.fulfill({ json: { name: 'Trader', positions: [], nextCursor: null } }),
+    );
   await mockPolymarketRanking(page, rankingOptions);
   await page.goto('/#pm-global');
   await expect(page.getByRole('heading', { name: 'Ranking global · Polymarket' })).toBeVisible();
@@ -339,33 +344,35 @@ test('atalhos de período do ranking podem ser aplicados e limpos', async ({ pag
 });
 
 test('ROI real calcula posições encerradas além da quarta página', async ({ page }) => {
-  await page.route('**/api/v1/polymarket/traders/*/positions?*', (route) => {
-    const url = new URL(route.request().url());
-    if (url.pathname.includes('0x3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f')) {
-      return route.fulfill({ json: { name: 'Trader', positions: [], nextCursor: null } });
-    }
-    const cursor = Number(url.searchParams.get('cursor') ?? 0);
-    return route.fulfill({
-      json: {
-        name: 'Trader',
-        positions: [
-          {
-            tokenId: String(cursor + 1),
-            title: 'Mercado',
-            outcome: 'Sim',
-            eventSlug: '',
-            activityAt: null,
-            entryPrice: 0.5,
-            currentPrice: null,
-            entryCost: 100,
-            pnl: 25,
-          },
-        ],
-        nextCursor: cursor < 4 ? String(cursor + 1) : null,
-      },
+  const routePositions = () =>
+    page.route('**/api/v1/polymarket/traders/*/positions?*', (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.includes('0x3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f')) {
+        return route.fulfill({ json: { name: 'Trader', positions: [], nextCursor: null } });
+      }
+      const cursor = Number(url.searchParams.get('cursor') ?? 0);
+      return route.fulfill({
+        json: {
+          name: 'Trader',
+          positions: [
+            {
+              tokenId: String(cursor + 1),
+              title: 'Mercado',
+              outcome: 'Sim',
+              eventSlug: '',
+              activityAt: null,
+              entryPrice: 0.5,
+              currentPrice: null,
+              entryCost: 100,
+              pnl: 25,
+            },
+          ],
+          nextCursor: cursor < 4 ? String(cursor + 1) : null,
+        },
+      });
     });
-  });
-  await openGlobal(page);
+  await routePositions();
+  await openGlobal(page, {}, false);
   await expect(cards(page).first().getByText('25%', { exact: true })).toBeVisible();
   await page
     .getByRole('group', { name: 'Filtrar por categoria' })

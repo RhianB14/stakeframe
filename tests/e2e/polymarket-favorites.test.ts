@@ -221,6 +221,7 @@ test('a tela mostra o uso do teto de favoritos e diz que o excedente é RECUSADO
   // E o formulário de alerta, que é SEPARADO, mostra a configuração gravada
   // (desligado) em vez do padrão do produto — o usuário vê o que configurou.
   await page.goto('/#pm-telegram');
+  await page.getByText('Configurar alerta por volume', { exact: true }).click();
   const config = page.getByTestId('alert-config');
   await expect(config.getByRole('checkbox')).not.toBeChecked();
   const rendered = (await page.locator('body').innerText()).toLowerCase();
@@ -238,6 +239,7 @@ test('favoritar NÃO liga o alerta: a tela mostra os dois estados separados', as
   // A mesma contagem, pelo rodapé — a etiqueta do cabeçalho some no mobile.
   await expect(page.getByText('10 de 10 favoritos', { exact: true })).toBeVisible();
   await page.goto('/#pm-telegram');
+  await page.getByText('Configurar alerta por volume', { exact: true }).click();
   const config = page.getByTestId('alert-config');
   await expect(config).toBeVisible();
   await expect(config.getByRole('heading', { name: 'Alerta de atividade' })).toBeVisible();
@@ -257,6 +259,7 @@ test('o alerta LIGADO é descrito com a cota diária, e a lista continua à part
     favorites: favoritesPayload(2, true, '2500.50'),
   });
   await page.goto('/#pm-telegram');
+  await page.getByText('Configurar alerta por volume', { exact: true }).click();
   const config = page.getByTestId('alert-config');
   await expect(config.getByRole('heading', { name: 'Alerta de atividade' })).toBeVisible();
   // O limiar AJUSTÁVEL que o usuário gravado é o que a tela escreve.
@@ -405,7 +408,8 @@ test('mantém as operações fora de Favoritos e salva a opção no Telegram de 
   await expect(page.getByText('Mercado Esportes')).toHaveCount(0);
   await expect(page.getByText('Mercado Política')).toHaveCount(0);
   await page.goto('/#pm-telegram');
-  const purchaseAlerts = page.getByLabel('Telegram · avisos de compra');
-  await purchaseAlerts.selectOption('above-average');
-  await expect(purchaseAlerts).toHaveValue('above-average');
+  const aboveAverage = page.getByRole('button', { name: 'Acima da média', exact: true });
+  await aboveAverage.click();
+  await expect(aboveAverage).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText('Tips ativadas', { exact: true })).toBeVisible();
 });
