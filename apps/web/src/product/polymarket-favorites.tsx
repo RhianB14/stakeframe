@@ -5,7 +5,6 @@ import {
   polymarketAlertConfigInputSchema,
   polymarketAlertConfigSchema,
   polymarketFavoriteCreatedSchema,
-  polymarketFavoriteRemovedSchema,
   polymarketFavoritesResponseSchema,
   polymarketTradeFeedSchema,
   polymarketTradeAlertSchema,
