@@ -240,6 +240,9 @@ test('categoria e ordenação consultam respostas distintas do ranking', async (
   expect(rankingRequests.some((url) => url.searchParams.get('category') === 'SPORTS')).toBe(true);
   expect(rankingRequests.some((url) => url.searchParams.get('category') === 'ESPORTS')).toBe(true);
   expect(rankingRequests.some((url) => url.searchParams.get('orderBy') === 'VOL')).toBe(true);
+  expect(new Set(rankingRequests.map((url) => url.searchParams.get('limit')))).toEqual(
+    new Set(['500']),
+  );
 });
 
 test('o card é clicável, focável e anuncia a identidade e as métricas do ranking', async ({

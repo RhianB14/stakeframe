@@ -20,6 +20,7 @@ import {
 } from '@tanstack/react-query';
 import {
   POLYMARKET_FAVORITES_LIMIT,
+  POLYMARKET_RANKING_MAX_LIMIT,
   POLYMARKET_GLOBAL_FILTER_LABELS,
   POLYMARKET_GLOBAL_FILTERS,
   POLYMARKET_GLOBAL_SORT_LABELS,
@@ -150,7 +151,12 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
   const query = useQuery({
     queryKey: ['polymarket', 'ranking', category, orderBy, period],
     queryFn: () => {
-      const params = new URLSearchParams({ category, timePeriod: period, orderBy, limit: '100' });
+      const params = new URLSearchParams({
+        category,
+        timePeriod: period,
+        orderBy,
+        limit: String(POLYMARKET_RANKING_MAX_LIMIT),
+      });
       return request(`/api/v1/polymarket/ranking?${params}`, polymarketRankingSchema);
     },
     staleTime: 60_000,

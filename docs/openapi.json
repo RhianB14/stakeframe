@@ -20415,7 +20415,7 @@
             "required": false
           },
           {
-            "schema": { "default": 100, "type": "integer", "minimum": 1, "maximum": 100 },
+            "schema": { "default": 100, "type": "integer", "minimum": 1, "maximum": 500 },
             "in": "query",
             "name": "limit",
             "required": false

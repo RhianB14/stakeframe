@@ -136,8 +136,9 @@ export const POLYMARKET_DEFAULT_WINDOW = {
   orderBy: LeaderboardOrderBy;
 };
 
-/** O TOP 100 do card. O teto é o próprio número do card, não um padrão. */
+/** Limite padrão de clientes que omitem o parâmetro de consulta. */
 export const POLYMARKET_RANKING_LIMIT = 100;
+export const POLYMARKET_RANKING_MAX_LIMIT = 500;
 
 // ---------------------------------------------------------------------------
 // A consulta (filtros)
@@ -159,7 +160,7 @@ export const polymarketRankingQuerySchema = z.strictObject({
     .number()
     .int()
     .min(1)
-    .max(POLYMARKET_RANKING_LIMIT)
+    .max(POLYMARKET_RANKING_MAX_LIMIT)
     .default(POLYMARKET_RANKING_LIMIT),
 });
 export type PolymarketRankingQuery = z.infer<typeof polymarketRankingQuerySchema>;

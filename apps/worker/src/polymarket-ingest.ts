@@ -10,6 +10,7 @@ import {
   type LeaderboardCategory,
   LEADERBOARD_MAX_PAGES,
   LEADERBOARD_PAGE_LIMIT,
+  POLYMARKET_RANKING_MAX_LIMIT,
   POLYMARKET_BACKFILL_DAYS,
   backfillAnchor,
   backfillSucceeded,
@@ -343,8 +344,10 @@ export type PolymarketIngestJob = ReturnType<typeof createPolymarketIngestJob>;
 
 export function startPolymarketRankingIngest(database: Database) {
   const controller = new AbortController();
-  // The web ranking requests up to 100 entries per series.
-  const job = createPolymarketIngestJob(database, { signal: controller.signal, maxPages: 2 });
+  const job = createPolymarketIngestJob(database, {
+    signal: controller.signal,
+    maxPages: Math.ceil(POLYMARKET_RANKING_MAX_LIMIT / LEADERBOARD_PAGE_LIMIT),
+  });
   const task = (async () => {
     while (!controller.signal.aborted) {
       for (const period of ['MONTH', 'ALL', 'WEEK', 'DAY'] satisfies LeaderboardTimePeriod[]) {
@@ -358,7 +361,7 @@ export function startPolymarketRankingIngest(database: Database) {
             console.warn('POLYMARKET_RANKING_COLLECTION_FAILED', period);
         }
       }
-      await delay(60 * 60_000, undefined, { signal: controller.signal }).catch(() => undefined);
+      await delay(6 * 60 * 60_000, undefined, { signal: controller.signal }).catch(() => undefined);
     }
   })();
   return {
