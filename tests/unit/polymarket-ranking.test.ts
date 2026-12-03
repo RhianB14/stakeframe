@@ -138,12 +138,10 @@ describe('STK-F2-15 §15 — os enums são os OFICIAIS da API', () => {
     expect(POLYMARKET_PERIOD_LABELS.MONTH).toBe('30 dias');
   });
 
-  it('o top 100 é o teto e não um DEFAULT silencioso', () => {
-    expect(POLYMARKET_RANKING_LIMIT).toBe(100);
+  it('mantém 100 como padrão e aceita explicitamente até 1.000 tipsters', () => {
     expect(polymarketRankingQuerySchema.parse({}).limit).toBe(100);
-    // Acima do top 100 é recusado: a tela não oferece um "top 500" que a
-    // origem paginaria de cinco em cinco sem nunca declarar o fim.
-    expect(polymarketRankingQuerySchema.safeParse({ limit: 500 }).success).toBe(false);
+    expect(polymarketRankingQuerySchema.parse({ limit: 1000 }).limit).toBe(1000);
+    expect(polymarketRankingQuerySchema.safeParse({ limit: 1001 }).success).toBe(false);
   });
 });
 

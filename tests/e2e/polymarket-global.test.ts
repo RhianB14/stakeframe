@@ -85,7 +85,7 @@ test('a tela Global renderiza os cards do ranking persistido e suas métricas of
   await expect(first.getByText('alpha_odds', { exact: true })).toBeVisible();
   await expect(first.locator('.global-card-rank')).toHaveText('#1');
   await expect(first.locator('.global-card-scope')).toHaveText(/^0x[0-9a-f]{4}…[0-9a-f]{4}$/);
-  await expect(first.locator('dt')).toHaveText(['Lucro', 'ROI', 'Volume']);
+  await expect(first.locator('dt')).toHaveText(['Lucro', 'ROI real', 'Volume']);
   await expect(first.locator('dd')).toHaveText(['US$ 48,21 mil', 'Sem base', 'US$ 312 mil']);
   await expect(first.locator('dd').first()).toHaveAttribute(
     'title',
@@ -121,7 +121,7 @@ test('a cobertura truncada e seu motivo ficam visíveis sem ocultar os dados rec
   await expect(coverage).toContainText('1000 registros ingeridos em 20 páginas');
   await expect(coverage).toContainText('NÃO representa o ranking inteiro');
   await expect(cards(page).first().getByText('alpha_odds', { exact: true })).toBeVisible();
-  await expect(cards(page).first().locator('dt')).toHaveText(['Lucro', 'ROI', 'Volume']);
+  await expect(cards(page).first().locator('dt')).toHaveText(['Lucro', 'ROI real', 'Volume']);
   await expect(page.getByTestId('polymarket-aggregate-blocked')).toContainText(
     'Métrica bloqueada:',
   );
@@ -176,7 +176,7 @@ test('a tela renderiza apenas métricas fornecidas pelo contrato do ranking', as
   await expect(cards(page)).toHaveCount(6);
 
   for (const card of await cards(page).all()) {
-    await expect(card.locator('dt')).toHaveText(['Lucro', 'ROI', 'Volume']);
+    await expect(card.locator('dt')).toHaveText(['Lucro', 'ROI real', 'Volume']);
     for (const value of await card.locator('dd').allInnerTexts())
       expect(value.trim().length).toBeGreaterThan(0);
   }
@@ -240,6 +240,9 @@ test('categoria e ordenação consultam respostas distintas do ranking', async (
   expect(rankingRequests.some((url) => url.searchParams.get('category') === 'SPORTS')).toBe(true);
   expect(rankingRequests.some((url) => url.searchParams.get('category') === 'ESPORTS')).toBe(true);
   expect(rankingRequests.some((url) => url.searchParams.get('orderBy') === 'VOL')).toBe(true);
+  expect(new Set(rankingRequests.map((url) => url.searchParams.get('limit')))).toEqual(
+    new Set(['1000']),
+  );
 });
 
 test('o card é clicável, focável e anuncia a identidade e as métricas do ranking', async ({
@@ -335,14 +338,19 @@ test('atalhos de período do ranking podem ser aplicados e limpos', async ({ pag
   await expect(cards(page)).toHaveCount(6);
 });
 
-test('ROI real usa posições encerradas', async ({ page }) => {
-  await page.route('**/api/v1/polymarket/traders/*/positions?*', (route) =>
-    route.fulfill({
+test('ROI real calcula posições encerradas além da quarta página', async ({ page }) => {
+  await page.route('**/api/v1/polymarket/traders/*/positions?*', (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.includes('0x3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f')) {
+      return route.fulfill({ json: { name: 'Trader', positions: [], nextCursor: null } });
+    }
+    const cursor = Number(url.searchParams.get('cursor') ?? 0);
+    return route.fulfill({
       json: {
         name: 'Trader',
         positions: [
           {
-            tokenId: '1',
+            tokenId: String(cursor + 1),
             title: 'Mercado',
             outcome: 'Sim',
             eventSlug: '',
@@ -353,14 +361,21 @@ test('ROI real usa posições encerradas', async ({ page }) => {
             pnl: 25,
           },
         ],
-        nextCursor: null,
+        nextCursor: cursor < 4 ? String(cursor + 1) : null,
       },
-    }),
-  );
+    });
+  });
   await openGlobal(page);
-  await page.getByRole('button', { name: 'ROI real' }).click();
   await expect(cards(page).first().getByText('25%', { exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Todo o período' })).toHaveAttribute(
+  await page
+    .getByRole('group', { name: 'Filtrar por categoria' })
+    .getByRole('button', { name: 'E-sports' })
+    .click();
+  await page.getByRole('button', { name: 'ROI real' }).click();
+  await expect(cards(page)).toHaveCount(2);
+  await expect(cards(page).last().getByText('Sem base', { exact: true })).toBeVisible();
+  await expect(cards(page).first().getByText('25%', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '30 dias' })).toHaveAttribute(
     'aria-pressed',
     'true',
   );
