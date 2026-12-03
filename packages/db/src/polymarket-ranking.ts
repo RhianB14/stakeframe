@@ -39,14 +39,8 @@ import {
  *     continua sendo declarada truncada se o status gravado é `truncated`,
  *     que é o estado real deste backfill.
  *
- *  3) A JANELA INGERIDA E A JANELA PEDIDA SÃO COISAS DIFERENTES. A ingestão da
- *     F2-14 percorre uma única categoria (`OVERALL`, imposto pelo CHECK
- *     `polymarket_series_category_check`), então as outras dez categorias
- *     oficiais são filtros REAIS da API oficial que ainda não têm série
- *     gravada. A resposta para elas é `available: false` com a explicação
- *     escrita — nunca uma lista vazia, que a interface leria como "não existe
- *     trader nesta categoria". Esta é a divergência entre o enum oficial e o
- *     contrato da F2-14, e ela é REPORTADA na tela em vez de escondida.
+ *  3) Séries coletadas apontam para os registros do último lote publicado.
+ *     Séries legadas continuam disponíveis por categoria, período e ordenação.
  */
 
 /** Erro de leitura com código estável; a API o mapeia para 4xx/5xx. */
@@ -141,9 +135,12 @@ export function createPolymarketRankingStore(database: Database) {
         vol: string;
       }>(
         `select rank, proxy_wallet, user_name, profile_image, pnl::text as pnl, vol::text as vol
-           from integration.polymarket_trader
+           from integration.polymarket_trader as trader
+           left join integration.polymarket_series as series using (category, time_period, order_by)
           where category = $1 and time_period = $2 and order_by = $3
-          order by rank::bigint asc
+            and (series.ranking_source_keys is null
+                 or trader.source_key = any(series.ranking_source_keys))
+          order by trader.rank::bigint asc
           limit $4`,
         [input.category, input.timePeriod, input.orderBy, input.limit],
       )

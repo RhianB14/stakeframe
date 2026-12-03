@@ -412,22 +412,12 @@ describe('STK-F2-17 §15 — simulação indicativa no banco', () => {
     }
   });
 
-  it('o CHECK do enum category da F2-14 CONTINUA intacto: esta tarefa não o tocou', async () => {
-    // A pendência herdada que esta tarefa herdou e decidiu NÃO resolver: a
-    // F2-14 gravou o CHECK aceitando só 'OVERALL' e a F2-15 descobriu por probe
-    // que a API oficial aceita onze. A 0030 NÃO mexe nesse CHECK, e este teste
-    // é a prova: a tentativa de gravar uma das dez categorias oficiais além de
-    // 'OVERALL' continua SENDO RECUSADA pelo banco.
-    //
-    // A simulação NÃO precisa das onze categorias para existir: ela aceita o
-    // rótulo oficial (é o que a interface oferece) e recusa a janela sem série
-    // com SERIES_NOT_COLLECTED. Ampliar o CHECK sem ampliar a INGESTÃO
-    // permitiria gravar séries que o job de ingestão não produz.
+  it('a série rejeita categorias fora da coleta e a simulação mantém o enum oficial', async () => {
     await expect(
       database.pool.query(
         `insert into integration.polymarket_series
            (category, time_period, order_by, window_from, window_to, backfill_from, status)
-         values ('SPORTS', 'MONTH', 'PNL', now(), now(), '2026-04-01', 'unknown')`,
+         values ('POLITICS', 'MONTH', 'PNL', now(), now(), '2026-04-01', 'unknown')`,
       ),
     ).rejects.toMatchObject({ code: '23514' });
     // E a 0030 aceita o enum OFICIAL de onze, que é o que a tela oferece.

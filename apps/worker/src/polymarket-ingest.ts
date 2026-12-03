@@ -6,7 +6,8 @@ import {
   type PolymarketStore,
 } from '@stakeframe/db';
 import {
-  LEADERBOARD_CATEGORY,
+  LEADERBOARD_CATEGORIES,
+  type LeaderboardCategory,
   LEADERBOARD_MAX_PAGES,
   LEADERBOARD_PAGE_LIMIT,
   POLYMARKET_BACKFILL_DAYS,
@@ -14,6 +15,7 @@ import {
   backfillSucceeded,
   backoffMs,
   paidCallDecision,
+  leaderboardSourceKey,
   type BackfillResult,
   type BackfillStatus,
   type IngestedPage,
@@ -85,10 +87,11 @@ type Options = {
   /** Injetavel para o teste nao esperar de verdade. */
   sleep?: (ms: number) => Promise<void>;
   signal?: AbortSignal;
+  maxPages?: number;
 };
 
 type Window = {
-  category: typeof LEADERBOARD_CATEGORY;
+  category: LeaderboardCategory;
   timePeriod: LeaderboardTimePeriod;
   orderBy: LeaderboardOrderBy;
 };
@@ -101,7 +104,12 @@ export function createPolymarketIngestJob(database: Database, options: Options =
     ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
     ...(options.signal ? { signal: options.signal } : {}),
   });
-  const sleep = options.sleep ?? ((ms: number) => delay(ms).then(() => undefined));
+  const sleep =
+    options.sleep ??
+    ((ms: number) =>
+      delay(ms, undefined, { signal: options.signal }).catch((error: unknown) => {
+        if (!options.signal?.aborted) throw error;
+      }));
   const now = options.now ?? (() => new Date());
 
   /**
@@ -148,6 +156,7 @@ export function createPolymarketIngestJob(database: Database, options: Options =
     });
 
     const pages: IngestedPage[] = [];
+    const rankingSourceKeys: string[] = [];
     const seenWallets = new Set<string>();
     const seenCursors = new Set<string>();
     let nextCursor: string | undefined;
@@ -158,7 +167,11 @@ export function createPolymarketIngestJob(database: Database, options: Options =
     let cursor: number | null = null;
     let observedEnd = false;
 
-    for (let index = 0; index < LEADERBOARD_MAX_PAGES; index += 1) {
+    for (
+      let index = 0;
+      index < (options.maxPages ?? LEADERBOARD_MAX_PAGES) && !options.signal?.aborted;
+      index += 1
+    ) {
       const offset = index * LEADERBOARD_PAGE_LIMIT;
       let attempt = 0;
       let stored = false;
@@ -193,6 +206,9 @@ export function createPolymarketIngestJob(database: Database, options: Options =
             window,
           });
           accepted += inserted;
+          rankingSourceKeys.push(
+            ...page.entries.map((entry) => leaderboardSourceKey(entry, window)),
+          );
           for (const wallet of wallets) seenWallets.add(wallet);
           if (page.nextCursor !== null) seenCursors.add(page.nextCursor);
           nextCursor = page.nextCursor ?? undefined;
@@ -213,6 +229,7 @@ export function createPolymarketIngestJob(database: Database, options: Options =
           // Incerto nao se repete: a resposta pode ter sido processada pela
           // origem e repeticao seria duplicar por ignorancia.
           if (
+            options.signal?.aborted ||
             code === 'POLYMARKET_UNCERTAIN' ||
             code === 'POLYMARKET_PAGE_OVERLAP' ||
             code === 'POLYMARKET_CURSOR_LOOP' ||
@@ -269,6 +286,7 @@ export function createPolymarketIngestJob(database: Database, options: Options =
       pages: pages.length,
       failedPages,
       errors,
+      ...(rankingSourceKeys.length || observedEnd ? { rankingSourceKeys } : {}),
     });
 
     const result: PolymarketIngestResult = {
@@ -301,11 +319,9 @@ export function createPolymarketIngestJob(database: Database, options: Options =
 
   /** As janelas que o job ingere: as duas ordenacoes da janela pedida. */
   function windowsOf(timePeriod: LeaderboardTimePeriod): Window[] {
-    return (['PNL', 'VOL'] as const).map((orderBy) => ({
-      category: LEADERBOARD_CATEGORY,
-      timePeriod,
-      orderBy,
-    }));
+    return LEADERBOARD_CATEGORIES.flatMap((category) =>
+      (['PNL', 'VOL'] as const).map((orderBy) => ({ category, timePeriod, orderBy })),
+    );
   }
 
   /** Um passe: todas as janelas, e o resumo com a regra de sucesso. */
@@ -314,6 +330,7 @@ export function createPolymarketIngestJob(database: Database, options: Options =
   ): Promise<PolymarketIngestResult[]> {
     const results: PolymarketIngestResult[] = [];
     for (const window of windowsOf(timePeriod)) {
+      if (options.signal?.aborted) break;
       results.push(await runOnce(window));
     }
     return results;
@@ -323,3 +340,31 @@ export function createPolymarketIngestJob(database: Database, options: Options =
 }
 
 export type PolymarketIngestJob = ReturnType<typeof createPolymarketIngestJob>;
+
+export function startPolymarketRankingIngest(database: Database) {
+  const controller = new AbortController();
+  // The web ranking requests up to 100 entries per series.
+  const job = createPolymarketIngestJob(database, { signal: controller.signal, maxPages: 2 });
+  const task = (async () => {
+    while (!controller.signal.aborted) {
+      for (const period of ['MONTH', 'ALL', 'WEEK', 'DAY'] satisfies LeaderboardTimePeriod[]) {
+        if (controller.signal.aborted) break;
+        try {
+          const series = await job.tick(period);
+          if (series.some((result) => result.failedPages > 0) && !controller.signal.aborted)
+            console.warn('POLYMARKET_RANKING_COLLECTION_PARTIAL', period);
+        } catch {
+          if (!controller.signal.aborted)
+            console.warn('POLYMARKET_RANKING_COLLECTION_FAILED', period);
+        }
+      }
+      await delay(60 * 60_000, undefined, { signal: controller.signal }).catch(() => undefined);
+    }
+  })();
+  return {
+    async stop() {
+      controller.abort();
+      await task;
+    },
+  };
+}

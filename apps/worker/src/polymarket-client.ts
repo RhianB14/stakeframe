@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
-  LEADERBOARD_CATEGORY,
+  type LeaderboardCategory,
   LEADERBOARD_PAGE_LIMIT,
   leaderboardPageSchema,
   type LeaderboardPage,
@@ -51,7 +51,7 @@ export type LeaderboardClient = {
     limit?: number;
   }): Promise<FetchedPage>;
   window(
-    category: typeof LEADERBOARD_CATEGORY,
+    category: LeaderboardCategory,
     timePeriod: LeaderboardTimePeriod,
     orderBy: LeaderboardOrderBy,
   ): LeaderboardWindow;
@@ -194,7 +194,7 @@ export function createPolymarketLeaderboardClient(
   const maxBodyBytes = options.maxBodyBytes ?? MAX_BODY_BYTES;
 
   const window = (
-    category: typeof LEADERBOARD_CATEGORY,
+    category: LeaderboardCategory,
     timePeriod: LeaderboardTimePeriod,
     orderBy: LeaderboardOrderBy,
   ): LeaderboardWindow => ({ category, timePeriod, orderBy });

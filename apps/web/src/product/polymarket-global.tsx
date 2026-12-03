@@ -234,14 +234,12 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
 
   const changeFilter = (next: PolymarketGlobalFilter) => {
     setFilter(next);
-    if (sort === 'ROI' && next !== 'ALL') setSort('PNL');
     setPage(1);
   };
   const changeSort = (next: PolymarketGlobalSort) => {
     setSort(next);
     if (!isDemo && next === 'ROI') {
       setPeriod('ALL');
-      setFilter('ALL');
     }
     setPage(1);
   };
