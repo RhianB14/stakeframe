@@ -13476,3 +13476,30 @@
 .global-category-filters {
   flex-basis: 100%;
 }
+
+.telegram-tips-settings {
+  display: grid;
+  gap: 1rem;
+  margin-block-end: 1.25rem;
+}
+
+.telegram-tips-favorites {
+  display: grid;
+  gap: 0.5rem;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.telegram-tips-favorites li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+}
+
+.telegram-tips-favorites li span {
+  color: var(--text-secondary);
+}

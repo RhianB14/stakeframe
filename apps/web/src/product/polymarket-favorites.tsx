@@ -8,7 +8,6 @@ import {
   polymarketFavoritesResponseSchema,
   polymarketTradeFeedSchema,
   polymarketTradeAlertSchema,
-  polymarketTradeAlertModeSchema,
   type PolymarketTradeAlertMode,
   type PolymarketAlertConfig,
   type PolymarketFavorite,
@@ -275,6 +274,16 @@ function AlertConfigPanel({
   );
 }
 
+const purchaseModes = [
+  { value: 'off', label: 'Pausadas', description: 'Nenhuma tip de compra será enviada.' },
+  { value: 'all', label: 'Todas as compras', description: 'Receba avisos de compras elegíveis.' },
+  {
+    value: 'above-average',
+    label: 'Acima da média',
+    description: 'Receba avisos de compras com exposição acima da média do tipster.',
+  },
+] as const;
+
 function FavoritePurchaseAlerts() {
   const client = useQueryClient();
   const favorites = useQuery({
@@ -301,8 +310,12 @@ function FavoritePurchaseAlerts() {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ mode }),
       }),
-    onSuccess: () =>
-      void client.invalidateQueries({ queryKey: ['polymarket', 'favorites', 'feed'] }),
+    onSuccess: ({ mode }) => {
+      client.setQueryData<NonNullable<typeof feed.data>>(
+        ['polymarket', 'favorites', 'feed'],
+        (current) => (current ? { ...current, alertMode: mode } : current),
+      );
+    },
   });
   if (favorites.isPending) return <p role="status">Carregando favoritos…</p>;
   if (favorites.isError) return <p role="alert">Não foi possível carregar os favoritos.</p>;
@@ -322,26 +335,62 @@ function FavoritePurchaseAlerts() {
       </p>
     );
   if (!feed.data) return <p role="status">Carregando avisos de compra…</p>;
+  const { alertMode: savedMode } = feed.data;
+  const count = favorites.data.favorites.length;
+  const active = savedMode !== 'off';
+  const selectedMode = purchaseModes.find(({ value }) => value === savedMode);
   return (
-    <div className="form-actions">
-      <Field label="Telegram · avisos de compra">
-        <select
-          value={feed.data.alertMode}
-          disabled={alertMode.isPending}
-          onChange={(event) =>
-            alertMode.mutate(polymarketTradeAlertModeSchema.parse(event.target.value))
-          }
-        >
-          <option value="off">Desligado</option>
-          <option value="all">Todas as compras</option>
-          <option value="above-average">Apenas acima da média</option>
-        </select>
-      </Field>
+    <div className="telegram-tips-settings">
+      <div className="notice" role="status">
+        <strong>{active ? 'Tips ativadas' : 'Tips pausadas'}</strong>
+        <p>
+          {active
+            ? `${count} ${count === 1 ? 'favorito incluído' : 'favoritos incluídos'} · ${selectedMode?.label}`
+            : 'Selecione um modo de envio para ativar as tips dos seus favoritos.'}
+        </p>
+      </div>
+      <fieldset className="notice">
+        <legend>Modo de envio</legend>
+        <div className="global-filter-group">
+          {purchaseModes.map(({ value, label }) => (
+            <button
+              key={value}
+              type="button"
+              className={`global-chip${savedMode === value ? ' is-active' : ''}`}
+              aria-pressed={savedMode === value}
+              disabled={alertMode.isPending}
+              onClick={() => {
+                if (savedMode !== value) alertMode.mutate(value);
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <p className="panel-footnote">{selectedMode?.description}</p>
+        {alertMode.isPending && <p role="status">Salvando modo de envio…</p>}
+        {alertMode.isError && (
+          <p role="alert">Não foi possível salvar. O modo anterior continua ativo.</p>
+        )}
+      </fieldset>
+      <div className="section-heading">
+        <h3>Tipsters acompanhados ({count})</h3>
+        <a href="#pm-favorites">Gerenciar favoritos</a>
+      </div>
+      <ul aria-label="Status dos favoritos" className="telegram-tips-favorites">
+        {favorites.data.favorites.map(({ proxyWallet, userName }) => (
+          <li key={proxyWallet}>
+            <a href={`#/polymarket/tipster/${proxyWallet}`}>
+              {userName.replace(/^@+/, '') || `${proxyWallet.slice(0, 8)}…${proxyWallet.slice(-4)}`}
+            </a>
+            <span>{active ? 'Incluído no envio' : 'Envio pausado'}</span>
+          </li>
+        ))}
+      </ul>
       <p className="panel-footnote">
-        Usa o Telegram dedicado à Polymarket, com o horário de silêncio e o limite diário
-        configurado.
+        O modo vale para todos os favoritos. As tips usam o bot da Polymarket e respeitam o horário
+        de silêncio e o limite diário.
       </p>
-      {alertMode.isError ? <p role="alert">Não foi possível salvar os avisos.</p> : null}
     </div>
   );
 }
@@ -358,7 +407,10 @@ export function PolymarketTelegramPage() {
         </div>
       </div>
       <FavoritePurchaseAlerts />
-      <FavoriteActivityAlerts />
+      <details>
+        <summary>Configurar alerta por volume</summary>
+        <FavoriteActivityAlerts />
+      </details>
     </section>
   );
 }
