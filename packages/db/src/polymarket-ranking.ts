@@ -238,7 +238,7 @@ export function createPolymarketRankingStore(database: Database) {
     complete: boolean,
   ) {
     await database.pool.query(
-      `insert into integration.polymarket_position_snapshot(wallet,pages,complete)
+      `insert into integration.polymarket_history_snapshot(wallet,pages,complete)
        values($1,$2,$3)
        on conflict(wallet) do update set pages=excluded.pages, complete=excluded.complete, refreshed_at=now()`,
       [wallet, JSON.stringify(pages), complete],
@@ -252,7 +252,7 @@ export function createPolymarketRankingStore(database: Database) {
         complete: boolean;
         refreshed_at: Date;
       }>(
-        `select pages,complete,refreshed_at from integration.polymarket_position_snapshot
+        `select pages,complete,refreshed_at from integration.polymarket_history_snapshot
        where wallet=$1 and refreshed_at > now() - interval '25 minutes'`,
         [wallet],
       )
@@ -287,8 +287,8 @@ export function createPolymarketRankingStore(database: Database) {
 
   async function noteClosedPositionDemand(wallet: string) {
     await database.pool.query(
-      `insert into integration.polymarket_position_demand(wallet) values($1)
-       on conflict(wallet) do update set views=integration.polymarket_position_demand.views+1,
+      `insert into integration.polymarket_history_demand(wallet) values($1)
+       on conflict(wallet) do update set views=integration.polymarket_history_demand.views+1,
          viewed_at=now()`,
       [wallet],
     );
@@ -312,13 +312,13 @@ export function createPolymarketRankingStore(database: Database) {
            select wallet, 0 as priority, 0::bigint as views from favorite
            union all select wallet, 2, 0 from ranked
            union all select wallet, 1, views from (
-             select wallet, views from integration.polymarket_position_demand
+             select wallet, views from integration.polymarket_history_demand
              where viewed_at > now() - interval '7 days'
              order by views desc, viewed_at desc limit 20
            ) demand
          ) wallets group by wallet
        )
-       select c.wallet from candidates c left join integration.polymarket_position_snapshot p using(wallet)
+       select c.wallet from candidates c left join integration.polymarket_history_snapshot p using(wallet)
        where p.refreshed_at is null or p.refreshed_at < now() - interval '15 minutes'
        order by c.priority, p.refreshed_at nulls first, c.views desc, c.wallet limit $2`,
       [favorites, limit],

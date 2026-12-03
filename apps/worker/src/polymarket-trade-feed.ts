@@ -272,9 +272,6 @@ export function startPolymarketTradeFeed(
           }
           continue;
         }
-        const url = new URL(config.siteUrl);
-        url.pathname = '/';
-        url.hash = '/polymarket/tipster/' + trade.wallet;
         const units =
           trade.exposure && trade.exposure.sample >= 10
             ? polymarketExposureStake(trade.exposure.multiple)
@@ -296,9 +293,7 @@ export function startPolymarketTradeFeed(
               units === null
                 ? '<b>Confiança:</b> Sem base'
                 : `<b>Confiança:</b> ${confidence[units]} · <b>${decimal.format(units)} U</b>`,
-              '',
-              ...(marketLink ? [`🔗 <a href="${escapeHtml(marketLink)}">Ver mercado</a>`] : []),
-              `👤 <a href="${escapeHtml(url.toString())}">Ver tipster</a>`,
+              ...(marketLink ? ['', `🔗 <a href="${escapeHtml(marketLink)}">Ver mercado</a>`] : []),
             ].join('\n'),
             { html: true, stop: controller.signal },
           );

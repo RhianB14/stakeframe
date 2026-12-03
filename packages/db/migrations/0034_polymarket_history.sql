@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS integration.polymarket_position_snapshot (
+CREATE TABLE IF NOT EXISTS integration.polymarket_history_snapshot (
   wallet text PRIMARY KEY,
   pages jsonb NOT NULL,
   complete boolean NOT NULL,
@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS integration.polymarket_tip_decision (
 CREATE INDEX IF NOT EXISTS polymarket_trade_feed_source
   ON integration.polymarket_trade_feed(source_key);
 --> statement-breakpoint
-CREATE TABLE IF NOT EXISTS integration.polymarket_position_demand (
+CREATE TABLE IF NOT EXISTS integration.polymarket_history_demand (
   wallet text PRIMARY KEY,
   views bigint NOT NULL DEFAULT 1,
   viewed_at timestamptz NOT NULL DEFAULT now()
