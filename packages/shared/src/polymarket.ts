@@ -90,8 +90,8 @@ export type LeaderboardPage = z.infer<typeof leaderboardPageSchema>;
 export const LEADERBOARD_ORDER_BY = ['PNL', 'VOL'] as const;
 export type LeaderboardOrderBy = (typeof LEADERBOARD_ORDER_BY)[number];
 
-/** `category` válido: só `OVERALL`. Qualquer outro é 400. */
-export const LEADERBOARD_CATEGORY = 'OVERALL' as const;
+export const LEADERBOARD_CATEGORIES = ['OVERALL', 'SPORTS', 'ESPORTS'] as const;
+export type LeaderboardCategory = (typeof LEADERBOARD_CATEGORIES)[number];
 
 /** `timePeriod` válido: `DAY`, `WEEK`, `MONTH`, `ALL`. */
 export const LEADERBOARD_TIME_PERIODS = ['DAY', 'WEEK', 'MONTH', 'ALL'] as const;
@@ -147,7 +147,7 @@ export function leaderboardSourceKey(entry: LeaderboardEntry, window: Leaderboar
 
 /** A janela de consulta: as três dimensões que a origem usa para ordenar. */
 export type LeaderboardWindow = {
-  category: typeof LEADERBOARD_CATEGORY;
+  category: LeaderboardCategory;
   timePeriod: LeaderboardTimePeriod;
   orderBy: LeaderboardOrderBy;
 };

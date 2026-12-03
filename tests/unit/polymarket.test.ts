@@ -131,7 +131,9 @@ describe('STK-F2-14 §15 — contrato verificado da origem', () => {
       'utf8',
     );
     expect(source).toContain("export const LEADERBOARD_ORDER_BY = ['PNL', 'VOL'] as const");
-    expect(source).toContain("export const LEADERBOARD_CATEGORY = 'OVERALL' as const");
+    expect(source).toContain(
+      "export const LEADERBOARD_CATEGORIES = ['OVERALL', 'SPORTS', 'ESPORTS'] as const",
+    );
   });
 });
 

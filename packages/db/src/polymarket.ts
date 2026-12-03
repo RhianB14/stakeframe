@@ -179,6 +179,7 @@ export function createPolymarketStore(database: Database) {
     pages: number;
     failedPages: number;
     errors: string[];
+    rankingSourceKeys?: string[];
   }): Promise<void> {
     await database.pool.query(
       `update integration.polymarket_series
@@ -188,6 +189,7 @@ export function createPolymarketStore(database: Database) {
               pages = $5,
               failed_pages = $6,
               errors = $7::jsonb,
+              ranking_source_keys = coalesce($8::text[], ranking_source_keys),
               updated_at = now()
         where id = $1`,
       [
@@ -198,6 +200,7 @@ export function createPolymarketStore(database: Database) {
         input.pages,
         input.failedPages,
         JSON.stringify(input.errors.slice(0, 64)),
+        input.rankingSourceKeys ?? null,
       ],
     );
   }

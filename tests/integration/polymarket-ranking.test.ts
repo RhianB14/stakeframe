@@ -233,15 +233,11 @@ describe('STK-F2-15 §15 — ranking Polymarket no banco', () => {
   });
 
   it('o CHECK do banco IMPEDE gravar uma categoria fora do enum ingerido', async () => {
-    // A divergencia entre o enum oficial (onze) e o CHECK (uma) e do BANCO,
-    // e este teste a torna visivel: a tentativa e RECUSADA pelo Postgres. E
-    // por isso que a interface trata as dez categorias alem de OVERALL como
-    // "ainda nao coletadas" em vez de prometer um ranking preenchido.
     await expect(
       database.pool.query(
         `insert into integration.polymarket_series
            (category, time_period, order_by, window_from, window_to, backfill_from, status)
-         values ('SPORTS', 'MONTH', 'PNL', now(), now(), '2026-04-01', 'unknown')`,
+         values ('POLITICS', 'MONTH', 'PNL', now(), now(), '2026-04-01', 'unknown')`,
       ),
     ).rejects.toThrow();
   });

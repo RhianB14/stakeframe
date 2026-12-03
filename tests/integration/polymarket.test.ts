@@ -106,6 +106,37 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
     await admin.close();
   });
 
+  it('publica Esportes e E-sports separadamente e atualiza a série sem misturar observações', async () => {
+    const ranking = createPolymarketRankingStore(database);
+    let sportsRank = '1';
+    const job = createPolymarketIngestJob(database, {
+      fetchImpl: async (input) => {
+        const category = new URL(String(input)).searchParams.get('category');
+        return jsonResponse(
+          pageBody([
+            entry({
+              userName: category === 'SPORTS' ? 'sports_trader' : 'esports_trader',
+              rank: category === 'SPORTS' ? sportsRank : '1',
+            }),
+          ]),
+        );
+      },
+    });
+    const sports = { category: 'SPORTS', timePeriod: 'MONTH', orderBy: 'PNL' } as const;
+    const esports = { ...sports, category: 'ESPORTS' } as const;
+    await job.runOnce(sports);
+    await job.runOnce(esports);
+    sportsRank = '2';
+    await job.runOnce(sports);
+    const result = await ranking.ranking({ ...sports, limit: 100 }, { minSample: 1 });
+    expect(result.series.available).toBe(true);
+    expect(result.rows.map(({ userName, rank }) => ({ userName, rank }))).toEqual([
+      { userName: 'sports_trader', rank: '2' },
+    ]);
+    const other = await ranking.ranking({ ...esports, limit: 100 }, { minSample: 1 });
+    expect(other.rows.map(({ userName }) => userName)).toEqual(['esports_trader']);
+  });
+
   it('entrega o ranking mensal para GET autenticado sem Origin e recusa origens externas', async () => {
     const window = { ...WINDOW, timePeriod: 'MONTH' } as const;
     const job = createPolymarketIngestJob(database, {

@@ -28,14 +28,8 @@ import {
  *     delas; `POLITICS` tem 1 trader em comum no top 10), então o filtro
  *     filtra de verdade e não é um rótulo decorativo.
  *
- *     Consequência honesta, e ela é a mais importante deste arquivo: as dez
- *     categorias além de `OVERALL` NÃO são ingested pela F2-14, porque o job
- *     dela ingere `LEADERBOARD_CATEGORY` (uma única categoria) e o CHECK do
- *     banco rejeitaria as outras. Portanto a interface NÃO pode oferecer
- *     "Políticas" ou "Esportes" como um ranking populado: o que ela oferece é
- *     o filtro pelo enum oficial, e a resposta para uma janela ainda não
- *     ingerida é `unknown` com a explicação, nunca uma lista vazia apresentada
- *     como "não existe trader nesta categoria".
+ *     A coleta do ranking cobre OVERALL, SPORTS e ESPORTS. Para uma janela
+ *     ainda sem série coletada, o contrato devolve o estado de cobertura.
  *
  *  2) A COMPLETUDE VEM DO STATUS GRAVADO, NUNCA DA CONTAGEM. `truncated` é o
  *     estado real e normal deste backfill: a origem entrega página cheia em

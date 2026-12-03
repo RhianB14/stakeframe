@@ -232,6 +232,13 @@
       "when": 1790900000032,
       "tag": "0032_polymarket_trade_feed",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1790900000033,
+      "tag": "0033_polymarket_ranking_categories",
+      "breakpoints": true
     }
   ]
 }
