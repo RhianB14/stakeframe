@@ -35,6 +35,15 @@ const periodLabels = {
   ALL: 'Todo o período',
 } as const;
 
+const cardAmount = new Intl.NumberFormat('pt-BR', {
+  notation: 'compact',
+  maximumFractionDigits: 2,
+});
+
+function compactUsd(amount: string) {
+  return `US$ ${cardAmount.format(Number(amount))}`;
+}
+
 const rankingSorts = [
   { value: 'PNL', label: 'PnL' },
   { value: 'VOLUME', label: 'Volume' },
@@ -254,7 +263,7 @@ export function PolymarketGlobalPage() {
           {liveCards.map((trader) => (
             <li key={trader.proxyWallet}>
               <article
-                className="global-card"
+                className="global-card global-card-ranking"
                 data-testid="global-card"
                 data-wallet={trader.proxyWallet}
               >
@@ -272,17 +281,22 @@ export function PolymarketGlobalPage() {
                       {(trader.userName.trim()[0] || '?').toUpperCase()}
                     </span>
                     <span className="global-card-identity">
-                      <span className="global-card-name">
-                        {trader.userName || trader.proxyWallet}
+                      <span className="global-card-title">
+                        <span className="global-card-rank">#{trader.rank}</span>
+                        <span className="global-card-name">
+                          {trader.userName || trader.proxyWallet}
+                        </span>
                       </span>
-                      <span className="global-card-scope">{category}</span>
+                      <span className="global-card-scope" title={trader.proxyWallet}>
+                        {trader.proxyWallet.slice(0, 6)}…{trader.proxyWallet.slice(-4)}
+                      </span>
                     </span>
-                    <span className="global-card-rank">#{trader.rank}</span>
                   </header>
-                  <dl className="global-metrics">
+                  <dl className="global-metrics" aria-label={periodLabels[period]}>
                     <div>
-                      <dt>Lucro · {periodLabels[period]}</dt>
+                      <dt>Lucro</dt>
                       <dd
+                        title={formatExactDecimal(trader.pnl)}
                         className={
                           trader.pnl.startsWith('-')
                             ? 'pm-loss'
@@ -291,15 +305,23 @@ export function PolymarketGlobalPage() {
                               : ''
                         }
                       >
-                        {formatExactDecimal(trader.pnl)}
+                        {compactUsd(trader.pnl)}
                       </dd>
                     </div>
                     <div>
-                      <dt>Volume · {periodLabels[period]}</dt>
-                      <dd>{formatExactDecimal(trader.vol)}</dd>
+                      <dt>ROI</dt>
+                      <dd
+                        className="global-card-no-metric"
+                        title="A série atual não tem histórico suficiente para calcular o ROI deste trader"
+                      >
+                        Sem base
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Volume</dt>
+                      <dd title={formatExactDecimal(trader.vol)}>{compactUsd(trader.vol)}</dd>
                     </div>
                   </dl>
-                  <span className="global-card-wallet">{trader.proxyWallet}</span>
                 </a>
               </article>
             </li>

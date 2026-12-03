@@ -84,12 +84,13 @@ test('a tela Global renderiza os cards do ranking persistido e suas métricas of
   const first = cards(page).first();
   await expect(first.getByText('@alpha_odds', { exact: true })).toBeVisible();
   await expect(first.locator('.global-card-rank')).toHaveText('#1');
-  await expect(first.locator('.global-card-scope')).toHaveText('OVERALL');
-  await expect(first.locator('dt')).toHaveText(['Lucro · 30 dias', 'Volume · 30 dias']);
-  await expect(first.locator('dd')).toHaveText([
+  await expect(first.locator('.global-card-scope')).toHaveText(/^0x[0-9a-f]{4}…[0-9a-f]{4}$/);
+  await expect(first.locator('dt')).toHaveText(['Lucro', 'ROI', 'Volume']);
+  await expect(first.locator('dd')).toHaveText(['US$ 48,21 mil', 'Sem base', 'US$ 312 mil']);
+  await expect(first.locator('dd').first()).toHaveAttribute(
+    'title',
     'US$ 48.210,123456789012345678',
-    'US$ 312.000,000000000000000001',
-  ]);
+  );
   await expect(page.getByTestId('polymarket-ranking-sample')).toHaveText(
     'N = 6 traders · mínimo 30 · Amostra baixa',
   );
@@ -120,7 +121,7 @@ test('a cobertura truncada e seu motivo ficam visíveis sem ocultar os dados rec
   await expect(coverage).toContainText('1000 registros ingeridos em 20 páginas');
   await expect(coverage).toContainText('NÃO representa o ranking inteiro');
   await expect(cards(page).first().getByText('@alpha_odds', { exact: true })).toBeVisible();
-  await expect(cards(page).first().locator('dt')).toHaveCount(2);
+  await expect(cards(page).first().locator('dt')).toHaveText(['Lucro', 'ROI', 'Volume']);
   await expect(page.getByTestId('polymarket-aggregate-blocked')).toContainText(
     'Métrica bloqueada:',
   );
@@ -175,11 +176,11 @@ test('a tela renderiza apenas métricas fornecidas pelo contrato do ranking', as
   await expect(cards(page)).toHaveCount(6);
 
   for (const card of await cards(page).all()) {
-    await expect(card.locator('dt')).toHaveText(['Lucro · 30 dias', 'Volume · 30 dias']);
+    await expect(card.locator('dt')).toHaveText(['Lucro', 'ROI', 'Volume']);
     for (const value of await card.locator('dd').allInnerTexts())
       expect(value.trim().length).toBeGreaterThan(0);
   }
-  await expect(page.getByText('ROI', { exact: true })).toHaveCount(0);
+  await expect(cards(page).getByText('Sem base', { exact: true })).toHaveCount(6);
   await expect(page.getByText('Taxa de acerto', { exact: true })).toHaveCount(0);
 });
 
