@@ -192,6 +192,7 @@ export const polymarketRankingRowSchema = z.strictObject({
   /** Identidade pública do trader na origem. */
   proxyWallet: z.string().regex(/^0x[0-9a-f]{40}$/, 'INVALID_PROXY_WALLET'),
   userName: z.string().max(200),
+  profileImage: z.string().max(2048).optional(),
   /** Valor exato do P&L da origem. */
   pnl: decimalTokenSchema,
   /** Valor exato do volume da origem. */

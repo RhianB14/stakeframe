@@ -22,7 +22,7 @@ import { ProductErrorIcon } from './product-error-icon.js';
  * Ele é apagado após a confirmação, erro definitivo ou expiração.
  */
 const CONFIRMATION_STORAGE_KEY = 'stakeframe.telegram-link-token';
-export const telegramLinkPage = '#pm-telegram';
+export const telegramLinkPage = '#telegram-bilhetes';
 const queryKey = ['product', 'telegram-link'] as const;
 
 type PendingLink = { token: string; url: string | null; expiresAt: number };

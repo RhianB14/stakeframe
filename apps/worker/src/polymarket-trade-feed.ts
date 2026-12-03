@@ -14,6 +14,7 @@ import {
   polymarketTradeSchema,
   isQuietHour,
   localDayIn,
+  polymarketExposureStake,
   type PolymarketTrade,
 } from '@stakeframe/shared';
 
@@ -182,6 +183,12 @@ export function startPolymarketTradeFeed(
 
     const finance = createFreebetService(database);
     const now = new Date();
+    const percent = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 2 });
+    const decimal = new Intl.NumberFormat('pt-BR', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    const confidence = { 0.5: 'Baixa', 1: 'Média', 1.5: 'Alta' } as const;
     const usd = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' });
     for (const org of await tenants.listOrganizations()) {
       const context = systemOrganizationContext(org.organizationId);
@@ -233,6 +240,13 @@ export function startPolymarketTradeFeed(
         const url = new URL(config.siteUrl);
         url.pathname = '/';
         url.hash = '/polymarket/tipster/' + trade.wallet;
+        const units =
+          trade.exposure && trade.exposure.sample >= 10
+            ? polymarketExposureStake(trade.exposure.multiple)
+            : null;
+        const marketLink = trade.eventSlug
+          ? `https://polymarket.com/event/${encodeURIComponent(trade.eventSlug)}`
+          : null;
         let delivered = false;
         try {
           await client.sendMessage(
@@ -241,8 +255,14 @@ export function startPolymarketTradeFeed(
               'Polymarket · Compra de favorito',
               favorite.userName || trade.wallet,
               trade.market.slice(0, 500),
-              trade.outcome.slice(0, 150) + ' · ' + usd.format(trade.price * trade.quantity),
-              url.toString(),
+              `Seleção: ${trade.outcome.slice(0, 150)}`,
+              units === null
+                ? 'Confiança: Sem base'
+                : `Confiança: ${confidence[units]} · ${decimal.format(units)} U`,
+              `Cotação da compra: ${percent.format(trade.price)}${trade.price > 0 ? ` · Odd ${decimal.format(1 / trade.price)}` : ''}`,
+              `Investido pelo tipster nesta compra: ${usd.format(trade.price * trade.quantity)}`,
+              ...(marketLink ? [`Ver mercado: ${marketLink}`] : []),
+              `Ver tipster: ${url.toString()}`,
             ].join('\n'),
             { stop: controller.signal },
           );

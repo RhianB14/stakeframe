@@ -165,6 +165,7 @@ export function BetTrackSidebar({
     ['analytics', 'ANALYTICS'],
     ['hedge', 'HEDGE'],
     ['settings', 'SETTINGS'],
+    ['telegram-bilhetes', 'Telegram · Bilhetes'],
   ] as const;
   const scrollTo = (id: string) => {
     if (page !== 'bets') window.location.hash = '#bets';
@@ -207,7 +208,7 @@ export function BetTrackSidebar({
             {[
               ['pm-global', 'GLOBAL RANKING'],
               ['pm-favorites', 'FAVORITES'],
-              ['pm-telegram', 'TELEGRAM'],
+              ['pm-telegram', 'Telegram · Tips'],
               ['pm-simulation', 'SIMULATION'],
             ].map(([id, label]) => (
               <a

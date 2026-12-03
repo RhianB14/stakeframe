@@ -30,3 +30,7 @@ export const polymarketTradeFeedSchema = z.object({
     )
     .max(250),
 });
+
+export function polymarketExposureStake(multiple: number): 0.5 | 1 | 1.5 {
+  return multiple < 0.75 ? 0.5 : multiple > 1.25 ? 1.5 : 1;
+}

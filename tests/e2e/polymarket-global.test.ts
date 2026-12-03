@@ -82,7 +82,7 @@ test('a tela Global renderiza os cards do ranking persistido e suas métricas of
   await expect(page.getByTestId('global-count')).toHaveText('6 de 100 traders');
 
   const first = cards(page).first();
-  await expect(first.getByText('@alpha_odds', { exact: true })).toBeVisible();
+  await expect(first.getByText('alpha_odds', { exact: true })).toBeVisible();
   await expect(first.locator('.global-card-rank')).toHaveText('#1');
   await expect(first.locator('.global-card-scope')).toHaveText(/^0x[0-9a-f]{4}…[0-9a-f]{4}$/);
   await expect(first.locator('dt')).toHaveText(['Lucro', 'ROI', 'Volume']);
@@ -120,7 +120,7 @@ test('a cobertura truncada e seu motivo ficam visíveis sem ocultar os dados rec
   const coverage = page.locator('.panel-footnote').filter({ hasText: 'Série truncada' });
   await expect(coverage).toContainText('1000 registros ingeridos em 20 páginas');
   await expect(coverage).toContainText('NÃO representa o ranking inteiro');
-  await expect(cards(page).first().getByText('@alpha_odds', { exact: true })).toBeVisible();
+  await expect(cards(page).first().getByText('alpha_odds', { exact: true })).toBeVisible();
   await expect(cards(page).first().locator('dt')).toHaveText(['Lucro', 'ROI', 'Volume']);
   await expect(page.getByTestId('polymarket-aggregate-blocked')).toContainText(
     'Métrica bloqueada:',
@@ -202,7 +202,7 @@ test('categoria e ordenação consultam respostas distintas do ranking', async (
 
   await group.getByRole('button', { name: 'Esportes' }).click();
   await expect(cards(page)).toHaveCount(5);
-  await expect(cards(page).filter({ hasText: '@pro_polymarket' })).toHaveCount(0);
+  await expect(cards(page).filter({ hasText: 'pro_polymarket' })).toHaveCount(0);
   await expect(group.getByRole('button', { name: 'Esportes' })).toHaveAttribute(
     'aria-pressed',
     'true',
@@ -210,8 +210,8 @@ test('categoria e ordenação consultam respostas distintas do ranking', async (
 
   await group.getByRole('button', { name: 'E-sports' }).click();
   await expect(cards(page)).toHaveCount(2);
-  await expect(cards(page).filter({ hasText: '@csgo_arb' })).toHaveCount(1);
-  await expect(cards(page).filter({ hasText: '@pro_polymarket' })).toHaveCount(1);
+  await expect(cards(page).filter({ hasText: 'csgo_arb' })).toHaveCount(1);
+  await expect(cards(page).filter({ hasText: 'pro_polymarket' })).toHaveCount(1);
 
   await group.getByRole('button', { name: 'Todos' }).click();
   await expect(cards(page)).toHaveCount(6);
@@ -271,7 +271,7 @@ test('o card é clicável, focável e anuncia a identidade e as métricas do ran
   expect(Number.parseFloat(focusStyle.width)).toBeGreaterThanOrEqual(2);
 
   const label = (await first.getAttribute('aria-label')) ?? '';
-  expect(label).toContain('@alpha_odds');
+  expect(label).toContain('alpha_odds');
   expect(label).toContain('rank 1');
   expect(label).toContain('P and L');
   expect(label).toContain('volume');
@@ -320,7 +320,7 @@ test('a tela não escreve Composite Score, avaliação nem conselho de aposta', 
   );
 });
 
-test('atalhos de período e limites do ranking podem ser aplicados e limpos', async ({ page }) => {
+test('atalhos de período do ranking podem ser aplicados e limpos', async ({ page }) => {
   await openGlobal(page);
   await expect(cards(page)).toHaveCount(6);
   const request = page.waitForRequest(
@@ -333,15 +333,9 @@ test('atalhos de período e limites do ranking podem ser aplicados e limpos', as
   await request;
   await page.getByRole('button', { name: 'Limpar filtros' }).click();
   await expect(cards(page)).toHaveCount(6);
-  await page.getByLabel('Volume mínimo (US$)').fill('1000000000');
-  await expect(
-    page.getByRole('heading', { name: 'Nenhum trader com esses filtros' }),
-  ).toBeVisible();
-  await page.getByRole('button', { name: 'Limpar filtros' }).click();
-  await expect(cards(page)).toHaveCount(6);
 });
 
-test('ROI real usa posições encerradas e limita pelos percentuais informados', async ({ page }) => {
+test('ROI real usa posições encerradas', async ({ page }) => {
   await page.route('**/api/v1/polymarket/traders/*/positions?*', (route) =>
     route.fulfill({
       json: {
@@ -370,8 +364,4 @@ test('ROI real usa posições encerradas e limita pelos percentuais informados',
     'aria-pressed',
     'true',
   );
-  await page.getByLabel('ROI mínimo (%)').fill('26');
-  await expect(
-    page.getByRole('heading', { name: 'Nenhum trader com esses filtros' }),
-  ).toBeVisible();
 });

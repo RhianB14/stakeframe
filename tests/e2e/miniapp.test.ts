@@ -272,7 +272,7 @@ test('conta sem vínculo recebe orientação e nenhum dado de produto', async ({
     await expect(page.getByRole('alert')).toContainText('Conecte sua conta do Telegram');
     await expect(page.getByRole('link', { name: 'Conectar no Stakeframe' })).toHaveAttribute(
       'href',
-      '/#pm-telegram',
+      '/#telegram-bilhetes',
     );
     await expect(page.getByText('Banca real')).toHaveCount(0);
   }

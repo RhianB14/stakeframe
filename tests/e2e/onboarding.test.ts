@@ -526,7 +526,7 @@ test('the Telegram step issues a single-use deep link and confirms it on the sit
 
   // The same tab can reload after opening Telegram. The web confirmation
   // uses the token from the issued URL without a manual redirect.
-  await page.goto('/#pm-telegram');
+  await page.goto('/#telegram-bilhetes');
   await page.reload();
   const confirm = page.getByRole('button', { name: 'Confirmar vínculo' });
   await expect(confirm).toBeVisible();
