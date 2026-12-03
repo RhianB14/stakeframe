@@ -216,7 +216,7 @@ test('categoria e ordenação consultam respostas distintas do ranking', async (
   await group.getByRole('button', { name: 'Todos' }).click();
   await expect(cards(page)).toHaveCount(6);
   const order = page.getByRole('group', { name: 'Ordenar por' });
-  await expect(order.getByRole('button')).toHaveText(['Lucro', 'Volume']);
+  await expect(order.getByRole('button')).toHaveText(['Lucro', 'ROI real', 'Volume']);
   const pnlOrder = await cards(page).evaluateAll((nodes) =>
     nodes.map((node) => node.getAttribute('data-wallet')),
   );
@@ -339,4 +339,39 @@ test('atalhos de período e limites do ranking podem ser aplicados e limpos', as
   ).toBeVisible();
   await page.getByRole('button', { name: 'Limpar filtros' }).click();
   await expect(cards(page)).toHaveCount(6);
+});
+
+test('ROI real usa posições encerradas e limita pelos percentuais informados', async ({ page }) => {
+  await page.route('**/api/v1/polymarket/traders/*/positions?*', (route) =>
+    route.fulfill({
+      json: {
+        name: 'Trader',
+        positions: [
+          {
+            tokenId: '1',
+            title: 'Mercado',
+            outcome: 'Sim',
+            eventSlug: '',
+            activityAt: null,
+            entryPrice: 0.5,
+            currentPrice: null,
+            entryCost: 100,
+            pnl: 25,
+          },
+        ],
+        nextCursor: null,
+      },
+    }),
+  );
+  await openGlobal(page);
+  await page.getByRole('button', { name: 'ROI real' }).click();
+  await expect(cards(page).first().getByText('25%', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Todo o período' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.getByLabel('ROI mínimo (%)').fill('26');
+  await expect(
+    page.getByRole('heading', { name: 'Nenhum trader com esses filtros' }),
+  ).toBeVisible();
 });

@@ -49,18 +49,57 @@ const rankingRanges = {
   maxPnl: 'Lucro máximo',
   minVolume: 'Volume mínimo',
   maxVolume: 'Volume máximo',
+  minRoi: 'ROI mínimo',
+  maxRoi: 'ROI máximo',
 } as const;
 type RankingRange = keyof typeof rankingRanges;
 const rangeKeys = Object.keys(rankingRanges) as RankingRange[];
-const emptyRanges = { minPnl: '', maxPnl: '', minVolume: '', maxVolume: '' };
+const emptyRanges = {
+  minPnl: '',
+  maxPnl: '',
+  minVolume: '',
+  maxVolume: '',
+  minRoi: '',
+  maxRoi: '',
+};
 
 function inRange(value: string, min: string, max: string) {
   const amount = Number(value);
   return (!min || amount >= Number(min)) && (!max || amount <= Number(max));
 }
 
+async function realizedRoi(wallet: string, signal: AbortSignal): Promise<number | null> {
+  const cursors = new Set<string>();
+  const positions = new Map<string, PolymarketProfile['positions'][number]>();
+  let cursor: string | undefined;
+  for (let page = 0; page < 4; page += 1) {
+    const params = new URLSearchParams({ status: 'CLOSED' });
+    if (cursor) params.set('cursor', cursor);
+    const { positions: batch, nextCursor } = await request(
+      `/api/v1/polymarket/traders/${wallet}/positions?${params}`,
+      polymarketProfileSchema,
+      { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) },
+    );
+    for (const row of batch) positions.set(row.tokenId, row);
+    if (!nextCursor) {
+      let pnl = 0;
+      let cost = 0;
+      for (const row of positions.values()) {
+        if (row.pnl === null || row.entryCost === null || row.entryCost <= 0) return null;
+        pnl += row.pnl;
+        cost += row.entryCost;
+      }
+      return cost > 0 && Number.isFinite(pnl / cost) ? pnl / cost : null;
+    }
+    if (cursors.has(nextCursor)) return null;
+    cursors.add(nextCursor);
+    cursor = nextCursor;
+  }
+  return null;
+}
 const rankingSorts = [
   { value: 'PNL', label: 'Lucro' },
+  { value: 'ROI', label: 'ROI real' },
   { value: 'VOLUME', label: 'Volume' },
 ] as const;
 
@@ -134,13 +173,41 @@ export function PolymarketGlobalPage() {
     enabled: !isDemo && favoritesOnly,
   });
   const wallets = new Set(favorites.data?.favorites.map((item) => item.proxyWallet.toLowerCase()));
-  const filtersActive = favoritesOnly || rangeKeys.some((key) => ranges[key] !== '');
-  const rows = (query.data?.rows ?? []).filter(
+  const visibleRangeKeys = rangeKeys.filter((key) => sort === 'ROI' || !key.endsWith('Roi'));
+  const filtersActive = favoritesOnly || visibleRangeKeys.some((key) => ranges[key] !== '');
+  const candidateRows = (query.data?.rows ?? []).filter(
     (trader) =>
       (!favoritesOnly || wallets.has(trader.proxyWallet.toLowerCase())) &&
       inRange(trader.pnl, ranges.minPnl, ranges.maxPnl) &&
       inRange(trader.vol, ranges.minVolume, ranges.maxVolume),
   );
+  const roiWallets = (query.data?.rows ?? []).slice(0, 24).map((row) => row.proxyWallet);
+  const roi = useQuery({
+    queryKey: ['polymarket', 'realized-roi', roiWallets],
+    enabled: !isDemo && sort === 'ROI' && roiWallets.length > 0,
+    staleTime: 300_000,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const results: Record<string, number | null> = {};
+      for (let index = 0; index < roiWallets.length && !signal.aborted; index += 2) {
+        await Promise.all(
+          roiWallets.slice(index, index + 2).map(async (wallet) => {
+            results[wallet] = await realizedRoi(wallet, signal).catch(() => null);
+          }),
+        );
+      }
+      return results;
+    },
+  });
+  const rows =
+    sort === 'ROI'
+      ? candidateRows
+          .filter((row) => {
+            const value = roi.data?.[row.proxyWallet];
+            return value != null && inRange(String(value * 100), ranges.minRoi, ranges.maxRoi);
+          })
+          .sort((a, b) => (roi.data?.[b.proxyWallet] ?? 0) - (roi.data?.[a.proxyWallet] ?? 0))
+      : candidateRows;
   const rowCount = view?.cards.length ?? rows.length;
   const pageCount = Math.max(1, Math.ceil(rowCount / pageSize));
   const currentPage = Math.min(page, pageCount);
@@ -158,10 +225,15 @@ export function PolymarketGlobalPage() {
 
   const changeFilter = (next: PolymarketGlobalFilter) => {
     setFilter(next);
+    if (sort === 'ROI' && next !== 'ALL') setSort('PNL');
     setPage(1);
   };
   const changeSort = (next: PolymarketGlobalSort) => {
     setSort(next);
+    if (!isDemo && next === 'ROI') {
+      setPeriod('ALL');
+      setFilter('ALL');
+    }
     setPage(1);
   };
 
@@ -193,6 +265,7 @@ export function PolymarketGlobalPage() {
                 aria-pressed={period === option}
                 onClick={() => {
                   setPeriod(option);
+                  if (sort === 'ROI' && option !== 'ALL') setSort('PNL');
                   setPage(1);
                 }}
               >
@@ -237,9 +310,11 @@ export function PolymarketGlobalPage() {
       {!view ? (
         <div className="global-ranking-ranges">
           <div className="global-ranking-range-fields" role="group" aria-label="Valores em dólares">
-            {rangeKeys.map((key) => (
+            {visibleRangeKeys.map((key) => (
               <label key={key} className="global-page-size">
-                <span>{rankingRanges[key]} (US$)</span>
+                <span>
+                  {rankingRanges[key]} ({key.endsWith('Roi') ? '%' : 'US$'})
+                </span>
                 <input
                   type="number"
                   step="any"
@@ -299,6 +374,13 @@ export function PolymarketGlobalPage() {
         </div>
       ) : null}
 
+      {!view && sort === 'ROI' ? (
+        <p className="panel-footnote" role="status">
+          {roi.isFetching ? 'Calculando ROI das posições encerradas… ' : ''}
+          ROI realizado sobre o custo das compras, em todo o período. Considera até 24 traders do
+          ranking por lucro e exibe somente históricos completos dentro do limite de consulta.
+        </p>
+      ) : null}
       <div className="global-list-controls">
         <label className="global-page-size">
           <span>Tipsters por página</span>
@@ -362,16 +444,23 @@ export function PolymarketGlobalPage() {
       !query.isError &&
       query.data?.series.available &&
       rows.length === 0 &&
-      (!favoritesOnly || favorites.isSuccess) ? (
+      (!favoritesOnly || favorites.isSuccess) &&
+      (sort !== 'ROI' || !roi.isFetching) ? (
         <div className="empty-state">
-          <h3>{filtersActive ? 'Nenhum trader com esses filtros' : 'Nenhum trader nesta série'}</h3>
-          {!filtersActive ? (
+          <h3>
+            {filtersActive
+              ? 'Nenhum trader com esses filtros'
+              : sort === 'ROI'
+                ? 'Nenhum trader com ROI calculável'
+                : 'Nenhum trader nesta série'}
+          </h3>
+          {!filtersActive && sort !== 'ROI' ? (
             <p>A coleta está disponível, mas não trouxe linhas para esta categoria.</p>
           ) : null}
         </div>
       ) : !view && query.data?.series.available ? (
         <ul className="global-grid" data-testid="global-grid">
-          {liveCards.map((trader) => (
+          {liveCards.map((trader, index) => (
             <li key={trader.proxyWallet}>
               <article
                 className="global-card global-card-ranking"
@@ -385,7 +474,7 @@ export function PolymarketGlobalPage() {
                 <a
                   className="global-card-link"
                   href={`#/polymarket/tipster/${trader.proxyWallet}`}
-                  aria-label={`${trader.userName || trader.proxyWallet}, rank ${trader.rank}, P and L ${formatExactDecimal(trader.pnl)}, volume ${formatExactDecimal(trader.vol)}`}
+                  aria-label={`${trader.userName || trader.proxyWallet}, rank ${sort === 'ROI' ? firstIndex + index + 1 : trader.rank}, P and L ${formatExactDecimal(trader.pnl)}, volume ${formatExactDecimal(trader.vol)}`}
                 >
                   <header className="global-card-head">
                     <span className="global-avatar" aria-hidden="true">
@@ -393,7 +482,9 @@ export function PolymarketGlobalPage() {
                     </span>
                     <span className="global-card-identity">
                       <span className="global-card-title">
-                        <span className="global-card-rank">#{trader.rank}</span>
+                        <span className="global-card-rank">
+                          #{sort === 'ROI' ? firstIndex + index + 1 : trader.rank}
+                        </span>
                         <span className="global-card-name">
                           {trader.userName || trader.proxyWallet}
                         </span>
@@ -423,9 +514,15 @@ export function PolymarketGlobalPage() {
                       <dt>ROI</dt>
                       <dd
                         className="global-card-no-metric"
-                        title="A série atual não tem histórico suficiente para calcular o ROI deste trader"
+                        title={
+                          roi.data?.[trader.proxyWallet] == null
+                            ? 'ROI ainda indisponível'
+                            : 'Lucro realizado dividido pelo custo das compras das posições encerradas'
+                        }
                       >
-                        Sem base
+                        {roi.data?.[trader.proxyWallet] == null
+                          ? 'Sem base'
+                          : probability.format(roi.data[trader.proxyWallet]!)}
                       </dd>
                     </div>
                     <div>
