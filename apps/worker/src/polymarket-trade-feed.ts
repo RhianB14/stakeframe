@@ -188,7 +188,13 @@ export function startPolymarketTradeFeed(
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     });
-    const confidence = { 0.5: 'Baixa', 1: 'Média', 1.5: 'Alta' } as const;
+    const confidence = { 0.5: '▮ Baixa', 1: '▮▮ Média', 1.5: '▮▮▮ Alta' } as const;
+    const escapeHtml = (text: string) =>
+      text
+        .replaceAll('&', '&amp;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;')
+        .replaceAll('"', '&quot;');
     const usd = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' });
     for (const org of await tenants.listOrganizations()) {
       const context = systemOrganizationContext(org.organizationId);
@@ -252,19 +258,20 @@ export function startPolymarketTradeFeed(
           await client.sendMessage(
             config.chatId,
             [
-              'Polymarket · Compra de favorito',
-              favorite.userName || trade.wallet,
-              trade.market.slice(0, 500),
-              `Seleção: ${trade.outcome.slice(0, 150)}`,
+              `🎯 <b>${escapeHtml(favorite.userName.trim().replace(/^@+\s*/, '') || trade.wallet)}</b>`,
+              escapeHtml(trade.market.slice(0, 500)),
+              '',
+              `<b>Lado:</b> ${escapeHtml(trade.outcome.slice(0, 150))}`,
+              `<b>Cotação:</b> ${percent.format(trade.price)}${trade.price > 0 ? ` (Odd ${decimal.format(1 / trade.price)})` : ''}`,
+              `<b>Investido:</b> ${usd.format(trade.price * trade.quantity)}`,
               units === null
-                ? 'Confiança: Sem base'
-                : `Confiança: ${confidence[units]} · ${decimal.format(units)} U`,
-              `Cotação da compra: ${percent.format(trade.price)}${trade.price > 0 ? ` · Odd ${decimal.format(1 / trade.price)}` : ''}`,
-              `Investido pelo tipster nesta compra: ${usd.format(trade.price * trade.quantity)}`,
-              ...(marketLink ? [`Ver mercado: ${marketLink}`] : []),
-              `Ver tipster: ${url.toString()}`,
+                ? '<b>Confiança:</b> Sem base'
+                : `<b>Confiança:</b> ${confidence[units]} · <b>${decimal.format(units)} U</b>`,
+              '',
+              ...(marketLink ? [`🔗 <a href="${escapeHtml(marketLink)}">Ver mercado</a>`] : []),
+              `👤 <a href="${escapeHtml(url.toString())}">Ver tipster</a>`,
             ].join('\n'),
-            { stop: controller.signal },
+            { html: true, stop: controller.signal },
           );
           delivered = true;
         } catch {
