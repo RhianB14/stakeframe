@@ -1,3 +1,4 @@
+import { Button } from '../components/ui/button.js';
 import {
   Bar,
   BarChart,
@@ -15,6 +16,7 @@ import {
   infiniteQueryOptions,
   useInfiniteQuery,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
@@ -48,6 +50,26 @@ import { ApiFailure, request } from './api.js';
 
 import { ProductErrorIcon } from './product-error-icon.js';
 
+const rankingPageSizes = [3, 6, 12, 24, 48, 96];
+const rankingPageSizeKey = 'stakeframe.polymarket.ranking.page-size';
+
+function readRankingPageSize() {
+  try {
+    const saved = Number(window.localStorage.getItem(rankingPageSizeKey));
+    return rankingPageSizes.includes(saved) ? saved : 12;
+  } catch {
+    return 12;
+  }
+}
+
+function saveRankingPageSize(size: number) {
+  try {
+    window.localStorage.setItem(rankingPageSizeKey, String(size));
+  } catch {
+    // The selection still applies during this visit if storage is unavailable.
+  }
+}
+
 const periodLabels = {
   DAY: '24 horas',
   WEEK: '7 dias',
@@ -65,10 +87,13 @@ function compactUsd(amount: string) {
 }
 
 const ROI_TRADER_BATCH = 80;
-const ROI_HISTORY_PAGE_LIMIT = 8;
+const ROI_HISTORY_PAGE_LIMIT = 16;
 const ROI_CONCURRENCY = 4;
 
-async function realizedRoi(wallet: string, signal: AbortSignal): Promise<number | null> {
+type RoiResult = number | null | 'incomplete' | 'error';
+const roiWalletKey = (wallet: string) => ['polymarket', 'realized-roi-wallet', wallet];
+
+async function realizedRoi(wallet: string, signal: AbortSignal): Promise<RoiResult> {
   const cursors = new Set<string>();
   const positions = new Map<string, PolymarketProfile['positions'][number]>();
   let cursor: string | undefined;
@@ -91,46 +116,63 @@ async function realizedRoi(wallet: string, signal: AbortSignal): Promise<number 
       }
       return cost > 0 && Number.isFinite(pnl / cost) ? pnl / cost : null;
     }
-    if (cursors.has(nextCursor)) return null;
+    if (cursors.has(nextCursor)) return 'incomplete';
     cursors.add(nextCursor);
     cursor = nextCursor;
   }
-  return null;
+  return 'incomplete';
 }
 function useRealizedRoi(wallets: string[], enabled: boolean) {
   const client = useQueryClient();
   const staleTime = 30 * 60_000;
-  return useQuery({
+  const observed = useQueries({
+    queries: (enabled ? wallets : []).map((wallet) => ({
+      queryKey: roiWalletKey(wallet),
+      enabled: false,
+      queryFn: ({ signal }: { signal: AbortSignal }) => realizedRoi(wallet, signal),
+    })),
+  });
+  const batch = useQuery({
     queryKey: ['polymarket', 'realized-roi', wallets],
     enabled: enabled && wallets.length > 0,
     staleTime,
     retry: false,
     queryFn: async ({ signal }) => {
-      const results: Record<string, number | null> = {};
-      for (let index = 0; index < wallets.length && !signal.aborted; index += ROI_CONCURRENCY) {
-        await Promise.all(
-          wallets.slice(index, index + ROI_CONCURRENCY).map(async (wallet) => {
-            const key = ['polymarket', 'realized-roi-wallet', wallet];
-            const cached = client.getQueryState<number | null>(key);
-            if (cached?.data !== undefined && Date.now() - cached.dataUpdatedAt < staleTime) {
-              results[wallet] = cached.data;
-              return;
-            }
-            try {
-              const value = await realizedRoi(wallet, signal);
-              if (!signal.aborted) {
-                client.setQueryData(key, value);
-                results[wallet] = value;
-              }
-            } catch {
-              // A falha de transporte não equivale a um perfil sem histórico.
-            }
-          }),
-        );
+      let index = 0;
+      async function loadWallets() {
+        while (!signal.aborted && index < wallets.length) {
+          const wallet = wallets[index++]!;
+          const key = roiWalletKey(wallet);
+          const cached = client.getQueryState<RoiResult>(key);
+          if (
+            cached?.data !== undefined &&
+            cached.data !== 'error' &&
+            Date.now() - cached.dataUpdatedAt < staleTime
+          )
+            continue;
+          try {
+            const value = await realizedRoi(wallet, signal);
+            if (!signal.aborted) client.setQueryData(key, value);
+          } catch {
+            if (!signal.aborted) client.setQueryData(key, 'error');
+          }
+        }
       }
-      return results;
+      await Promise.all(
+        Array.from({ length: Math.min(ROI_CONCURRENCY, wallets.length) }, loadWallets),
+      );
+      return true;
     },
   });
+  const data: Record<string, number | null> = {};
+  const statuses: Record<string, RoiResult> = {};
+  observed.forEach(({ data: value }, index) => {
+    if (value === undefined) return;
+    const wallet = wallets[index]!;
+    statuses[wallet] = value;
+    if (typeof value === 'number' || value === null) data[wallet] = value;
+  });
+  return { ...batch, data, statuses };
 }
 
 const rankingSorts = [
@@ -177,7 +219,7 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
   const [filter, setFilter] = useState<PolymarketGlobalFilter>('ALL');
   const [period, setPeriod] = useState<LeaderboardTimePeriod>('MONTH');
   const [sort, setSort] = useState<PolymarketGlobalSort>('PNL');
-  const [pageSize, setPageSize] = useState(12);
+  const [pageSize, setPageSize] = useState(readRankingPageSize);
   const [page, setPage] = useState(1);
   const [roiSampleSize, setRoiSampleSize] = useState(ROI_TRADER_BATCH);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
@@ -256,6 +298,7 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
   const cardRoi = useRealizedRoi(pageWallets, !isDemo && sort !== 'ROI');
   const roiByWallet = sort === 'ROI' ? roi.data : cardRoi.data;
   const roiFetching = sort === 'ROI' ? roi.isFetching : cardRoi.isFetching;
+  const roiStatuses = sort === 'ROI' ? roi.statuses : cardRoi.statuses;
   const sortOptions = view
     ? POLYMARKET_GLOBAL_SORTS.map((value) => ({
         value,
@@ -442,11 +485,13 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
           <select
             value={pageSize}
             onChange={(event) => {
-              setPageSize(Number(event.target.value));
+              const size = Number(event.target.value);
+              setPageSize(size);
+              saveRankingPageSize(size);
               setPage(1);
             }}
           >
-            {[3, 6, 12, 24, 48, 96].map((size) => (
+            {rankingPageSizes.map((size) => (
               <option key={size} value={size}>
                 {size}
               </option>
@@ -519,6 +564,7 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
         <ul className="global-grid global-grid-ranking" data-testid="global-grid">
           {liveCards.map((trader, index) => {
             const traderRoi = roiByWallet?.[trader.proxyWallet];
+            const roiStatus = roiStatuses[trader.proxyWallet];
             const roiInScope = sort !== 'ROI' || roiWallets.includes(trader.proxyWallet);
             const name = trader.userName.trim().replace(/^@+\s*/, '') || trader.proxyWallet;
             const avatar = trader.profileImage?.startsWith(
@@ -604,9 +650,13 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
                             ? probability.format(traderRoi)
                             : !roiInScope
                               ? 'Fora da amostra'
-                              : roiFetching
-                                ? 'Calculando…'
-                                : 'Sem base'}
+                              : roiStatus === 'incomplete'
+                                ? 'Histórico incompleto'
+                                : roiStatus === 'error'
+                                  ? 'Falha na consulta'
+                                  : roiStatus === undefined && roiFetching
+                                    ? 'Calculando…'
+                                    : 'Sem base'}
                         </dd>
                       </div>
                       <div>
@@ -1014,7 +1064,46 @@ const units = new Intl.NumberFormat('pt-BR', {
   minimumFractionDigits: 2,
 });
 
+export function TipsterHistoricalSimulation({ wallet }: { wallet: string }) {
+  const history = useInfiniteQuery(tipsterPositions(wallet, 'CLOSED'));
+  const positions = new Map(
+    history.data?.pages.flatMap((page) => page.positions.map((row) => [row.tokenId, row] as const)),
+  );
+  return (
+    <>
+      {history.isPending && <p role="status">Carregando posições encerradas…</p>}
+      {history.isError && <p role="alert">Não foi possível carregar o histórico completo.</p>}
+      {history.data && <TraderSimulation rows={[...positions.values()]} />}
+      {history.hasNextPage && (
+        <>
+          <p className="muted">Resultado parcial. Ainda há posições para carregar.</p>
+          <Button
+            disabled={history.isFetchingNextPage}
+            onClick={() => void history.fetchNextPage()}
+          >
+            {history.isFetchingNextPage ? 'Carregando…' : 'Carregar mais posições'}
+          </Button>
+        </>
+      )}
+      {history.isError && !history.data && (
+        <Button onClick={() => void history.refetch()}>Tentar novamente</Button>
+      )}
+    </>
+  );
+}
+
+const simulationPeriods = [
+  { days: 7, label: '7 dias' },
+  { days: 14, label: '14 dias' },
+  { days: 30, label: '30 dias' },
+  { days: 60, label: '60 dias' },
+  { days: 0, label: 'Todo o período' },
+] as const;
+
 function TraderSimulation({ rows }: { rows: PolymarketProfile['positions'] }) {
+  const [period, setPeriod] = useState<(typeof simulationPeriods)[number]['days']>(0);
+  const [now] = useState(() => Date.now() / 1000);
+  const cutoff = period ? now - period * 86400 : -Infinity;
   const [mode, setMode] = useState<'weighted' | 'flat'>('weighted');
   const eligible = rows
     .flatMap((row) =>
@@ -1029,13 +1118,15 @@ function TraderSimulation({ rows }: { rows: PolymarketProfile['positions'] }) {
     historical.push(item);
     return stake === null ? [] : [{ ...item, stake }];
   });
-  const weighted = comparable.length > 0 && mode === 'weighted';
+  const periodRows = eligible.filter((item) => item.date >= cutoff && item.date <= now);
+  const periodComparisons = comparable.filter((item) => item.date >= cutoff && item.date <= now);
+  const weighted = periodComparisons.length > 0 && mode === 'weighted';
   const groups = [
     { key: 1.5, label: 'Alta', color: '#88bf5c' },
     { key: 1, label: 'Média', color: '#e4af62' },
     { key: 0.5, label: 'Baixa', color: '#e17d89' },
   ] as const;
-  const sample = comparable.length ? comparable : eligible.map((item) => ({ ...item, stake: 0 }));
+  const sample = weighted ? periodComparisons : periodRows.map((item) => ({ ...item, stake: 0 }));
   const positions = sample.map((item) => {
     const invested = weighted ? item.stake : 1;
     return { ...item, invested, profit: item.roi * invested };
@@ -1072,12 +1163,25 @@ function TraderSimulation({ rows }: { rows: PolymarketProfile['positions'] }) {
   return (
     <section className="panel tipster-analysis" aria-label="Simulação histórica do perfil">
       <h3>Análise em unidades</h3>
+      <div className="global-filter-group" role="group" aria-label="Período da simulação">
+        {simulationPeriods.map(({ days, label }) => (
+          <button
+            key={days}
+            type="button"
+            className={`global-chip${period === days ? ' is-active' : ''}`}
+            aria-pressed={period === days}
+            onClick={() => setPeriod(days)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
       <div className="global-filter-group" role="group" aria-label="Modelo de stake">
         <button
           type="button"
           className={`global-chip${weighted ? ' is-active' : ''}`}
           aria-pressed={weighted}
-          disabled={!comparable.length}
+          disabled={!periodComparisons.length}
           onClick={() => setMode('weighted')}
         >
           Por exposição · 0,50 / 1 / 1,50 U
@@ -1111,11 +1215,11 @@ function TraderSimulation({ rows }: { rows: PolymarketProfile['positions'] }) {
             <div>
               <dt>Posições analisadas</dt>
               <dd>
-                {positions.length} de {rows.length}
+                {positions.length} de {periodRows.length}
               </dd>
             </div>
           </dl>
-          {comparable.length > 0 && (
+          {weighted && (
             <>
               <h4>Por nível de exposição</h4>
               <dl className="tipster-profile-summary">
@@ -1153,8 +1257,8 @@ function TraderSimulation({ rows }: { rows: PolymarketProfile['positions'] }) {
                     borderColor: 'var(--border-strong)',
                   }}
                 />
-                {comparable.length > 0 && <Legend />}
-                {comparable.length > 0 ? (
+                {weighted && <Legend />}
+                {weighted ? (
                   groups.map(({ label, color }) => <Bar key={label} dataKey={label} fill={color} />)
                 ) : (
                   <Bar name="Lucro" dataKey="profit" fill="#88bf5c" />
@@ -1189,7 +1293,7 @@ function TraderSimulation({ rows }: { rows: PolymarketProfile['positions'] }) {
       ) : (
         <p>Nenhuma posição encerrada com custo e resultado disponíveis.</p>
       )}
-      {!comparable.length && positions.length > 0 && (
+      {!periodComparisons.length && positions.length > 0 && (
         <p>A comparação por exposição precisa de pelo menos 10 posições anteriores à entrada.</p>
       )}
       <details>
