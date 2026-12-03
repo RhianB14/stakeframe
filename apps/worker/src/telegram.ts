@@ -418,13 +418,19 @@ export function createTelegramClient(
     async sendMessage(
       chatId: number,
       text: string,
-      options: { replyToMessageId?: number; buttons?: unknown; stop?: AbortSignal } = {},
+      options: {
+        replyToMessageId?: number;
+        buttons?: unknown;
+        html?: boolean;
+        stop?: AbortSignal;
+      } = {},
     ) {
       const result = await mutate(
         'sendMessage',
         {
           chat_id: chatId,
           text,
+          ...(options.html ? { parse_mode: 'HTML' } : {}),
           ...(options.replyToMessageId ? { reply_to_message_id: options.replyToMessageId } : {}),
           ...(options.buttons ? { reply_markup: { inline_keyboard: options.buttons } } : {}),
           link_preview_options: { is_disabled: true },
