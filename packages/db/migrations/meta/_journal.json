@@ -253,6 +253,13 @@
       "when": 1790900000035,
       "tag": "0035_polymarket_favorite_tip_category",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1790900000036,
+      "tag": "0036_polymarket_tip_category_combined",
+      "breakpoints": true
     }
   ]
 }

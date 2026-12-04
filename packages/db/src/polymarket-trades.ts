@@ -23,17 +23,38 @@ export function createPolymarketTradeStore(database: Database) {
     async claimDelivery(input: {
       organizationId: string;
       userId: string;
-      tradeId: string;
+      trade: Pick<PolymarketTrade, 'id' | 'wallet' | 'tokenId' | 'timestamp'>;
       mode: PolymarketTradeAlertMode;
     }) {
-      const result = await database.pool.query(
-        `insert into integration.polymarket_trade_delivery(organization_id,user_id,source_key)
-         select $1,$2,$3 from integration.polymarket_trade_alert_preference p
-         where p.organization_id=$1 and p.user_id=$2 and p.mode=$4 and p.mode<>'off'
-         on conflict do nothing`,
-        [input.organizationId, input.userId, input.tradeId, input.mode],
-      );
-      return result.rowCount === 1;
+      const { organizationId, userId, trade, mode } = input;
+      const client = await database.pool.connect();
+      try {
+        await client.query('BEGIN');
+        const positionKey = JSON.stringify([organizationId, userId, trade.wallet, trade.tokenId]);
+        await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [positionKey]);
+        const result = await client.query(
+          `insert into integration.polymarket_trade_delivery(organization_id,user_id,source_key)
+           select $1,$2,$3 from integration.polymarket_trade_alert_preference p
+           where p.organization_id=$1 and p.user_id=$2 and p.mode=$4 and p.mode<>'off'
+             and not exists (
+               select 1 from integration.polymarket_trade_feed f
+               join integration.polymarket_trade_delivery d on d.source_key=f.source_key
+               where d.organization_id=p.organization_id and d.user_id=p.user_id
+                 and f.wallet=$5 and f.payload->>'tokenId'=$6
+                 and f.occurred_at between to_timestamp($7) - interval '2 minutes'
+                                       and to_timestamp($7) + interval '2 minutes'
+             )
+           on conflict do nothing`,
+          [organizationId, userId, trade.id, mode, trade.wallet, trade.tokenId, trade.timestamp],
+        );
+        await client.query('COMMIT');
+        return result.rowCount === 1;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
+      }
     },
     async completeDelivery(
       organizationId: string,

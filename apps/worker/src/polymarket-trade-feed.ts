@@ -219,6 +219,7 @@ export function startPolymarketTradeFeed(
         const favorite = byWallet.get(trade.wallet);
         if (
           !favorite ||
+          favorite.tipsPaused ||
           trade.side !== 'BUY' ||
           trade.timestamp * 1000 <
             Math.max(
@@ -233,12 +234,19 @@ export function startPolymarketTradeFeed(
           continue;
         }
         const category = favorite.tipCategory ?? 'ALL';
-        if (category !== 'ALL' && resolveTipCategory(trade.eventSlug) !== category) continue;
+        if (category !== 'ALL') {
+          const marketCategory = resolveTipCategory(trade.eventSlug);
+          const matches =
+            category === 'SPORTS_AND_ESPORTS'
+              ? marketCategory === 'SPORTS' || marketCategory === 'ESPORTS'
+              : marketCategory === category;
+          if (!matches) continue;
+        }
         if (
           !(await store.claimDelivery({
             organizationId,
             userId,
-            tradeId: trade.id,
+            trade,
             mode: pref.mode,
           }))
         )

@@ -1,3 +1,4 @@
+import { LoadingStatus } from './components/ui/loading-status.js';
 import { StrictMode, Suspense } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -17,7 +18,7 @@ if (
 createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={client}>
-      <Suspense fallback={<p role="status">Carregando Stakeframe…</p>}>
+      <Suspense fallback={<LoadingStatus>Carregando Stakeframe…</LoadingStatus>}>
         <App />
       </Suspense>
     </QueryClientProvider>

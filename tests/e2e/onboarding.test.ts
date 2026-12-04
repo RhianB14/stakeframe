@@ -535,7 +535,7 @@ test('the Telegram step issues a single-use deep link and confirms it on the sit
   startedInTelegram = true;
   await page.getByRole('button', { name: 'Confirmar vínculo' }).click();
   await expect(page.getByText(/Conta do Telegram conectada/)).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Telegram conectado' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Telegram conectado' })).toHaveCount(0);
   expect(confirmedToken).toBe('fixture-token-value-000000');
   // The consumed token leaves the browser immediately (single use).
   expect(
@@ -544,7 +544,7 @@ test('the Telegram step issues a single-use deep link and confirms it on the sit
   // Revocation is explicit and audited server-side.
   await page.getByRole('button', { name: 'Revogar vínculo' }).click();
   await expect(page.getByText(/Nenhuma conta do Telegram conectada/)).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Conectar Telegram' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Conectar Telegram' })).toHaveCount(0);
   expect(links.filter((entry) => entry.method === 'DELETE')).toHaveLength(1);
 });
 

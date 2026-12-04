@@ -4128,27 +4128,6 @@
   font-size: 17px;
   font-style: italic;
 }
-.telegram-link-indicator {
-  display: inline-flex;
-  min-height: var(--tap);
-  align-items: center;
-  gap: 6px;
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-}
-.telegram-link-indicator-dot {
-  width: 7px;
-  height: 7px;
-  flex: none;
-  border-radius: 50%;
-  background: currentColor;
-}
-.telegram-link-indicator[data-linked='true'] .telegram-link-indicator-dot {
-  color: var(--pos);
-}
-.telegram-link-indicator:hover {
-  color: var(--accent-ink);
-}
 .product-topbar-profile {
   min-height: var(--tap);
   display: inline-flex;
@@ -7168,7 +7147,8 @@
   color: var(--web-text);
   font-size: 16px;
 }
-.bettrack-theme .product-main.bettrack-page-calendar {
+.bettrack-theme .product-main.bettrack-page-calendar,
+.bettrack-theme .product-main.bettrack-page-pm-recommendations {
   max-width: 1440px;
 }
 .bettrack-theme .product-main.bettrack-page-pm-global,
@@ -13471,6 +13451,19 @@
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
+.global-grid-recommendations {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 268px), 1fr));
+  gap: 14px;
+}
+
+.global-grid-recommendations .global-metrics {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.global-grid-recommendations .global-metrics > :last-child {
+  grid-column: 1 / -1;
+}
+
 .global-card-ranking .global-metrics .global-card-no-metric {
   color: var(--text-tertiary);
   font-weight: 400;
@@ -13509,23 +13502,30 @@
   margin-block-end: 1.25rem;
 }
 
-.telegram-tips-favorites {
-  display: grid;
-  gap: 0.5rem;
-  list-style: none;
-  padding: 0;
-  margin: 0;
+.telegram-tips-cards {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr));
 }
 
-.telegram-tips-favorites li {
+.telegram-tip-card-settings {
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.telegram-tip-card-settings form,
+.telegram-tip-card-settings label {
+  display: grid;
+  gap: 8px;
+}
+
+.telegram-tip-card-settings .telegram-tip-card-pause {
+  display: flex;
+  align-items: center;
+}
+
+.telegram-tip-card-actions {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  gap: 0.5rem 1rem;
-  padding: 0.75rem;
-  border: 1px solid var(--border);
-}
-
-.telegram-tips-favorites li span {
-  color: var(--text-secondary);
+  gap: 8px;
 }
