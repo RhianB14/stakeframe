@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   polymarketSourcePositionPageSchema,
   type PolymarketProfile,
@@ -9,15 +10,18 @@ export async function readPolymarketProfile(
   status: (typeof polymarketPositionTabs)[number],
   cursor: string | undefined,
   fetchImpl: typeof fetch = fetch,
+  start?: number,
 ): Promise<PolymarketProfile> {
   const url = new URL('https://data-api.polymarket.com/v2/positions');
   url.search = new URLSearchParams({ user: wallet, status, limit: '50' }).toString();
-  if (cursor) url.searchParams.set('cursor', cursor);
-  const response = await fetchImpl(url, { signal: AbortSignal.timeout(8_000), redirect: 'error' });
-  if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error('POLYMARKET_POSITIONS_UNAVAILABLE');
+  if (start !== undefined) url.searchParams.set('start', String(start));
+  if (cursor) {
+    url.searchParams.set('cursor', cursor);
+  } else {
+    url.searchParams.set('sort_by', 'TIMESTAMP');
+    url.searchParams.set('sort_direction', 'DESC');
   }
+  const response = await fetchPolymarketRead(url, fetchImpl);
   const page = polymarketSourcePositionPageSchema.parse(await response.json());
   const rows = page.data ?? [];
   if (rows.some((row) => row.proxy_wallet.toLowerCase() !== wallet.toLowerCase())) {
@@ -43,4 +47,32 @@ export async function readPolymarketProfile(
     })),
     nextCursor: page.pagination.next_cursor,
   };
+}
+
+export async function fetchPolymarketRead(url: URL, fetchImpl: typeof fetch = fetch) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let response: Response;
+    try {
+      response = await fetchImpl(url, { signal: AbortSignal.timeout(3_500), redirect: 'error' });
+    } catch (error) {
+      if (attempt > 0) throw error;
+      await delay(250);
+      continue;
+    }
+    if (response.ok) return response;
+    const transient = [429, 500, 502, 503, 504].includes(response.status);
+    const retryAfter = response.headers.get('Retry-After');
+    const wait =
+      retryAfter === null
+        ? 350
+        : /^\d+$/.test(retryAfter)
+          ? Number(retryAfter) * 1000
+          : Math.max(0, Date.parse(retryAfter) - Date.now());
+    await response.body?.cancel();
+    if (attempt > 0 || !transient || !Number.isFinite(wait) || wait > 1_500) {
+      throw new Error(`POLYMARKET_UPSTREAM_${response.status}`);
+    }
+    await delay(Math.max(250, wait));
+  }
+  throw new Error('POLYMARKET_UPSTREAM_UNAVAILABLE');
 }

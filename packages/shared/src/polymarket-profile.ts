@@ -4,6 +4,7 @@ export const polymarketPositionTabs = ['OPEN', 'CLOSED'] as const;
 export const polymarketProfileQuerySchema = z.object({
   status: z.enum(polymarketPositionTabs).default('OPEN'),
   cursor: z.string().min(1).max(4096).optional(),
+  start: z.coerce.number().int().positive().optional(),
 });
 
 const nullableAmount = z.number().finite().nullable();

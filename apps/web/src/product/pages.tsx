@@ -1,3 +1,4 @@
+import { readSavedFilter, useSavedFilter } from './saved-filter.js';
 import {
   displayLocale,
   displayTimeZone,
@@ -745,20 +746,28 @@ export function BetsPage({
     outcome: 'all',
   };
   const [page, setPage] = useState(1);
-  const [state, setState] = useState('');
-  const [house, setHouse] = useState('');
-  const [tipster, setTipster] = useState('');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const [state, setState] = useSavedFilter('bets.state', '');
+  const [house, setHouse] = useSavedFilter('bets.house', '');
+  const [tipster, setTipster] = useSavedFilter('bets.tipster', '');
+  const [from, setFrom] = useSavedFilter('bets.from', '');
+  const [to, setTo] = useSavedFilter('bets.to', '');
   const [amountMode, setAmountMode] = useState<'money' | 'units'>('units');
   const [hideAmounts, setHideAmounts] = useState(false);
-  const [draftHistoryFilters, setDraftHistoryFilters] = useState(emptyHistoryFilters);
-  const [activeHistoryFilters, setActiveHistoryFilters] = useState(emptyHistoryFilters);
+  const [draftHistoryFilters, setDraftHistoryFilters] = useState(() =>
+    readSavedFilter(`bets.history.${owner}`, emptyHistoryFilters),
+  );
+  const [activeHistoryFilters, setActiveHistoryFilters] = useSavedFilter(
+    `bets.history.${owner}`,
+    emptyHistoryFilters,
+  );
   const [visibleHistoryColumns, setVisibleHistoryColumns] = useState<BetHistoryColumnKey[]>(() =>
     readBetHistoryColumns(owner),
   );
-  const [dateDescending, setDateDescending] = useState(true);
-  const [historySort, setHistorySort] = useState<'date' | 'odds' | 'amount' | 'result'>('date');
+  const [dateDescending, setDateDescending] = useSavedFilter('bets.history-desc', true);
+  const [historySort, setHistorySort] = useSavedFilter<'date' | 'odds' | 'amount' | 'result'>(
+    'bets.history-sort',
+    'date',
+  );
   const [expandedHistorySelections, setExpandedHistorySelections] = useState<Set<string>>(
     () => new Set(),
   );

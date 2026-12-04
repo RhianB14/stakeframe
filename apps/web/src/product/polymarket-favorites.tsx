@@ -8,6 +8,9 @@ import {
   polymarketFavoritesResponseSchema,
   polymarketTradeFeedSchema,
   polymarketTradeAlertSchema,
+  polymarketTipCategorySchema,
+  polymarketTipCategorySettingSchema,
+  type PolymarketTipCategory,
   type PolymarketTradeAlertMode,
   type PolymarketAlertConfig,
   type PolymarketFavorite,
@@ -316,6 +319,30 @@ function FavoritePurchaseAlerts() {
       );
     },
   });
+  const favoriteCategory = useMutation({
+    mutationFn: ({ wallet, category }: { wallet: string; category: PolymarketTipCategory }) =>
+      request(
+        `/api/v1/polymarket/favorites/${wallet}/tip-category`,
+        polymarketTipCategorySettingSchema,
+        {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ category }),
+        },
+      ),
+    onSuccess: ({ category }, { wallet }) => {
+      client.setQueryData<NonNullable<typeof favorites.data>>(
+        ['polymarket', 'favorites'],
+        (current) =>
+          current && {
+            ...current,
+            favorites: current.favorites.map((item) =>
+              item.proxyWallet === wallet ? { ...item, tipCategory: category } : item,
+            ),
+          },
+      );
+    },
+  });
   if (favorites.isPending) return <p role="status">Carregando favoritos…</p>;
   if (favorites.isError) return <p role="alert">Não foi possível carregar os favoritos.</p>;
   if (feed.isError)
@@ -374,18 +401,39 @@ function FavoritePurchaseAlerts() {
         <a href="#pm-favorites">Gerenciar favoritos</a>
       </div>
       <ul aria-label="Status dos favoritos" className="telegram-tips-favorites">
-        {tracked.map(({ proxyWallet, userName }) => (
+        {tracked.map(({ proxyWallet, userName, tipCategory }) => (
           <li key={proxyWallet}>
             <a href={`#/polymarket/tipster/${proxyWallet}`}>
               {userName.replace(/^@+/, '') || `${proxyWallet.slice(0, 8)}…${proxyWallet.slice(-4)}`}
             </a>
+            <label>
+              <span>Categoria das tips</span>{' '}
+              <select
+                aria-label={`Categoria das tips de ${userName || proxyWallet}`}
+                value={tipCategory ?? 'ALL'}
+                disabled={favoriteCategory.isPending}
+                onChange={(event) =>
+                  favoriteCategory.mutate({
+                    wallet: proxyWallet,
+                    category: polymarketTipCategorySchema.parse(event.target.value),
+                  })
+                }
+              >
+                <option value="ALL">Todas as categorias</option>
+                <option value="SPORTS">Esportes</option>
+                <option value="ESPORTS">E-sports</option>
+              </select>
+            </label>
             <span>{active ? 'Incluído no envio' : 'Envio pausado'}</span>
           </li>
         ))}
       </ul>
+      {favoriteCategory.isPending && <p role="status">Salvando categoria…</p>}
+      {favoriteCategory.isError && <p role="alert">Não foi possível salvar a categoria da tip.</p>}
       <p className="panel-footnote">
-        O modo vale para todos os favoritos. As tips usam o bot da Polymarket e respeitam o horário
-        de silêncio.
+        O modo de envio vale para a lista. A categoria é escolhida individualmente. Quando você
+        seleciona Esportes ou E-sports, a tip só é enviada após a Polymarket confirmar a categoria
+        do mercado.
       </p>
     </div>
   );

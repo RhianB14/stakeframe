@@ -23,6 +23,7 @@ import {
 
 import { favoriteTradeIntervalMs, remainingDelay, tradeRetryDelay } from './polymarket-cadence.js';
 import { createTelegramClient } from './telegram.js';
+import { createPolymarketTipCategoryResolver } from './polymarket-tip-category.js';
 import type { PolymarketTelegramConfig } from './polymarket-telegram.js';
 
 const tradePage = z.object({
@@ -59,6 +60,7 @@ export function startPolymarketTradeFeed(
   const notifications = createNotificationService(database);
   const tenants = createTenantContext(database);
   const controller = new AbortController();
+  const resolveTipCategory = createPolymarketTipCategoryResolver(controller.signal);
   let resumeAt = 0;
 
   async function sync(wallet: string, cappedEnd?: number) {
@@ -249,6 +251,8 @@ export function startPolymarketTradeFeed(
           await store.recordTipDecision(organizationId, userId, trade.id, skip);
           continue;
         }
+        const category = favorite.tipCategory ?? 'ALL';
+        if (category !== 'ALL' && resolveTipCategory(trade.eventSlug) !== category) continue;
         if (
           !(await store.claimDelivery({
             organizationId,

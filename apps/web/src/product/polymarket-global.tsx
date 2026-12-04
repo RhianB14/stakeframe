@@ -1,3 +1,4 @@
+import { useSavedFilter } from './saved-filter.js';
 import { Button } from '../components/ui/button.js';
 import {
   Bar,
@@ -91,16 +92,75 @@ const ROI_TRADER_BATCH = 80;
 const ROI_HISTORY_PAGE_LIMIT = 16;
 const ROI_CONCURRENCY = 4;
 
-type RoiResult = number | null | 'incomplete' | 'error';
-const roiWalletKey = (wallet: string) => ['polymarket', 'realized-roi-wallet', wallet];
+type UnitHistory = {
+  roi: number;
+  profit: number;
+  unitsWon: number;
+  positions: number;
+  drawdown: number;
+  positiveWeeks: number;
+  activeWeeks: number;
+  bestShare: number | null;
+  collectedAt: number;
+};
 
-async function realizedRoi(wallet: string, signal: AbortSignal): Promise<RoiResult> {
+function summarizeUnitHistory(
+  rows: PolymarketProfile['positions'],
+  roi: number,
+  profit: number,
+  unitsWon: number,
+): UnitHistory {
+  const weeks = new Map<number, number>();
+  let balance = 0;
+  let peak = 0;
+  let drawdown = 0;
+  let grossGains = 0;
+  let bestTrade = 0;
+  const ordered = [...rows].sort(
+    (a, b) => (a.activityAt ?? 0) - (b.activityAt ?? 0) || a.tokenId.localeCompare(b.tokenId),
+  );
+  for (const row of ordered) {
+    const result = row.pnl! / row.entryCost!;
+    balance += result;
+    peak = Math.max(peak, balance);
+    drawdown = Math.max(drawdown, peak - balance);
+    grossGains += Math.max(0, result);
+    bestTrade = Math.max(bestTrade, result);
+    const week = Math.floor(((row.activityAt ?? 0) + 3 * 86_400) / (7 * 86_400));
+    weeks.set(week, (weeks.get(week) ?? 0) + result);
+  }
+  return {
+    roi,
+    profit,
+    unitsWon,
+    positions: rows.length,
+    drawdown,
+    positiveWeeks: [...weeks.values()].filter((value) => value > 0).length,
+    activeWeeks: weeks.size,
+    bestShare: grossGains > 0 ? bestTrade / grossGains : null,
+    collectedAt: Date.now(),
+  };
+}
+type RoiResult = number | UnitHistory | null | 'incomplete' | 'error';
+const roiWalletKey = (wallet: string, start?: number) => [
+  'polymarket',
+  'realized-roi-wallet',
+  wallet,
+  start,
+];
+
+async function realizedRoi(
+  wallet: string,
+  signal: AbortSignal,
+  start?: number,
+): Promise<RoiResult> {
   const cursors = new Set<string>();
   const positions = new Map<string, PolymarketProfile['positions'][number]>();
   let cursor: string | undefined;
   for (let page = 0; page < ROI_HISTORY_PAGE_LIMIT && !signal.aborted; page += 1) {
     const params = new URLSearchParams({ status: 'CLOSED' });
     if (cursor) params.set('cursor', cursor);
+    if (start !== undefined) params.set('start', String(start));
     const {
       positions: batch,
       nextCursor,
@@ -110,17 +170,26 @@ async function realizedRoi(wallet: string, signal: AbortSignal): Promise<RoiResu
       polymarketProfileSchema,
       { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) },
     );
-    if (!cursor && snapshot?.complete) return snapshot.roi;
-    for (const row of batch) positions.set(row.tokenId, row);
+    if (!start && !cursor && snapshot?.complete) return snapshot.roi;
+    for (const row of batch) {
+      if (start !== undefined && (row.activityAt === null || row.activityAt < start)) continue;
+      positions.set(row.tokenId, row);
+    }
     if (!nextCursor) {
       let pnl = 0;
       let cost = 0;
+      let unitsWon = 0;
       for (const row of positions.values()) {
         if (row.pnl === null || row.entryCost === null || row.entryCost <= 0) return null;
         pnl += row.pnl;
         cost += row.entryCost;
+        if (start) unitsWon += row.pnl / row.entryCost;
       }
-      return cost > 0 && Number.isFinite(pnl / cost) ? pnl / cost : null;
+      const roi = pnl / cost;
+      if (cost <= 0 || !Number.isFinite(roi) || !Number.isFinite(unitsWon)) return null;
+      return start !== undefined
+        ? summarizeUnitHistory([...positions.values()], roi, pnl, unitsWon)
+        : roi;
     }
     if (cursors.has(nextCursor)) return 'incomplete';
     cursors.add(nextCursor);
@@ -128,18 +197,18 @@ async function realizedRoi(wallet: string, signal: AbortSignal): Promise<RoiResu
   }
   return 'incomplete';
 }
-function useRealizedRoi(wallets: string[], enabled: boolean) {
+function useRealizedRoi(wallets: string[], enabled: boolean, start?: number) {
   const client = useQueryClient();
   const staleTime = 30 * 60_000;
   const observed = useQueries({
     queries: (enabled ? wallets : []).map((wallet) => ({
-      queryKey: roiWalletKey(wallet),
+      queryKey: roiWalletKey(wallet, start),
       enabled: false,
-      queryFn: ({ signal }: { signal: AbortSignal }) => realizedRoi(wallet, signal),
+      queryFn: ({ signal }: { signal: AbortSignal }) => realizedRoi(wallet, signal, start),
     })),
   });
   const batch = useQuery({
-    queryKey: ['polymarket', 'realized-roi', wallets],
+    queryKey: ['polymarket', 'realized-roi', wallets, start],
     enabled: enabled && wallets.length > 0,
     staleTime,
     retry: false,
@@ -148,7 +217,7 @@ function useRealizedRoi(wallets: string[], enabled: boolean) {
       async function loadWallets() {
         while (!signal.aborted && index < wallets.length) {
           const wallet = wallets[index++]!;
-          const key = roiWalletKey(wallet);
+          const key = roiWalletKey(wallet, start);
           const cached = client.getQueryState<RoiResult>(key);
           if (
             cached?.data !== undefined &&
@@ -157,7 +226,7 @@ function useRealizedRoi(wallets: string[], enabled: boolean) {
           )
             continue;
           try {
-            const value = await realizedRoi(wallet, signal);
+            const value = await realizedRoi(wallet, signal, start);
             if (!signal.aborted) client.setQueryData(key, value);
           } catch {
             if (!signal.aborted) client.setQueryData(key, 'error');
@@ -172,16 +241,20 @@ function useRealizedRoi(wallets: string[], enabled: boolean) {
   });
   const data: Record<string, number | null> = {};
   const statuses: Record<string, RoiResult> = {};
+  const unitHistories: Record<string, UnitHistory> = {};
   observed.forEach(({ data: value }, index) => {
     if (value === undefined) return;
     const wallet = wallets[index]!;
     statuses[wallet] = value;
     if (typeof value === 'number' || value === null) data[wallet] = value;
+    else if (typeof value === 'object') unitHistories[wallet] = value;
   });
-  return { ...batch, data, statuses };
+  return { ...batch, data, statuses, unitHistories };
 }
 
-const recommendationSampleSize = 24;
+const recommendationProfitCandidates = 16;
+const recommendationVolumeCandidates = 10;
+const recommendationMinPositions = 20;
 const recommendationCategories = [
   { value: 'OVERALL', label: 'Todos' },
   { value: 'SPORTS', label: 'Esportes' },
@@ -189,28 +262,58 @@ const recommendationCategories = [
 ] as const;
 
 export function PolymarketRecommendationsPage() {
-  const [category, setCategory] =
-    useState<(typeof recommendationCategories)[number]['value']>('OVERALL');
-  const query = useQuery({
-    queryKey: ['polymarket', 'recommendations', category],
-    queryFn: ({ signal }) => {
-      const params = new URLSearchParams({
-        category,
-        timePeriod: 'MONTH',
-        orderBy: 'PNL',
-        limit: String(recommendationSampleSize),
-      });
-      return request(`/api/v1/polymarket/ranking?${params}`, polymarketRankingSchema, { signal });
-    },
-    staleTime: 60_000,
+  const [category, setCategory] = useSavedFilter<
+    (typeof recommendationCategories)[number]['value']
+  >('pm-recommendations.category', 'OVERALL');
+  const [days, setDays] = useSavedFilter<14 | 30 | 60>('pm-recommendations.period', 30);
+  const utcDay = Math.floor(Date.now() / 86_400_000);
+  const start = (utcDay - days + 1) * 86_400;
+  const sources = useQueries({
+    queries: (['PNL', 'VOL'] as const).map((orderBy) => ({
+      queryKey: ['polymarket', 'ranking', category, orderBy, 'MONTH'],
+      queryFn: ({ signal }: { signal: AbortSignal }) => {
+        const params = new URLSearchParams({
+          category,
+          timePeriod: 'MONTH',
+          orderBy,
+          limit: String(POLYMARKET_RANKING_MAX_LIMIT),
+        });
+        return request(`/api/v1/polymarket/ranking?${params}`, polymarketRankingSchema, { signal });
+      },
+      staleTime: 60_000,
+    })),
   });
-  const candidates = (query.data?.rows ?? []).filter((trader) => Number(trader.pnl) > 0);
+  const favorites = useQuery({
+    queryKey: ['polymarket', 'favorites'],
+    queryFn: ({ signal }) =>
+      request('/api/v1/polymarket/favorites', polymarketFavoritesResponseSchema, { signal }),
+  });
+  const [profitSource, volumeSource] = sources;
+  const candidateLoading = sources.some((source) => source.isPending) || favorites.isPending;
+  const candidateErrors = [...sources, favorites].filter((source) => source.isError);
+  const matched = new Set(
+    [...(profitSource?.data?.rows ?? []), ...(volumeSource?.data?.rows ?? [])].map((trader) =>
+      trader.proxyWallet.toLowerCase(),
+    ),
+  );
+  const favoriteCandidates = (favorites.data?.favorites ?? []).filter(
+    (trader) => category === 'OVERALL' || matched.has(trader.proxyWallet.toLowerCase()),
+  );
+  const candidates = [
+    ...new Map(
+      [
+        ...(profitSource?.data?.rows.slice(0, recommendationProfitCandidates) ?? []),
+        ...(volumeSource?.data?.rows.slice(0, recommendationVolumeCandidates) ?? []),
+        ...favoriteCandidates,
+      ].map((trader) => [trader.proxyWallet.toLowerCase(), trader] as const),
+    ).values(),
+  ];
   const volumes = useQueries({
     queries: candidates.map(({ proxyWallet }) => ({
-      queryKey: ['polymarket', 'recent-volume-14', proxyWallet],
+      queryKey: ['polymarket', 'recent-volume', proxyWallet, days, utcDay],
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         request(
-          `/api/v1/polymarket/traders/${proxyWallet}/recent-volume`,
+          `/api/v1/polymarket/traders/${proxyWallet}/recent-volume?days=${days}`,
           polymarketRecentVolumeSchema,
           { signal },
         ),
@@ -227,7 +330,6 @@ export function PolymarketRecommendationsPage() {
       ? [
           {
             trader,
-            profit: Number(trader.pnl),
             volume: observed.volume,
             complete: observed.complete,
           },
@@ -236,21 +338,33 @@ export function PolymarketRecommendationsPage() {
   });
   const roi = useRealizedRoi(
     activeCandidates.map(({ trader }) => trader.proxyWallet),
-    !volumeLoading,
+    !candidateLoading && !volumeLoading,
+    start,
   );
   const eligible = activeCandidates.flatMap((candidate) => {
-    const realized = roi.data[candidate.trader.proxyWallet];
-    return realized != null && realized > 0 ? [{ ...candidate, realized }] : [];
+    const history = roi.unitHistories[candidate.trader.proxyWallet];
+    return history &&
+      history.profit > 0 &&
+      history.roi > 0 &&
+      history.unitsWon > 0 &&
+      history.positions >= recommendationMinPositions
+      ? [{ ...candidate, ...history }]
+      : [];
   });
   const suggestions = eligible
     .map((item) => {
-      const rank = (metric: 'profit' | 'volume' | 'realized') =>
+      const rank = (metric: 'profit' | 'volume' | 'roi' | 'unitsWon') =>
         1 + eligible.filter((other) => other[metric] > item[metric]).length;
-      return { ...item, combinedRank: rank('profit') + rank('volume') + rank('realized') };
+      return {
+        ...item,
+        combinedRank: rank('profit') + rank('volume') + rank('roi') + rank('unitsWon'),
+      };
     })
     .sort(
       (a, b) =>
         a.combinedRank - b.combinedRank ||
+        b.unitsWon - a.unitsWon ||
+        b.positions - a.positions ||
         b.profit - a.profit ||
         a.trader.proxyWallet.localeCompare(b.trader.proxyWallet),
     );
@@ -260,7 +374,7 @@ export function PolymarketRecommendationsPage() {
       <div className="section-heading">
         <div>
           <h2 id="pm-recommendations-title">Tipsters para acompanhar</h2>
-          <p>Perfis ativos nos últimos 14 dias, com lucro e ROI real positivos.</p>
+          <p>Compare tipsters ativos com lucro, ROI real e saldo em unidades positivos.</p>
         </div>
       </div>
       <div className="global-filter-group" role="group" aria-label="Categoria das recomendações">
@@ -276,36 +390,54 @@ export function PolymarketRecommendationsPage() {
           </button>
         ))}
       </div>
+      <div className="global-filter-group" role="group" aria-label="Período da comparação">
+        {([14, 30, 60] as const).map((value) => (
+          <button
+            key={value}
+            type="button"
+            className={`global-chip${days === value ? ' is-active' : ''}`}
+            aria-pressed={days === value}
+            onClick={() => setDays(value)}
+          >
+            {value} dias
+          </button>
+        ))}
+      </div>
       <p className="panel-footnote">
-        Analisamos até {recommendationSampleSize} perfis do ranking por lucro nos últimos 30 dias. O
-        volume dos últimos 14 dias vem das negociações da carteira em todas as categorias. O ROI
-        real usa posições encerradas. As três métricas têm o mesmo peso na lista. Quando a coleta
-        for parcial, mostramos o volume confirmado como mínimo.
+        Candidatos dos rankings mensais por lucro e volume da categoria e dos seus favoritos. As
+        quatro métricas usam os mesmos {days} dias de calendário UTC, incluindo hoje. Para comparar,
+        são necessárias pelo menos {recommendationMinPositions} posições encerradas com dados
+        válidos no período. O saldo simula 1 U por posição.
       </p>
-      {(query.isPending || volumeLoading || roi.isFetching) && (
-        <p role="status">Analisando perfis… A ordem pode mudar conforme os ROIs chegam.</p>
+      <p className="panel-footnote">
+        {candidates.length} perfis na amostra · {Object.keys(roi.unitHistories).length} históricos
+        completos com dados de cálculo ·{' '}
+        {Object.values(roi.statuses).filter((status) => status === 'incomplete').length} parciais.
+      </p>
+      {(candidateLoading || volumeLoading || roi.isFetching) && (
+        <p role="status">Analisando perfis… A ordem pode mudar conforme os resultados chegam.</p>
       )}
-      {query.isError && (
+      {candidateErrors.length > 0 && (
         <div className="notice warning" role="alert">
-          <p>Não foi possível carregar o ranking da categoria.</p>
+          <p>Uma ou mais fontes de candidatos ficaram indisponíveis.</p>
           <Button
             onClick={() => {
-              if (query.isError) void query.refetch();
+              for (const source of candidateErrors) void source.refetch();
             }}
           >
             Tentar novamente
           </Button>
         </div>
       )}
-      {query.isSuccess && !volumeLoading && !roi.isFetching && suggestions.length === 0 && (
-        <p>
-          Nenhum perfil nesta amostra reúne atividade nos últimos 14 dias e lucro e ROI real
-          positivos.
-        </p>
+      {!candidateLoading && !volumeLoading && !roi.isFetching && suggestions.length === 0 && (
+        <p>Nenhum perfil da amostra atende aos critérios no período selecionado.</p>
       )}
       {(Object.values(roi.statuses).includes('error') || volumeFailures.length > 0) && (
         <div className="notice warning">
-          <p>Algumas consultas de ROI ou volume ficaram indisponíveis.</p>
+          <p>
+            Dados pendentes em {volumeFailures.length} consultas de volume e{' '}
+            {Object.values(roi.statuses).filter((status) => status === 'error').length} de ROI.
+          </p>
           <Button
             variant="secondary"
             disabled={roi.isFetching}
@@ -320,47 +452,88 @@ export function PolymarketRecommendationsPage() {
       )}
       {suggestions.length > 0 && (
         <ul className="global-grid global-grid-ranking" aria-label="Tipsters recomendados">
-          {suggestions.map(({ trader, profit, volume, realized, complete }, index) => {
-            const name = trader.userName?.trim().replace(/^@+/, '') || trader.proxyWallet;
-            return (
-              <li key={trader.proxyWallet}>
-                <article className="global-card global-card-ranking">
-                  <FavoriteStar proxyWallet={trader.proxyWallet} traderName={name} />
-                  <a
-                    className="global-card-link"
-                    href={`#/polymarket/tipster/${trader.proxyWallet}`}
-                  >
-                    <header className="global-card-head">
-                      <span className="global-card-identity">
-                        <span className="global-card-title">
-                          <span className="global-card-rank">#{index + 1}</span>
-                          <span className="global-card-name">{name}</span>
+          {suggestions.map(
+            (
+              {
+                trader,
+                profit,
+                volume,
+                roi: realized,
+                complete,
+                unitsWon,
+                positions,
+                drawdown,
+                positiveWeeks,
+                activeWeeks,
+                bestShare,
+                collectedAt,
+              },
+              index,
+            ) => {
+              const name = trader.userName?.trim().replace(/^@+/, '') || trader.proxyWallet;
+              return (
+                <li key={trader.proxyWallet}>
+                  <article className="global-card global-card-ranking">
+                    <FavoriteStar proxyWallet={trader.proxyWallet} traderName={name} />
+                    <a
+                      className="global-card-link"
+                      href={`#/polymarket/tipster/${trader.proxyWallet}`}
+                    >
+                      <header className="global-card-head">
+                        <span className="global-card-identity">
+                          <span className="global-card-title">
+                            <span className="global-card-rank">#{index + 1}</span>
+                            <span className="global-card-name">{name}</span>
+                          </span>
+                          <small className="global-card-scope">
+                            {positions} posições encerradas · histórico completo
+                          </small>
                         </span>
-                        <small className="global-card-scope">Atividade nos últimos 14 dias</small>
-                      </span>
-                    </header>
-                    <dl className="global-metrics">
-                      <div>
-                        <dt>ROI real</dt>
-                        <dd>{probability.format(realized)}</dd>
-                      </div>
-                      <div>
-                        <dt>Lucro</dt>
-                        <dd>{compactUsd(String(profit))}</dd>
-                      </div>
-                      <div>
-                        <dt>Volume em 14 dias</dt>
-                        <dd>
-                          {!complete && '≥ '}
-                          {compactUsd(String(volume))}
-                        </dd>
-                      </div>
-                    </dl>
-                  </a>
-                </article>
-              </li>
-            );
-          })}
+                      </header>
+                      <dl className="global-metrics">
+                        <div>
+                          <dt>ROI real</dt>
+                          <dd>{probability.format(realized)}</dd>
+                        </div>
+                        <div>
+                          <dt>Saldo em unidades</dt>
+                          <dd className="pm-gain">+{units.format(unitsWon)} U</dd>
+                        </div>
+                        <div>
+                          <dt>Lucro</dt>
+                          <dd>{compactUsd(String(profit))}</dd>
+                        </div>
+                        <div>
+                          <dt>Volume em {days} dias</dt>
+                          <dd>
+                            {!complete && '≥ '}
+                            {compactUsd(String(volume))}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Semanas positivas</dt>
+                          <dd>
+                            {positiveWeeks}/{activeWeeks}
+                          </dd>
+                        </div>
+                        <div>
+                          <dt>Pior queda</dt>
+                          <dd>{units.format(drawdown)} U</dd>
+                        </div>
+                        <div>
+                          <dt>Melhor operação / ganhos brutos</dt>
+                          <dd>{bestShare === null ? '—' : probability.format(bestShare)}</dd>
+                        </div>
+                      </dl>
+                      <small className="global-card-scope">
+                        Consultado em {positionDate.format(collectedAt)}
+                      </small>
+                    </a>
+                  </article>
+                </li>
+              );
+            },
+          )}
         </ul>
       )}
     </section>
@@ -408,13 +581,20 @@ const rankingSorts = [
  * localhost com banco real, sempre consulta o ranking persistido pela API.
  */
 export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?: boolean }) {
-  const [filter, setFilter] = useState<PolymarketGlobalFilter>('ALL');
-  const [period, setPeriod] = useState<LeaderboardTimePeriod>('MONTH');
-  const [sort, setSort] = useState<PolymarketGlobalSort>('PNL');
+  const filterScope = onlyFavorites ? 'pm-favorites' : 'pm-global';
+  const [filter, setFilter] = useSavedFilter<PolymarketGlobalFilter>(
+    `${filterScope}.category`,
+    'ALL',
+  );
+  const [period, setPeriod] = useSavedFilter<LeaderboardTimePeriod>(
+    `${filterScope}.period`,
+    'MONTH',
+  );
+  const [sort, setSort] = useSavedFilter<PolymarketGlobalSort>(`${filterScope}.sort`, 'PNL');
   const [pageSize, setPageSize] = useState(readRankingPageSize);
   const [page, setPage] = useState(1);
   const [roiSampleSize, setRoiSampleSize] = useState(ROI_TRADER_BATCH);
-  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [favoritesOnly, setFavoritesOnly] = useSavedFilter('pm-global.only-favorites', false);
   const isDemo =
     !onlyFavorites &&
     import.meta.env.DEV &&
@@ -958,7 +1138,7 @@ function stakeByExposure(date: number, basis: number, history: { date: number; b
 const exposureLabels = { 0.5: 'Baixa', 1: 'Média', 1.5: 'Alta' } as const;
 
 export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
-  const [status, setStatus] = useState<'OPEN' | 'CLOSED'>('OPEN');
+  const [status, setStatus] = useSavedFilter<'OPEN' | 'CLOSED'>('pm-tipster.tab', 'OPEN');
   const [showSimulation, setShowSimulation] = useState(false);
   const open = useInfiniteQuery({
     ...tipsterPositions(wallet, 'OPEN'),
@@ -973,7 +1153,9 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
     ...new Map(
       query.data?.pages.flatMap((page) => page.positions.map((row) => [row.tokenId, row] as const)),
     ).values(),
-  ];
+  ].sort(
+    (a, b) => (b.activityAt ?? -1) - (a.activityAt ?? -1) || a.tokenId.localeCompare(b.tokenId),
+  );
   const history = [
     ...new Map(
       closed.data?.pages.flatMap((page) =>
@@ -1308,10 +1490,13 @@ const simulationPeriods = [
 ] as const;
 
 function TraderSimulation({ rows }: { rows: PolymarketProfile['positions'] }) {
-  const [period, setPeriod] = useState<(typeof simulationPeriods)[number]['days']>(0);
+  const [period, setPeriod] = useSavedFilter<(typeof simulationPeriods)[number]['days']>(
+    'pm-simulation.period',
+    0,
+  );
   const [now] = useState(() => Date.now() / 1000);
   const cutoff = period ? now - period * 86400 : -Infinity;
-  const [mode, setMode] = useState<'weighted' | 'flat'>('weighted');
+  const [mode, setMode] = useSavedFilter<'weighted' | 'flat'>('pm-simulation.model', 'weighted');
   const eligible = rows
     .flatMap((row) =>
       row.activityAt === null || row.entryCost === null || row.entryCost <= 0 || row.pnl === null

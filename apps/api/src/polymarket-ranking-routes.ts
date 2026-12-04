@@ -87,7 +87,7 @@ export function registerPolymarketRankingRoutes(
     },
     async (request, reply) => {
       const { wallet } = traderParams.parse(request.params);
-      const { status, cursor } = polymarketProfileQuerySchema.parse(request.query);
+      const { status, cursor, start } = polymarketProfileQuerySchema.parse(request.query);
       if (status === 'CLOSED' && !cursor) {
         void store!.noteClosedPositionDemand(wallet).catch(() => {
           request.log.warn('POLYMARKET_POSITION_DEMAND_NOT_RECORDED');
@@ -96,8 +96,9 @@ export function registerPolymarketRankingRoutes(
       let profile;
       try {
         profile =
-          (status === 'CLOSED' ? await store!.closedPositionSnapshot(wallet, cursor) : undefined) ??
-          (await readCachedPolymarketProfile(wallet, status, cursor));
+          (status === 'CLOSED' && start === undefined
+            ? await store!.closedPositionSnapshot(wallet, cursor)
+            : undefined) ?? (await readCachedPolymarketProfile(wallet, status, cursor, start));
       } catch {
         return sendApiError(request, reply, 503, 'AUTH_UNAVAILABLE');
       }
@@ -106,6 +107,7 @@ export function registerPolymarketRankingRoutes(
       );
     },
   );
+  const recentVolumeQuery = z.object({ days: z.enum(['14', '30', '60']).default('14') });
   app.get(
     '/api/v1/polymarket/traders/:wallet/recent-volume',
     {
@@ -114,15 +116,17 @@ export function registerPolymarketRankingRoutes(
         tags: ['Integrações'],
         security: ownerSessionSecurity,
         operationId: 'readPolymarketRecentVolume',
-        summary: 'Consultar volume negociado por carteira nos últimos 14 dias',
+        summary: 'Consultar volume negociado por carteira nos últimos 14, 30 ou 60 dias',
         params: traderParams,
+        querystring: recentVolumeQuery,
         response: { 200: polymarketRecentVolumeSchema, ...errors },
       },
     },
     async (request, reply) => {
       const { wallet } = traderParams.parse(request.params);
       try {
-        return await readRecentVolume(wallet);
+        const { days } = recentVolumeQuery.parse(request.query);
+        return await readRecentVolume(wallet, Number(days));
       } catch {
         return sendApiError(request, reply, 503, 'AUTH_UNAVAILABLE');
       }

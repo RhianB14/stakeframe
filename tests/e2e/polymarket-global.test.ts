@@ -339,6 +339,17 @@ test('atalhos de período do ranking podem ser aplicados e limpos', async ({ pag
     .getByRole('button', { name: '7 dias' })
     .click();
   await request;
+  await page.goto('/#pm-favorites');
+  await page.goto('/#pm-global');
+  await expect(page.getByRole('button', { name: '7 dias' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.reload();
+  await expect(page.getByRole('button', { name: '7 dias' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   await page.getByRole('button', { name: 'Limpar filtros' }).click();
   await expect(cards(page)).toHaveCount(6);
 });
