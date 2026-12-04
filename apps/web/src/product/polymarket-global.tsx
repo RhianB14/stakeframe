@@ -1,3 +1,4 @@
+import { useSavedFilter } from './saved-filter.js';
 import { Button } from '../components/ui/button.js';
 import {
   Bar,
@@ -261,9 +262,10 @@ const recommendationCategories = [
 ] as const;
 
 export function PolymarketRecommendationsPage() {
-  const [category, setCategory] =
-    useState<(typeof recommendationCategories)[number]['value']>('OVERALL');
-  const [days, setDays] = useState<14 | 30 | 60>(30);
+  const [category, setCategory] = useSavedFilter<
+    (typeof recommendationCategories)[number]['value']
+  >('pm-recommendations.category', 'OVERALL');
+  const [days, setDays] = useSavedFilter<14 | 30 | 60>('pm-recommendations.period', 30);
   const utcDay = Math.floor(Date.now() / 86_400_000);
   const start = (utcDay - days + 1) * 86_400;
   const sources = useQueries({
@@ -579,13 +581,20 @@ const rankingSorts = [
  * localhost com banco real, sempre consulta o ranking persistido pela API.
  */
 export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?: boolean }) {
-  const [filter, setFilter] = useState<PolymarketGlobalFilter>('ALL');
-  const [period, setPeriod] = useState<LeaderboardTimePeriod>('MONTH');
-  const [sort, setSort] = useState<PolymarketGlobalSort>('PNL');
+  const filterScope = onlyFavorites ? 'pm-favorites' : 'pm-global';
+  const [filter, setFilter] = useSavedFilter<PolymarketGlobalFilter>(
+    `${filterScope}.category`,
+    'ALL',
+  );
+  const [period, setPeriod] = useSavedFilter<LeaderboardTimePeriod>(
+    `${filterScope}.period`,
+    'MONTH',
+  );
+  const [sort, setSort] = useSavedFilter<PolymarketGlobalSort>(`${filterScope}.sort`, 'PNL');
   const [pageSize, setPageSize] = useState(readRankingPageSize);
   const [page, setPage] = useState(1);
   const [roiSampleSize, setRoiSampleSize] = useState(ROI_TRADER_BATCH);
-  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [favoritesOnly, setFavoritesOnly] = useSavedFilter('pm-global.only-favorites', false);
   const isDemo =
     !onlyFavorites &&
     import.meta.env.DEV &&
@@ -1129,7 +1138,7 @@ function stakeByExposure(date: number, basis: number, history: { date: number; b
 const exposureLabels = { 0.5: 'Baixa', 1: 'Média', 1.5: 'Alta' } as const;
 
 export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
-  const [status, setStatus] = useState<'OPEN' | 'CLOSED'>('OPEN');
+  const [status, setStatus] = useSavedFilter<'OPEN' | 'CLOSED'>('pm-tipster.tab', 'OPEN');
   const [showSimulation, setShowSimulation] = useState(false);
   const open = useInfiniteQuery({
     ...tipsterPositions(wallet, 'OPEN'),
@@ -1481,10 +1490,13 @@ const simulationPeriods = [
 ] as const;
 
 function TraderSimulation({ rows }: { rows: PolymarketProfile['positions'] }) {
-  const [period, setPeriod] = useState<(typeof simulationPeriods)[number]['days']>(0);
+  const [period, setPeriod] = useSavedFilter<(typeof simulationPeriods)[number]['days']>(
+    'pm-simulation.period',
+    0,
+  );
   const [now] = useState(() => Date.now() / 1000);
   const cutoff = period ? now - period * 86400 : -Infinity;
-  const [mode, setMode] = useState<'weighted' | 'flat'>('weighted');
+  const [mode, setMode] = useSavedFilter<'weighted' | 'flat'>('pm-simulation.model', 'weighted');
   const eligible = rows
     .flatMap((row) =>
       row.activityAt === null || row.entryCost === null || row.entryCost <= 0 || row.pnl === null

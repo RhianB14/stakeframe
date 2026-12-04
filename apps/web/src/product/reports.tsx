@@ -1,3 +1,4 @@
+import { useSavedFilter } from './saved-filter.js';
 import { formatDisplayDate, formatDisplayMoney } from './preferences.js';
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
@@ -116,9 +117,9 @@ function BreakdownTable({ payload }: { payload: ReportSnapshotPayload }) {
 }
 
 export function ReportsPage() {
-  const [period, setPeriod] = useState<ReportPeriod>('monthly');
-  const [from, setFrom] = useState(() => defaultWindow('monthly').from);
-  const [to, setTo] = useState(() => defaultWindow('monthly').to);
+  const [period, setPeriod] = useSavedFilter<ReportPeriod>('reports.period', 'monthly');
+  const [from, setFrom] = useSavedFilter('reports.from', defaultWindow('monthly').from);
+  const [to, setTo] = useSavedFilter('reports.to', defaultWindow('monthly').to);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [reason, setReason] = useState('');
 

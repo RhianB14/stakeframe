@@ -1,3 +1,4 @@
+import { useSavedFilter } from './saved-filter.js';
 import {
   lazy,
   Suspense,
@@ -1547,7 +1548,7 @@ function Overview({
   openBetCount: number | undefined;
 }) {
   const today = saoPauloDate(new Date());
-  const [selectedDate, setSelectedDate] = useState(today);
+  const [selectedDate, setSelectedDate] = useSavedFilter('dashboard.date', today);
   const unit = workspace.units.find((value) => value.month === today.slice(0, 7));
   return (
     <>

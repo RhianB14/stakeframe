@@ -1,3 +1,4 @@
+import { useSavedFilter } from './saved-filter.js';
 import { formatDisplayMoney } from './preferences.js';
 import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -64,7 +65,7 @@ const automaticReasons: Record<AutomaticReason, string> = {
   FINANCIAL_REVIEW_REQUIRED: 'O registro financeiro precisa de conferência manual.',
 };
 export function ImportsPage({ workspace, open }: { workspace: Workspace; open: OpenModal }) {
-  const [state, setState] = useState('');
+  const [state, setState] = useSavedFilter('imports.state', '');
   const [page, setPage] = useState(1);
   const query = useQuery({
     queryKey: ['product', 'imports', state, page, workspace.version],

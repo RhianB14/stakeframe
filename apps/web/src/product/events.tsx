@@ -1,3 +1,4 @@
+import { useSavedFilter } from './saved-filter.js';
 import { formatDisplayMoney } from './preferences.js';
 import { useId, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -71,11 +72,11 @@ function timeValue(instant: string | null) {
 export function CalendarPage({ workspace, open }: { workspace: Workspace; open: OpenModal }) {
   const monthInputId = useId();
   const today = saoPauloDate(new Date());
-  const [month, setMonth] = useState(() => today.slice(0, 7));
-  const [day, setDay] = useState('');
-  const [view, setView] = useState<'scheduled' | 'pending'>('scheduled');
-  const [state, setState] = useState('open');
-  const [resultMode, setResultMode] = useState<'money' | 'units'>('units');
+  const [month, setMonth] = useSavedFilter('calendar.month', today.slice(0, 7));
+  const [day, setDay] = useSavedFilter('calendar.day', '');
+  const [view, setView] = useSavedFilter<'scheduled' | 'pending'>('calendar.view', 'scheduled');
+  const [state, setState] = useSavedFilter('calendar.state', 'open');
+  const [resultMode, setResultMode] = useSavedFilter<'money' | 'units'>('calendar.units', 'units');
   const [page, setPage] = useState(1);
   const [year, monthNumber] = month.split('-').map(Number) as [number, number];
   const days = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();

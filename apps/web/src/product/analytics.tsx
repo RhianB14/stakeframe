@@ -1,3 +1,4 @@
+import { readSavedFilter, useSavedFilter } from './saved-filter.js';
 import { displayLocale, formatDisplayMoney } from './preferences.js';
 import { dailyLimitStateSchema } from './daily-limit.js';
 import { useState } from 'react';
@@ -841,10 +842,13 @@ export default function AnalyticsPage({
     kind: 'all',
     includeEstimated: 'false',
   };
-  const [draft, setDraft] = useState(initial);
-  const [filter, setFilter] = useState(initial);
+  const [draft, setDraft] = useState(() => readSavedFilter('analytics.applied', initial));
+  const [filter, setFilter] = useSavedFilter('analytics.applied', initial);
   const [page, setPage] = useState(1);
-  const [group, setGroup] = useState<'byBookmaker' | 'byTipster' | 'bySport'>('byBookmaker');
+  const [group, setGroup] = useSavedFilter<'byBookmaker' | 'byTipster' | 'bySport'>(
+    'analytics.group',
+    'byBookmaker',
+  );
   const [validation, setValidation] = useState('');
   const search = params(filter);
   const report = useQuery({
