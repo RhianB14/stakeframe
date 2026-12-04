@@ -112,8 +112,8 @@ test('o perfil abre posições reais do contrato e troca para o histórico', asy
   await expect(page.getByRole('heading', { name: 'Trader do teste' })).toBeVisible();
   await expect(page.getByText('Mercado aberto')).toBeVisible();
   const openPosition = page.getByRole('row').filter({ hasText: 'Mercado aberto' });
-  await expect(openPosition.getByRole('cell', { name: '2,00', exact: true })).toBeVisible();
-  await expect(openPosition.getByRole('cell', { name: '1,67', exact: true })).toBeVisible();
+  await expect(openPosition.locator('td[data-label="Odd de entrada"]')).toHaveText('2,00');
+  await expect(openPosition.locator('td[data-label="Odd atual"]')).toHaveText('1,67');
   await page.getByRole('tab', { name: 'Histórico' }).click();
   await expect(page.getByText('Mercado encerrado')).toBeVisible();
   await expect(page.getByText('Mercado aberto')).toHaveCount(0);
