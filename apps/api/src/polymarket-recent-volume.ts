@@ -1,55 +1,28 @@
 import { z } from 'zod';
+import { fetchPolymarketRead } from '@stakeframe/db';
 import { polymarketRecentVolumeSchema } from '@stakeframe/shared';
 
-const tradePage = z.object({
-  data: z
-    .array(
-      z.object({
-        proxy_wallet: z.string(),
-        timestamp: z.number().int(),
-        price: z.number().finite().min(0).max(1),
-        size: z.number().finite().nonnegative(),
-      }),
-    )
-    .max(250)
-    .nullable(),
-  pagination: z.object({ next_cursor: z.string().min(1).max(4096).nullable() }),
+const userVolume = z.object({
+  data: z.object({ volume_usdc: z.number().finite().nonnegative() }),
 });
 
-export async function fetchRecentVolume(wallet: string, fetchImpl = fetch, now = Date.now()) {
+export async function fetchRecentVolume(
+  wallet: string,
+  fetchImpl = fetch,
+  now = Date.now(),
+  days = 14,
+) {
   const end = Math.floor(now / 1000);
-  const start = end - 14 * 86_400;
-  const url = new URL('https://data-api.polymarket.com/v2/trades');
+  const start = (Math.floor(end / 86_400) - days + 1) * 86_400;
+  const url = new URL('https://data-api.polymarket.com/v2/user-volume');
   url.search = new URLSearchParams({
     user: wallet,
     start: String(start),
     end: String(end),
-    limit: '250',
-    taker_only: 'false',
   }).toString();
-  const visited = new Set<string>();
-  const signal = AbortSignal.timeout(12_000);
-  let volume = 0;
-  for (let page = 0; page < 8; page += 1) {
-    const response = await fetchImpl(url, { redirect: 'error', signal });
-    if (!response.ok) {
-      await response.body?.cancel();
-      throw new Error('POLYMARKET_RECENT_VOLUME_UNAVAILABLE');
-    }
-    const { data, pagination } = tradePage.parse(await response.json());
-    for (const trade of data ?? []) {
-      if (trade.proxy_wallet.toLowerCase() !== wallet.toLowerCase()) {
-        throw new Error('POLYMARKET_RECENT_VOLUME_WALLET_MISMATCH');
-      }
-      if (trade.timestamp >= start && trade.timestamp <= end) volume += trade.price * trade.size;
-    }
-    const cursor = pagination.next_cursor;
-    if (!cursor) return polymarketRecentVolumeSchema.parse({ volume, complete: true });
-    if (visited.has(cursor)) break;
-    visited.add(cursor);
-    url.searchParams.set('cursor', cursor);
-  }
-  return polymarketRecentVolumeSchema.parse({ volume, complete: false });
+  const response = await fetchPolymarketRead(url, fetchImpl);
+  const { data } = userVolume.parse(await response.json());
+  return polymarketRecentVolumeSchema.parse({ volume: data.volume_usdc, complete: true });
 }
 
 type RecentVolume = Awaited<ReturnType<typeof fetchRecentVolume>>;
@@ -58,8 +31,9 @@ const inFlight = new Map<string, Promise<RecentVolume>>();
 const queue: (() => void)[] = [];
 let active = 0;
 
-export async function readRecentVolume(wallet: string): Promise<RecentVolume> {
-  const key = wallet.toLowerCase();
+export async function readRecentVolume(wallet: string, days = 14): Promise<RecentVolume> {
+  const normalized = wallet.toLowerCase();
+  const key = `${normalized}:${days}:${Math.floor(Date.now() / 86_400_000)}`;
   const cached = cache.get(key);
   if (cached && cached.expires > Date.now()) return cached.value;
   const existing = inFlight.get(key);
@@ -69,7 +43,7 @@ export async function readRecentVolume(wallet: string): Promise<RecentVolume> {
   const task = new Promise<RecentVolume>((resolve, reject) => {
     const run = () => {
       active += 1;
-      void fetchRecentVolume(key)
+      void fetchRecentVolume(normalized, undefined, Date.now(), days)
         .then((value) => {
           if (cache.size >= 512) {
             const oldest = cache.keys().next();

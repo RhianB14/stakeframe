@@ -22,6 +22,7 @@ import {
   polymarketWalletSchema,
   polymarketTradeFeedSchema,
   polymarketTradeAlertSchema,
+  polymarketTipCategorySettingSchema,
 } from '@stakeframe/shared';
 import type { OwnerAuth } from './auth.js';
 import { ownerSessionSecurity } from './openapi.js';
@@ -149,6 +150,37 @@ export function registerPolymarketAlertsRoutes(
         alertMode: preference?.mode ?? 'off',
         deliveries,
       };
+    },
+  );
+
+  app.put(
+    '/api/v1/polymarket/favorites/:proxyWallet/tip-category',
+    {
+      onRequest: authorize,
+      schema: {
+        ...common,
+        operationId: 'setPolymarketFavoriteTipCategory',
+        summary: 'Definir a categoria das tips de um favorito',
+        params: walletParams,
+        body: polymarketTipCategorySettingSchema,
+        response: { 200: polymarketTipCategorySettingSchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      const context = contexts.get(request)!;
+      const { proxyWallet } = walletParams.parse(request.params);
+      const setting = polymarketTipCategorySettingSchema.parse(request.body);
+      if (
+        !(await service!.setFavoriteTipCategory(
+          context,
+          context.userId,
+          proxyWallet,
+          setting.category,
+        ))
+      ) {
+        return sendApiError(request, reply, 404, 'FAVORITE_NOT_FOUND');
+      }
+      return setting;
     },
   );
 

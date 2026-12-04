@@ -37,22 +37,19 @@ describe('Polymarket collection cadence', () => {
     ).toBe(true);
   });
 
-  it('does not treat a limited trade history as complete', async () => {
+  it('fetches aggregate volume for exactly fourteen UTC dates', async () => {
     const wallet = '0x' + 'a'.repeat(40);
     const now = 1_796_200_000_000;
-    let page = 0;
-    const fetcher: typeof fetch = async (input) => {
+    const fetcher = vi.fn<typeof fetch>(async (input) => {
       const url = new URL(String(input));
-      expect(Number(url.searchParams.get('end')) - Number(url.searchParams.get('start'))).toBe(
-        14 * 86_400,
+      expect(url.pathname).toBe('/v2/user-volume');
+      expect(Number(url.searchParams.get('start'))).toBe(
+        (Math.floor(now / 1000 / 86_400) - 13) * 86_400,
       );
-      return Response.json({
-        data: [{ proxy_wallet: wallet, timestamp: now / 1000, price: 0.5, size: 2 }],
-        pagination: { next_cursor: String(++page) },
-      });
-    };
-    expect(await fetchRecentVolume(wallet, fetcher, now)).toEqual({ volume: 8, complete: false });
-    expect(page).toBe(8);
+      return Response.json({ data: { volume_usdc: 8 } });
+    });
+    expect(await fetchRecentVolume(wallet, fetcher, now)).toEqual({ volume: 8, complete: true });
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
   it('limits recommendation traffic to four concurrent requests and merges duplicate reads', async () => {
@@ -63,7 +60,7 @@ describe('Polymarket collection cadence', () => {
       peak = Math.max(peak, running);
       await new Promise((resolve) => setTimeout(resolve, 5));
       running -= 1;
-      return Response.json({ data: [], pagination: { next_cursor: null } });
+      return Response.json({ data: { volume_usdc: 0 } });
     });
     vi.stubGlobal('fetch', fetcher);
     try {
@@ -71,7 +68,7 @@ describe('Polymarket collection cadence', () => {
         { length: 24 },
         (_, index) => '0x' + (index + 100).toString(16).padStart(40, '0'),
       );
-      await Promise.all([...wallets, wallets[0]!].map(readRecentVolume));
+      await Promise.all([...wallets, wallets[0]!].map((wallet) => readRecentVolume(wallet)));
       await readRecentVolume(wallets[0]!);
       expect(fetcher).toHaveBeenCalledTimes(24);
       expect(peak).toBe(4);

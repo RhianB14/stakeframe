@@ -3048,6 +3048,7 @@
           "userId": { "type": "string", "minLength": 1 },
           "proxyWallet": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" },
           "userName": { "type": "string", "maxLength": 200 },
+          "tipCategory": { "type": "string", "enum": ["ALL", "SPORTS", "ESPORTS"] },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -9148,6 +9149,7 @@
           "userId": { "type": "string", "minLength": 1 },
           "proxyWallet": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" },
           "userName": { "type": "string", "maxLength": 200 },
+          "tipCategory": { "type": "string", "enum": ["ALL", "SPORTS", "ESPORTS"] },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -20272,6 +20274,17 @@
             "required": false
           },
           {
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "exclusiveMinimum": true,
+              "maximum": 9007199254740991
+            },
+            "in": "query",
+            "name": "start",
+            "required": false
+          },
+          {
             "schema": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" },
             "in": "path",
             "name": "wallet",
@@ -20386,9 +20399,15 @@
     "/api/v1/polymarket/traders/{wallet}/recent-volume": {
       "get": {
         "operationId": "readPolymarketRecentVolume",
-        "summary": "Consultar volume negociado por carteira nos últimos 14 dias",
+        "summary": "Consultar volume negociado por carteira nos últimos 14, 30 ou 60 dias",
         "tags": ["Integrações"],
         "parameters": [
+          {
+            "schema": { "default": "14", "type": "string", "enum": ["14", "30", "60"] },
+            "in": "query",
+            "name": "days",
+            "required": false
+          },
           {
             "schema": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" },
             "in": "path",
@@ -21326,6 +21345,102 @@
                     }
                   },
                   "required": ["alertMode", "updatedAt", "trades"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/polymarket/favorites/{proxyWallet}/tip-category": {
+      "put": {
+        "operationId": "setPolymarketFavoriteTipCategory",
+        "summary": "Definir a categoria das tips de um favorito",
+        "tags": ["Integrações"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "category": { "type": "string", "enum": ["ALL", "SPORTS", "ESPORTS"] }
+                },
+                "required": ["category"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" },
+            "in": "path",
+            "name": "proxyWallet",
+            "required": true
+          }
+        ],
+        "security": [{ "localOwnerSession": [] }, { "secureOwnerSession": [] }],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "category": { "type": "string", "enum": ["ALL", "SPORTS", "ESPORTS"] }
+                  },
+                  "required": ["category"],
                   "additionalProperties": false
                 }
               }

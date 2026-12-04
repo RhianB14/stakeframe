@@ -12,10 +12,9 @@ export async function readCachedPolymarketProfile(
   wallet: string,
   status: (typeof polymarketPositionTabs)[number],
   cursor: string | undefined,
+  start?: number,
 ): Promise<PolymarketProfile> {
-  if (status === 'OPEN') return readPolymarketProfile(wallet, status, cursor);
-
-  const key = JSON.stringify([wallet.toLowerCase(), cursor]);
+  const key = JSON.stringify([wallet.toLowerCase(), status, cursor, start]);
   const cached = closedPages.get(key);
   closedPages.delete(key);
   if (cached && cached.expiresAt > Date.now()) {
@@ -25,7 +24,7 @@ export async function readCachedPolymarketProfile(
   const pending = pendingClosedPages.get(key);
   if (pending) return pending;
 
-  const request = readPolymarketProfile(wallet, status, cursor);
+  const request = readPolymarketProfile(wallet, status, cursor, undefined, start);
   pendingClosedPages.set(key, request);
   try {
     const page = await request;
@@ -33,7 +32,10 @@ export async function readCachedPolymarketProfile(
       const oldest = closedPages.keys().next();
       if (!oldest.done) closedPages.delete(oldest.value);
     }
-    closedPages.set(key, { page, expiresAt: Date.now() + closedPageTtlMs });
+    closedPages.set(key, {
+      page,
+      expiresAt: Date.now() + (status === 'OPEN' ? 30_000 : closedPageTtlMs),
+    });
     return page;
   } finally {
     pendingClosedPages.delete(key);
