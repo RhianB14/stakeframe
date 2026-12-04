@@ -224,10 +224,10 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
                   ? 'Unid. —'
                   : formatUnits(dailyResult.profitUnits)
               : null;
-            const resultIsNegative =
-              resultMode === 'money'
-                ? (dailyResult?.profit.startsWith('-') ?? false)
-                : (dailyResult?.profitUnits?.startsWith('-') ?? false);
+            const resultValue =
+              resultMode === 'money' ? dailyResult?.profit : dailyResult?.profitUnits;
+            const net = Number(resultValue);
+            const tone = net < 0 ? 'is-negative' : net > 0 ? 'is-positive' : '';
             // A agenda não soma valor por SELEÇÃO: um mesmo bilhete pode ter
             // duas seleções no mesmo dia e continuaria sendo uma aposta. A
             // contagem de chips é de seleções e a legenda diz isso.
@@ -248,6 +248,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
                 aria-pressed={selected}
                 className={[
                   'calendar-day',
+                  tone,
                   value === today ? 'calendar-today' : '',
                   selected ? 'calendar-selected' : '',
                   items.length > 0 ? 'has-events' : '',
@@ -262,10 +263,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
               >
                 <span className="calendar-daynum">{index + 1}</span>
                 {displayedResult ? (
-                  <span
-                    className={`calendar-day-result${resultIsNegative ? ' is-negative' : ''}`}
-                    title={displayedResult}
-                  >
+                  <span className="calendar-day-result" title={displayedResult}>
                     {displayedResult}
                   </span>
                 ) : null}

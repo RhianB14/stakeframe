@@ -135,13 +135,29 @@ export function createPolymarketRankingStore(database: Database) {
         pnl: string;
         vol: string;
       }>(
-        `select rank, proxy_wallet, user_name, profile_image, pnl::text as pnl, vol::text as vol
-           from integration.polymarket_trader as trader
-           left join integration.polymarket_series as series using (category, time_period, order_by)
-          where category = $1 and time_period = $2 and order_by = $3
-            and (series.ranking_source_keys is null
-                 or trader.source_key = any(series.ranking_source_keys))
-          order by trader.rank::bigint asc
+        `with snapshot as (
+           select ranking_source_keys
+             from integration.polymarket_series
+            where category = $1 and time_period = $2 and order_by = $3
+         ), snapshot_keys as (
+           select distinct unnest(ranking_source_keys) as source_key
+             from snapshot
+         ), ranked as (
+           select trader.rank, trader.proxy_wallet, trader.user_name, trader.profile_image,
+                  trader.pnl, trader.vol
+             from snapshot_keys
+             join integration.polymarket_trader as trader using (source_key)
+            where trader.category = $1 and trader.time_period = $2 and trader.order_by = $3
+           union all
+           select trader.rank, trader.proxy_wallet, trader.user_name, trader.profile_image,
+                  trader.pnl, trader.vol
+             from integration.polymarket_trader as trader
+            where trader.category = $1 and trader.time_period = $2 and trader.order_by = $3
+              and not exists (select from snapshot where ranking_source_keys is not null)
+         )
+         select rank, proxy_wallet, user_name, profile_image, pnl::text as pnl, vol::text as vol
+           from ranked
+          order by rank::bigint asc
           limit $4`,
         [input.category, input.timePeriod, input.orderBy, input.limit],
       )

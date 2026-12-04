@@ -4518,6 +4518,7 @@
    número + chips: 9px de padding no grid de 7 colunas de 265px rendia um
    alvo de 26px, muito abaixo dos 44px do sistema. */
 .calendar-grid button.calendar-day {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -4536,8 +4537,12 @@
   color: var(--text-secondary);
 }
 .calendar-day-result {
+  position: absolute;
+  inset: 50% 4px auto;
+  transform: translateY(-50%);
   overflow: hidden;
-  color: var(--pos);
+  color: var(--text-primary);
+  text-align: center;
   font-size: 15px;
   font-variant-numeric: tabular-nums;
   font-weight: 700;
@@ -4545,8 +4550,24 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.calendar-day-result.is-negative {
-  color: var(--web-avatar-red);
+.calendar-grid button.calendar-day.is-positive {
+  --calendar-result-color: var(--web-avatar-green);
+}
+.calendar-grid button.calendar-day.is-negative {
+  --calendar-result-color: var(--web-avatar-red);
+}
+.calendar-grid button.calendar-day:is(.is-positive, .is-negative) {
+  background: color-mix(in srgb, var(--calendar-result-color) 15%, var(--surface-3));
+  border-color: color-mix(in srgb, var(--calendar-result-color) 55%, var(--border));
+}
+.calendar-grid button.calendar-day:is(.is-positive, .is-negative):hover {
+  background: color-mix(in srgb, var(--calendar-result-color) 24%, var(--surface-3));
+}
+.calendar-grid button.calendar-day:is(.is-positive, .is-negative) .calendar-day-result {
+  color: var(--calendar-result-color);
+}
+.calendar-grid button.calendar-day .calendar-chips {
+  margin-top: auto;
 }
 .calendar-grid button[aria-pressed='true'] .calendar-daynum {
   color: var(--text-primary);
@@ -5255,6 +5276,11 @@
 }
 .global-results-count {
   font-variant-numeric: tabular-nums;
+}
+.polymarket-recommendation-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
 }
 .global-filter-group {
   display: flex;

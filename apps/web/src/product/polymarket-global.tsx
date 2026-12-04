@@ -262,10 +262,14 @@ const recommendationCategories = [
 ] as const;
 
 export function PolymarketRecommendationsPage() {
-  const [category, setCategory] = useSavedFilter<
+  const [savedCategory, setCategory] = useSavedFilter<
     (typeof recommendationCategories)[number]['value']
   >('pm-recommendations.category', 'OVERALL');
-  const [days, setDays] = useSavedFilter<14 | 30 | 60>('pm-recommendations.period', 30);
+  const category = recommendationCategories.some(({ value }) => value === savedCategory)
+    ? savedCategory
+    : 'OVERALL';
+  const [savedDays, setDays] = useSavedFilter<14 | 30 | 60>('pm-recommendations.period', 30);
+  const days = savedDays === 14 || savedDays === 60 ? savedDays : 30;
   const utcDay = Math.floor(Date.now() / 86_400_000);
   const start = (utcDay - days + 1) * 86_400;
   const sources = useQueries({
@@ -291,6 +295,7 @@ export function PolymarketRecommendationsPage() {
   const [profitSource, volumeSource] = sources;
   const candidateLoading = sources.some((source) => source.isPending) || favorites.isPending;
   const candidateErrors = [...sources, favorites].filter((source) => source.isError);
+  const missingRanking = sources.some((source) => source.data?.series.available === false);
   const matched = new Set(
     [...(profitSource?.data?.rows ?? []), ...(volumeSource?.data?.rows ?? [])].map((trader) =>
       trader.proxyWallet.toLowerCase(),
@@ -315,7 +320,7 @@ export function PolymarketRecommendationsPage() {
         request(
           `/api/v1/polymarket/traders/${proxyWallet}/recent-volume?days=${days}`,
           polymarketRecentVolumeSchema,
-          { signal },
+          { signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) },
         ),
       staleTime: 5 * 60_000,
       refetchInterval: 10 * 60_000,
@@ -336,9 +341,10 @@ export function PolymarketRecommendationsPage() {
         ]
       : [];
   });
+  // Volume and closed positions are independent reads for the selected window.
   const roi = useRealizedRoi(
-    activeCandidates.map(({ trader }) => trader.proxyWallet),
-    !candidateLoading && !volumeLoading,
+    candidates.map(({ proxyWallet }) => proxyWallet.toLowerCase()),
+    !candidateLoading,
     start,
   );
   const eligible = activeCandidates.flatMap((candidate) => {
@@ -377,31 +383,33 @@ export function PolymarketRecommendationsPage() {
           <p>Compare tipsters ativos com lucro, ROI real e saldo em unidades positivos.</p>
         </div>
       </div>
-      <div className="global-filter-group" role="group" aria-label="Categoria das recomendações">
-        {recommendationCategories.map(({ value, label }) => (
-          <button
-            key={value}
-            type="button"
-            className={`global-chip${category === value ? ' is-active' : ''}`}
-            aria-pressed={category === value}
-            onClick={() => setCategory(value)}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      <div className="global-filter-group" role="group" aria-label="Período da comparação">
-        {([14, 30, 60] as const).map((value) => (
-          <button
-            key={value}
-            type="button"
-            className={`global-chip${days === value ? ' is-active' : ''}`}
-            aria-pressed={days === value}
-            onClick={() => setDays(value)}
-          >
-            {value} dias
-          </button>
-        ))}
+      <div className="polymarket-recommendation-filters">
+        <div className="global-filter-group" role="group" aria-label="Categoria das recomendações">
+          {recommendationCategories.map(({ value, label }) => (
+            <button
+              key={value}
+              type="button"
+              className={`global-chip${category === value ? ' is-active' : ''}`}
+              aria-pressed={category === value}
+              onClick={() => setCategory(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="global-filter-group" role="group" aria-label="Período da comparação">
+          {([14, 30, 60] as const).map((value) => (
+            <button
+              key={value}
+              type="button"
+              className={`global-chip${days === value ? ' is-active' : ''}`}
+              aria-pressed={days === value}
+              onClick={() => setDays(value)}
+            >
+              {value} dias
+            </button>
+          ))}
+        </div>
       </div>
       <p className="panel-footnote">
         Candidatos dos rankings mensais por lucro e volume da categoria e dos seus favoritos. As
@@ -417,20 +425,21 @@ export function PolymarketRecommendationsPage() {
       {(candidateLoading || volumeLoading || roi.isFetching) && (
         <p role="status">Analisando perfis… A ordem pode mudar conforme os resultados chegam.</p>
       )}
-      {candidateErrors.length > 0 && (
+      {(candidateErrors.length > 0 || missingRanking) && (
         <div className="notice warning" role="alert">
-          <p>Uma ou mais fontes de candidatos ficaram indisponíveis.</p>
+          <p>Carregamento parcial dos rankings e favoritos desta categoria.</p>
           <Button
             onClick={() => {
-              for (const source of candidateErrors) void source.refetch();
+              for (const source of sources) {
+                if (source.isError || source.data?.series.available === false)
+                  void source.refetch();
+              }
+              if (favorites.isError) void favorites.refetch();
             }}
           >
             Tentar novamente
           </Button>
         </div>
-      )}
-      {!candidateLoading && !volumeLoading && !roi.isFetching && suggestions.length === 0 && (
-        <p>Nenhum perfil da amostra atende aos critérios no período selecionado.</p>
       )}
       {(Object.values(roi.statuses).includes('error') || volumeFailures.length > 0) && (
         <div className="notice warning">
@@ -450,6 +459,16 @@ export function PolymarketRecommendationsPage() {
           </Button>
         </div>
       )}
+      {!candidateLoading &&
+        !volumeLoading &&
+        !roi.isFetching &&
+        candidateErrors.length === 0 &&
+        !missingRanking &&
+        volumeFailures.length === 0 &&
+        !Object.values(roi.statuses).includes('error') &&
+        suggestions.length === 0 && (
+          <p>Nenhum perfil da amostra atende aos critérios no período selecionado.</p>
+        )}
       {suggestions.length > 0 && (
         <ul className="global-grid global-grid-ranking" aria-label="Tipsters recomendados">
           {suggestions.map(

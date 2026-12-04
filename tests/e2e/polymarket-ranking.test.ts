@@ -122,3 +122,53 @@ test('o perfil abre posições reais do contrato e troca para o histórico', asy
   await page.getByRole('button', { name: 'Stake fixa', exact: false }).click();
   await expect(page.getByText('-0,25 U', { exact: true }).first()).toBeVisible();
 });
+
+test('recomendações aplica categoria e período e distingue falha de amostra vazia', async ({
+  page,
+}) => {
+  await openLegacyRanking(page);
+  await page.route('**/api/v1/polymarket/favorites', (route) =>
+    route.fulfill({
+      json: {
+        favorites: [],
+        count: 0,
+        limit: 10,
+        canAdd: true,
+        alertEnabled: false,
+        alertThreshold: '1000',
+        alertDailyLimit: 10,
+      },
+    }),
+  );
+  await page.route('**/api/v1/polymarket/traders/*/recent-volume?*', (route) =>
+    route.fulfill({ json: { volume: 0, complete: true } }),
+  );
+  await page.route('**/api/v1/polymarket/traders/*/positions?*', (route) =>
+    route.fulfill({ json: { name: '', positions: [], nextCursor: null } }),
+  );
+  await page.route('**/api/v1/polymarket/ranking?*', (route) =>
+    new URL(route.request().url()).searchParams.get('category') === 'SPORTS'
+      ? route.fulfill({ status: 503, json: {} })
+      : route.fallback(),
+  );
+  await page.goto('/#pm-recommendations');
+  const section = page.getByRole('region', { name: 'Tipsters para acompanhar' });
+  await section.getByRole('button', { name: 'Esportes', exact: true }).click();
+  await expect(
+    section.getByText('Carregamento parcial dos rankings e favoritos desta categoria.'),
+  ).toBeVisible();
+  await expect(section.getByText('Nenhum perfil da amostra', { exact: false })).toHaveCount(0);
+  const esports = page.waitForRequest(
+    (request) => new URL(request.url()).searchParams.get('category') === 'ESPORTS',
+  );
+  await section.getByRole('button', { name: 'E-sports', exact: true }).click();
+  await esports;
+  const volume = page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return url.pathname.endsWith('/recent-volume') && url.searchParams.get('days') === '14';
+  });
+  await section.getByRole('button', { name: '14 dias', exact: true }).click();
+  await volume;
+  await expect(section.getByRole('button', { name: 'E-sports', pressed: true })).toBeVisible();
+  await expect(section.getByRole('button', { name: '14 dias', pressed: true })).toBeVisible();
+});
