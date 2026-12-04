@@ -10,7 +10,6 @@ import {
   polymarketTipCategorySettingSchema,
   type PolymarketTipCategory,
   type PolymarketTradeAlertMode,
-  type PolymarketFavorite,
 } from '@stakeframe/shared';
 import { Button } from '../components/ui/button.js';
 import { ApiFailure, request } from './api.js';
