@@ -218,65 +218,9 @@ test('a tela mostra o uso do teto de favoritos e diz que o excedente é RECUSADO
   const notice = page.getByText(/Limite de 10 favoritos atingido/).first();
   await expect(notice).toBeVisible();
   await expect(notice).toContainText(/remova um favorito/i);
-  // E o formulário de alerta, que é SEPARADO, mostra a configuração gravada
-  // (desligado) em vez do padrão do produto — o usuário vê o que configurou.
-  await page.goto('/#pm-telegram');
-  await page.getByText('Configurar alerta por volume', { exact: true }).click();
-  const config = page.getByTestId('alert-config');
-  await expect(config.getByRole('checkbox')).not.toBeChecked();
   const rendered = (await page.locator('body').innerText()).toLowerCase();
   expect(rendered).not.toContain('carregar mais');
   expect(rendered).not.toContain('ver mais');
-});
-
-test('favoritar NÃO liga o alerta: a tela mostra os dois estados separados', async ({ page }) => {
-  // Dez favoritos e o alerta DESLIGADO ao mesmo tempo: é o estado que o card
-  // chama de legítimo, e a tela precisa descrever as duas coisas sem fundir.
-  await openFavorites(page, {
-    ranking: rankingPayload(),
-    favorites: favoritesPayload(POLYMARKET_FAVORITES_LIMIT, false),
-  });
-  // A mesma contagem, pelo rodapé — a etiqueta do cabeçalho some no mobile.
-  await expect(page.getByText('10 de 10 favoritos', { exact: true })).toBeVisible();
-  await page.goto('/#pm-telegram');
-  await page.getByText('Configurar alerta por volume', { exact: true }).click();
-  const config = page.getByTestId('alert-config');
-  await expect(config).toBeVisible();
-  await expect(config.getByRole('heading', { name: 'Alerta de atividade' })).toBeVisible();
-  // O interruptor nasce DESLIGADO, mesmo com a lista cheia.
-  await expect(config.getByRole('checkbox')).not.toBeChecked();
-  // E a regra diz o que o interruptor age sobre, com janela, limiar e silêncio.
-  await expect(config).toContainText('5 minutos');
-  await expect(config).toContainText(ALERT_DEFAULT_THRESHOLD);
-  await expect(config).toContainText('fuso');
-});
-
-test('o alerta LIGADO é descrito com a cota diária, e a lista continua à parte', async ({
-  page,
-}) => {
-  await openFavorites(page, {
-    ranking: rankingPayload(),
-    favorites: favoritesPayload(2, true, '2500.50'),
-  });
-  await page.goto('/#pm-telegram');
-  await page.getByText('Configurar alerta por volume', { exact: true }).click();
-  const config = page.getByTestId('alert-config');
-  await expect(config.getByRole('heading', { name: 'Alerta de atividade' })).toBeVisible();
-  // O limiar AJUSTÁVEL que o usuário gravado é o que a tela escreve.
-  await expect(config).toContainText('2500.50');
-  // A cota aparece no CAMPO do formulário, como VALOR de input — o texto
-  // renderizado do painel não a contém, e a asserção precisa mirar onde o
-  // número está de fato.
-  await expect(config.getByLabel('Alertas por dia')).toHaveValue(String(ALERT_DEFAULT_DAILY_LIMIT));
-  // O limiar ajustável gravado aparece no campo, e não num rótulo próprio.
-  await expect(config.getByLabel(/Limiar por janela/)).toHaveValue('2500.50');
-  // E a lista de favoritos continua sendo a lista, sem métrica de alerta. O
-  // rodapé de contagem fica FORA do `data-testid` de propósito: ele descreve o
-  // TETO do produto, não o conteúdo da lista, e a asserção do rodapé é feita na
-  // página — a lista em si é o que o `region` da tabela prova.
-  await page.goto('/#pm-favorites');
-  await expect(page.getByText('2 de 10 favoritos', { exact: true })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Favoritos do ranking Polymarket' })).toBeVisible();
 });
 
 test('a lista de favoritos mostra a carteira pública e nada derivado', async ({ page }) => {
@@ -408,6 +352,8 @@ test('mantém as operações fora de Favoritos e salva a opção no Telegram de 
   await expect(page.getByText('Mercado Esportes')).toHaveCount(0);
   await expect(page.getByText('Mercado Política')).toHaveCount(0);
   await page.goto('/#pm-telegram');
+  await expect(page.getByText('Configurar alerta por volume', { exact: true })).toHaveCount(0);
+  await expect(page.getByTestId('alert-config')).toHaveCount(0);
   const aboveAverage = page.getByRole('button', { name: 'Acima da média', exact: true });
   await aboveAverage.click();
   await expect(aboveAverage).toHaveAttribute('aria-pressed', 'true');

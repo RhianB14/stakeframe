@@ -204,7 +204,7 @@ export function BetTrackSidebar({
         ))}
         <section className="bettrack-nav-group" aria-label="Polymarket">
           <h2>POLYMARKET</h2>
-          <div className="bettrack-subnav" aria-label="Polymarket navigation">
+          <div>
             {[
               ['pm-global', 'GLOBAL RANKING'],
               ['pm-recommendations', 'Recomendações'],
@@ -212,14 +212,15 @@ export function BetTrackSidebar({
               ['pm-telegram', 'Telegram · Tips'],
               ['pm-simulation', 'SIMULATION'],
             ].map(([id, label]) => (
-              <a
-                href={`#${id}`}
-                aria-current={activePage === id ? 'page' : undefined}
-                key={id}
-                onClick={onNavigate}
-              >
-                {label}
-              </a>
+              <div className="bettrack-nav-item" key={id}>
+                <a
+                  href={`#${id}`}
+                  aria-current={activePage === id ? 'page' : undefined}
+                  onClick={onNavigate}
+                >
+                  {label}
+                </a>
+              </div>
             ))}
           </div>
         </section>

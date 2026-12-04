@@ -69,17 +69,7 @@ import { ImportsPage, ImportReview, UploadForm } from './imports.js';
 import { ImportBatchForm } from './import-batch.js';
 import { savePendingUpload } from './upload-storage.js';
 import { CalendarPage, EventReview } from './events.js';
-import { ReportsPage } from './reports.js';
-import { OverviewReport } from './overview-report.js';
 import { OnboardingPage } from './onboarding.js';
-// STK-F3-04: a tela Global em cards de tipster (esportes e e-sports).
-import {
-  PolymarketGlobalPage,
-  PolymarketRecommendationsPage,
-  PolymarketTipsterPage,
-} from './polymarket-global.js';
-import { PolymarketTelegramPage } from './polymarket-favorites.js';
-import { PolymarketSimulationPage } from './polymarket-simulation.js';
 import { TelegramLinkPanel } from './telegram-link.js';
 import { NavGlyph, type NavIcon } from './nav-icons.js';
 import { BetTrackSidebar, TopBar } from './app-shell.js';
@@ -89,6 +79,34 @@ import './product.css';
 const AnalyticsPage = lazy(() => import('./analytics.js'));
 const BetTrackAnalyticsPage = lazy(() =>
   import('./analytics.js').then((module) => ({ default: module.BetTrackAnalyticsPage })),
+);
+
+const ReportsPage = lazy(() =>
+  import('./reports.js').then((module) => ({ default: module.ReportsPage })),
+);
+const OverviewReport = lazy(() =>
+  import('./overview-report.js').then((module) => ({ default: module.OverviewReport })),
+);
+const PolymarketGlobalPage = lazy(() =>
+  import('./polymarket-global.js').then((module) => ({ default: module.PolymarketGlobalPage })),
+);
+const PolymarketRecommendationsPage = lazy(() =>
+  import('./polymarket-global.js').then((module) => ({
+    default: module.PolymarketRecommendationsPage,
+  })),
+);
+const PolymarketTipsterPage = lazy(() =>
+  import('./polymarket-global.js').then((module) => ({ default: module.PolymarketTipsterPage })),
+);
+const PolymarketTelegramPage = lazy(() =>
+  import('./polymarket-favorites.js').then((module) => ({
+    default: module.PolymarketTelegramPage,
+  })),
+);
+const PolymarketSimulationPage = lazy(() =>
+  import('./polymarket-simulation.js').then((module) => ({
+    default: module.PolymarketSimulationPage,
+  })),
 );
 
 export type Modal =
@@ -771,7 +789,8 @@ function ProductShell({
   const onboarding = useQuery({
     queryKey: ['product', 'onboarding'],
     queryFn: () => request('/api/v1/onboarding', onboardingStatusSchema),
-    refetchInterval: 30_000,
+    enabled: page === 'overview',
+    refetchInterval: page === 'overview' ? 30_000 : false,
   });
   const dashboardToday = saoPauloDate(new Date());
   const dashboardMonth = dashboardToday.slice(0, 7);
@@ -779,7 +798,7 @@ function ProductShell({
   const dashboardBets = useQuery({
     queryKey: ['product', 'bets', workspace.version, dashboardBetsParams],
     queryFn: () => request(`/api/v1/bets?${dashboardBetsParams}`, betPageSchema),
-    enabled: variant === 'web' && (page === 'overview' || page === 'analytics'),
+    enabled: variant === 'web' && page === 'overview',
   });
   const dashboardReport = useQuery({
     queryKey: ['product', 'overview-report', dashboardMonth, workspace.version],
@@ -1163,57 +1182,36 @@ function ProductShell({
                 <AnalyticsPage workspace={workspace} open={open} />
               )}
             </Suspense>
-          ) : page === 'pm-favorites' ? (
-            // STK-F3-01: Favoritos deixa de ser SEÇÃO do ranking e vira
-            // DESTINO. A tela é a MESMA seção da F2-16 — nenhuma regra foi
-            // reescrita —; o que muda é que ela agora tem endereço próprio e
-            // aparece na navegação. Continua sem `workspace` pelo mesmo
-            // motivo do ranking: quem guarda uma carteira pública escolhe uma
-            // carteira, não um espaço de trabalho.
-            <PolymarketGlobalPage key="favorites" onlyFavorites />
-          ) : page === 'pm-simulation' ? (
-            // STK-F3-01: a simulação também vira destino. A JANELA é a padrão
-            // do produto (a mesma de `POLYMARKET_DEFAULT_WINDOW`) porque a
-            // tela deixou de estar abaixo do ranking — herdar a janela do
-            // ranking por contexto deixou de existir, e repetir os três
-            // `select` aqui devolveria dois controles com o mesmo rótulo
-            // acessível na mesma tela.
-            //
-            // `limit` não entra: ele limita a QUANTIDADE de linhas do
-            // leaderboard, que é do ranking, e a simulação não pede tabela.
-            <PolymarketSimulationPage
-              key={location.hash}
-              initialWallet={new URLSearchParams(location.hash.split('?')[1]).get('wallet') ?? ''}
-              window={{
-                ...POLYMARKET_DEFAULT_WINDOW,
-                limit: POLYMARKET_RANKING_LIMIT,
-              }}
-            />
-          ) : page === 'pm-tipster' ? (
-            <PolymarketTipsterPage wallet={tipsterWallet} />
-          ) : page === 'pm-recommendations' ? (
-            <PolymarketRecommendationsPage />
-          ) : page === 'pm-global' ? (
-            // STK-F3-04: a tela Global do Polymarket em CARDS de tipster, só
-            // esportes e e-sports. Sem `workspace` pelo mesmo motivo do
-            // ranking: é dado público, idêntico para qualquer conta, e ligar
-            // a lista a um tenant abriria espaço para impersonação.
-            //
-            // A página consulta a série autenticada do backend. Sem ingestão,
-            // a própria tela informa que o leaderboard ainda não está disponível.
-            <PolymarketGlobalPage key="global" />
+          ) : page.startsWith('pm-') ? (
+            <Suspense fallback={<p role="status">Carregando Polymarket…</p>}>
+              {page === 'pm-favorites' ? (
+                <PolymarketGlobalPage key="favorites" onlyFavorites />
+              ) : page === 'pm-simulation' ? (
+                <PolymarketSimulationPage
+                  key={location.hash}
+                  initialWallet={
+                    new URLSearchParams(location.hash.split('?')[1]).get('wallet') ?? ''
+                  }
+                  window={{ ...POLYMARKET_DEFAULT_WINDOW, limit: POLYMARKET_RANKING_LIMIT }}
+                />
+              ) : page === 'pm-tipster' ? (
+                <PolymarketTipsterPage wallet={tipsterWallet} />
+              ) : page === 'pm-recommendations' ? (
+                <PolymarketRecommendationsPage />
+              ) : page === 'pm-global' ? (
+                <PolymarketGlobalPage key="global" />
+              ) : (
+                <PolymarketTelegramPage />
+              )}
+            </Suspense>
           ) : page === 'telegram-bilhetes' ? (
             <TelegramLinkPanel />
-          ) : page === 'pm-telegram' ? (
-            <PolymarketTelegramPage />
           ) : reservedPages.has(page) ? (
             <ReservedPage title={pageTitles[page as Page]!.title} />
           ) : page === 'reports' ? (
-            // STK-F2-08: a página do relatório privado. Ela não recebe o
-            // `workspace` porque é a ÚNICA tela do produto que lê o SNAPSHOT
-            // congelado em vez do estado atual — e é autenticada pelo mesmo
-            // caminho das demais.
-            <ReportsPage />
+            <Suspense fallback={<p role="status">Carregando relatórios…</p>}>
+              <ReportsPage />
+            </Suspense>
           ) : page === 'profile' ? (
             <ProfilePage
               name={owner.name}
@@ -1581,15 +1579,17 @@ function Overview({
           detail={unit ? 'Valor congelado durante o mês' : 'Cadastre os saldos para começar'}
         />
       </div>
-      <OverviewReport
-        version={workspace.version}
-        workspace={workspace}
-        amountMode={amountMode}
-        hideAmounts={hideAmounts}
-        openBetCount={openBetCount}
-        selectedDate={selectedDate}
-        onSelectDate={setSelectedDate}
-      />
+      <Suspense fallback={<p role="status">Carregando gráficos…</p>}>
+        <OverviewReport
+          version={workspace.version}
+          workspace={workspace}
+          amountMode={amountMode}
+          hideAmounts={hideAmounts}
+          openBetCount={openBetCount}
+          selectedDate={selectedDate}
+          onSelectDate={setSelectedDate}
+        />
+      </Suspense>
       <BetTrackDashboardBottom workspace={workspace} open={open} selectedDate={selectedDate} />
     </>
   );

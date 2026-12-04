@@ -3,7 +3,6 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import {
   createNotificationService,
-  createFreebetService,
   createPolymarketAlertsService,
   createPolymarketTradeStore,
   createPolymarketRankingStore,
@@ -15,8 +14,6 @@ import {
 import {
   polymarketTradeSchema,
   type PolymarketProfile,
-  isQuietHour,
-  localDayIn,
   polymarketExposureStake,
   type PolymarketTrade,
 } from '@stakeframe/shared';
@@ -191,7 +188,6 @@ export function startPolymarketTradeFeed(
   async function notify(config: PolymarketTelegramConfig) {
     const client = createTelegramClient(config);
 
-    const finance = createFreebetService(database);
     const now = new Date();
     const percent = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 2 });
     const decimal = new Intl.NumberFormat('pt-BR', {
@@ -213,15 +209,6 @@ export function startPolymarketTradeFeed(
       const pref = await store.alertPreference(organizationId, userId);
       if (!pref || pref.mode === 'off') continue;
       if (userId !== config.recipientUserId) continue;
-      const settings = await finance.preferences(context, userId);
-      const day = localDayIn(now, settings.timezone);
-      if (!day) continue;
-      const quiet = isQuietHour(
-        now,
-        settings.timezone,
-        settings.quietHoursStart,
-        settings.quietHoursEnd,
-      );
       const { favorites } = await alerts.listFavorites(context, userId);
       const byWallet = new Map(
         favorites.map((favorite) => [favorite.proxyWallet.toLowerCase(), favorite]),
@@ -241,14 +228,8 @@ export function startPolymarketTradeFeed(
             )
         )
           continue;
-        const skip =
-          pref.mode === 'above-average' && (trade.exposure?.multiple ?? 0) <= 1
-            ? 'exposure'
-            : quiet
-              ? 'quiet_hours'
-              : null;
-        if (skip) {
-          await store.recordTipDecision(organizationId, userId, trade.id, skip);
+        if (pref.mode === 'above-average' && (trade.exposure?.multiple ?? 0) <= 1) {
+          await store.recordTipDecision(organizationId, userId, trade.id, 'exposure');
           continue;
         }
         const category = favorite.tipCategory ?? 'ALL';

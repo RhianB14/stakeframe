@@ -1,9 +1,7 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   POLYMARKET_FAVORITES_LIMIT,
-  polymarketAlertConfigInputSchema,
-  polymarketAlertConfigSchema,
   polymarketFavoriteCreatedSchema,
   polymarketFavoritesResponseSchema,
   polymarketTradeFeedSchema,
@@ -12,38 +10,10 @@ import {
   polymarketTipCategorySettingSchema,
   type PolymarketTipCategory,
   type PolymarketTradeAlertMode,
-  type PolymarketAlertConfig,
   type PolymarketFavorite,
 } from '@stakeframe/shared';
 import { Button } from '../components/ui/button.js';
-import { Field } from './forms.js';
 import { ApiFailure, request } from './api.js';
-import { alertFieldLabels, favoritesView } from './favorites-view.js';
-
-/**
- * STK-F2-16 — a tela de favoritos e do alerta de atividade Polymarket.
- *
- * A tela tem três jobs e nenhum quarto:
- *
- *  1) MOSTRAR O QUE O USUÁRIO ESCOLHEU. A lista de favoritos com a carteira
- *     pública de cada um e o uso do teto ("3 de 10"), sem ordem de desempenho,
- *     sem comparação e sem número derivado.
- *
- *  2) DEIXAR O LIMITE VISÍVEL. O teto não é um detalhe de rodapé: quando os dez
- *     favoritos estão ocupados, a tela diz que o excedente é recusado e que é
- *     preciso remover um. Não existe botão de "carregar mais" — o card pede
- *     teto, e teto com paginação seria outro produto.
- *
- *  3) SEPARAR FAVORITAR DE ATIVAR ALERTA. O interruptor do alerta é uma seção
- *     própria, com o próprio estado gravado, e a tela escreve o que ele faz
- *     (ou deixa de fazer). Um usuário que favorita e não liga nada é um estado
- *     legítimo e visível.
- *
- * O que esta tela NÃO faz, e a ausência é estrutural: não há Composite Score,
- * badge, selo, recomendação, leitura ou qualquer métrica derivada. Nem o
- * schema da resposta nem a view têm campo para isso, e o teste §15 varre o DOM
- * em busca dos termos.
- */
 
 /**
  * O botão de favoritar de uma linha do ranking.
@@ -118,165 +88,6 @@ export function FavoriteButton({ proxyWallet }: { proxyWallet: string }) {
  * implementação — duas telas de favoritos divergiriam na primeira mudança
  * de regra.
  */
-function FavoriteActivityAlerts() {
-  const query = useQuery({
-    queryKey: ['polymarket', 'favorites'],
-    queryFn: () => request('/api/v1/polymarket/favorites', polymarketFavoritesResponseSchema),
-  });
-  const data = query.data;
-  const view = data
-    ? favoritesView({
-        favorites: data.favorites as PolymarketFavorite[],
-        limit: data.limit,
-        config: {
-          enabled: data.alertEnabled,
-          threshold: data.alertThreshold,
-          dailyLimit: data.alertDailyLimit,
-          windowMinutes: data.alertWindowMinutes,
-        },
-        // O fuso vem da preferência de notificação do usuário, que é a mesma
-        // que o job avalia; a tela exibe o padrão do produto e o texto do
-        // alerta explica que o silêncio é avaliado no fuso dele.
-        timezone: 'seu fuso',
-      })
-    : null;
-
-  return view ? (
-    <AlertConfigPanel
-      rule={view.alertRule}
-      initial={{
-        enabled: data!.alertEnabled,
-        threshold: data!.alertThreshold,
-        dailyLimit: data!.alertDailyLimit,
-      }}
-    />
-  ) : null;
-}
-
-/**
- * A configuração do alerta, gravada em UMA chamada.
- *
- * O formulário tem estado PRÓPRIO e salva ativação, limiar e cota juntos
- * (`PUT`), em vez de um interruptor que dispara uma chamada só. Isso é
- * deliberado: os três formam UMA decisão, e salvá-los separados produziria um
- * estado intermediário em que o alerta está ligado com o limiar antigo — que é
- * a pior forma de um alerta do usuário.
- */
-function AlertConfigPanel({
-  rule,
-  initial,
-}: {
-  rule: string;
-  initial: { enabled: boolean; threshold: string; dailyLimit: number };
-}) {
-  const client = useQueryClient();
-  // Os valores iniciais são os GRAVADOS: um formulário que abre com o padrão do
-  // produto em vez da configuração do usuário faria ele salvar por cima do que
-  // tinha, sem nunca ter visto o valor. A chave de estado é o próprio usuário
-  // do servidor, e o `useEffect` só sincroniza quando ele muda.
-  const [enabled, setEnabled] = useState<boolean>(initial.enabled);
-  const [threshold, setThreshold] = useState<string>(initial.threshold);
-  const [dailyLimit, setDailyLimit] = useState<number>(initial.dailyLimit);
-  const [saved, setSaved] = useState(false);
-  const loaded = useRef(`${initial.enabled}|${initial.threshold}|${initial.dailyLimit}`);
-  useEffect(() => {
-    const current = `${initial.enabled}|${initial.threshold}|${initial.dailyLimit}`;
-    // Só reescreve o formulário quando o SERVIDOR devolveu outra configuração
-    // (o `refetch` após salvar), nunca em cada render.
-    if (loaded.current === current) return;
-    loaded.current = current;
-    setEnabled(initial.enabled);
-    setThreshold(initial.threshold);
-    setDailyLimit(initial.dailyLimit);
-  }, [initial.enabled, initial.threshold, initial.dailyLimit]);
-
-  const save = useMutation({
-    mutationFn: () => {
-      // O corpo é validado pelo MESMO schema do servidor antes de sair: um
-      // limiar malformado seria recusado com 400 de qualquer forma, e a tela
-      // pode dizer o motivo sem gastar a ida.
-      const parsed = polymarketAlertConfigInputSchema.safeParse({
-        enabled,
-        threshold: threshold.trim(),
-        dailyLimit,
-      });
-      if (!parsed.success) throw new Error('ALERT_CONFIG_INVALID');
-      return request('/api/v1/polymarket/alerts/config', polymarketAlertConfigSchema, {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(parsed.data),
-      });
-    },
-    onSuccess: (config: PolymarketAlertConfig) => {
-      // A resposta é a configuração GRAVADA (inclusive o `updatedAt` do
-      // servidor): a tela reflete o banco, não o que ela tentou enviar.
-      setEnabled(config.enabled);
-      setThreshold(config.threshold);
-      setDailyLimit(config.dailyLimit);
-      setSaved(true);
-      void client.invalidateQueries({ queryKey: ['polymarket', 'favorites'] });
-    },
-    onError: () => setSaved(false),
-  });
-
-  return (
-    <div className="panel" data-testid="alert-config">
-      <div className="section-heading">
-        <div>
-          <h3>Alerta de atividade</h3>
-          <p>{rule}</p>
-        </div>
-        <span className="live-label">{enabled ? 'Ligado' : 'Desligado'}</span>
-      </div>
-      <div className="filter-grid">
-        <label className="report-check">
-          <input
-            type="checkbox"
-            checked={enabled}
-            onChange={(event) => {
-              setEnabled(event.target.checked);
-              setSaved(false);
-            }}
-          />
-          <span>{alertFieldLabels.enabled}</span>
-        </label>
-        <Field label={alertFieldLabels.threshold}>
-          <input
-            value={threshold}
-            onChange={(event) => {
-              setThreshold(event.target.value);
-              setSaved(false);
-            }}
-            inputMode="decimal"
-          />
-        </Field>
-        <Field label={alertFieldLabels.dailyLimit}>
-          <input
-            type="number"
-            min={1}
-            max={200}
-            value={dailyLimit}
-            onChange={(event) => {
-              setDailyLimit(Number(event.target.value));
-              setSaved(false);
-            }}
-          />
-        </Field>
-      </div>
-      <div className="form-actions">
-        <Button disabled={save.isPending} onClick={() => save.mutate()}>
-          Salvar alerta
-        </Button>
-        {saved ? <span className="muted">Configuração gravada.</span> : null}
-      </div>
-      <p className="panel-footnote">
-        O alerta respeita o período de silêncio e a cota diária configurados nas suas notificações.
-        Um alerta adiado pelo silêncio continua ocupando a cota do dia.
-      </p>
-    </div>
-  );
-}
-
 const purchaseModes = [
   { value: 'off', label: 'Pausadas', description: 'Nenhuma tip de compra será enviada.' },
   { value: 'all', label: 'Todas as compras', description: 'Receba avisos de compras elegíveis.' },
@@ -451,10 +262,6 @@ export function PolymarketTelegramPage() {
         </div>
       </div>
       <FavoritePurchaseAlerts />
-      <details>
-        <summary>Configurar alerta por volume</summary>
-        <FavoriteActivityAlerts />
-      </details>
     </section>
   );
 }
