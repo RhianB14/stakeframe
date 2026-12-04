@@ -4551,10 +4551,10 @@
   white-space: nowrap;
 }
 .calendar-grid button.calendar-day.is-positive {
-  --calendar-result-color: #72db92;
+  --calendar-result-color: var(--web-avatar-green);
 }
 .calendar-grid button.calendar-day.is-negative {
-  --calendar-result-color: #ff727f;
+  --calendar-result-color: var(--web-avatar-red);
 }
 .calendar-grid button.calendar-day:is(.is-positive, .is-negative) {
   background: color-mix(in srgb, var(--calendar-result-color) 15%, var(--surface-3));
