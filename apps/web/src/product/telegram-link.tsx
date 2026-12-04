@@ -66,23 +66,6 @@ function useTelegramLinkStatus() {
   });
 }
 
-export function TelegramLinkIndicator() {
-  const status = useTelegramLinkStatus();
-  if (!status.data || status.isError) return null;
-  return (
-    <a
-      href={telegramLinkPage}
-      className="telegram-link-indicator"
-      data-linked={status.data.linked}
-      aria-label={status.data.linked ? 'Telegram conectado' : 'Conectar Telegram'}
-      title={status.data.linked ? 'Telegram conectado' : 'Conectar Telegram'}
-    >
-      <span aria-hidden="true" className="telegram-link-indicator-dot" />
-      <span>{status.data.linked ? 'Telegram conectado' : 'Conectar Telegram'}</span>
-    </a>
-  );
-}
-
 export function requiresTelegramLink(error: unknown) {
   return (
     error instanceof ApiFailure &&

@@ -1,3 +1,4 @@
+import { LoadingStatus } from '../components/ui/loading-status.js';
 import { useSavedFilter } from './saved-filter.js';
 import { formatDisplayMoney } from './preferences.js';
 import { useId, useMemo, useRef, useState } from 'react';
@@ -375,7 +376,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
             </div>
           </div>
         ) : !query.data ? (
-          <p role="status">Carregando agenda…</p>
+          <LoadingStatus>Carregando agenda…</LoadingStatus>
         ) : (
           <>
             <p className="calendar-summary">
@@ -495,7 +496,7 @@ export function EventReview({
         </div>
       </div>
     );
-  if (!query.data) return <p role="status">Carregando evento…</p>;
+  if (!query.data) return <LoadingStatus>Carregando evento…</LoadingStatus>;
   return <EventEditor item={query.data} owner={owner} onDone={onDone} />;
 }
 function EventEditor({

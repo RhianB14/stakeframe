@@ -160,7 +160,7 @@ export function registerPolymarketAlertsRoutes(
       schema: {
         ...common,
         operationId: 'setPolymarketFavoriteTipCategory',
-        summary: 'Definir a categoria das tips de um favorito',
+        summary: 'Definir a categoria e a pausa das tips de um favorito',
         params: walletParams,
         body: polymarketTipCategorySettingSchema,
         response: { 200: polymarketTipCategorySettingSchema, ...errors },
@@ -176,6 +176,7 @@ export function registerPolymarketAlertsRoutes(
           context.userId,
           proxyWallet,
           setting.category,
+          setting.paused,
         ))
       ) {
         return sendApiError(request, reply, 404, 'FAVORITE_NOT_FOUND');

@@ -95,10 +95,16 @@ export type PolymarketWallet = z.infer<typeof polymarketWalletSchema>;
  * A ausência de pontuação é estrutural, e é por isso que o teste §15 pode
  * tratá-la como invariante e não como promessa.
  */
-export const polymarketTipCategorySchema = z.enum(['ALL', 'SPORTS', 'ESPORTS']);
+export const polymarketTipCategorySchema = z.enum([
+  'ALL',
+  'SPORTS',
+  'ESPORTS',
+  'SPORTS_AND_ESPORTS',
+]);
 export type PolymarketTipCategory = z.infer<typeof polymarketTipCategorySchema>;
 export const polymarketTipCategorySettingSchema = z.strictObject({
   category: polymarketTipCategorySchema,
+  paused: z.boolean().optional(),
 });
 
 export const polymarketFavoriteSchema = z
@@ -110,6 +116,7 @@ export const polymarketFavoriteSchema = z
     /** O nome que a origem publicou no momento do favored — nunca um alias nosso. */
     userName: z.string().max(200),
     tipCategory: polymarketTipCategorySchema.optional(),
+    tipsPaused: z.boolean().optional(),
     createdAt: z.iso.datetime({ offset: true }),
   })
   .meta({ id: 'PolymarketFavorite' });

@@ -1,3 +1,4 @@
+import { LoadingStatus } from '../components/ui/loading-status.js';
 import { useSavedFilter } from './saved-filter.js';
 import { Button } from '../components/ui/button.js';
 import {
@@ -423,7 +424,9 @@ export function PolymarketRecommendationsPage() {
         {Object.values(roi.statuses).filter((status) => status === 'incomplete').length} parciais.
       </p>
       {(candidateLoading || volumeLoading || roi.isFetching) && (
-        <p role="status">Analisando perfis… A ordem pode mudar conforme os resultados chegam.</p>
+        <LoadingStatus>
+          Analisando perfis… A ordem pode mudar conforme os resultados chegam.
+        </LoadingStatus>
       )}
       {(candidateErrors.length > 0 || missingRanking) && (
         <div className="notice warning" role="alert">
@@ -470,7 +473,7 @@ export function PolymarketRecommendationsPage() {
           <p>Nenhum perfil da amostra atende aos critérios no período selecionado.</p>
         )}
       {suggestions.length > 0 && (
-        <ul className="global-grid global-grid-ranking" aria-label="Tipsters recomendados">
+        <ul className="global-grid global-grid-recommendations" aria-label="Tipsters recomendados">
           {suggestions.map(
             (
               {
@@ -833,7 +836,9 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
 
       {!view ? (
         <div>
-          {showFavorites && favorites.isPending ? <p role="status">Carregando favoritos…</p> : null}
+          {showFavorites && favorites.isPending ? (
+            <LoadingStatus>Carregando favoritos…</LoadingStatus>
+          ) : null}
           {showFavorites && favorites.isError ? (
             <p role="alert">
               Não foi possível carregar os favoritos.{' '}
@@ -911,7 +916,9 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
           </ul>
         )
       ) : null}
-      {!view && query.isPending ? <p role="status">Carregando leaderboard oficial…</p> : null}
+      {!view && query.isPending ? (
+        <LoadingStatus>Carregando leaderboard oficial…</LoadingStatus>
+      ) : null}
       {!view && query.isError ? (
         <div className="empty-state polymarket-error-card" role="alert">
           <ProductErrorIcon />
@@ -1120,6 +1127,10 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
 }
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' });
+const decimalOdds = new Intl.NumberFormat('pt-BR', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
 const probability = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 2 });
 const positionDate = new Intl.DateTimeFormat('pt-BR', {
   dateStyle: 'short',
@@ -1212,7 +1223,9 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
     ? rows.reduce((sum, row) => sum + (row.pnl ?? 0), 0)
     : null;
   const value = (amount: number | null) => (amount === null ? '—' : money.format(amount));
-  const price = (amount: number | null) => (amount === null ? '—' : probability.format(amount));
+  const formatRoi = (amount: number | null) => (amount === null ? '—' : probability.format(amount));
+  const odds = (amount: number | null) =>
+    amount !== null && amount > 0 ? decimalOdds.format(1 / amount) : '—';
 
   function exportPositions() {
     const cell = (item: string | number | null) => {
@@ -1227,8 +1240,8 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
         'Data da atividade',
         'Mercado',
         'Seleção',
-        'Preço de entrada',
-        'Cotação atual',
+        'Odd de entrada',
+        'Odd atual',
         'Custo da posição (USD)',
         'Resultado (USD)',
         'Unidade por exposição (U)',
@@ -1237,8 +1250,8 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
         item.activityAt === null ? null : new Date(item.activityAt * 1000).toISOString(),
         item.title,
         item.outcome,
-        item.entryPrice,
-        item.currentPrice,
+        odds(item.entryPrice),
+        odds(item.currentPrice),
         item.entryCost,
         item.pnl,
         suggestedStakes.get(item.tokenId) ?? null,
@@ -1278,7 +1291,7 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
           <div>
             <dt>ROI {status === 'OPEN' ? 'estimado' : 'realizado'}</dt>
             <dd>
-              {price(
+              {formatRoi(
                 invested !== null && invested > 0 && sumPnl !== null ? sumPnl / invested : null,
               )}
             </dd>
@@ -1309,7 +1322,7 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
         ))}
       </div>
       <div id="tipster-position-panel" role="tabpanel" aria-labelledby={`tipster-tab-${status}`}>
-        {query.isPending ? <p role="status">Carregando posições…</p> : null}
+        {query.isPending ? <LoadingStatus>Carregando posições…</LoadingStatus> : null}
         {query.isError ? (
           <p role="alert">
             Não foi possível carregar as posições.{' '}
@@ -1348,10 +1361,10 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
                     <th>Atividade</th>
                     <th>Mercado</th>
                     <th>Seleção</th>
-                    <th>Entrada</th>
+                    <th>Odd de entrada</th>
                     {status === 'OPEN' ? (
                       <>
-                        <th>Cotação atual</th>
+                        <th>Odd atual</th>
                       </>
                     ) : null}
                     <th>Confiança / Unidade</th>
@@ -1384,10 +1397,10 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
                           )}
                         </td>
                         <td data-label="Seleção">{row.outcome}</td>
-                        <td data-label="Entrada">{price(row.entryPrice)}</td>
+                        <td data-label="Odd de entrada">{odds(row.entryPrice)}</td>
                         {status === 'OPEN' ? (
                           <>
-                            <td data-label="Cotação atual">{price(row.currentPrice)}</td>
+                            <td data-label="Odd atual">{odds(row.currentPrice)}</td>
                           </>
                         ) : null}
                         <td data-label="Confiança / Unidade">
@@ -1405,7 +1418,7 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
                         </td>
                         <td data-label="Investido">{value(row.entryCost)}</td>
                         <td data-label="ROI">
-                          {price(
+                          {formatRoi(
                             row.entryCost !== null && row.entryCost > 0 && row.pnl !== null
                               ? row.pnl / row.entryCost
                               : null,
@@ -1472,7 +1485,7 @@ export function TipsterHistoricalSimulation({ wallet }: { wallet: string }) {
   );
   return (
     <>
-      {isPending && <p role="status">Carregando posições encerradas…</p>}
+      {isPending && <LoadingStatus>Carregando posições encerradas…</LoadingStatus>}
       {isError && <p role="alert">Não foi possível carregar o histórico completo.</p>}
       {data?.pages[0]?.snapshot && (
         <p className="muted">

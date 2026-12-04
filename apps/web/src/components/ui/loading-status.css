@@ -1,0 +1,27 @@
+.loading-status {
+  display: flex;
+  align-items: center;
+  gap: 0.65em;
+}
+
+.loading-status-spinner {
+  flex: none;
+  width: 1em;
+  height: 1em;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: loading-status-spin 800ms linear infinite;
+}
+
+@keyframes loading-status-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .loading-status-spinner {
+    animation: none;
+  }
+}

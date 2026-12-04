@@ -3048,7 +3048,11 @@
           "userId": { "type": "string", "minLength": 1 },
           "proxyWallet": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" },
           "userName": { "type": "string", "maxLength": 200 },
-          "tipCategory": { "type": "string", "enum": ["ALL", "SPORTS", "ESPORTS"] },
+          "tipCategory": {
+            "type": "string",
+            "enum": ["ALL", "SPORTS", "ESPORTS", "SPORTS_AND_ESPORTS"]
+          },
+          "tipsPaused": { "type": "boolean" },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -9149,7 +9153,11 @@
           "userId": { "type": "string", "minLength": 1 },
           "proxyWallet": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" },
           "userName": { "type": "string", "maxLength": 200 },
-          "tipCategory": { "type": "string", "enum": ["ALL", "SPORTS", "ESPORTS"] },
+          "tipCategory": {
+            "type": "string",
+            "enum": ["ALL", "SPORTS", "ESPORTS", "SPORTS_AND_ESPORTS"]
+          },
+          "tipsPaused": { "type": "boolean" },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -21404,7 +21412,7 @@
     "/api/v1/polymarket/favorites/{proxyWallet}/tip-category": {
       "put": {
         "operationId": "setPolymarketFavoriteTipCategory",
-        "summary": "Definir a categoria das tips de um favorito",
+        "summary": "Definir a categoria e a pausa das tips de um favorito",
         "tags": ["Integrações"],
         "requestBody": {
           "required": true,
@@ -21413,7 +21421,11 @@
               "schema": {
                 "type": "object",
                 "properties": {
-                  "category": { "type": "string", "enum": ["ALL", "SPORTS", "ESPORTS"] }
+                  "category": {
+                    "type": "string",
+                    "enum": ["ALL", "SPORTS", "ESPORTS", "SPORTS_AND_ESPORTS"]
+                  },
+                  "paused": { "type": "boolean" }
                 },
                 "required": ["category"],
                 "additionalProperties": false
@@ -21438,7 +21450,11 @@
                 "schema": {
                   "type": "object",
                   "properties": {
-                    "category": { "type": "string", "enum": ["ALL", "SPORTS", "ESPORTS"] }
+                    "category": {
+                      "type": "string",
+                      "enum": ["ALL", "SPORTS", "ESPORTS", "SPORTS_AND_ESPORTS"]
+                    },
+                    "paused": { "type": "boolean" }
                   },
                   "required": ["category"],
                   "additionalProperties": false

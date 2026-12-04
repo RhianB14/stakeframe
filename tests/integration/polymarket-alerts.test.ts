@@ -269,6 +269,32 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     expect((await service.listFavorites(context, context.userId)).used).toBe(before.used);
   });
 
+  it('salva Esportes e e-sports e a pausa individual do favorito', async () => {
+    const current = await service.listFavorites(context, context.userId);
+    const favorite = current.favorites[0]!;
+    expect(
+      await service.setFavoriteTipCategory(
+        context,
+        context.userId,
+        favorite.proxyWallet,
+        'SPORTS_AND_ESPORTS',
+        true,
+      ),
+    ).toBe(true);
+    const saved = await service.listFavorites(context, context.userId);
+    expect(saved.favorites.find((item) => item.id === favorite.id)?.tipCategory).toBe(
+      'SPORTS_AND_ESPORTS',
+    );
+    expect(saved.favorites.find((item) => item.id === favorite.id)?.tipsPaused).toBe(true);
+    await service.setFavoriteTipCategory(
+      context,
+      context.userId,
+      favorite.proxyWallet,
+      favorite.tipCategory ?? 'ALL',
+      false,
+    );
+  });
+
   it('remover o que não está nos favoritos é recusa, não sucesso silencioso', async () => {
     await expect(
       service.removeFavorite(context, context.userId, wallet(999)),

@@ -220,24 +220,44 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
       [organizationId, userId],
     );
     await trades.setAlertMode(organizationId, userId, 'all');
-    const args = {
-      organizationId,
-      userId,
-      tradeId: 'once',
-      mode: 'all' as const,
+    const wallet = '0x' + randomUUID().replaceAll('-', '').padEnd(40, '0');
+    const now = Math.floor(Date.now() / 1000);
+    const trade = {
+      id: 'once',
+      wallet,
+      tokenId: 'selection',
+      timestamp: now,
+      side: 'BUY' as const,
+      market: 'Fixture',
+      outcome: 'Yes',
+      eventSlug: '',
+      quantity: 5,
+      price: 0.5,
     };
-    const claimed = await Promise.all([trades.claimDelivery(args), trades.claimDelivery(args)]);
+    const partialFill = { ...trade, id: 'partial-fill', timestamp: now + 3 };
+    const laterPurchase = { ...trade, id: 'later-purchase', timestamp: now + 124 };
+    const otherTrades = Array.from({ length: 11 }, (_, index) => ({
+      ...trade,
+      id: `another-${index}`,
+      tokenId: `selection-${index}`,
+    }));
+    await trades.record(wallet, now + 124, [trade, partialFill, laterPurchase, ...otherTrades]);
+    const args = { organizationId, userId, trade, mode: 'all' as const };
+    const claimed = await Promise.all([
+      trades.claimDelivery(args),
+      trades.claimDelivery(args),
+      trades.claimDelivery({ ...args, trade: partialFill }),
+    ]);
     expect(claimed.filter(Boolean)).toHaveLength(1);
+    expect(await trades.claimDelivery({ ...args, trade: laterPurchase })).toBe(true);
     const otherClaims = await Promise.all(
-      Array.from({ length: 11 }, (_, index) =>
-        trades.claimDelivery({ ...args, tradeId: `another-${index}` }),
-      ),
+      otherTrades.map((other) => trades.claimDelivery({ ...args, trade: other })),
     );
     expect(otherClaims.every(Boolean)).toBe(true);
-    await trades.completeDelivery(organizationId, userId, args.tradeId, true);
+    await trades.completeDelivery(organizationId, userId, trade.id, true);
     expect(await trades.claimDelivery(args)).toBe(false);
     await trades.setAlertMode(organizationId, userId, 'off');
-    expect(await trades.claimDelivery({ ...args, tradeId: 'paused' })).toBe(false);
+    expect(await trades.claimDelivery({ ...args, trade: { ...trade, id: 'paused' } })).toBe(false);
   });
   beforeEach(async () => {
     await database.pool.query(

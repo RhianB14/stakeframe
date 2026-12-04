@@ -1,3 +1,4 @@
+import { LoadingStatus } from '../components/ui/loading-status.js';
 import { useSavedFilter } from './saved-filter.js';
 import {
   lazy,
@@ -683,7 +684,7 @@ export function ProductApp({
             </div>
           </div>
         ) : (
-          <p role="status">Carregando seus registros…</p>
+          <LoadingStatus>Carregando seus registros…</LoadingStatus>
         )}
       </div>
     );
@@ -1159,7 +1160,7 @@ function ProductShell({
           ) : page === 'calendar' ? (
             <CalendarPage workspace={workspace} open={open} />
           ) : page === 'analytics' ? (
-            <Suspense fallback={<p role="status">Carregando análises…</p>}>
+            <Suspense fallback={<LoadingStatus>Carregando análises…</LoadingStatus>}>
               {variant === 'web' ? (
                 analyticsDetail ? (
                   <>
@@ -1183,7 +1184,7 @@ function ProductShell({
               )}
             </Suspense>
           ) : page.startsWith('pm-') ? (
-            <Suspense fallback={<p role="status">Carregando Polymarket…</p>}>
+            <Suspense fallback={<LoadingStatus>Carregando Polymarket…</LoadingStatus>}>
               {page === 'pm-favorites' ? (
                 <PolymarketGlobalPage key="favorites" onlyFavorites />
               ) : page === 'pm-simulation' ? (
@@ -1209,7 +1210,7 @@ function ProductShell({
           ) : reservedPages.has(page) ? (
             <ReservedPage title={pageTitles[page as Page]!.title} />
           ) : page === 'reports' ? (
-            <Suspense fallback={<p role="status">Carregando relatórios…</p>}>
+            <Suspense fallback={<LoadingStatus>Carregando relatórios…</LoadingStatus>}>
               <ReportsPage />
             </Suspense>
           ) : page === 'profile' ? (
@@ -1579,7 +1580,7 @@ function Overview({
           detail={unit ? 'Valor congelado durante o mês' : 'Cadastre os saldos para começar'}
         />
       </div>
-      <Suspense fallback={<p role="status">Carregando gráficos…</p>}>
+      <Suspense fallback={<LoadingStatus>Carregando gráficos…</LoadingStatus>}>
         <OverviewReport
           version={workspace.version}
           workspace={workspace}
