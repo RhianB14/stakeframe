@@ -21585,6 +21585,7 @@
                               "reason": { "type": "string" },
                               "pnl": { "type": "number" },
                               "settledAt": { "type": "number" },
+                              "settlementLoggedAt": { "type": "number" },
                               "exitPending": { "type": "boolean" },
                               "exit": {
                                 "type": "object",
@@ -21760,6 +21761,7 @@
                             "reason": { "type": "string" },
                             "pnl": { "type": "number" },
                             "settledAt": { "type": "number" },
+                            "settlementLoggedAt": { "type": "number" },
                             "exitPending": { "type": "boolean" },
                             "exit": {
                               "type": "object",
@@ -21879,6 +21881,7 @@
                               "reason": { "type": "string" },
                               "pnl": { "type": "number" },
                               "settledAt": { "type": "number" },
+                              "settlementLoggedAt": { "type": "number" },
                               "exitPending": { "type": "boolean" },
                               "exit": {
                                 "type": "object",

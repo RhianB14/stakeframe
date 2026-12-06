@@ -90,6 +90,7 @@ type Entry = {
   reason?: string;
   pnl?: number;
   settledAt?: number;
+  settlementLoggedAt?: number;
   exitPending?: boolean;
   exit?: { filled: number; proceeds: number; fingerprint: string };
   lastEntryAt?: number;
@@ -409,8 +410,15 @@ function BotAccount({
             </div>
           </form>
           <div className="paper-account-status">
-            <strong>{account ? 'Endereço salvo' : 'Endereço pendente'}</strong>
-            <p role="status">{regionStatus}</p>
+            <strong className={account?.verified ? 'paper-profit' : undefined}>
+              {account?.verified
+                ? 'Carteira verificada'
+                : account
+                  ? 'Endereço salvo · verificação pendente'
+                  : 'Carteira desconectada'}
+            </strong>
+            <p role="status">Servidor do site · {regionStatus}</p>
+            <p>Executor na VPS · ainda não conectado</p>
             <small>Ordens reais ainda indisponíveis no StakeFrame.</small>
           </div>
           <details className="paper-account-advanced">
@@ -539,6 +547,11 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
   const [activityFilter, setActivityFilter] = useSavedFilter<
     'all' | 'entries' | 'open' | 'closed' | 'rejected'
   >('pm-bot.activity.' + owner, 'all');
+  const [activityTipster, setActivityTipster] = useSavedFilter(
+    'pm-bot.activity-tipster.' + owner,
+    '',
+  );
+  const [resultsTipster, setResultsTipster] = useSavedFilter('pm-bot.results-tipster.' + owner, '');
   const [activitySearch, setActivitySearch] = useSavedFilter('pm-bot.search.' + owner, '');
   const [pageSize, setPageSize] = useSavedFilter<30 | 50 | 100>('pm-bot.page-size.' + owner, 30);
   const [activityPage, setActivityPage] = useState(0);
@@ -1034,6 +1047,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               entry.stake -
               (entry.entryFees ?? 0),
             settledAt: resolution.at ?? at,
+            settlementLoggedAt: at,
           };
         }
         if (current.startedAt === null || !exits.has(entry.id)) return entry;
@@ -1070,6 +1084,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
             exit,
             pnl: exit.proceeds - entry.stake - (entry.entryFees ?? 0),
             settledAt: at,
+            settlementLoggedAt: at,
           };
         }
         log.push({
@@ -1087,15 +1102,48 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
     });
   });
 
-  const history = [...state.entries].reverse();
+  const timingByTrade = new Map(feed.data?.trades.map((trade) => [trade.id, trade.timing]));
+  const history = state.entries
+    .map((row) => {
+      const timing = timingByTrade.get(row.id);
+      return row.timing || !timing ? row : { ...row, timing };
+    })
+    .reverse();
+  const tipsters = [
+    ...new Map(history.map((row) => [row.wallet.toLowerCase(), row.trader])).entries(),
+  ].sort((a, b) => a[1].localeCompare(b[1], 'pt-BR'));
+  const knownTipsters = new Set(tipsters.map(([id]) => id));
+  function tipsterMatches(row: Entry, wallet: string) {
+    return !knownTipsters.has(wallet) || row.wallet.toLowerCase() === wallet;
+  }
+  function tipsterFilter(value: string, change: (wallet: string) => void) {
+    return (
+      <label className="paper-select">
+        Tipster
+        <select
+          value={knownTipsters.has(value) ? value : ''}
+          onChange={(event) => change(event.target.value)}
+        >
+          <option value="">Todos os tipsters</option>
+          {tipsters.map(([id, name]) => (
+            <option value={id} key={id}>
+              {shortTipster(name)}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  }
   const entries = history.filter((row) => !row.reason);
   const rejected = history.filter((row) => row.reason);
   const openEntries = entries.filter((row) => row.pnl === undefined);
-  const openStake = openEntries.reduce((total, row) => {
-    const shares = row.stake * row.odd;
-    const remainingRatio = shares > 0 ? Math.max(0, 1 - (row.exit?.filled ?? 0) / shares) : 0;
-    return total + (row.stake + (row.entryFees ?? 0)) * remainingRatio;
-  }, 0);
+  const openStake = openEntries
+    .filter((row) => tipsterMatches(row, resultsTipster))
+    .reduce((total, row) => {
+      const shares = row.stake * row.odd;
+      const remainingRatio = shares > 0 ? Math.max(0, 1 - (row.exit?.filled ?? 0) / shares) : 0;
+      return total + (row.stake + (row.entryFees ?? 0)) * remainingRatio;
+    }, 0);
   const activityOptions = [
     { key: 'all', label: 'Todas', rows: history },
     { key: 'entries', label: 'Entradas', rows: entries },
@@ -1106,10 +1154,12 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
   const selectedActivity =
     activityOptions.find((option) => option.key === activityFilter) ?? activityOptions[0];
   const searchTerm = activitySearch.trim().toLocaleLowerCase('pt-BR');
-  const visibleActivity = selectedActivity.rows.filter((row) =>
-    [row.market, row.sport, row.side, row.trader, row.wallet, row.reason].some((value) =>
-      value?.toLocaleLowerCase('pt-BR').includes(searchTerm),
-    ),
+  const visibleActivity = selectedActivity.rows.filter(
+    (row) =>
+      tipsterMatches(row, activityTipster) &&
+      [row.market, row.sport, row.side, row.trader, row.wallet, row.reason].some((value) =>
+        value?.toLocaleLowerCase('pt-BR').includes(searchTerm),
+      ),
   );
   const pageCount = Math.max(1, Math.ceil(visibleActivity.length / pageSize));
   const currentPage = Math.min(activityPage, pageCount - 1);
@@ -1125,9 +1175,9 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
     { id: 'month', label: 'Este mês', rows: monthly },
     { id: 'all', label: 'Todo o período', rows: settled },
   ] as const;
-  const resultRows = [
-    ...(resultOptions.find(({ id }) => id === resultPeriod)?.rows ?? settled),
-  ].sort((a, b) => (a.settledAt ?? 0) - (b.settledAt ?? 0));
+  const resultRows = [...(resultOptions.find(({ id }) => id === resultPeriod)?.rows ?? settled)]
+    .filter((row) => tipsterMatches(row, resultsTipster))
+    .sort((a, b) => (a.settledAt ?? 0) - (b.settledAt ?? 0));
   const result = summarize(resultRows);
   let balance = 0;
   const curve = [
@@ -1192,8 +1242,6 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               <th scope="col">Horário</th>
               <th scope="col">Esporte</th>
               <th scope="col">Jogo</th>
-              {activity && <th scope="col">Início do jogo / Momento</th>}
-              <th scope="col">Seleção</th>
               <th scope="col">Tipster</th>
               <th scope="col">Odd</th>
               <th scope="col">Valor apostado</th>
@@ -1213,26 +1261,34 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                     recommendationSportOf({ eventSlug: '', title: row.market })?.label ??
                     '—'}
                 </td>
-                <td>{row.market}</td>
-                {activity && (
-                  <td>
-                    {row.timing ? (
-                      <>
-                        {day.format(new Date(row.timing.startsAt)).split('-').reverse().join('/')}{' '}
-                        {time.format(new Date(row.timing.startsAt))}
-                        <br />
-                        {row.timing.phase === 'live'
-                          ? 'Ao vivo'
-                          : row.timing.phase === 'pregame'
-                            ? 'Pré-jogo'
-                            : 'Momento não confirmado'}
-                      </>
-                    ) : (
-                      '—'
-                    )}
-                  </td>
-                )}
-                <td>{row.side}</td>
+                <td>
+                  {row.market}
+                  <span className="paper-selection"> · {row.side}</span>
+                  {activity && (
+                    <small className="paper-game-time">
+                      {row.timing ? (
+                        <>
+                          <time dateTime={row.timing.startsAt}>
+                            {day
+                              .format(new Date(row.timing.startsAt))
+                              .split('-')
+                              .reverse()
+                              .join('/')}{' '}
+                            {time.format(new Date(row.timing.startsAt))}
+                          </time>
+                          {' · '}
+                          {row.timing.phase === 'live'
+                            ? 'Ao vivo'
+                            : row.timing.phase === 'pregame'
+                              ? 'Pré-jogo'
+                              : 'Momento não confirmado'}
+                        </>
+                      ) : (
+                        'Horário do jogo indisponível'
+                      )}
+                    </small>
+                  )}
+                </td>
                 <td>
                   <a href={`#/polymarket/tipster/${row.wallet}`} title={row.trader}>
                     {shortTipster(row.trader)}
@@ -1262,6 +1318,16 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                           : row.exitPending
                             ? 'Saída aguardando liquidez'
                             : 'Em aberto')}
+                    {row.pnl !== undefined && (
+                      <small
+                        className={
+                          row.pnl > 0 ? 'paper-profit' : row.pnl < 0 ? 'paper-loss' : undefined
+                        }
+                      >
+                        {row.pnl > 0 ? '+' : ''}
+                        {currency.format(row.pnl)}
+                      </small>
+                    )}
                   </td>
                 ) : (
                   <td>
@@ -1682,6 +1748,10 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                       <option value={100}>100</option>
                     </select>
                   </label>
+                  {tipsterFilter(activityTipster, (wallet) => {
+                    setActivityTipster(wallet);
+                    setActivityPage(0);
+                  })}
                 </div>
                 {showPositions(
                   visibleActivity.slice(currentPage * pageSize, (currentPage + 1) * pageSize),
@@ -1725,19 +1795,22 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               <h2>Desempenho simulado</h2>
               <p>Posições encerradas · Taxas estimadas quando informadas pelo mercado</p>
             </div>
-            <label className="paper-select">
-              Período
-              <select
-                value={resultPeriod}
-                onChange={(event) => setResultPeriod(event.target.value as typeof resultPeriod)}
-              >
-                {resultOptions.map(({ id, label }) => (
-                  <option key={id} value={id}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <div className="paper-toggle">
+              {tipsterFilter(resultsTipster, setResultsTipster)}
+              <label className="paper-select">
+                Período
+                <select
+                  value={resultPeriod}
+                  onChange={(event) => setResultPeriod(event.target.value as typeof resultPeriod)}
+                >
+                  {resultOptions.map(({ id, label }) => (
+                    <option key={id} value={id}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
           </div>
           <div className="paper-metrics paper-results">
             {botAccount?.verified && walletAddress([botAccount.address]) && (

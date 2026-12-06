@@ -1,3 +1,4 @@
+import { startPaperTelegram } from './polymarket-paper-telegram.js';
 import { createServer } from 'node:http';
 import {
   createDatabase,
@@ -53,9 +54,11 @@ async function main() {
   // disponível na página privada da conta.
   const telegram = readTelegramConfig(process.env);
   const polymarketTelegram = readPolymarketTelegramConfig(process.env, telegram);
+  let paperTelegram: ReturnType<typeof startPaperTelegram> | undefined;
   const reports = telegram ? startReportCadence(database, telegram) : undefined;
   try {
     await assertRecoveryReviewed(database);
+    if (polymarketTelegram) paperTelegram = startPaperTelegram(database, polymarketTelegram);
     boss = await startWorker(connectionString, 'pgboss', (error) => {
       telemetry.captureError(error, { stage: 'queue' });
     });
@@ -86,6 +89,7 @@ async function main() {
     await rankingIngest?.stop();
     await polymarketAlerts.stop();
     await reports?.stop();
+    await paperTelegram?.stop();
     await boss?.stop({ graceful: false });
     await database.close();
     telemetry.captureError(error, { stage: 'startup' });
@@ -152,6 +156,7 @@ async function main() {
       .then(() => rankingIngest?.stop())
       .then(() => polymarketAlerts.stop())
       .then(() => reports?.stop())
+      .then(() => paperTelegram?.stop())
       .then(() => boss.stop({ graceful: true, timeout: 10_000 }))
       .finally(async () => {
         await telemetry.shutdown();
