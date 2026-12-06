@@ -130,6 +130,8 @@ const SKIN_PALETTE = new Set([
   '#e54a9b',
   '#04b5d1',
   '#17b8a6',
+  '#60d36a',
+  '#ff6b73',
   '#8bc927',
   '#0d0d0d',
   '#191919',
@@ -732,17 +734,21 @@ describe('casca do produto (STK-F2-18)', () => {
       'calendar',
       'finance',
       'analytics',
-      'hedge',
       'settings',
       'pm-global',
       'pm-favorites',
       'pm-telegram',
       'pm-simulation',
+      'pm-bot-account',
+      'pm-bot-settings',
+      'pm-bot-activate',
+      'pm-bot-results',
     ];
     for (const id of shellRoutes) {
       expect(declared, `Page não declara '${id}' (sidebar)`).toContain(id);
       expect(appShell, `sidebar sem rota '${id}'`).toContain(`['${id}'`);
     }
+    expect(appShell).not.toContain("['hedge'");
     // `imports` é rota por hash e não aparece no menu — declarada, sem item.
     expect(declared).toContain('imports');
     expect(used).not.toContain('imports');

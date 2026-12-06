@@ -219,11 +219,11 @@
 }
 
 .paper-profit {
-  color: #60d36a;
+  color: var(--web-profit);
 }
 
 .paper-loss {
-  color: #ff6b73;
+  color: var(--web-loss);
 }
 
 .paper-account-steps {

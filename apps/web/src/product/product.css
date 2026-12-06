@@ -4530,7 +4530,7 @@
   white-space: nowrap;
 }
 .calendar-grid button.calendar-day.is-positive {
-  --calendar-result-color: #60d36a;
+  --calendar-result-color: var(--web-profit);
 }
 .calendar-grid button.calendar-day.is-negative {
   --calendar-result-color: var(--web-avatar-red);

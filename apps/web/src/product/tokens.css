@@ -70,6 +70,8 @@
   --web-sport-basketball: #e85c6e;
   --web-avatar-cyan: #04b5d1;
   --web-avatar-green: #17b8a6;
+  --web-profit: #60d36a;
+  --web-loss: #ff6b73;
   --web-avatar-lime: #8bc927;
 
   /* Original BetTrack web skin values, registered here instead of in component CSS. */
