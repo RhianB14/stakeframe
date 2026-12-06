@@ -2,7 +2,6 @@ import { LoadingStatus } from '../components/ui/loading-status.js';
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  POLYMARKET_FAVORITES_LIMIT,
   polymarketFavoriteCreatedSchema,
   polymarketFavoritesResponseSchema,
   polymarketTradeFeedSchema,
@@ -50,7 +49,7 @@ export function FavoriteButton({ proxyWallet }: { proxyWallet: string }) {
       ),
   });
   const isFavorite = favorites.data?.favorites.some((item) => item.proxyWallet === proxyWallet);
-  const atLimit = favorites.data ? favorites.data.used >= POLYMARKET_FAVORITES_LIMIT : false;
+  const atLimit = favorites.data?.limit != null && favorites.data.used >= favorites.data.limit;
   if (isFavorite) return <span className="muted">Favorito</span>;
   return (
     <>

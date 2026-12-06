@@ -121,16 +121,20 @@ function formatAccountingBRL(value: string): string {
 }
 
 /** BRL remains the accounting currency; other currencies are approximate display conversions. */
-export function formatDisplayMoney(value: string | null | undefined): string {
+export function formatDisplayMoney(
+  value: string | null | undefined,
+  currency?: DisplayPreferences['currency'],
+): string {
   if (value == null) return '—';
   const preferences = readDisplayPreferences();
-  if (preferences.currency === 'BRL') return formatAccountingBRL(value);
-  const rate = referenceRates?.rates[preferences.currency];
+  const displayCurrency = currency ?? preferences.currency;
+  if (displayCurrency === 'BRL') return formatAccountingBRL(value);
+  const rate = referenceRates?.rates[displayCurrency];
   if (typeof rate !== 'number' || !Number.isFinite(rate)) return formatAccountingBRL(value);
   const locale = preferences.language === 'pt-BR' ? 'pt-BR' : 'en-US';
   const converted = new Intl.NumberFormat(locale, {
     style: 'currency',
-    currency: preferences.currency,
+    currency: displayCurrency,
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(Number(value) * rate);

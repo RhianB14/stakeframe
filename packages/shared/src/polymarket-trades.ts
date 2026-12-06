@@ -14,6 +14,60 @@ export const polymarketTradeSchema = z.object({
   quantity: amount,
 });
 export type PolymarketTrade = z.infer<typeof polymarketTradeSchema>;
+const paperSnapshot = z.object({
+  settings: z.record(z.string(), z.number().finite()),
+  startedAt: z.number().int().nullable(),
+  entries: z.array(
+    z.object({
+      id: z.string(),
+      token: z.string(),
+      wallet: z.string(),
+      market: z.string(),
+      sport: z.string().optional(),
+      side: z.string(),
+      trader: z.string(),
+      at: z.number(),
+      odd: z.number(),
+      stake: z.number(),
+      reason: z.string().optional(),
+      pnl: z.number().optional(),
+      settledAt: z.number().optional(),
+      exitPending: z.boolean().optional(),
+      exit: z
+        .object({ filled: z.number(), proceeds: z.number(), fingerprint: z.string() })
+        .optional(),
+      lastEntryAt: z.number().optional(),
+      entryFees: z.number().optional(),
+      feeSchedule: z.object({ rate: amount.max(1), exponent: amount.max(10) }).optional(),
+      timing: z
+        .object({ startsAt: z.iso.datetime(), phase: z.enum(['pregame', 'live', 'unknown']) })
+        .optional(),
+    }),
+  ),
+  log: z
+    .array(
+      z.object({
+        at: z.number(),
+        title: z.string(),
+        detail: z.string().optional(),
+        lines: z.array(z.string()).optional(),
+      }),
+    )
+    .optional(),
+  reinforcementSeen: z.array(z.string()).optional(),
+  reinforcementPending: z.record(z.string(), z.number()).optional(),
+});
+export const polymarketPaperStateSchema = z.object({
+  revision: z.number().int().nonnegative(),
+  saved: z.boolean().optional(),
+  state: paperSnapshot.nullable(),
+});
+export const polymarketPaperStateUpdateSchema = polymarketPaperStateSchema
+  .omit({ saved: true })
+  .extend({
+    state: paperSnapshot,
+  });
+
 export const polymarketTradeAlertModeSchema = z.enum(['off', 'all', 'above-average']);
 export type PolymarketTradeAlertMode = z.infer<typeof polymarketTradeAlertModeSchema>;
 export const polymarketTradeAlertSchema = z.object({ mode: polymarketTradeAlertModeSchema });
@@ -41,6 +95,10 @@ export const polymarketTradeFeedSchema = z.object({
   trades: z
     .array(
       polymarketTradeSchema.extend({
+        fee: z.object({ rate: amount.max(1), exponent: amount.max(10) }).optional(),
+        timing: z
+          .object({ startsAt: z.iso.datetime(), phase: z.enum(['pregame', 'live', 'unknown']) })
+          .optional(),
         tags: z.array(z.object({ slug: z.string(), label: z.string() })),
         exposure: z.object({ multiple: amount, sample: z.number().int().positive() }).nullable(),
       }),
@@ -58,3 +116,53 @@ export const polymarketRegionCheckSchema = z.object({
   status: z.enum(['allowed', 'blocked', 'unavailable']),
   country: z.string().length(2).nullable(),
 });
+
+export const polymarketWalletVerificationSchema = z.discriminatedUnion('status', [
+  z.object({
+    status: z.literal('verified'),
+    wallet: z.string().regex(/^0x[0-9a-f]{40}$/i),
+    signer: z.string().regex(/^0x[0-9a-f]{40}$/i),
+    walletType: z.number().int(),
+  }),
+  z.object({ status: z.enum(['invalid', 'unverified']) }),
+]);
+
+export const polymarketWalletBalanceSchema = z.object({
+  asset: z.enum(['pUSD', 'USDC']).optional(),
+  balance: z
+    .string()
+    .regex(/^\d+(?:\.\d+)?$/)
+    .nullable(),
+});
+
+export const polymarketPaperTokenPattern = /^(?:\d{1,78}|0x[0-9a-f]{1,64})$/i;
+
+export const polymarketPaperBooksInputSchema = z.object({
+  tokens: z.array(z.string().regex(polymarketPaperTokenPattern)).min(1).max(250),
+});
+
+export const polymarketPaperResolutionsSchema = z.array(
+  z.object({
+    token: z.string().regex(polymarketPaperTokenPattern),
+    payout: amount.max(1),
+    resolvedAt: z.iso.datetime().nullable(),
+  }),
+);
+
+const bookLevelValue = z
+  .string()
+  .regex(/^\d+(?:\.\d+)?$/)
+  .max(30);
+export const polymarketPaperBooksSchema = z
+  .array(
+    z.object({
+      asset_id: z.string().regex(polymarketPaperTokenPattern),
+      asks: z.array(z.object({ price: bookLevelValue, size: bookLevelValue })).max(10000),
+      bids: z
+        .array(z.object({ price: bookLevelValue, size: bookLevelValue }))
+        .max(10000)
+        .optional(),
+      min_order_size: bookLevelValue,
+    }),
+  )
+  .max(250);

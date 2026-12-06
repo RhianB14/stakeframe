@@ -3,7 +3,6 @@ import {
   ALERT_DEFAULT_DAILY_LIMIT,
   ALERT_DEFAULT_THRESHOLD,
   ALERT_WINDOW_MINUTES,
-  POLYMARKET_FAVORITES_LIMIT,
   rankingCompleteness,
   rankingSample,
   type PolymarketRanking,
@@ -85,7 +84,7 @@ const favoritesPayload = (
     userName: `trader_${index + 1}`,
     createdAt: '2026-09-29T12:00:00.000Z',
   })),
-  limit: POLYMARKET_FAVORITES_LIMIT,
+  limit: null,
   used: count,
   alertEnabled,
   alertThreshold: threshold,
@@ -192,35 +191,19 @@ async function openFavorites(
     .waitFor({ state: 'visible' });
 }
 
-test('a tela mostra o uso do teto de favoritos e diz que o excedente é RECUSADO', async ({
+test('a tela lista mais de dez favoritos e mantém a ação de adicionar disponível', async ({
   page,
 }) => {
   await openFavorites(page, {
     ranking: rankingPayload(),
-    favorites: favoritesPayload(3, false),
+    favorites: favoritesPayload(12, false),
   });
   await expect(
     page.getByRole('heading', { name: 'Favoritos do ranking Polymarket' }),
   ).toBeVisible();
-  // A contagem vem do contrato, e a tela escreve o texto do contrato. Ela
-  // aparece em DOIS lugares por desenho — a etiqueta do cabeçalho (que some no
-  // mobile) e o rodapé da lista (que não some) — e a asserção é EXATA sobre o
-  // rodapé, que é o que o usuário confere nos dois tamanhos de tela.
-  await expect(page.getByText('3 de 10 favoritos', { exact: true })).toBeVisible();
-  // Abaixo do teto, não há aviso de limite.
-  await expect(page.getByText(/Limite de 10 favoritos atingido/)).toHaveCount(0);
-
-  // Com os dez ocupados, o aviso aparece e promete REMOVER, nunca "carregar mais".
-  await openFavorites(page, {
-    ranking: rankingPayload(),
-    favorites: favoritesPayload(POLYMARKET_FAVORITES_LIMIT, false),
-  });
-  const notice = page.getByText(/Limite de 10 favoritos atingido/).first();
-  await expect(notice).toBeVisible();
-  await expect(notice).toContainText(/remova um favorito/i);
-  const rendered = (await page.locator('body').innerText()).toLowerCase();
-  expect(rendered).not.toContain('carregar mais');
-  expect(rendered).not.toContain('ver mais');
+  await expect(page.getByText('12 favoritos', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText(/Limite de .* favoritos atingido/)).toHaveCount(0);
+  await expect(page.getByRole('link', { name: /trader_12/ })).toBeVisible();
 });
 
 test('a lista de favoritos mostra a carteira pública e nada derivado', async ({ page }) => {

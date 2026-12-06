@@ -10,7 +10,6 @@ import {
   computeCompositeScore,
   defaultAlertConfig,
   decideAlert,
-  favoritesAdmit,
   isQuietHour,
   localDayIn,
   netActivity,
@@ -113,10 +112,40 @@ export function createPolymarketAlertsService(database: Database) {
    * viaja na resposta para que a tela escreva um número do contrato em vez de
    * um número digitado no componente.
    */
+  async function paperState(
+    context: OrganizationContext,
+    update?: { revision: number; state: unknown },
+  ) {
+    return write(context, async (client) => {
+      let saved = false;
+      if (update) {
+        const written = await client.query(
+          `insert into core.onboarding_state (user_id, organization_id, polymarket_paper_state)
+           values ($1, $2, $4::jsonb)
+           on conflict (user_id) do update set polymarket_paper_state = excluded.polymarket_paper_state
+           where core.onboarding_state.organization_id = $2
+             and coalesce((core.onboarding_state.polymarket_paper_state->>'revision')::integer, 0) = $3`,
+          [
+            context.userId,
+            context.organizationId,
+            update.revision,
+            JSON.stringify({ revision: update.revision + 1, state: update.state }),
+          ],
+        );
+        saved = written.rowCount === 1;
+      }
+      const result = await client.query<{ snapshot: { revision: number; state: unknown } }>(
+        'select polymarket_paper_state as snapshot from core.onboarding_state where user_id=$1 and organization_id=$2',
+        [context.userId, context.organizationId],
+      );
+      return { ...(result.rows[0]?.snapshot ?? { revision: 0, state: null }), saved };
+    });
+  }
+
   async function listFavorites(
     context: OrganizationContext,
     userId: string,
-  ): Promise<{ favorites: PolymarketFavorite[]; limit: number; used: number }> {
+  ): Promise<{ favorites: PolymarketFavorite[]; limit: number | null; used: number }> {
     return read(context, async (client) => {
       const rows = (
         await client.query<FavoriteRow>(
@@ -129,7 +158,7 @@ export function createPolymarketAlertsService(database: Database) {
       ).rows;
       return {
         favorites: rows.map(favoriteOf),
-        limit: POLYMARKET_FAVORITES_LIMIT,
+        limit: null,
         used: rows.length,
       };
     });
@@ -162,15 +191,6 @@ export function createPolymarketAlertsService(database: Database) {
           [userId, wallet],
         )
       ).rows[0];
-      const used = (
-        await client.query<{ n: string }>(
-          `select count(*)::text as n from integration.polymarket_favorite
-            where organization_id=${ORG} and user_id=$1`,
-          [userId],
-        )
-      ).rows[0]!.n;
-      const decision = favoritesAdmit({ used: Number(used), alreadyFavorite: Boolean(existing) });
-      if (!decision.admitted) throw new PolymarketAlertsError('FAVORITES_LIMIT_REACHED');
       if (existing) return { favorite: favoriteOf(existing), created: false };
       const inserted = (
         await client.query<{ id: string }>(
@@ -634,6 +654,7 @@ export function createPolymarketAlertsService(database: Database) {
   }
 
   return {
+    paperState,
     listFavorites,
     addFavorite,
     removeFavorite,

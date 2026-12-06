@@ -1,6 +1,7 @@
+import { paperBookExit, paperBookFill, type PaperFee } from './polymarket-paper-fill.js';
 import { recommendationSportOf } from './polymarket-sports.js';
 import { useSavedFilter } from './saved-filter.js';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   CartesianGrid,
   Line,
@@ -16,7 +17,13 @@ import {
   polymarketFavoritesResponseSchema,
   polymarketProfileSchema,
   polymarketTradeFeedSchema,
+  polymarketPaperBooksSchema,
+  polymarketPaperResolutionsSchema,
+  polymarketPaperStateSchema,
+  polymarketPaperTokenPattern,
   polymarketRegionCheckSchema,
+  polymarketWalletVerificationSchema,
+  polymarketWalletBalanceSchema,
 } from '@stakeframe/shared';
 import { Button } from '../components/ui/button.js';
 import { request } from './api.js';
@@ -24,7 +31,17 @@ import './polymarket-bot.css';
 
 export type BotPage = 'pm-bot-account' | 'pm-bot-settings' | 'pm-bot-activate' | 'pm-bot-results';
 
-const defaults = { stake: 5, minOdd: 1.15, maxOdd: 3, maxOpen: 0, maxExposure: 0, maxOddDrop: 0 };
+const defaults = {
+  stake: 5,
+  minOdd: 1.15,
+  maxOdd: 3,
+  maxOpen: 0,
+  maxExposure: 0,
+  maxOddDrop: 0,
+  reinforcementMin: 0,
+  maxPositionStake: 10,
+  minExitPrice: 0,
+};
 const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' });
 const odds = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const day = new Intl.DateTimeFormat('en-CA', {
@@ -46,8 +63,10 @@ const logTime = new Intl.DateTimeFormat('pt-BR', {
 });
 const logIcons: Readonly<Record<string, string>> = {
   'Entrada simulada': '🎯',
+  'Reforço simulado': '➕',
   'Entrada descartada': '⏭️',
   'Posição encerrada': '✅',
+  'Saída parcial simulada': '↘️',
   Monitoramento: '♻️',
   'Modo teste iniciado': '🧪',
   'Simulação pausada': '⏸️',
@@ -55,6 +74,9 @@ const logIcons: Readonly<Record<string, string>> = {
 };
 type LogEvent = { at: number; title: string; detail?: string; lines?: string[] };
 type Entry = {
+  feeSchedule?: PaperFee | undefined;
+  entryFees?: number | undefined;
+  timing?: { startsAt: string; phase: 'pregame' | 'live' | 'unknown' } | undefined;
   id: string;
   token: string;
   wallet: string;
@@ -68,12 +90,17 @@ type Entry = {
   reason?: string;
   pnl?: number;
   settledAt?: number;
+  exitPending?: boolean;
+  exit?: { filled: number; proceeds: number; fingerprint: string };
+  lastEntryAt?: number;
 };
 type State = {
   settings: typeof defaults;
   startedAt: number | null;
   entries: Entry[];
   log?: LogEvent[];
+  reinforcementSeen?: string[];
+  reinforcementPending?: Record<string, number>;
 };
 
 function readState(key: string): State {
@@ -162,24 +189,38 @@ function BotWallet() {
   );
 }
 
-function BotAccount({ owner }: { owner: string }) {
-  const key = 'stakeframe.paper-bot.account.' + owner;
-  const [account, setAccount] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem(key) ?? 'null') as {
-        address: string;
-        type: string;
-        signer?: string;
-      } | null;
-    } catch {
-      return null;
-    }
-  });
+type BotAccountDetails = { address: string; type: string; signer?: string; verified?: boolean };
+
+function accountStorageKey(owner: string) {
+  return 'stakeframe.paper-bot.account.' + owner;
+}
+
+function readBotAccount(owner: string): BotAccountDetails | null {
+  try {
+    return JSON.parse(
+      localStorage.getItem(accountStorageKey(owner)) ?? 'null',
+    ) as BotAccountDetails | null;
+  } catch {
+    return null;
+  }
+}
+
+function BotAccount({
+  owner,
+  account,
+  setAccount,
+}: {
+  owner: string;
+  account: BotAccountDetails | null;
+  setAccount: (account: BotAccountDetails) => void;
+}) {
+  const key = accountStorageKey(owner);
   const region = useQuery({
     queryKey: ['polymarket', 'execution-region', owner],
     queryFn: ({ signal }) =>
       request('/api/v1/polymarket/execution-region', polymarketRegionCheckSchema, { signal }),
-    enabled: false,
+    enabled: Boolean(account?.address),
+    staleTime: 60_000,
     retry: false,
   });
   const regionStatus = region.isFetching
@@ -197,22 +238,18 @@ function BotAccount({ owner }: { owner: string }) {
           : 'Região do servidor ainda não verificada.';
   const [walletType, setWalletType] = useState(account?.type ?? 'unknown');
   const [message, setMessage] = useState('');
+  const [verifying, setVerifying] = useState(false);
   return (
     <section className="panel paper-panel paper-account">
       <h2>Carteira da conta</h2>
       <p>O modo teste funciona sem carteira.</p>
-      <div className="paper-account-steps">
+      <div className="paper-account-connect">
         <section aria-labelledby="paper-account-identify">
-          <h3 id="paper-account-identify">1. Identificar a conta</h3>
-          <ol className="paper-account-guide">
-            <li>Abra o menu do perfil na Polymarket.</li>
-            <li>Copie o endereço da carteira da conta, que começa com 0x.</li>
-            <li>Cole o endereço abaixo e informe o tipo de carteira, se souber.</li>
-          </ol>
+          <h3 id="paper-account-identify">Conexão da conta</h3>
           <form
             className="paper-config paper-account-form"
             onChange={() => setMessage('')}
-            onSubmit={(event) => {
+            onSubmit={async (event) => {
               event.preventDefault();
               const form = new FormData(event.currentTarget);
               const address = String(form.get('wallet')).trim();
@@ -237,16 +274,62 @@ function BotAccount({ owner }: { owner: string }) {
                 signerInput.reportValidity();
                 return;
               }
-              const details = { address, type: walletType, signer };
+              const keyField = event.currentTarget.elements.namedItem(
+                'privateKey',
+              ) as HTMLInputElement;
+              const secret = keyField.value.trim();
+              let details: BotAccountDetails = {
+                address,
+                type: walletType,
+                signer,
+                verified:
+                  account?.verified === true &&
+                  account.address.toLowerCase() === address.toLowerCase(),
+              };
+              if (secret) {
+                const normalized = secret.startsWith('0x') ? secret : '0x' + secret;
+                if (!/^0x[0-9a-f]{64}$/i.test(normalized)) {
+                  setMessage('Informe uma chave privada hexadecimal válida.');
+                  return;
+                }
+                keyField.value = '';
+                setVerifying(true);
+                try {
+                  const result = await request(
+                    '/api/v1/polymarket/verify-wallet',
+                    polymarketWalletVerificationSchema,
+                    {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ wallet: address, key: normalized }),
+                    },
+                  );
+                  if (result.status !== 'verified') {
+                    setMessage('A Polymarket não confirmou a conexão com essa chave e endereço.');
+                    return;
+                  }
+                  const type = ['eoa', 'proxy', 'safe', 'deposit'][result.walletType] ?? 'unknown';
+                  details = { address: result.wallet, type, signer: result.signer, verified: true };
+                  setWalletType(type);
+                } catch {
+                  setMessage('Não foi possível verificar a carteira no servidor.');
+                  return;
+                } finally {
+                  setVerifying(false);
+                }
+              }
               try {
                 const remember = form.has('remember');
                 if (remember) localStorage.setItem(key, JSON.stringify(details));
                 else localStorage.removeItem(key);
                 setAccount(details);
+                if (account?.address) void region.refetch();
                 setMessage(
-                  remember
-                    ? 'Dados públicos salvos neste navegador.'
-                    : 'Dados mantidos apenas enquanto esta tela estiver aberta.',
+                  secret
+                    ? 'Carteira autenticada para leitura. Chave privada descartada após a verificação.'
+                    : remember
+                      ? 'Dados públicos salvos neste navegador.'
+                      : 'Dados mantidos apenas enquanto esta tela estiver aberta.',
                 );
               } catch {
                 setMessage('O navegador não permitiu salvar os dados.');
@@ -254,7 +337,23 @@ function BotAccount({ owner }: { owner: string }) {
             }}
           >
             <label>
-              <span>Endereço público da conta</span>
+              <span>Chave privada</span>
+              <input
+                name="privateKey"
+                type="password"
+                placeholder="0x…"
+                autoComplete="off"
+                spellCheck={false}
+                disabled={verifying}
+              />
+              <small>
+                Opcional para salvar o endereço. Ao verificar, a chave é usada uma vez pelo servidor
+                e não é armazenada.
+              </small>
+            </label>
+            <label>
+              <span>Endereço do perfil Polymarket</span>
+              <small>Na Polymarket, abra Settings → Profile → Address e copie o endereço 0x.</small>
               <input
                 name="wallet"
                 placeholder="0x…"
@@ -265,108 +364,142 @@ function BotAccount({ owner }: { owner: string }) {
                 onInput={(event) => event.currentTarget.setCustomValidity('')}
               />
             </label>
-            <label>
-              <span>Tipo de carteira</span>
-              <select
-                name="type"
-                value={walletType}
-                onChange={(event) => setWalletType(event.target.value)}
-              >
-                <option value="unknown">A confirmar</option>
-                <option value="deposit">Deposit Wallet</option>
-                <option value="proxy">Proxy Wallet</option>
-                <option value="safe">Safe Wallet</option>
-                <option value="eoa">Carteira externa (EOA)</option>
-              </select>
-            </label>
-            {walletType === 'deposit' && (
+            <details className="paper-account-advanced">
+              <summary>Configuração avançada</summary>
               <label>
-                <span>Endereço público do assinante da sessão</span>
-                <input
-                  name="signer"
-                  placeholder="0x…"
-                  defaultValue={account?.signer}
-                  autoComplete="off"
-                  spellCheck={false}
-                  onInput={(event) => event.currentTarget.setCustomValidity('')}
-                />
-                <small>
-                  Use o endereço do assinante separado que será autorizado na Polymarket.
-                </small>
+                <span>Tipo de carteira</span>
+                <select
+                  name="type"
+                  value={walletType}
+                  onChange={(event) => setWalletType(event.target.value)}
+                >
+                  <option value="unknown">A confirmar</option>
+                  <option value="deposit">Deposit Wallet</option>
+                  <option value="proxy">Proxy Wallet</option>
+                  <option value="safe">Safe Wallet</option>
+                  <option value="eoa">Carteira externa (EOA)</option>
+                </select>
               </label>
-            )}
+              {walletType === 'deposit' && (
+                <label>
+                  <span>Endereço público do assinante da sessão</span>
+                  <input
+                    name="signer"
+                    placeholder="0x…"
+                    defaultValue={account?.signer}
+                    autoComplete="off"
+                    spellCheck={false}
+                    onInput={(event) => event.currentTarget.setCustomValidity('')}
+                  />
+                  <small>
+                    Use o endereço do assinante separado que será autorizado na Polymarket.
+                  </small>
+                </label>
+              )}
+            </details>
             <label className="paper-account-remember">
               <input type="checkbox" name="remember" defaultChecked />
               Lembrar os dados públicos neste navegador
             </label>
             <div className="paper-config-actions">
-              <Button type="submit">Salvar dados</Button>
+              <Button type="submit" disabled={verifying}>
+                {verifying ? 'Verificando…' : 'Salvar e verificar'}
+              </Button>
               {message && <span role="status">{message}</span>}
             </div>
           </form>
-          <p>
-            <strong>
-              {account ? 'Conta identificada pelo endereço informado' : 'Endereço pendente'}
-            </strong>
-          </p>
-        </section>
-        <section aria-labelledby="paper-account-authorize">
-          <h3 id="paper-account-authorize">2. Autorizar operações</h3>
-          <p>
-            <strong>Execução automática indisponível</strong>
-          </p>
-          <p role="status">{regionStatus}</p>
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={region.isFetching}
-            onClick={() => void region.refetch()}
-          >
-            Verificar região do servidor
-          </Button>
-          {walletType === 'deposit' ? (
-            <ol className="paper-account-guide">
-              <li>Autorize um assinante separado com escopo CLOB na Deposit Wallet.</li>
-              <li>A chave da sessão deve ficar no armazenamento de segredos da VPS.</li>
-              <li>
-                O servidor precisa validar a autorização, o saldo e as permissões antes de enviar
-                ordens.
-              </li>
-            </ol>
-          ) : (
-            <p>
-              Confirme o tipo de carteira. A autorização por chave de sessão é específica da Deposit
-              Wallet.
-            </p>
-          )}
-          <a
-            href="https://docs.polymarket.com/trading/session-keys"
-            target="_blank"
-            rel="noreferrer"
-          >
-            Guia oficial de autorização por sessão
-          </a>
-          <div>
+          <div className="paper-account-status">
+            <strong>{account ? 'Endereço salvo' : 'Endereço pendente'}</strong>
+            <p role="status">{regionStatus}</p>
+            <small>Ordens reais ainda indisponíveis no StakeFrame.</small>
+          </div>
+          <details className="paper-account-advanced">
+            <summary>Carteira do navegador e ajuda</summary>
+            <BotWallet />
             <a
               href="https://docs.polymarket.com/trading/wallets-auth"
               target="_blank"
               rel="noreferrer"
             >
-              Como identificar o tipo de carteira
+              Guia oficial de carteiras e autenticação
             </a>
-          </div>
-          <BotWallet />
+          </details>
         </section>
       </div>
     </section>
   );
 }
 
-function Metric({ label, value, detail }: { label: string; value: string; detail?: string }) {
+export function PolymarketBankroll({ owner }: { owner: string }) {
+  const account = readBotAccount(owner);
+  return (
+    <section className="bankroll-reference-card">
+      <h2>Banca Polymarket</h2>
+      {account?.verified && walletAddress([account.address]) ? (
+        <WalletBalance address={account.address} owner={owner} />
+      ) : (
+        <a href="#pm-bot-account">Conectar conta Polymarket</a>
+      )}
+    </section>
+  );
+}
+
+function WalletBalance({
+  address,
+  owner,
+  asset = 'pUSD',
+}: {
+  address: string;
+  owner: string;
+  asset?: 'pUSD' | 'USDC';
+}) {
+  const balance = useQuery({
+    queryKey: ['polymarket', 'wallet-balance', owner, address.toLowerCase(), asset],
+    queryFn: async ({ signal }) => {
+      const result = await request(
+        '/api/v1/polymarket/wallets/' + encodeURIComponent(address) + '/balance?asset=' + asset,
+        polymarketWalletBalanceSchema,
+        { signal },
+      );
+      if (result.balance === null || (result.asset ?? 'pUSD') !== asset)
+        throw new Error('Balance unavailable');
+      return result.balance;
+    },
+    refetchInterval: 8000,
+    retry: false,
+  });
+  const amount = balance.data === undefined ? '—' : odds.format(Number(balance.data)) + ' ' + asset;
+  const detail = balance.isError
+    ? balance.data === undefined
+      ? 'Saldo indisponível. Tentando novamente.'
+      : 'Último saldo confirmado · atualização indisponível'
+    : balance.dataUpdatedAt
+      ? 'Polygon · atualizado às ' + logTime.format(balance.dataUpdatedAt)
+      : 'Consultando saldo na Polygon…';
+  return <Metric label="Saldo da carteira" value={amount} detail={detail} />;
+}
+
+function shortTipster(name: string) {
+  const address = name.match(/^0x[\da-f]{40}/i)?.[0];
+  if (address) return address.slice(0, 8) + '…' + address.slice(-4);
+  return name.length > 26 ? name.slice(0, 23) + '…' : name;
+}
+
+function Metric({
+  label,
+  value,
+  detail,
+  tone,
+}: {
+  label: string;
+  value: string;
+  detail?: string;
+  tone?: string | undefined;
+}) {
   return (
     <div className="paper-metric">
       <span>{label}</span>
-      <strong>{value}</strong>
+      <strong className={tone}>{value}</strong>
       {detail && <small>{detail}</small>}
     </div>
   );
@@ -385,7 +518,7 @@ function summarize(rows: Entry[]) {
     peak = Math.max(peak, pnl);
     drawdown = Math.max(drawdown, peak - pnl);
     if (result > 0) won += 1;
-    staked += row.stake;
+    staked += row.stake + (row.entryFees ?? 0);
     oddSum += row.odd;
   }
   const pct = (value: number) => value.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%';
@@ -404,10 +537,14 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
   const key = 'stakeframe.paper-bot.v1.' + owner;
   const [state, setState] = useState(() => readState(key));
   const [activityFilter, setActivityFilter] = useSavedFilter<
-    'all' | 'entries' | 'open' | 'rejected'
+    'all' | 'entries' | 'open' | 'closed' | 'rejected'
   >('pm-bot.activity.' + owner, 'all');
   const [activitySearch, setActivitySearch] = useSavedFilter('pm-bot.search.' + owner, '');
+  const [pageSize, setPageSize] = useSavedFilter<30 | 50 | 100>('pm-bot.page-size.' + owner, 30);
+  const [activityPage, setActivityPage] = useState(0);
+  const logRef = useRef<HTMLOListElement>(null);
   const [rulesSaved, setRulesSaved] = useState(false);
+  const [botAccount, setBotAccount] = useState(() => readBotAccount(owner));
   const [resultPeriod, setResultPeriod] = useSavedFilter<'day' | 'month' | 'all'>(
     'pm-bot.results.' + owner,
     'all',
@@ -422,6 +559,66 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
       /* in-memory session */
     }
   }, [key, state]);
+  const [syncStatus, setSyncStatus] = useState<'loading' | 'ready' | 'offline'>('loading');
+  const syncState = useRef(state);
+  syncState.current = state;
+  useEffect(() => {
+    const url = '/api/v1/polymarket/paper-state';
+    const abort = new AbortController();
+    let revision: number | undefined;
+    let synced: State | undefined;
+    let timer: ReturnType<typeof setTimeout>;
+    async function sync() {
+      const local = syncState.current;
+      try {
+        const hasChanges =
+          local.startedAt !== null ||
+          local.entries.length > 0 ||
+          Boolean(local.log?.length) ||
+          JSON.stringify(local.settings) !== JSON.stringify(defaults);
+        const upload = revision !== undefined && local !== synced && (revision > 0 || hasChanges);
+        const snapshot = await request(url, polymarketPaperStateSchema, {
+          signal: AbortSignal.any([abort.signal, AbortSignal.timeout(12_000)]),
+          ...(upload
+            ? {
+                method: 'PUT',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ revision, state: local }),
+              }
+            : {}),
+        });
+        if (abort.signal.aborted) return;
+        if (snapshot.state && (upload || snapshot.revision !== revision)) {
+          const remote = snapshot.state as State;
+          const hydrated = { ...remote, settings: { ...defaults, ...remote.settings } };
+          if (upload && snapshot.saved) {
+            synced = local;
+          } else {
+            if (upload || (revision === undefined && local.entries.length > 0)) {
+              try {
+                localStorage.setItem(key + '.before-sync', JSON.stringify(syncState.current));
+              } catch {
+                /* browser storage unavailable */
+              }
+            }
+            synced = hydrated;
+            setState(hydrated);
+          }
+        }
+        revision = snapshot.revision;
+        setSyncStatus('ready');
+      } catch {
+        if (!abort.signal.aborted) setSyncStatus('offline');
+      } finally {
+        if (!abort.signal.aborted) timer = setTimeout(sync, 4000);
+      }
+    }
+    void sync();
+    return () => {
+      abort.abort();
+      clearTimeout(timer);
+    };
+  }, [owner, key]);
   const favorites = useQuery({
     queryKey: ['polymarket', 'favorites'],
     queryFn: () => request('/api/v1/polymarket/favorites', polymarketFavoritesResponseSchema),
@@ -431,88 +628,225 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
     queryKey: ['polymarket', 'favorites', 'paper-feed'],
     queryFn: ({ signal }) =>
       request('/api/v1/polymarket/favorites/feed', polymarketTradeFeedSchema, { signal }),
-    enabled: active,
+    enabled: active && syncStatus !== 'loading',
     refetchInterval: 8000,
   });
+  const currentBot = useRef(state);
+  const [bookError, setBookError] = useState(false);
   useEffect(() => {
-    if (!feed.data || !favorites.data) return;
+    currentBot.current = state;
+  }, [state]);
+  useEffect(() => {
+    if (!active || !feed.data || !favorites.data) return;
+    const snapshot = currentBot.current;
     const traders = new Map(
       favorites.data.favorites
         .filter((item) => !item.tipsPaused)
-        .map((item) => [item.proxyWallet, item]),
+        .map((item) => [item.proxyWallet.toLowerCase(), item]),
     );
-    const trades = [...feed.data.trades].sort((a, b) => a.timestamp - b.timestamp);
-    const latestByToken = new Map<string, (typeof trades)[number]>();
-    for (const trade of trades) {
-      if (trade.price > 0 && trade.price <= 1) latestByToken.set(trade.tokenId, trade);
-    }
-    setState((current) => {
-      if (current.startedAt === null) return current;
-      const entries = [...current.entries];
-      const seen = new Set(entries.map((entry) => entry.id));
-      const copied = new Set(
-        entries.filter((entry) => !entry.reason).map((entry) => entry.wallet + ':' + entry.token),
-      );
-      let open = entries.filter((entry) => !entry.reason && entry.pnl === undefined).length;
-      let exposure = entries.reduce(
-        (total, entry) =>
-          !entry.reason && entry.pnl === undefined ? total + Math.round(entry.stake * 100) : total,
-        0,
-      );
-      for (const trade of trades) {
-        const trader = traders.get(trade.wallet);
+    const startedAt = snapshot.startedAt;
+    if (startedAt === null) return;
+    const snapshotSeen = new Set([
+      ...snapshot.entries.map((entry) => entry.id),
+      ...(snapshot.reinforcementSeen ?? []),
+    ]);
+    const copied = new Map(
+      snapshot.entries
+        .filter((entry) => !entry.reason)
+        .map((entry) => [entry.wallet.toLowerCase() + ':' + entry.token, entry]),
+    );
+    const trades = [...feed.data.trades]
+      .sort((a, b) => a.timestamp - b.timestamp)
+      .filter((trade) => {
         if (
-          !trader ||
+          !traders.has(trade.wallet.toLowerCase()) ||
           trade.side !== 'BUY' ||
           trade.price <= 0 ||
-          trade.timestamp * 1000 < current.startedAt ||
-          seen.has(trade.id)
+          trade.timestamp * 1000 < startedAt ||
+          snapshotSeen.has(trade.id)
         )
-          continue;
-        const selection = trade.wallet + ':' + trade.tokenId;
-        if (copied.has(selection)) continue;
-        const odd = 1 / trade.price;
-        const { stake, minOdd, maxOdd, maxOpen, maxExposure, maxOddDrop } = current.settings;
-        const latest = latestByToken.get(trade.tokenId);
-        const observedOdd = latest && latest.timestamp > trade.timestamp ? 1 / latest.price : odd;
-        const appliedOdd = maxOddDrop > 0 ? observedOdd : odd;
-        const stakeCents = Math.round(stake * 100);
-        let reason: string | undefined;
-        if (appliedOdd < minOdd || appliedOdd > maxOdd) reason = 'Odd fora da faixa configurada.';
-        else if (maxOddDrop > 0 && odd - observedOdd > maxOddDrop + 1e-9) {
-          reason =
-            'Queda de odd acima da tolerância: ' +
-            odds.format(odd) +
-            ' → ' +
-            odds.format(observedOdd) +
-            '.';
-        } else if (maxOpen > 0 && open >= maxOpen) reason = 'Limite de posições abertas atingido.';
-        else if (maxExposure > 0 && exposure + stakeCents > Math.round(maxExposure * 100)) {
-          reason = 'Limite de exposição simultânea atingido.';
-        }
-        entries.push({
-          id: trade.id,
-          token: trade.tokenId,
-          wallet: trade.wallet,
-          market: trade.market,
-          sport: recommendationSportOf({ eventSlug: trade.eventSlug, title: trade.market })?.label,
-          side: trade.outcome,
-          trader: trader.userName || trade.wallet,
-          at: trade.timestamp * 1000,
-          odd: appliedOdd,
-          stake,
-          ...(reason ? { reason } : {}),
+          return false;
+        const prior = copied.get(trade.wallet.toLowerCase() + ':' + trade.tokenId);
+        return (
+          !prior ||
+          (snapshot.settings.reinforcementMin > 0 &&
+            prior.pnl === undefined &&
+            prior.stake < snapshot.settings.maxPositionStake)
+        );
+      });
+    if (!trades.length) return;
+    const tokens = [
+      ...new Set(
+        trades
+          .map((trade) => trade.tokenId)
+          .filter((token) => polymarketPaperTokenPattern.test(token)),
+      ),
+    ];
+    const controller = new AbortController();
+    async function processTrades() {
+      try {
+        const books = new Map(
+          (tokens.length
+            ? await request('/api/v1/polymarket/paper-books', polymarketPaperBooksSchema, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ tokens }),
+                signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
+              })
+            : []
+          ).map((book) => [book.asset_id, book]),
+        );
+        if (controller.signal.aborted) return;
+        setBookError(false);
+        setState((current) => {
+          if (current.startedAt !== startedAt || current.settings !== snapshot.settings)
+            return current;
+          const entries = [...current.entries];
+          const seen = new Set(entries.map((entry) => entry.id));
+          const reinforcementSeen = new Set(current.reinforcementSeen ?? []);
+          const pending = { ...current.reinforcementPending };
+          const log = [...(current.log ?? [])];
+          const positions = new Map(
+            entries.flatMap((entry, index) =>
+              entry.reason
+                ? []
+                : [[entry.wallet.toLowerCase() + ':' + entry.token, index] as const],
+            ),
+          );
+          let open = entries.filter((entry) => !entry.reason && entry.pnl === undefined).length;
+          let exposure = entries.reduce(
+            (total, entry) =>
+              !entry.reason && entry.pnl === undefined
+                ? total + Math.round((entry.stake + (entry.entryFees ?? 0)) * 100)
+                : total,
+            0,
+          );
+          let changed = false;
+          for (const trade of trades) {
+            if (seen.has(trade.id) || reinforcementSeen.has(trade.id)) continue;
+            const wallet = trade.wallet.toLowerCase();
+            const selection = wallet + ':' + trade.tokenId;
+            const priorIndex = positions.get(selection);
+            const prior = priorIndex === undefined ? undefined : entries[priorIndex];
+            const {
+              minOdd,
+              maxOdd,
+              maxOpen,
+              maxExposure,
+              maxOddDrop,
+              reinforcementMin,
+              maxPositionStake,
+            } = current.settings;
+            let stake = current.settings.stake;
+            if (prior) {
+              if (
+                prior.pnl !== undefined ||
+                prior.exitPending ||
+                reinforcementMin <= 0 ||
+                prior.stake >= maxPositionStake
+              )
+                continue;
+              stake = Math.min(
+                stake,
+                (Math.round(maxPositionStake * 100) - Math.round(prior.stake * 100)) / 100,
+              );
+              if (stake <= 0) continue;
+              reinforcementSeen.add(trade.id);
+              changed = true;
+              pending[selection] = (pending[selection] ?? 0) + trade.price * trade.quantity;
+              if (pending[selection] + 1e-9 < reinforcementMin) continue;
+            }
+            const book = books.get(trade.tokenId);
+            const odd = 1 / trade.price;
+            const minAfterDrop = maxOddDrop > 0 ? odd - maxOddDrop : 0;
+
+            const fill = book
+              ? paperBookFill(
+                  book.asks,
+                  stake,
+                  Number(book.min_order_size),
+                  minOdd,
+                  maxOdd,
+                  minAfterDrop,
+                  trade.fee,
+                )
+              : { reason: 'Livro de ofertas indisponível para esta seleção.' };
+            const stakeCents = Math.round((stake + (fill.fees ?? 0)) * 100);
+            let reason = fill.reason;
+            if (!reason && !prior && maxOpen > 0 && open >= maxOpen)
+              reason = 'Limite de posições abertas atingido.';
+            if (
+              !reason &&
+              maxExposure > 0 &&
+              exposure + stakeCents > Math.round(maxExposure * 100)
+            ) {
+              reason = 'Limite de exposição simultânea atingido.';
+            }
+            changed = true;
+            seen.add(trade.id);
+            const appliedOdd = fill.odd ?? odd;
+            if (prior && priorIndex !== undefined && !reason) {
+              const totalStake = prior.stake + stake;
+              entries[priorIndex] = {
+                ...prior,
+                stake: totalStake,
+                entryFees: (prior.entryFees ?? 0) + (fill.fees ?? 0),
+                feeSchedule: trade.fee ?? prior.feeSchedule,
+                lastEntryAt: trade.timestamp * 1000,
+                odd: (prior.stake * prior.odd + stake * appliedOdd) / totalStake,
+              };
+              delete pending[selection];
+              log.push({
+                at: trade.timestamp * 1000,
+                title: 'Reforço simulado',
+                detail: shortTipster(prior.trader) + ' · ' + prior.market + ' · ' + prior.side,
+                lines: [
+                  'Stake adicional ' + currency.format(stake) + ' · Odd ' + odds.format(appliedOdd),
+                  'Stake acumulada ' + currency.format(totalStake),
+                ],
+              });
+            } else {
+              entries.push({
+                id: trade.id,
+                token: trade.tokenId,
+                wallet: trade.wallet,
+                market: trade.market,
+                timing: trade.timing,
+                feeSchedule: trade.fee,
+                entryFees: fill.fees,
+                sport: recommendationSportOf({ eventSlug: trade.eventSlug, title: trade.market })
+                  ?.label,
+                side: trade.outcome,
+                trader: traders.get(wallet)?.userName || trade.wallet,
+                at: trade.timestamp * 1000,
+                odd: appliedOdd,
+                stake,
+                ...(reason ? { reason } : {}),
+              });
+              if (!reason) {
+                positions.set(selection, entries.length - 1);
+                open += 1;
+              }
+            }
+            if (!reason) exposure += stakeCents;
+          }
+          return changed
+            ? {
+                ...current,
+                entries,
+                log: log.slice(-500),
+                reinforcementSeen: [...reinforcementSeen],
+                reinforcementPending: pending,
+              }
+            : current;
         });
-        seen.add(trade.id);
-        if (!reason) {
-          copied.add(selection);
-          open += 1;
-          exposure += stakeCents;
-        }
+      } catch {
+        if (!controller.signal.aborted) setBookError(true);
       }
-      return entries.length === current.entries.length ? current : { ...current, entries };
-    });
-  }, [feed.data, favorites.data]);
+    }
+    void processTrades();
+    return () => controller.abort();
+  }, [active, feed.data, feed.dataUpdatedAt, favorites.data]);
 
   useEffect(() => {
     const at = feed.isError ? feed.errorUpdatedAt : feed.dataUpdatedAt;
@@ -542,65 +876,214 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
     });
   }, [active, feed.data, feed.dataUpdatedAt, feed.errorUpdatedAt, feed.isError, followed.length]);
 
+  const openTokens = [
+    ...new Set(
+      state.entries
+        .filter(
+          (entry) =>
+            !entry.reason &&
+            entry.pnl === undefined &&
+            polymarketPaperTokenPattern.test(entry.token),
+        )
+        .map((entry) => entry.token),
+    ),
+  ].sort();
+  const marketResults = useQuery({
+    queryKey: ['polymarket', 'paper-resolutions', openTokens],
+    enabled: syncStatus !== 'loading' && openTokens.length > 0,
+    refetchInterval: 60_000,
+    queryFn: async ({ signal }) => {
+      const batches = Array.from({ length: Math.ceil(openTokens.length / 250) }, (_, i) =>
+        openTokens.slice(i * 250, (i + 1) * 250),
+      );
+      const results = await Promise.allSettled(
+        batches.map((tokens) =>
+          request('/api/v1/polymarket/paper-resolutions', polymarketPaperResolutionsSchema, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ tokens }),
+            signal,
+          }),
+        ),
+      );
+      return results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []));
+    },
+  });
+  const officialPayouts = new Map(marketResults.data?.map((row) => [row.token, row]));
   const wallets = [
     ...new Set(
       state.entries
         .filter((entry) => !entry.reason && entry.pnl === undefined)
-        .map((entry) => entry.wallet),
+        .map((entry) => entry.wallet.toLowerCase()),
     ),
   ];
   const profiles = useQueries({
-    queries: wallets.map((wallet) => ({
-      queryKey: ['polymarket', 'paper-settlement', wallet],
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        request(
-          `/api/v1/polymarket/traders/${wallet}/positions?status=CLOSED`,
-          polymarketProfileSchema,
-          { signal },
-        ),
-      refetchInterval: 60_000,
-    })),
+    queries: wallets.map((wallet) => {
+      const sell =
+        feed.data?.trades.reduce(
+          (timestamp, trade) =>
+            trade.wallet.toLowerCase() === wallet && trade.side === 'SELL'
+              ? Math.max(timestamp, trade.timestamp)
+              : timestamp,
+          0,
+        ) ?? 0;
+      return {
+        queryKey: ['polymarket', 'paper-exit-positions', wallet, sell],
+        queryFn: async ({ signal }: { signal: AbortSignal }) => {
+          const positions = (status: 'OPEN' | 'CLOSED', cursor?: string) =>
+            request(
+              `/api/v1/polymarket/traders/${wallet}/positions?` +
+                new URLSearchParams({ status, ...(cursor ? { cursor } : {}) }),
+              polymarketProfileSchema,
+              { signal },
+            );
+          const [first, closed] = await Promise.all([positions('OPEN'), positions('CLOSED')]);
+          const open = [...first.positions];
+          const resolved = [...(first.resolvedPositions ?? [])];
+          let cursor = first.nextCursor;
+          for (let page = 1; cursor && page < 10; page += 1) {
+            const next = await positions('OPEN', cursor);
+            open.push(...next.positions);
+            resolved.push(...(next.resolvedPositions ?? []));
+            cursor = next.nextCursor;
+          }
+          return { open, resolved, closed: closed.positions, complete: !cursor };
+        },
+        enabled: active && syncStatus !== 'loading',
+        refetchInterval: 60_000,
+      };
+    }),
+  });
+  const exits = new Set<string>();
+  const resolutions = new Map<string, { payout: number; at?: number }>();
+  for (const entry of state.entries) {
+    if (entry.reason || entry.pnl !== undefined) continue;
+    const official = officialPayouts.get(entry.token);
+    if (official) {
+      const resolvedAt = Date.parse(official.resolvedAt ?? '');
+      resolutions.set(entry.id, {
+        payout: official.payout,
+        ...(Number.isFinite(resolvedAt) && resolvedAt >= entry.at ? { at: resolvedAt } : {}),
+      });
+      continue;
+    }
+    const profile = profiles[wallets.indexOf(entry.wallet.toLowerCase())]?.data;
+    const closed = profile?.closed.find(
+      (row) =>
+        row.tokenId === entry.token &&
+        row.activityAt !== null &&
+        row.activityAt * 1000 >= (entry.lastEntryAt ?? entry.at),
+    );
+    if (profile?.open.some((row) => row.tokenId === entry.token)) continue;
+    const resolved = profile?.resolved.find((row) => row.tokenId === entry.token);
+    if (resolved) {
+      if (
+        resolved.entryCost !== null &&
+        resolved.entryCost > 0 &&
+        resolved.entryPrice !== null &&
+        resolved.pnl !== null
+      ) {
+        const payout = Math.max(
+          0,
+          Math.min(1, (1 + resolved.pnl / resolved.entryCost) * resolved.entryPrice),
+        );
+        if (Number.isFinite(payout)) resolutions.set(entry.id, { payout });
+      }
+    } else if (entry.exitPending || (profile?.complete && closed)) {
+      exits.add(entry.id);
+    }
+  }
+  const exitTokens = [
+    ...new Set(
+      state.entries
+        .filter((entry) => exits.has(entry.id) && polymarketPaperTokenPattern.test(entry.token))
+        .map((entry) => entry.token),
+    ),
+  ].sort();
+  const exitBooks = useQuery({
+    queryKey: ['polymarket', 'paper-exit-books', exitTokens],
+    enabled: active && exitTokens.length > 0,
+    refetchInterval: 8000,
+    queryFn: ({ signal }) =>
+      request('/api/v1/polymarket/paper-books', polymarketPaperBooksSchema, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tokens: exitTokens }),
+        signal,
+      }),
   });
   useEffect(() => {
-    const closed = new Map(
-      profiles.flatMap((profile, index) =>
-        (profile.data?.positions ?? []).map(
-          (row) => [wallets[index] + ':' + row.tokenId, row] as const,
-        ),
-      ),
-    );
-    if (
-      !state.entries.some(
-        (entry) =>
-          !entry.reason && entry.pnl === undefined && closed.has(entry.wallet + ':' + entry.token),
-      )
-    )
-      return;
+    if (!resolutions.size && (!active || !exits.size)) return;
+    const books = new Map(exitBooks.data?.map((book) => [book.asset_id, book]) ?? []);
     setState((current) => {
+      const at = Date.now();
+      const log = [...(current.log ?? [])];
       let changed = false;
       const entries = current.entries.map((entry) => {
         if (entry.reason || entry.pnl !== undefined) return entry;
-        const row = closed.get(entry.wallet + ':' + entry.token);
-        if (
-          !row ||
-          row.activityAt === null ||
-          row.activityAt * 1000 < entry.at ||
-          row.entryCost === null ||
-          row.entryCost <= 0 ||
-          row.pnl === null ||
-          row.entryPrice === null
-        )
-          return entry;
-        const exitPerShare = (1 + row.pnl / row.entryCost) * row.entryPrice;
-        if (!Number.isFinite(exitPerShare)) return entry;
+        const shares = entry.stake * entry.odd;
+        const remaining = shares - (entry.exit?.filled ?? 0);
+        const resolution = resolutions.get(entry.id);
+        if (resolution) {
+          changed = true;
+          return {
+            ...entry,
+            pnl:
+              (entry.exit?.proceeds ?? 0) +
+              remaining * resolution.payout -
+              entry.stake -
+              (entry.entryFees ?? 0),
+            settledAt: resolution.at ?? at,
+          };
+        }
+        if (current.startedAt === null || !exits.has(entry.id)) return entry;
+        const book = books.get(entry.token);
+        const fill =
+          !exitBooks.isError && book?.bids
+            ? paperBookExit(
+                book.bids,
+                remaining,
+                Number(book.min_order_size),
+                current.settings.minExitPrice,
+                entry.feeSchedule,
+              )
+            : null;
+        if (!fill || entry.exit?.fingerprint === fill.fingerprint) {
+          if (entry.exitPending) return entry;
+          changed = true;
+          log.push({
+            at,
+            title: 'Saída aguardando liquidez',
+            detail: shortTipster(entry.trader) + ' · ' + entry.market + ' · ' + entry.side,
+          });
+          return { ...entry, exitPending: true };
+        }
         changed = true;
-        return {
-          ...entry,
-          pnl: (Math.max(0, exitPerShare) * entry.odd - 1) * entry.stake,
-          settledAt: row.activityAt * 1000,
+        const exit = {
+          filled: (entry.exit?.filled ?? 0) + fill.filled,
+          proceeds: (entry.exit?.proceeds ?? 0) + fill.proceeds,
+          fingerprint: fill.fingerprint,
         };
+        if (shares - exit.filled <= 1e-9) {
+          return {
+            ...entry,
+            exit,
+            pnl: exit.proceeds - entry.stake - (entry.entryFees ?? 0),
+            settledAt: at,
+          };
+        }
+        log.push({
+          at,
+          title: 'Saída parcial simulada',
+          detail: shortTipster(entry.trader) + ' · ' + entry.market + ' · ' + entry.side,
+          lines: [
+            'Cotas vendidas ' + odds.format(fill.filled),
+            'Cotas restantes ' + odds.format(shares - exit.filled),
+          ],
+        });
+        return { ...entry, exit, exitPending: true };
       });
-      return changed ? { ...current, entries } : current;
+      return changed ? { ...current, entries, log: log.slice(-500) } : current;
     });
   });
 
@@ -608,10 +1091,16 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
   const entries = history.filter((row) => !row.reason);
   const rejected = history.filter((row) => row.reason);
   const openEntries = entries.filter((row) => row.pnl === undefined);
+  const openStake = openEntries.reduce((total, row) => {
+    const shares = row.stake * row.odd;
+    const remainingRatio = shares > 0 ? Math.max(0, 1 - (row.exit?.filled ?? 0) / shares) : 0;
+    return total + (row.stake + (row.entryFees ?? 0)) * remainingRatio;
+  }, 0);
   const activityOptions = [
     { key: 'all', label: 'Todas', rows: history },
     { key: 'entries', label: 'Entradas', rows: entries },
     { key: 'open', label: 'Em aberto', rows: openEntries },
+    { key: 'closed', label: 'Encerradas', rows: entries.filter((row) => row.pnl !== undefined) },
     { key: 'rejected', label: 'Descartadas', rows: rejected },
   ] as const;
   const selectedActivity =
@@ -622,6 +1111,8 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
       value?.toLocaleLowerCase('pt-BR').includes(searchTerm),
     ),
   );
+  const pageCount = Math.max(1, Math.ceil(visibleActivity.length / pageSize));
+  const currentPage = Math.min(activityPage, pageCount - 1);
   const settled = entries.filter((row) => row.pnl !== undefined && row.settledAt !== undefined);
   const today = day.format(new Date());
   const daily = settled.filter((row) => day.format(row.settledAt) === today);
@@ -657,12 +1148,12 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               ? {
                   at: row.at,
                   title: 'Entrada descartada',
-                  detail: [row.trader, row.market, selection, row.reason].join(' · '),
+                  detail: [shortTipster(row.trader), row.market, selection, row.reason].join(' · '),
                 }
               : {
                   at: row.at,
                   title: 'Entrada simulada',
-                  detail: row.trader,
+                  detail: shortTipster(row.trader),
                   lines: [row.market, selection + ' · Stake ' + currency.format(row.stake)],
                 },
           ];
@@ -670,7 +1161,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
             events.push({
               at: row.settledAt,
               title: 'Posição encerrada',
-              detail: row.trader,
+              detail: shortTipster(row.trader),
               lines: [
                 row.market + ' · ' + row.side,
                 'Resultado estimado ' + currency.format(row.pnl),
@@ -681,6 +1172,12 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
         }),
       ].sort((a, b) => a.at - b.at)
     : [];
+
+  const newestLogAt = logEvents.at(-1)?.at;
+  useEffect(() => {
+    const log = logRef.current;
+    if (log) log.scrollTop = log.scrollHeight;
+  }, [showLog, logEvents.length, newestLogAt]);
 
   function showPositions(rows: Entry[], empty: string, activity = false) {
     if (!rows.length) return <p className="paper-empty">{empty}</p>;
@@ -695,6 +1192,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               <th scope="col">Horário</th>
               <th scope="col">Esporte</th>
               <th scope="col">Jogo</th>
+              {activity && <th scope="col">Início do jogo / Momento</th>}
               <th scope="col">Seleção</th>
               <th scope="col">Tipster</th>
               <th scope="col">Odd</th>
@@ -716,12 +1214,55 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                     '—'}
                 </td>
                 <td>{row.market}</td>
+                {activity && (
+                  <td>
+                    {row.timing ? (
+                      <>
+                        {day.format(new Date(row.timing.startsAt)).split('-').reverse().join('/')}{' '}
+                        {time.format(new Date(row.timing.startsAt))}
+                        <br />
+                        {row.timing.phase === 'live'
+                          ? 'Ao vivo'
+                          : row.timing.phase === 'pregame'
+                            ? 'Pré-jogo'
+                            : 'Momento não confirmado'}
+                      </>
+                    ) : (
+                      '—'
+                    )}
+                  </td>
+                )}
                 <td>{row.side}</td>
-                <td>{row.trader}</td>
+                <td>
+                  <a href={`#/polymarket/tipster/${row.wallet}`} title={row.trader}>
+                    {shortTipster(row.trader)}
+                  </a>
+                </td>
                 <td>{odds.format(row.odd)}</td>
-                <td>{row.reason ? '—' : currency.format(row.stake)}</td>
+                <td
+                  title={
+                    row.reason
+                      ? undefined
+                      : row.entryFees === undefined
+                        ? 'Taxa não informada para esta entrada'
+                        : 'Taxa de entrada: ' + currency.format(row.entryFees)
+                  }
+                >
+                  {row.reason ? '—' : currency.format(row.stake + (row.entryFees ?? 0))}
+                </td>
                 {activity ? (
-                  <td>{row.reason ?? (row.pnl === undefined ? 'Em aberto' : 'Encerrada')}</td>
+                  <td>
+                    {row.reason ??
+                      (row.pnl !== undefined
+                        ? 'Encerrada'
+                        : row.exit
+                          ? 'Saída parcial · ' +
+                            odds.format(row.stake * row.odd - row.exit.filled) +
+                            ' cotas em aberto'
+                          : row.exitPending
+                            ? 'Saída aguardando liquidez'
+                            : 'Em aberto')}
+                  </td>
                 ) : (
                   <td>
                     <span
@@ -733,7 +1274,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                             : 'paper-loss'
                       }
                     >
-                      {currency.format(row.stake + (row.pnl ?? 0))}
+                      {currency.format(row.stake + (row.entryFees ?? 0) + (row.pnl ?? 0))}
                       <small>
                         {row.pnl === undefined
                           ? ''
@@ -754,17 +1295,22 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
     );
   }
 
+  const status = (
+    <span className="paper-status">
+      {syncStatus === 'offline' && 'Sincronização indisponível · '}
+      {page === 'pm-bot-activate' && mode === 'real'
+        ? 'Dinheiro real indisponível'
+        : active
+          ? 'Modo teste ativo'
+          : 'Modo teste pausado'}
+    </span>
+  );
+
   return (
     <div className="paper-bot">
-      <span className="paper-status">
-        {page === 'pm-bot-activate' && mode === 'real'
-          ? 'Dinheiro real indisponível'
-          : active
-            ? 'Modo teste ativo'
-            : 'Modo teste pausado'}
-      </span>
+      {page !== 'pm-bot-activate' && status}
       {page === 'pm-bot-account' ? (
-        <BotAccount owner={owner} />
+        <BotAccount owner={owner} account={botAccount} setAccount={setBotAccount} />
       ) : page === 'pm-bot-settings' ? (
         <section className="panel paper-panel">
           <h2>Regras de entrada</h2>
@@ -776,6 +1322,10 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               setRulesSaved(false);
               const maxOdd = event.currentTarget.elements.namedItem('maxOdd') as HTMLInputElement;
               maxOdd.setCustomValidity('');
+              const maxPositionStake = event.currentTarget.elements.namedItem(
+                'maxPositionStake',
+              ) as HTMLInputElement;
+              maxPositionStake.setCustomValidity('');
             }}
             onSubmit={(event) => {
               event.preventDefault();
@@ -787,10 +1337,23 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                 maxOpen: Number(values.get('maxOpen')),
                 maxExposure: Number(values.get('maxExposure')),
                 maxOddDrop: Number(values.get('maxOddDrop')),
+                reinforcementMin: Number(values.get('reinforcementMin')),
+                maxPositionStake: Number(values.get('maxPositionStake')),
+                minExitPrice: Number(values.get('minExitPrice')),
               };
               if (settings.minOdd > settings.maxOdd) {
                 const input = event.currentTarget.elements.namedItem('maxOdd') as HTMLInputElement;
                 input.setCustomValidity('A odd máxima deve ser maior ou igual à mínima.');
+                input.reportValidity();
+                return;
+              }
+              if (settings.reinforcementMin > 0 && settings.maxPositionStake <= settings.stake) {
+                const input = event.currentTarget.elements.namedItem(
+                  'maxPositionStake',
+                ) as HTMLInputElement;
+                input.setCustomValidity(
+                  'O teto precisa ser maior que a stake inicial para permitir reforços.',
+                );
                 input.reportValidity();
                 return;
               }
@@ -871,6 +1434,43 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                 feed.
               </small>
             </label>
+            <label>
+              <span>Aporte adicional para reforço (US$)</span>
+              <input
+                name="reinforcementMin"
+                type="number"
+                min="0"
+                step="0.01"
+                required
+                defaultValue={state.settings.reinforcementMin}
+              />
+              <small>Compras adicionais do mesmo tipster e seleção. 0 = desativado.</small>
+            </label>
+            <label>
+              <span>Stake máxima por posição (US$)</span>
+              <input
+                name="maxPositionStake"
+                type="number"
+                min="0.01"
+                step="0.01"
+                required
+                defaultValue={state.settings.maxPositionStake}
+              />
+              <small>Teto da stake acumulada após reforços.</small>
+            </label>
+            <label>
+              <span>Preço mínimo de venda por cota (pUSD)</span>
+              <input
+                name="minExitPrice"
+                type="number"
+                min="0"
+                max="1"
+                step="0.001"
+                required
+                defaultValue={state.settings.minExitPrice}
+              />
+              <small>Usado quando o tipster zera a posição. 0 aceita o preço disponível.</small>
+            </label>
             <div className="paper-config-actions">
               <Button type="submit">Salvar regras</Button>
               {rulesSaved && <span role="status">Regras salvas.</span>}
@@ -879,7 +1479,14 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
           <h3>Tipsters monitorados ({followed.length})</h3>
           <ul className="paper-wallets">
             {followed.map((item) => (
-              <li key={item.id}>{item.userName || item.proxyWallet}</li>
+              <li key={item.id}>
+                <a
+                  href={`#/polymarket/tipster/${item.proxyWallet}`}
+                  title={item.userName || item.proxyWallet}
+                >
+                  {shortTipster(item.userName || item.proxyWallet)}
+                </a>
+              </li>
             ))}
           </ul>
           <a href="#pm-favorites">Gerenciar favoritos</a>
@@ -905,7 +1512,8 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                 Log de decisões
               </button>
             </div>
-            <div className="paper-toggle">
+            <div className="paper-toggle paper-activation-controls">
+              {status}
               <label className="paper-select">
                 Modo
                 <select
@@ -928,7 +1536,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                       at,
                       title: stopping ? 'Simulação pausada' : 'Modo teste iniciado',
                       detail: stopping
-                        ? 'Histórico e posições salvos neste navegador.'
+                        ? 'Histórico e posições mantidos.'
                         : 'Somente novas compras desde a ativação. Odds de ' +
                           odds.format(old.settings.minOdd) +
                           ' a ' +
@@ -965,7 +1573,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                     <h2>{active ? 'Modo teste · Em execução' : 'Modo teste · Pausado'}</h2>
                     <p>
                       {active
-                        ? 'Simulação com as cotações observadas no feed.'
+                        ? 'Simulação com as ofertas disponíveis no livro de ordens.'
                         : 'Ative o bot para simular novas entradas.'}
                     </p>
                   </div>
@@ -985,11 +1593,16 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                 </div>
               </section>
             ))}
+          {bookError && (
+            <p role="status">
+              Livro de ofertas indisponível. Novas entradas serão reavaliadas na próxima consulta.
+            </p>
+          )}
           {showLog ? (
             <section aria-labelledby="paper-log-title">
               <h2 id="paper-log-title">Log de decisões · Modo teste</h2>
               {logEvents.length ? (
-                <ol className="paper-log">
+                <ol className="paper-log" ref={logRef}>
                   {logEvents.map((event, index) => (
                     <li key={event.at + ':' + index}>
                       <time
@@ -1031,31 +1644,75 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                       type="search"
                       placeholder="Mercado, seleção ou tipster"
                       value={activitySearch}
-                      onChange={(event) => setActivitySearch(event.target.value)}
+                      onChange={(event) => {
+                        setActivitySearch(event.target.value);
+                        setActivityPage(0);
+                      }}
                     />
                   </label>
                 </div>
-                <label className="paper-select">
-                  Situação
-                  <select
-                    value={selectedActivity.key}
-                    onChange={(event) =>
-                      setActivityFilter(event.target.value as typeof activityFilter)
-                    }
-                  >
-                    {activityOptions.map(({ key, label, rows }) => (
-                      <option key={key} value={key}>
-                        {label} ({rows.length})
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <div className="paper-toggle">
+                  <label className="paper-select">
+                    Situação
+                    <select
+                      value={selectedActivity.key}
+                      onChange={(event) => {
+                        setActivityFilter(event.target.value as typeof activityFilter);
+                        setActivityPage(0);
+                      }}
+                    >
+                      {activityOptions.map(({ key, label, rows }) => (
+                        <option key={key} value={key}>
+                          {label} ({rows.length})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="paper-select">
+                    Por página
+                    <select
+                      value={pageSize}
+                      onChange={(event) => {
+                        setPageSize(Number(event.target.value) as typeof pageSize);
+                        setActivityPage(0);
+                      }}
+                    >
+                      <option value={30}>30</option>
+                      <option value={50}>50</option>
+                      <option value={100}>100</option>
+                    </select>
+                  </label>
+                </div>
                 {showPositions(
-                  visibleActivity,
+                  visibleActivity.slice(currentPage * pageSize, (currentPage + 1) * pageSize),
                   searchTerm
                     ? 'Nenhuma atividade encontrada para a busca.'
                     : 'Nenhuma atividade nessa situação.',
                   true,
+                )}
+                {pageCount > 1 && (
+                  <nav
+                    className="paper-toggle paper-pagination"
+                    aria-label="Paginação da atividade"
+                  >
+                    <button
+                      className="global-chip"
+                      disabled={currentPage === 0}
+                      onClick={() => setActivityPage(currentPage - 1)}
+                    >
+                      Anterior
+                    </button>
+                    <span>
+                      Página {currentPage + 1} de {pageCount}
+                    </span>
+                    <button
+                      className="global-chip"
+                      disabled={currentPage + 1 === pageCount}
+                      onClick={() => setActivityPage(currentPage + 1)}
+                    >
+                      Próxima
+                    </button>
+                  </nav>
                 )}
               </section>
             )
@@ -1066,7 +1723,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
           <div className="paper-heading paper-results-heading">
             <div>
               <h2>Desempenho simulado</h2>
-              <p>Posições encerradas · Valores estimados antes de taxas</p>
+              <p>Posições encerradas · Taxas estimadas quando informadas pelo mercado</p>
             </div>
             <label className="paper-select">
               Período
@@ -1083,7 +1740,20 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
             </label>
           </div>
           <div className="paper-metrics paper-results">
-            <Metric label="Resultado líquido" value={currency.format(result.pnl)} />
+            {botAccount?.verified && walletAddress([botAccount.address]) && (
+              <WalletBalance address={botAccount.address} owner={owner} asset="USDC" />
+            )}
+            <Metric
+              label="Resultado líquido"
+              value={currency.format(result.pnl)}
+              tone={
+                result.pnl >= 0.005
+                  ? 'paper-profit'
+                  : result.pnl <= -0.005
+                    ? 'paper-loss'
+                    : undefined
+              }
+            />
             <Metric label="Total apostado" value={currency.format(result.staked)} />
             <Metric
               label="Retorno total"
@@ -1098,6 +1768,11 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
             />
             <Metric label="Odd média" value={result.mean} />
             <Metric label="Maior queda acumulada" value={currency.format(result.drawdown)} />
+            <Metric
+              label="Valor apostado em aberto"
+              value={currency.format(openStake)}
+              detail="Custo das cotas em aberto, incluindo taxas conhecidas."
+            />
           </div>
           <h3>Saldo acumulado</h3>
           {resultRows.length > 0 && (
@@ -1110,7 +1785,11 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                 <LineChart data={curve} margin={{ right: 18, top: 10 }}>
                   <CartesianGrid stroke="var(--border)" vertical={false} />
                   <XAxis dataKey="label" tick={false} />
-                  <YAxis width={76} tickFormatter={(value: number) => currency.format(value)} />
+                  <YAxis
+                    width={90}
+                    tick={{ fill: 'var(--text-secondary)' }}
+                    tickFormatter={(value: number) => currency.format(value)}
+                  />
                   <ReferenceLine y={0} stroke="var(--text-secondary)" strokeDasharray="4 4" />
                   <Tooltip formatter={(value) => currency.format(Number(value))} />
                   <Line

@@ -133,7 +133,7 @@ export const polymarketFavoriteListSchema = z
   .strictObject({
     favorites: z.array(polymarketFavoriteSchema),
     /** O teto do card, sempre devolvido: a tela não escreve um número próprio. */
-    limit: z.number().int().positive(),
+    limit: z.number().int().positive().nullable(),
     used: z.number().int().nonnegative(),
   })
   .meta({ id: 'PolymarketFavoriteList' });
@@ -150,7 +150,7 @@ export type PolymarketFavoriteList = z.infer<typeof polymarketFavoriteListSchema
 export const polymarketFavoritesResponseSchema = z
   .strictObject({
     favorites: z.array(polymarketFavoriteSchema),
-    limit: z.number().int().positive(),
+    limit: z.number().int().positive().nullable(),
     used: z.number().int().nonnegative(),
     alertEnabled: z.boolean(),
     /** O limiar gravado, como decimal exato (canônico, sem padding de escala). */
@@ -182,7 +182,7 @@ export type PolymarketFavoriteRemoved = z.infer<typeof polymarketFavoriteRemoved
 /** Os limites do produto, lidos pela tela em vez de digitados nela. */
 export const polymarketAlertLimitsSchema = z
   .strictObject({
-    favoritesLimit: z.literal(POLYMARKET_FAVORITES_LIMIT),
+    favoritesLimit: z.literal(POLYMARKET_FAVORITES_LIMIT).nullable(),
     windowMinutes: z.literal(ALERT_WINDOW_MINUTES),
     defaultThreshold: decimalTokenSchema,
   })

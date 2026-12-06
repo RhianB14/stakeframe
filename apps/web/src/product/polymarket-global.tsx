@@ -24,7 +24,6 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import {
-  POLYMARKET_FAVORITES_LIMIT,
   POLYMARKET_RANKING_MAX_LIMIT,
   POLYMARKET_GLOBAL_FILTER_LABELS,
   POLYMARKET_GLOBAL_FILTERS,
@@ -899,19 +898,21 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
           {view
             ? `${view.shown} de ${view.total} tipsters`
             : onlyFavorites && favorites.data
-              ? `${favorites.data.used} de ${favorites.data.limit} favoritos`
+              ? `${favorites.data.used} favoritos`
               : query.data
                 ? `${rows.length} de ${query.data.requested} traders`
                 : 'RANKING'}
         </span>
       </div>
 
-      {onlyFavorites && favorites.data && favorites.data.used >= favorites.data.limit && (
-        <p className="notice warning" role="status">
-          Limite de {favorites.data.limit} favoritos atingido. Remova um favorito para adicionar
-          outro.
-        </p>
-      )}
+      {onlyFavorites &&
+        favorites.data?.limit != null &&
+        favorites.data.used >= favorites.data.limit && (
+          <p className="notice warning" role="status">
+            Limite de {favorites.data.limit} favoritos atingido. Remova um favorito para adicionar
+            outro.
+          </p>
+        )}
       {!view && !onlyFavorites && (
         <div className="ranking-search-row">
           <label>
@@ -2151,7 +2152,8 @@ function FavoriteStar({ proxyWallet, traderName }: { proxyWallet: string; trader
   });
   const isFavorite =
     favorites.data?.favorites.some((favorite) => favorite.proxyWallet === proxyWallet) ?? false;
-  const atLimit = (favorites.data?.used ?? 0) >= POLYMARKET_FAVORITES_LIMIT;
+  const limit = favorites.data?.limit;
+  const atLimit = limit != null && (favorites.data?.used ?? 0) >= limit;
   const add = useMutation({
     mutationFn: () =>
       request('/api/v1/polymarket/favorites', polymarketFavoriteCreatedSchema, {
@@ -2184,7 +2186,7 @@ function FavoriteStar({ proxyWallet, traderName }: { proxyWallet: string; trader
   const pending = favorites.isPending || add.isPending || remove.isPending;
   const blockedByLimit = !isFavorite && atLimit;
   const actionLabel = blockedByLimit
-    ? `Limite de ${POLYMARKET_FAVORITES_LIMIT} favoritos atingido`
+    ? `Limite de ${limit} favoritos atingido`
     : `${isFavorite ? 'Remover' : 'Adicionar'} ${traderName} ${isFavorite ? 'dos' : 'aos'} favoritos`;
 
   return (

@@ -226,25 +226,26 @@
   color: var(--web-loss);
 }
 
-.paper-account-steps {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
-  gap: 16px;
+.paper-account-connect {
   margin-top: 20px;
 }
 
-.paper-account-steps > section {
-  min-width: 0;
-  padding: 16px;
+.paper-account-form {
+  max-width: 680px;
+}
+
+.paper-account-advanced label {
+  margin-top: 8px;
+}
+
+.paper-account-advanced summary {
+  cursor: pointer;
+}
+
+.paper-account-status {
+  margin-bottom: 16px;
+  padding: 12px;
   border: 1px solid var(--border);
-}
-
-.paper-account-guide {
-  padding-inline-start: 1.4rem;
-}
-
-.paper-account-guide li + li {
-  margin-top: 4px;
 }
 
 .paper-account .paper-account-form {
@@ -263,4 +264,19 @@
 
 .paper-account-form input[type='checkbox'] {
   min-height: auto;
+}
+
+.paper-activation-controls {
+  align-items: end;
+}
+
+.paper-pagination {
+  justify-content: flex-end;
+  margin-block-start: 12px;
+}
+
+.paper-wallets a,
+.paper-position-history a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
