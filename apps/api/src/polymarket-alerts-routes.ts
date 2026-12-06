@@ -1,3 +1,8 @@
+import { createPublicClient, erc20Abi, formatUnits, http } from 'viem';
+import { polygon } from 'viem/chains';
+import { AssetType, createSecureClient } from '@polymarket/client';
+import { fetchBalanceAllowance } from '@polymarket/client/actions';
+import { privateKey } from '@polymarket/client/viem';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { fromNodeHeaders } from 'better-auth/node';
 import { z } from 'zod';
@@ -10,7 +15,6 @@ import type { FreebetService, OrganizationContext } from '@stakeframe/db';
 import {
   ALERT_DEFAULT_THRESHOLD,
   ALERT_WINDOW_MINUTES,
-  POLYMARKET_FAVORITES_LIMIT,
   apiErrorSchema,
   polymarketAlertConfigInputSchema,
   polymarketAlertConfigSchema,
@@ -22,6 +26,13 @@ import {
   polymarketWalletSchema,
   polymarketTradeFeedSchema,
   polymarketRegionCheckSchema,
+  polymarketWalletVerificationSchema,
+  polymarketWalletBalanceSchema,
+  polymarketPaperBooksInputSchema,
+  polymarketPaperBooksSchema,
+  polymarketPaperResolutionsSchema,
+  polymarketPaperStateSchema,
+  polymarketPaperStateUpdateSchema,
   polymarketTradeAlertSchema,
   polymarketTipCategorySettingSchema,
 } from '@stakeframe/shared';
@@ -29,6 +40,13 @@ import type { OwnerAuth } from './auth.js';
 import { ownerSessionSecurity } from './openapi.js';
 import { createPolymarketMarketTags } from './polymarket-market-tags.js';
 import { sendApiError } from './api-errors.js';
+
+const collateralAddress = '0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB';
+const polygonUsdcAddress = '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359';
+const polygonClient = createPublicClient({
+  chain: polygon,
+  transport: http(undefined, { timeout: 5000, retryCount: 0 }),
+});
 
 /**
  * STK-F2-16 — favoritos e configuração de alertas de atividade Polymarket.
@@ -124,6 +142,93 @@ export function registerPolymarketAlertsRoutes(
   const common = { tags: ['Integrações'], security: ownerSessionSecurity };
   const walletParams = z.object({ proxyWallet: polymarketWalletSchema });
 
+  app.post(
+    '/api/v1/polymarket/verify-wallet',
+    {
+      onRequest: authorize,
+      bodyLimit: 1024,
+      schema: {
+        ...common,
+        operationId: 'verifyPolymarketWallet',
+        summary: 'Validar sessão da carteira com leitura autenticada',
+        response: { 200: polymarketWalletVerificationSchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      const credentials = z
+        .object({
+          wallet: z.string().regex(/^0x[0-9a-f]{40}$/i),
+          key: z.string().regex(/^0x[0-9a-f]{64}$/i),
+        })
+        .safeParse(request.body);
+      if (!credentials.success) return { status: 'invalid' };
+      try {
+        const client = await createSecureClient({
+          wallet: credentials.data.wallet,
+          signer: privateKey(credentials.data.key as `0x${string}`),
+        });
+        if (client.account.wallet.toLowerCase() !== credentials.data.wallet.toLowerCase()) {
+          return { status: 'unverified' };
+        }
+        await fetchBalanceAllowance(
+          client,
+          { assetType: AssetType.COLLATERAL },
+          {
+            signal: AbortSignal.timeout(7000),
+          },
+        );
+        return {
+          status: 'verified',
+          wallet: client.account.wallet,
+          signer: client.account.signer,
+          walletType: client.account.walletType,
+        };
+      } catch {
+        return { status: 'unverified' };
+      }
+    },
+  );
+
+  const balanceParams = z.object({ wallet: z.string().regex(/^0x[0-9a-f]{40}$/i) });
+  const balanceQuery = z.object({ asset: z.enum(['pUSD', 'USDC']).default('pUSD') });
+  app.get(
+    '/api/v1/polymarket/wallets/:wallet/balance',
+    {
+      onRequest: authorize,
+      schema: {
+        ...common,
+        operationId: 'readPolymarketWalletBalance',
+        summary: 'Consultar saldo público de pUSD ou USDC da carteira',
+        params: balanceParams,
+        querystring: balanceQuery,
+        response: { 200: polymarketWalletBalanceSchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      const { wallet } = balanceParams.parse(request.params);
+      const { asset } = balanceQuery.parse(request.query);
+      const token = {
+        address: asset === 'USDC' ? polygonUsdcAddress : collateralAddress,
+        abi: erc20Abi,
+      } as const;
+      try {
+        const [balance, decimals] = await Promise.all([
+          polygonClient.readContract({
+            ...token,
+            functionName: 'balanceOf',
+            args: [wallet.toLowerCase() as `0x${string}`],
+          }),
+          polygonClient.readContract({ ...token, functionName: 'decimals' }),
+        ]);
+        return { asset, balance: formatUnits(balance, decimals) };
+      } catch {
+        return { asset, balance: null };
+      }
+    },
+  );
+
   app.get(
     '/api/v1/polymarket/execution-region',
     {
@@ -164,6 +269,155 @@ export function registerPolymarketAlertsRoutes(
   );
 
   app.get(
+    '/api/v1/polymarket/paper-state',
+    {
+      onRequest: authorize,
+      schema: {
+        ...common,
+        operationId: 'getPolymarketPaperState',
+        response: { 200: polymarketPaperStateSchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      return service!.paperState(contexts.get(request)!);
+    },
+  );
+  app.put(
+    '/api/v1/polymarket/paper-state',
+    {
+      onRequest: authorize,
+      bodyLimit: 8 * 1024 * 1024,
+      schema: {
+        ...common,
+        operationId: 'savePolymarketPaperState',
+        body: polymarketPaperStateUpdateSchema,
+        response: { 200: polymarketPaperStateSchema, ...errors },
+      },
+    },
+    async (request) =>
+      service!.paperState(
+        contexts.get(request)!,
+        polymarketPaperStateUpdateSchema.parse(request.body),
+      ),
+  );
+
+  const marketResolution = z.object({
+    closed: z.boolean().nullish(),
+    umaResolutionStatus: z.string().nullish(),
+    clobTokenIds: z.string(),
+    outcomePrices: z.string(),
+    closedTime: z.string().nullish(),
+  });
+  app.post(
+    '/api/v1/polymarket/paper-resolutions',
+    {
+      onRequest: authorize,
+      schema: {
+        ...common,
+        operationId: 'getPolymarketPaperResolutions',
+        body: polymarketPaperBooksInputSchema,
+        response: { 200: polymarketPaperResolutionsSchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      const { tokens } = polymarketPaperBooksInputSchema.parse(request.body);
+      const unique = [...new Set(tokens)];
+      const requested = new Set(unique);
+      const batches = Array.from({ length: Math.ceil(unique.length / 50) }, (_, i) =>
+        unique.slice(i * 50, (i + 1) * 50),
+      );
+      const results = await Promise.allSettled(
+        batches.map(async (batch) => {
+          const url = new URL('https://gamma-api.polymarket.com/markets');
+          url.searchParams.set('closed', 'true');
+          url.searchParams.set('limit', String(batch.length));
+          for (const token of batch) url.searchParams.append('clob_token_ids', token);
+          const response = await fetch(url, {
+            signal: AbortSignal.timeout(6500),
+            redirect: 'error',
+          });
+          if (!response.ok) throw new Error('Não foi possível consultar as liquidações.');
+          const rows = z.array(z.unknown()).parse(await response.json());
+          const payouts: z.infer<typeof polymarketPaperResolutionsSchema> = [];
+          for (const row of rows) {
+            const parsed = marketResolution.safeParse(row);
+            if (
+              !parsed.success ||
+              !parsed.data.closed ||
+              parsed.data.umaResolutionStatus?.toLowerCase() !== 'resolved'
+            )
+              continue;
+            const { clobTokenIds, outcomePrices, closedTime } = parsed.data;
+            try {
+              const ids = z.array(z.string()).parse(JSON.parse(clobTokenIds));
+              const prices = z
+                .array(z.union([z.number(), z.string().regex(/^\d+(?:\.\d+)?$/)]))
+                .parse(JSON.parse(outcomePrices))
+                .map(Number);
+              if (
+                ids.length !== prices.length ||
+                prices.some((price) => price < 0 || price > 1) ||
+                Math.abs(prices.reduce((sum, price) => sum + price, 0) - 1) > 0.000001
+              )
+                continue;
+              const time = Date.parse(closedTime ?? '');
+              for (const [index, token] of ids.entries()) {
+                if (requested.has(token))
+                  payouts.push({
+                    token,
+                    payout: prices[index]!,
+                    resolvedAt: Number.isFinite(time) ? new Date(time).toISOString() : null,
+                  });
+              }
+            } catch {
+              // A malformed outcome cannot settle a position.
+            }
+          }
+          return payouts;
+        }),
+      );
+      if (results.every((result) => result.status === 'rejected'))
+        return sendApiError(request, reply, 503, 'INTERNAL_ERROR');
+      return results.flatMap((result) => (result.status === 'fulfilled' ? result.value : []));
+    },
+  );
+
+  app.post(
+    '/api/v1/polymarket/paper-books',
+    {
+      onRequest: authorize,
+      schema: {
+        ...common,
+        operationId: 'quotePolymarketPaperBooks',
+        summary: 'Consultar o livro público de ofertas para a simulação',
+        body: polymarketPaperBooksInputSchema,
+        response: { 200: polymarketPaperBooksSchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      const { tokens } = polymarketPaperBooksInputSchema.parse(request.body);
+      reply.header('Cache-Control', 'no-store');
+      try {
+        const response = await fetch('https://clob.polymarket.com/books', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify([...new Set(tokens)].map((token_id) => ({ token_id }))),
+          signal: AbortSignal.timeout(6500),
+          redirect: 'error',
+        });
+        if (response.ok) {
+          const result = polymarketPaperBooksSchema.safeParse(await response.json());
+          if (result.success) return result.data;
+        }
+      } catch {
+        // A simulated fill requires a successfully read order book.
+      }
+      return sendApiError(request, reply, 503, 'INTERNAL_ERROR');
+    },
+  );
+
+  app.get(
     '/api/v1/polymarket/favorites/feed',
     {
       onRequest: authorize,
@@ -183,10 +437,13 @@ export function registerPolymarketAlertsRoutes(
         trades.alertPreference(context.organizationId, context.userId),
         trades.tipDeliveries(context.organizationId, context.userId),
       ]);
-      const tagsOf = marketTags(feed.trades.map((trade) => trade.eventSlug));
+      const tagsOf = await marketTags(feed.trades.map((trade) => trade.eventSlug));
       return {
         ...feed,
-        trades: feed.trades.map((trade) => ({ ...trade, tags: tagsOf(trade.eventSlug) })),
+        trades: feed.trades.map((trade) => ({
+          ...trade,
+          ...tagsOf(trade.eventSlug, trade.timestamp, trade.tokenId),
+        })),
         alertMode: preference?.mode ?? 'off',
         deliveries,
       };
@@ -304,10 +561,7 @@ export function registerPolymarketAlertsRoutes(
       schema: {
         ...common,
         operationId: 'createPolymarketFavorite',
-        summary: 'Favoritar um trader do ranking oficial, com limite de dez por usuário',
-        description:
-          'O décimo primeiro favorito é recusado com FAVORITES_LIMIT_REACHED: o limite é do ' +
-          'produto e o banco o impõe. Esta rota NÃO ativa alerta de atividade.',
+        summary: 'Favoritar um trader do ranking oficial',
         body: polymarketFavoriteInputSchema,
         response: {
           200: polymarketFavoriteCreatedSchema,
@@ -429,7 +683,7 @@ export function registerPolymarketAlertsRoutes(
     },
     (_request, reply) =>
       reply.send({
-        favoritesLimit: POLYMARKET_FAVORITES_LIMIT,
+        favoritesLimit: null,
         windowMinutes: ALERT_WINDOW_MINUTES,
         defaultThreshold: ALERT_DEFAULT_THRESHOLD,
       }),

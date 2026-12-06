@@ -8,6 +8,8 @@ import {
 } from './preferences.js';
 import {
   Fragment,
+  lazy,
+  Suspense,
   useEffect,
   useMemo,
   useRef,
@@ -3360,7 +3362,24 @@ export function BetDetails({
     </div>
   );
 }
-export function FinancePage({ workspace, open }: { workspace: Workspace; open: OpenModal }) {
+const PolymarketBankroll = lazy(() =>
+  import('./polymarket-bot.js').then(({ PolymarketBankroll }) => ({ default: PolymarketBankroll })),
+);
+
+export function FinancePage({
+  workspace,
+  open,
+  owner,
+}: {
+  workspace: Workspace;
+  open: OpenModal;
+  owner: string;
+}) {
+  const [bankrollCurrency, setBankrollCurrency] = useSavedFilter<'BRL' | 'USD' | 'EUR' | 'MXN'>(
+    'bankroll.currency.' + owner,
+    'BRL',
+  );
+  const [bankrollView, setBankrollView] = useState<'general' | 'polymarket'>('general');
   const [page, setPage] = useState(1);
   const [moveKind, setMoveKind] = useState<'deposit' | 'withdrawal'>('deposit');
   const [moveAmount, setMoveAmount] = useState('');
@@ -3482,388 +3501,439 @@ export function FinancePage({ workspace, open }: { workspace: Workspace; open: O
         </div>
       </header>
 
-      <div className="bankroll-overview-grid">
-        <section className="bankroll-reference-card bankroll-current-card">
-          <span className="bankroll-kicker">BANCA ATUAL</span>
-          <strong className="bankroll-current-value">
-            {formatDisplayMoney(workspace.bankroll)}
-          </strong>
-          <div className="bankroll-card-divider" />
-          <span className="bankroll-kicker">COMPOSIÇÃO DA BANCA</span>
-          <div className="bankroll-composition-row">
-            <span>Disponível</span>
-            <b>{formatDisplayMoney(workspace.available)}</b>
-          </div>
-          <div className="bankroll-composition-row">
-            <span>Em apostas abertas</span>
-            <b>{formatDisplayMoney(workspace.exposure)}</b>
-          </div>
-        </section>
-        <section className="bankroll-reference-card bankroll-move-card">
-          <span className="bankroll-kicker">MOVIMENTAR DINHEIRO</span>
-          <p>
-            Registre o que entrou ou saiu da sua banca. Os lançamentos ficam no histórico para você
-            acompanhar a origem de cada valor.
-          </p>
-          <div className="bankroll-move-tabs" role="group" aria-label="Tipo de movimentação">
-            <button
-              type="button"
-              className={moveKind === 'deposit' ? 'is-active' : ''}
-              onClick={() => setMoveKind('deposit')}
-            >
-              Depósito
-            </button>
-            <button
-              type="button"
-              className={moveKind === 'withdrawal' ? 'is-active' : ''}
-              onClick={() => setMoveKind('withdrawal')}
-            >
-              Retirada
-            </button>
-          </div>
-          <div className="bankroll-move-controls">
-            <label>
-              <span>R$</span>
-              <input
-                aria-label="Valor da movimentação"
-                inputMode="decimal"
-                placeholder="0,00"
-                value={moveAmount}
-                onChange={(event) => setMoveAmount(event.target.value)}
-              />
-            </label>
-            <Button
-              disabled={
-                !workspace.initialized ||
-                workspace.accounts.length === 0 ||
-                !moveAmount.trim() ||
-                actions.busy ||
-                !!actions.pending
-              }
-              onClick={() => void registerMove()}
-            >
-              {actions.busy ? 'Salvando…' : 'Registrar'}
-            </Button>
-          </div>
-          {moveFeedback ? (
-            <p className="bankroll-move-feedback" role="status">
-              {moveFeedback}
-            </p>
-          ) : null}
-        </section>
+      <div className="bankroll-move-tabs" role="group" aria-label="Banca">
+        <button
+          className="global-chip"
+          aria-pressed={bankrollView === 'general'}
+          onClick={() => setBankrollView('general')}
+        >
+          Geral
+        </button>
+        <button
+          className="global-chip"
+          aria-pressed={bankrollView === 'polymarket'}
+          onClick={() => setBankrollView('polymarket')}
+        >
+          Polymarket
+        </button>
       </div>
-
-      <section className="bankroll-reference-rules">
-        <div className="bankroll-reference-section-title">
-          <h2>Regras da banca</h2>
-          <p>
-            O limite diário é um percentual da banca e se recalcula quando ela muda. A unidade é um
-            valor fixo e não muda sozinha: você não aumenta a unidade apenas porque a banca cresceu.
-            Aqui você vê que percentual ela representa hoje e se saiu da faixa; aumentá-la é uma
-            decisão sua, não um efeito automático.
-          </p>
-        </div>
-        <div className="bankroll-rules-grid">
-          <article className="bankroll-reference-card bankroll-rule-card">
-            <div className="bankroll-rule-card-top">
-              <span className="bankroll-kicker">TAMANHO DA UNIDADE</span>
-              <span className="bankroll-kicker">DA BANCA</span>
-            </div>
-            <div className="bankroll-rule-card-values">
-              <strong>{currentUnit ? formatDisplayMoney(currentUnit.amount) : 'A definir'}</strong>
-              <b>{unitPercent ? `${unitPercent}%` : '—'}</b>
-            </div>
-            <div className="bankroll-unit-track" aria-hidden="true">
-              <span className={currentUnit ? 'has-unit' : ''} />
-            </div>
-            <div className="bankroll-rule-card-bottom">
-              <span>
-                {currentUnit
-                  ? `UNIDADE DE ${currentMonth.split('-').reverse().join('/')}`
-                  : 'NENHUMA UNIDADE DEFINIDA'}
-              </span>
-              <Button variant="secondary" size="small" onClick={() => open({ kind: 'settings' })}>
-                Alterar
-              </Button>
-            </div>
-          </article>
-          <article className="bankroll-reference-card bankroll-rule-card">
-            <div className="bankroll-rule-card-top">
-              <span className="bankroll-kicker">LIMITE DIÁRIO</span>
-              <span className="bankroll-kicker">DA BANCA</span>
-            </div>
-            <div className="bankroll-rule-card-values">
-              <strong>
-                {dailyLimitQuery.data?.dailyLimit
-                  ? formatDisplayMoney(dailyLimitQuery.data.dailyLimit)
-                  : 'Não configurado'}
+      {bankrollView === 'polymarket' ? (
+        <Suspense fallback={<p>Carregando saldo da Polymarket…</p>}>
+          <PolymarketBankroll owner={owner} />
+        </Suspense>
+      ) : (
+        <>
+          <div className="bankroll-overview-grid">
+            <section className="bankroll-reference-card bankroll-current-card">
+              <label>
+                Moeda de exibição
+                <select
+                  value={bankrollCurrency}
+                  onChange={(event) =>
+                    setBankrollCurrency(event.target.value as typeof bankrollCurrency)
+                  }
+                >
+                  <option value="BRL">Real (BRL)</option>
+                  <option value="USD">Dólar (USD)</option>
+                  <option value="EUR">Euro (EUR)</option>
+                  <option value="MXN">Peso mexicano (MXN)</option>
+                </select>
+              </label>
+              <strong className="bankroll-current-value">
+                {formatDisplayMoney(workspace.bankroll, bankrollCurrency)}
               </strong>
-              <b>
-                {dailyLimitQuery.data?.dailyLimitPercent
-                  ? `${dailyLimitQuery.data.dailyLimitPercent.replace('.', ',')}%`
-                  : '—'}
-              </b>
-            </div>
-            <div className="bankroll-rule-card-bottom">
-              {dailyLimitEditing ? (
-                <label className="bankroll-daily-limit-edit">
-                  <span>Percentual da banca</span>
+              <div className="bankroll-card-divider" />
+              <span className="bankroll-kicker">COMPOSIÇÃO DA BANCA</span>
+              <div className="bankroll-composition-row">
+                <span>Disponível</span>
+                <b>{formatDisplayMoney(workspace.available, bankrollCurrency)}</b>
+              </div>
+              <div className="bankroll-composition-row">
+                <span>Em apostas abertas</span>
+                <b>{formatDisplayMoney(workspace.exposure, bankrollCurrency)}</b>
+              </div>
+            </section>
+            <section className="bankroll-reference-card bankroll-move-card">
+              <span className="bankroll-kicker">MOVIMENTAR DINHEIRO</span>
+              <p>
+                Registre o que entrou ou saiu da sua banca. Os lançamentos ficam no histórico para
+                você acompanhar a origem de cada valor.
+              </p>
+              <div className="bankroll-move-tabs" role="group" aria-label="Tipo de movimentação">
+                <button
+                  type="button"
+                  className={moveKind === 'deposit' ? 'is-active' : ''}
+                  onClick={() => setMoveKind('deposit')}
+                >
+                  Depósito
+                </button>
+                <button
+                  type="button"
+                  className={moveKind === 'withdrawal' ? 'is-active' : ''}
+                  onClick={() => setMoveKind('withdrawal')}
+                >
+                  Retirada
+                </button>
+              </div>
+              <div className="bankroll-move-controls">
+                <label>
+                  <span>R$</span>
                   <input
-                    aria-label="Percentual do limite diário"
+                    aria-label="Valor da movimentação"
                     inputMode="decimal"
-                    value={dailyLimitPercent}
-                    onChange={(event) => setDailyLimitPercent(event.target.value)}
-                    placeholder="1,00"
+                    placeholder="0,00"
+                    value={moveAmount}
+                    onChange={(event) => setMoveAmount(event.target.value)}
                   />
                 </label>
-              ) : (
-                <span>
-                  {dailyLimitQuery.data?.dailyLimitPercent
-                    ? `USADO HOJE ${formatDisplayMoney(dailyLimitQuery.data.usedToday)} · RESTANTE ${formatDisplayMoney(dailyLimitQuery.data.remainingToday ?? '0.00')}`
-                    : dailyLimitQuery.isError
-                      ? 'LIMITE DIÁRIO INDISPONÍVEL'
-                      : 'DEFINA UM PERCENTUAL DA BANCA'}
-                </span>
-              )}
-              {dailyLimitEditing ? (
-                <div className="bankroll-daily-limit-actions">
+                <Button
+                  disabled={
+                    !workspace.initialized ||
+                    workspace.accounts.length === 0 ||
+                    !moveAmount.trim() ||
+                    actions.busy ||
+                    !!actions.pending
+                  }
+                  onClick={() => void registerMove()}
+                >
+                  {actions.busy ? 'Salvando…' : 'Registrar'}
+                </Button>
+              </div>
+              {moveFeedback ? (
+                <p className="bankroll-move-feedback" role="status">
+                  {moveFeedback}
+                </p>
+              ) : null}
+            </section>
+          </div>
+
+          <section className="bankroll-reference-rules">
+            <div className="bankroll-reference-section-title">
+              <h2>Regras da banca</h2>
+              <p>
+                O limite diário é um percentual da banca e se recalcula quando ela muda. A unidade é
+                um valor fixo e não muda sozinha: você não aumenta a unidade apenas porque a banca
+                cresceu. Aqui você vê que percentual ela representa hoje e se saiu da faixa;
+                aumentá-la é uma decisão sua, não um efeito automático.
+              </p>
+            </div>
+            <div className="bankroll-rules-grid">
+              <article className="bankroll-reference-card bankroll-rule-card">
+                <div className="bankroll-rule-card-top">
+                  <span className="bankroll-kicker">TAMANHO DA UNIDADE</span>
+                  <span className="bankroll-kicker">DA BANCA</span>
+                </div>
+                <div className="bankroll-rule-card-values">
+                  <strong>
+                    {currentUnit
+                      ? formatDisplayMoney(currentUnit.amount, bankrollCurrency)
+                      : 'A definir'}
+                  </strong>
+                  <b>{unitPercent ? `${unitPercent}%` : '—'}</b>
+                </div>
+                <div className="bankroll-unit-track" aria-hidden="true">
+                  <span className={currentUnit ? 'has-unit' : ''} />
+                </div>
+                <div className="bankroll-rule-card-bottom">
+                  <span>
+                    {currentUnit
+                      ? `UNIDADE DE ${currentMonth.split('-').reverse().join('/')}`
+                      : 'NENHUMA UNIDADE DEFINIDA'}
+                  </span>
                   <Button
                     variant="secondary"
                     size="small"
-                    disabled={dailyLimitSaving}
-                    onClick={() => {
-                      setDailyLimitPercent(dailyLimitQuery.data?.dailyLimitPercent ?? '');
-                      setDailyLimitEditing(false);
-                      setDailyLimitFeedback('');
-                    }}
+                    onClick={() => open({ kind: 'settings' })}
                   >
-                    Cancelar
-                  </Button>
-                  <Button
-                    size="small"
-                    disabled={dailyLimitSaving}
-                    onClick={() => void saveDailyLimit()}
-                  >
-                    {dailyLimitSaving ? 'Salvando…' : 'Salvar'}
+                    Alterar
                   </Button>
                 </div>
-              ) : (
-                <Button
-                  variant="secondary"
-                  size="small"
-                  onClick={() => {
-                    setDailyLimitEditing(true);
-                    setDailyLimitFeedback('');
-                  }}
-                >
-                  Alterar
-                </Button>
-              )}
+              </article>
+              <article className="bankroll-reference-card bankroll-rule-card">
+                <div className="bankroll-rule-card-top">
+                  <span className="bankroll-kicker">LIMITE DIÁRIO</span>
+                  <span className="bankroll-kicker">DA BANCA</span>
+                </div>
+                <div className="bankroll-rule-card-values">
+                  <strong>
+                    {dailyLimitQuery.data?.dailyLimit
+                      ? formatDisplayMoney(dailyLimitQuery.data.dailyLimit)
+                      : 'Não configurado'}
+                  </strong>
+                  <b>
+                    {dailyLimitQuery.data?.dailyLimitPercent
+                      ? `${dailyLimitQuery.data.dailyLimitPercent.replace('.', ',')}%`
+                      : '—'}
+                  </b>
+                </div>
+                <div className="bankroll-rule-card-bottom">
+                  {dailyLimitEditing ? (
+                    <label className="bankroll-daily-limit-edit">
+                      <span>Percentual da banca</span>
+                      <input
+                        aria-label="Percentual do limite diário"
+                        inputMode="decimal"
+                        value={dailyLimitPercent}
+                        onChange={(event) => setDailyLimitPercent(event.target.value)}
+                        placeholder="1,00"
+                      />
+                    </label>
+                  ) : (
+                    <span>
+                      {dailyLimitQuery.data?.dailyLimitPercent
+                        ? `USADO HOJE ${formatDisplayMoney(dailyLimitQuery.data.usedToday)} · RESTANTE ${formatDisplayMoney(dailyLimitQuery.data.remainingToday ?? '0.00')}`
+                        : dailyLimitQuery.isError
+                          ? 'LIMITE DIÁRIO INDISPONÍVEL'
+                          : 'DEFINA UM PERCENTUAL DA BANCA'}
+                    </span>
+                  )}
+                  {dailyLimitEditing ? (
+                    <div className="bankroll-daily-limit-actions">
+                      <Button
+                        variant="secondary"
+                        size="small"
+                        disabled={dailyLimitSaving}
+                        onClick={() => {
+                          setDailyLimitPercent(dailyLimitQuery.data?.dailyLimitPercent ?? '');
+                          setDailyLimitEditing(false);
+                          setDailyLimitFeedback('');
+                        }}
+                      >
+                        Cancelar
+                      </Button>
+                      <Button
+                        size="small"
+                        disabled={dailyLimitSaving}
+                        onClick={() => void saveDailyLimit()}
+                      >
+                        {dailyLimitSaving ? 'Salvando…' : 'Salvar'}
+                      </Button>
+                    </div>
+                  ) : (
+                    <Button
+                      variant="secondary"
+                      size="small"
+                      onClick={() => {
+                        setDailyLimitEditing(true);
+                        setDailyLimitFeedback('');
+                      }}
+                    >
+                      Alterar
+                    </Button>
+                  )}
+                </div>
+                {dailyLimitFeedback ? (
+                  <p className="bankroll-daily-limit-feedback" role="status">
+                    {dailyLimitFeedback}
+                  </p>
+                ) : null}
+              </article>
             </div>
-            {dailyLimitFeedback ? (
-              <p className="bankroll-daily-limit-feedback" role="status">
-                {dailyLimitFeedback}
-              </p>
-            ) : null}
-          </article>
-        </div>
-      </section>
-      <section className="panel">
-        <div className="section-heading">
-          <div>
-            <h2>Contas e saldos</h2>
-            <p>
-              Saldos registrados no Stakeframe. Use Conciliar saldo para corrigir uma diferença.
-            </p>
-          </div>
-          <Button
-            variant="secondary"
-            size="small"
-            disabled={!workspace.initialized}
-            onClick={() => open({ kind: 'cash', operation: 'transfer' })}
-          >
-            Transferir
-          </Button>
-        </div>
-        <div className="account-grid">
-          {workspace.accounts.map((account) => (
-            <div className="account-card account-vertical" key={account.id}>
-              <span data-no-translate>{account.name}</span>
-              <strong className={account.balance.startsWith('-') ? 'negative' : ''}>
-                {formatDisplayMoney(account.balance)}
-              </strong>
+          </section>
+          <section className="panel">
+            <div className="section-heading">
+              <div>
+                <h2>Contas e saldos</h2>
+                <p>
+                  Saldos registrados no Stakeframe. Use Conciliar saldo para corrigir uma diferença.
+                </p>
+              </div>
               <Button
-                variant="ghost"
+                variant="secondary"
                 size="small"
                 disabled={!workspace.initialized}
-                onClick={() =>
-                  open({ kind: 'cash', operation: 'reconcile', accountId: account.id })
-                }
+                onClick={() => open({ kind: 'cash', operation: 'transfer' })}
               >
-                Conciliar saldo
+                Transferir
               </Button>
             </div>
-          ))}
-        </div>
-      </section>
-      <section className="panel">
-        <div className="section-heading">
-          <div>
-            <h2>Créditos de freebet</h2>
-            <p>Créditos promocionais separados da banca real.</p>
-          </div>
-          <Button
-            variant="secondary"
-            size="small"
-            disabled={!workspace.initialized}
-            onClick={() => open({ kind: 'freebet' })}
-          >
-            + Freebet
-          </Button>
-        </div>
-        {workspace.freebets.length === 0 ? (
-          <Empty
-            title="Sem créditos cadastrados"
-            detail="Cadastre o valor, a validade e a regra de retorno da promoção."
-          />
-        ) : (
-          <div className="table-scroll">
-            <table className="product-table">
-              <thead>
-                <tr>
-                  <th>Casa</th>
-                  <th>Crédito</th>
-                  <th>Validade</th>
-                  <th>Situação</th>
-                  <th>Regra do prêmio</th>
-                </tr>
-              </thead>
-              <tbody>
-                {workspace.freebets.map((item) => (
-                  <tr key={item.id}>
-                    <td>{catalogName(workspace, item.bookmakerId)}</td>
-                    <td>{formatDisplayMoney(item.amount)}</td>
-                    <td>{item.expiresOn.split('-').reverse().join('/')}</td>
-                    <td>
-                      {item.usedBy
-                        ? 'Utilizada'
-                        : item.expiresOn < saoPauloDate(new Date())
-                          ? 'Expirada'
-                          : 'Disponível'}
-                    </td>
-                    <td>
-                      {item.stakeReturned ? 'Inclui valor promocional' : 'Sem valor promocional'}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
-      <section className="bankroll-transactions" aria-labelledby="bankroll-transactions-title">
-        <div className="bankroll-transactions-heading">
-          <h2 id="bankroll-transactions-title">Movimentações da banca</h2>
-          <span>Mais recentes primeiro</span>
-        </div>
-        <QueryNotice
-          error={journal.isError}
-          loading={journal.isPending}
-          retry={() => {
-            void journal.refetch();
-          }}
-        />
-        {journal.data && !journal.isError ? (
-          journal.data.total === 0 ? (
-            <Empty
-              title="Histórico vazio"
-              detail="As movimentações aparecerão após a confirmação dos saldos iniciais."
-            />
-          ) : (
-            <>
+            <div className="account-grid">
+              {workspace.accounts.map((account) => (
+                <div className="account-card account-vertical" key={account.id}>
+                  <span data-no-translate>{account.name}</span>
+                  <strong className={account.balance.startsWith('-') ? 'negative' : ''}>
+                    {formatDisplayMoney(account.balance)}
+                  </strong>
+                  <Button
+                    variant="ghost"
+                    size="small"
+                    disabled={!workspace.initialized}
+                    onClick={() =>
+                      open({ kind: 'cash', operation: 'reconcile', accountId: account.id })
+                    }
+                  >
+                    Conciliar saldo
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </section>
+          <section className="panel">
+            <div className="section-heading">
+              <div>
+                <h2>Créditos de freebet</h2>
+                <p>Créditos promocionais separados da banca real.</p>
+              </div>
+              <Button
+                variant="secondary"
+                size="small"
+                disabled={!workspace.initialized}
+                onClick={() => open({ kind: 'freebet' })}
+              >
+                + Freebet
+              </Button>
+            </div>
+            {workspace.freebets.length === 0 ? (
+              <Empty
+                title="Sem créditos cadastrados"
+                detail="Cadastre o valor, a validade e a regra de retorno da promoção."
+              />
+            ) : (
               <div className="table-scroll">
-                <table className="product-table journal-table bankroll-transactions-table">
-                  <caption className="sr-only">
-                    Movimentações do razão, da mais recente para a mais antiga
-                  </caption>
+                <table className="product-table">
                   <thead>
                     <tr>
-                      <th scope="col">Movimentação</th>
-                      <th scope="col" className="num">
-                        Valor
-                      </th>
-                      <th scope="col" className="num">
-                        Banca após
-                      </th>
-                      <th scope="col">Quando</th>
+                      <th>Casa</th>
+                      <th>Crédito</th>
+                      <th>Validade</th>
+                      <th>Situação</th>
+                      <th>Regra do prêmio</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {historyRows.map(({ item, after }) => {
-                      const net = journalNetEffect(item.postings);
-                      const reversible =
-                        ['deposit', 'withdrawal', 'transfer', 'reconcile'].includes(item.kind) &&
-                        !item.reversed &&
-                        !item.reversalOf;
-                      return (
-                        <tr
-                          key={item.id}
-                          className={item.reversed ? 'journal-reversed' : undefined}
-                        >
-                          <td>
-                            <strong>
-                              {journalLabels[item.kind] ?? item.kind}
-                              {item.reversed ? ' · estornado' : ''}
-                            </strong>
-                            <small className="bankroll-history-reason">{item.reason}</small>
-                            {reversible ? (
-                              <Button
-                                variant="ghost"
-                                size="small"
-                                className="bankroll-reverse-action"
-                                onClick={() =>
-                                  open({
-                                    kind: 'correction',
-                                    title: 'Estornar movimentação',
-                                    build: (reason, effectiveAt) => ({
-                                      type: 'journal.reverse',
-                                      id: item.id,
-                                      reason,
-                                      effectiveAt,
-                                    }),
-                                  })
-                                }
-                              >
-                                Estornar
-                              </Button>
-                            ) : null}
-                          </td>
-                          <td className="num">
-                            <b
-                              className={net < 0n ? 'negative' : net > 0n ? 'positive' : undefined}
-                            >
-                              {centsLabel(net)}
-                            </b>
-                          </td>
-                          <td className="num">
-                            <b>{centsLabel(after)}</b>
-                          </td>
-                          <td className="journal-date">{dateLabel(item.effectiveAt)}</td>
-                        </tr>
-                      );
-                    })}
+                    {workspace.freebets.map((item) => (
+                      <tr key={item.id}>
+                        <td>{catalogName(workspace, item.bookmakerId)}</td>
+                        <td>{formatDisplayMoney(item.amount)}</td>
+                        <td>{item.expiresOn.split('-').reverse().join('/')}</td>
+                        <td>
+                          {item.usedBy
+                            ? 'Utilizada'
+                            : item.expiresOn < saoPauloDate(new Date())
+                              ? 'Expirada'
+                              : 'Disponível'}
+                        </td>
+                        <td>
+                          {item.stakeReturned
+                            ? 'Inclui valor promocional'
+                            : 'Sem valor promocional'}
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>
-              <Pagination page={page} size={25} total={journal.data.total} change={setPage} />
-            </>
-          )
-        ) : null}
-      </section>
-      <p className="bankroll-history-note">
-        O histórico mostra os lançamentos registrados no Stakeframe. Movimentações feitas fora do
-        aplicativo não aparecem aqui.
-      </p>
+            )}
+          </section>
+          <section className="bankroll-transactions" aria-labelledby="bankroll-transactions-title">
+            <div className="bankroll-transactions-heading">
+              <h2 id="bankroll-transactions-title">Movimentações da banca</h2>
+              <span>Mais recentes primeiro</span>
+            </div>
+            <QueryNotice
+              error={journal.isError}
+              loading={journal.isPending}
+              retry={() => {
+                void journal.refetch();
+              }}
+            />
+            {journal.data && !journal.isError ? (
+              journal.data.total === 0 ? (
+                <Empty
+                  title="Histórico vazio"
+                  detail="As movimentações aparecerão após a confirmação dos saldos iniciais."
+                />
+              ) : (
+                <>
+                  <div className="table-scroll">
+                    <table className="product-table journal-table bankroll-transactions-table">
+                      <caption className="sr-only">
+                        Movimentações do razão, da mais recente para a mais antiga
+                      </caption>
+                      <thead>
+                        <tr>
+                          <th scope="col">Movimentação</th>
+                          <th scope="col" className="num">
+                            Valor
+                          </th>
+                          <th scope="col" className="num">
+                            Banca após
+                          </th>
+                          <th scope="col">Quando</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {historyRows.map(({ item, after }) => {
+                          const net = journalNetEffect(item.postings);
+                          const reversible =
+                            ['deposit', 'withdrawal', 'transfer', 'reconcile'].includes(
+                              item.kind,
+                            ) &&
+                            !item.reversed &&
+                            !item.reversalOf;
+                          return (
+                            <tr
+                              key={item.id}
+                              className={item.reversed ? 'journal-reversed' : undefined}
+                            >
+                              <td>
+                                <strong>
+                                  {journalLabels[item.kind] ?? item.kind}
+                                  {item.reversed ? ' · estornado' : ''}
+                                </strong>
+                                <small className="bankroll-history-reason">{item.reason}</small>
+                                {reversible ? (
+                                  <Button
+                                    variant="ghost"
+                                    size="small"
+                                    className="bankroll-reverse-action"
+                                    onClick={() =>
+                                      open({
+                                        kind: 'correction',
+                                        title: 'Estornar movimentação',
+                                        build: (reason, effectiveAt) => ({
+                                          type: 'journal.reverse',
+                                          id: item.id,
+                                          reason,
+                                          effectiveAt,
+                                        }),
+                                      })
+                                    }
+                                  >
+                                    Estornar
+                                  </Button>
+                                ) : null}
+                              </td>
+                              <td className="num">
+                                <b
+                                  className={
+                                    net < 0n ? 'negative' : net > 0n ? 'positive' : undefined
+                                  }
+                                >
+                                  {centsLabel(net)}
+                                </b>
+                              </td>
+                              <td className="num">
+                                <b>{centsLabel(after)}</b>
+                              </td>
+                              <td className="journal-date">{dateLabel(item.effectiveAt)}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  <Pagination page={page} size={25} total={journal.data.total} change={setPage} />
+                </>
+              )
+            ) : null}
+          </section>
+          <p className="bankroll-history-note">
+            O histórico mostra os lançamentos registrados no Stakeframe. Movimentações feitas fora
+            do aplicativo não aparecem aqui.
+          </p>
+        </>
+      )}
     </div>
   );
 }

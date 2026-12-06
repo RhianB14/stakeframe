@@ -2,7 +2,6 @@ import {
   ALERT_DEFAULT_DAILY_LIMIT,
   ALERT_DEFAULT_THRESHOLD,
   ALERT_WINDOW_MINUTES,
-  POLYMARKET_FAVORITES_LIMIT,
   type PolymarketAlertConfig,
   type PolymarketFavorite,
 } from '@stakeframe/shared';
@@ -64,8 +63,8 @@ export type FavoritesView = {
  * que é preciso remover um favorito antes de adicionar outro — que é a única
  * ação possível quando o teto é do produto.
  */
-export function favoritesLimitNotice(used: number, limit: number): string | null {
-  if (used < limit) return null;
+export function favoritesLimitNotice(used: number, limit: number | null): string | null {
+  if (limit === null || used < limit) return null;
   return (
     `Limite de ${limit} favoritos atingido (${used} de ${limit}). ` +
     'O limite é do produto e o excedente é recusado: remova um favorito para ' +
@@ -117,7 +116,7 @@ export function alertRuleText(input: {
  */
 export function favoritesView(input: {
   favorites: PolymarketFavorite[];
-  limit: number;
+  limit: number | null;
   config: Pick<PolymarketAlertConfig, 'enabled' | 'threshold' | 'dailyLimit' | 'windowMinutes'>;
   timezone: string;
 }): FavoritesView {
@@ -128,7 +127,7 @@ export function favoritesView(input: {
     subtitle:
       'Os traders que você guardou do leaderboard público. A lista não tem ordem de ' +
       'desempenho: ela é a ordem em que você favoritou.',
-    usage: `${used} de ${input.limit} favoritos`,
+    usage: input.limit === null ? `${used} favoritos` : `${used} de ${input.limit} favoritos`,
     limitNotice: favoritesLimitNotice(used, input.limit),
     rows,
     emptyTitle: 'Nenhum favorito ainda',
@@ -168,5 +167,5 @@ export const alertFormDefaults = {
   threshold: ALERT_DEFAULT_THRESHOLD,
   dailyLimit: ALERT_DEFAULT_DAILY_LIMIT,
   windowMinutes: ALERT_WINDOW_MINUTES,
-  favoritesLimit: POLYMARKET_FAVORITES_LIMIT,
+  favoritesLimit: null,
 } as const;

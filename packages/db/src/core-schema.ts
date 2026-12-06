@@ -180,6 +180,7 @@ export const onboardingState = core.table(
       .references(() => organization.id, { onDelete: 'cascade' }),
     timezone: text('timezone'),
     webSettings: jsonb('web_settings'),
+    polymarketPaperState: jsonb('polymarket_paper_state'),
     profileCompletedAt: timestamp('profile_completed_at', { withTimezone: true }),
     /** The user's explicit choice to conclude without a bet ("connect Telegram later"). */
     firstBetDeferredAt: timestamp('first_bet_deferred_at', { withTimezone: true }),

@@ -1,0 +1,268 @@
+import { expect, test } from '@playwright/test';
+import { enabledProduct } from './product-fixtures.js';
+
+test('copies a full trader exit using book bids without replaying partial fills after reload', async ({
+  page,
+}) => {
+  await enabledProduct(page);
+  const wallet = '0x' + '1'.repeat(40);
+  const token = '123';
+  const at = new Date('2026-12-06T15:00:00Z');
+  await page.clock.install({ time: at });
+  const market = 'Dota 2: Aurora × Central';
+  const trade = {
+    id: 'initial',
+    wallet,
+    timestamp: at.getTime() / 1000 + 30,
+    market,
+    eventSlug: 'dota2-aurora-central',
+    tokenId: token,
+    outcome: 'Aurora',
+    side: 'BUY',
+    price: 0.4,
+    quantity: 500,
+    tags: [],
+    exposure: null,
+  };
+  await page.route('**/api/v1/polymarket/paper-resolutions', (route) =>
+    route.fulfill({ json: [] }),
+  );
+  let reinforce = false;
+  let sold = false;
+  let closed = false;
+  let moreLiquidity = false;
+
+  await page.route('**/api/v1/polymarket/favorites', (route) =>
+    route.fulfill({
+      json: {
+        favorites: [
+          {
+            id: '10000000-0000-4000-8000-000000000021',
+            userId: 'fixture',
+            proxyWallet: wallet,
+            userName: 'alpha_odds',
+            createdAt: at.toISOString(),
+          },
+        ],
+        limit: 10,
+        used: 1,
+        alertEnabled: false,
+        alertThreshold: '1000',
+        alertDailyLimit: 10,
+        alertWindowMinutes: 5,
+      },
+    }),
+  );
+  await page.route('**/api/v1/polymarket/favorites/feed', (route) =>
+    route.fulfill({
+      json: {
+        alertMode: 'off',
+        updatedAt: at.toISOString(),
+        trades: [
+          trade,
+          ...(reinforce ? [{ ...trade, id: 'reinforcement', timestamp: trade.timestamp + 1 }] : []),
+          ...(sold
+            ? [{ ...trade, id: 'sell', side: 'SELL', timestamp: trade.timestamp + 90 }]
+            : []),
+        ],
+      },
+    }),
+  );
+  await page.route('**/api/v1/polymarket/paper-books', (route) =>
+    route.fulfill({
+      json: [
+        {
+          asset_id: token,
+          min_order_size: '1',
+          asks: [{ price: '0.5', size: '80' }],
+          bids: !closed
+            ? []
+            : moreLiquidity
+              ? [{ price: '0.4', size: '20' }]
+              : [{ price: '0.6', size: '8' }],
+        },
+      ],
+    }),
+  );
+  await page.route('**/api/v1/polymarket/traders/**', (route) => {
+    const status = new URL(route.request().url()).searchParams.get('status');
+    return route.fulfill({
+      json: {
+        name: 'alpha_odds',
+        nextCursor: null,
+        positions: (status === 'OPEN' ? !closed : sold)
+          ? [
+              {
+                tokenId: token,
+                title: market,
+                outcome: 'Aurora',
+                eventSlug: trade.eventSlug,
+                activityAt: trade.timestamp + 90,
+                entryPrice: 0.4,
+                currentPrice: 1,
+                entryCost: 10,
+                pnl: 15,
+              },
+            ]
+          : [],
+      },
+    });
+  });
+
+  await page.goto('/#pm-bot-settings');
+  await page.getByRole('spinbutton', { name: /Aporte adicional para reforço/ }).fill('100');
+  await page.getByRole('button', { name: 'Salvar regras' }).click();
+  await expect(page.getByText('Regras salvas.')).toBeVisible();
+  await page.goto('/#pm-bot-activate');
+  await page.getByRole('button', { name: 'Ativar bot' }).click();
+  let activity = page.getByRole('table', { name: 'Atividade do bot' });
+  await expect(activity.getByRole('row', { name: /Aurora/ })).toContainText(/2,00.*5,00/);
+
+  reinforce = true;
+  await page.clock.fastForward(9_000);
+  await expect(activity.getByRole('row', { name: /Aurora/ })).toContainText(/2,00.*10,00/);
+  await expect(activity.getByRole('row', { name: /Aurora/ })).toHaveCount(1);
+
+  await page.reload();
+  activity = page.getByRole('table', { name: 'Atividade do bot' });
+  await expect(activity.getByRole('row', { name: /Aurora/ })).toContainText(/10,00.*Em aberto/);
+  sold = true;
+  await page.clock.fastForward(9_000);
+  await expect(activity.getByRole('row', { name: /Aurora/ })).toContainText('Em aberto');
+
+  closed = true;
+  await page.clock.fastForward(61_000);
+  await expect(activity.getByRole('row', { name: /Aurora/ })).toContainText(
+    '12,00 cotas em aberto',
+  );
+  await page.reload();
+  activity = page.getByRole('table', { name: 'Atividade do bot' });
+  await expect(activity.getByRole('row', { name: /Aurora/ })).toContainText(
+    '12,00 cotas em aberto',
+  );
+  await page.goto('/#pm-bot-results');
+  await expect(
+    page.locator('.paper-metric').filter({ hasText: 'Valor apostado em aberto' }),
+  ).toContainText('6,00');
+  await page.goto('/#pm-bot-activate');
+  moreLiquidity = true;
+  await page.clock.fastForward(9_000);
+  await expect(activity.getByRole('row', { name: /Aurora/ })).toContainText('Encerrada');
+  await page.goto('/#pm-bot-results');
+  await expect(
+    page.locator('.paper-metric').filter({ hasText: 'Valor apostado em aberto' }),
+  ).toContainText('0,00');
+  const settled = page.getByRole('table', { name: /Posições encerradas/ });
+  await expect(settled.getByRole('row', { name: /Aurora/ })).toHaveCount(1);
+  await expect(settled.getByRole('row', { name: /Aurora/ })).toContainText(
+    /alpha_odds.*10,00.*9,60.*Prejuízo/,
+  );
+});
+
+test('shares bot configuration across two browser contexts', async ({ page, browser, baseURL }) => {
+  let revision = 0;
+  let state: unknown = null;
+  const secondContext = await browser.newContext({ baseURL: baseURL! });
+  try {
+    const secondPage = await secondContext.newPage();
+    for (const tab of [page, secondPage]) {
+      await enabledProduct(tab);
+      await tab.route('**/api/v1/polymarket/paper-state', async (route) => {
+        if (route.request().method() === 'GET') return route.fulfill({ json: { revision, state } });
+        const update = route.request().postDataJSON();
+        const saved = update.revision === revision;
+        if (saved) {
+          state = update.state;
+          revision++;
+        }
+        await route.fulfill({ json: { revision, state, saved } });
+      });
+    }
+    await page.goto('/#pm-bot-settings');
+    const stake = page.getByRole('spinbutton', { name: /Stake de teste/ });
+    await stake.fill('12');
+    await page.getByRole('button', { name: 'Salvar regras' }).click();
+    await expect
+      .poll(() => (state as { settings: { stake: number } } | null)?.settings.stake)
+      .toBe(12);
+    await secondPage.goto('/#pm-bot-settings');
+    await expect(secondPage.getByRole('spinbutton', { name: /Stake de teste/ })).toHaveValue('12');
+  } finally {
+    await secondContext.close();
+  }
+});
+
+test('settles a persisted position by market result while the bot is paused', async ({ page }) => {
+  await enabledProduct(page);
+  const token = '456';
+  const at = Date.parse('2026-12-06T15:00:00Z');
+  let revision = 1;
+  let state = {
+    settings: { stake: 5 },
+    startedAt: null,
+    entries: [
+      {
+        id: 'persisted',
+        token,
+        wallet: '0x' + '1'.repeat(40),
+        market: 'Aurora × Central',
+        side: 'Aurora',
+        trader: 'alpha_odds',
+        at,
+        odd: 2,
+        stake: 5,
+        entryFees: 0.125,
+      },
+    ],
+  };
+  await page.route('**/api/v1/polymarket/paper-state', async (route) => {
+    const saved = route.request().method() === 'PUT';
+    if (saved) {
+      const update = route.request().postDataJSON();
+      state = update.state;
+      revision++;
+    }
+    await route.fulfill({ json: { revision, state, saved } });
+  });
+  await page.route('**/api/v1/polymarket/paper-resolutions', (route) =>
+    route.fulfill({
+      json: [{ token, payout: 1, resolvedAt: new Date(at + 60_000).toISOString() }],
+    }),
+  );
+  await page.goto('/#pm-bot-results');
+  const row = page
+    .getByRole('table', { name: /Posições encerradas/ })
+    .getByRole('row', { name: /Aurora/ });
+  await expect(row).toContainText(/5,13.*10,00.*Lucro/);
+});
+
+test('shows the independent Polymarket bankroll and general currency selector', async ({
+  page,
+}) => {
+  await enabledProduct(page);
+  await page.goto('/#finance');
+  const currency = page.getByRole('combobox', { name: 'Moeda de exibição' });
+  await expect(currency).toHaveValue('BRL');
+  await currency.selectOption('USD');
+  await page.getByRole('button', { name: 'Polymarket', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Banca Polymarket' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Conectar conta Polymarket' })).toBeVisible();
+  await page.getByRole('button', { name: 'Geral', exact: true }).click();
+  await expect(currency).toHaveValue('USD');
+});
+
+test('shows native USDC in the results wallet card', async ({ page }) => {
+  await enabledProduct(page);
+  const address = '0x' + '1'.repeat(40);
+  await page.addInitScript((wallet) => {
+    localStorage.setItem(
+      'stakeframe.paper-bot.account.fixture-owner',
+      JSON.stringify({ address: wallet, type: 'eoa', verified: true }),
+    );
+  }, address);
+  await page.route('**/api/v1/polymarket/wallets/*/balance?asset=USDC', (route) =>
+    route.fulfill({ json: { asset: 'USDC', balance: '12.34' } }),
+  );
+  await page.goto('/#pm-bot-results');
+  await expect(page.getByText('12,34 USDC', { exact: true })).toBeVisible();
+});

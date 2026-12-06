@@ -208,41 +208,33 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
   // -------------------------------------------------------------------------
   // 1) O limite de dez é do BANCO
   // -------------------------------------------------------------------------
-  it('o DÉCIMO SEGUNDO favorito é RECUSADO pelo trigger do banco', async () => {
-    for (let index = 0; index < POLYMARKET_FAVORITES_LIMIT; index += 1)
+  it('permite salvar mais de dez favoritos por usuário', async () => {
+    for (let index = 0; index < 12; index += 1)
       await service.addFavorite(context, context.userId, {
         proxyWallet: wallet(100 + index),
         userName: `trader_${index}`,
       });
     const list = await service.listFavorites(context, context.userId);
-    expect(list.used).toBe(POLYMARKET_FAVORITES_LIMIT);
-    expect(list.limit).toBe(POLYMARKET_FAVORITES_LIMIT);
-
-    // A aplicação recusa pelo código estável.
-    await expect(
-      service.addFavorite(context, context.userId, {
-        proxyWallet: wallet(200),
-        userName: 'excedente',
-      }),
-    ).rejects.toMatchObject({ code: 'FAVORITES_LIMIT_REACHED' });
-
-    // E o BANCO recusa um INSERT DIRETO, sem passar pela aplicação: é esta
-    // prova que a garantia é do banco e não da disciplina do chamador.
-    await expect(
-      directInsert(
-        context,
-        `insert into integration.polymarket_favorite (user_id,proxy_wallet,user_name)
-         values ($1,$2,'excedente')`,
-        [context.userId, wallet(201)],
-      ),
-    ).rejects.toMatchObject({ code: '23514' });
-    // E a contagem NÃO mudou depois das duas recusas.
-    expect((await service.listFavorites(context, context.userId)).used).toBe(
-      POLYMARKET_FAVORITES_LIMIT,
-    );
+    expect(list.used).toBe(12);
+    expect(list.limit).toBeNull();
   });
 
-  it('o limite é POR USUÁRIO: a outra conta tem os seus dez', async () => {
+  it('sincroniza o estado simulado por conta e rejeita revisão obsoleta', async () => {
+    const state = { settings: { stake: 5 }, startedAt: null, entries: [] };
+    const initial = await service.paperState(context);
+    expect(initial.state).toBeNull();
+    const saved = await service.paperState(context, { revision: initial.revision, state });
+    expect(saved.saved).toBe(true);
+    const stale = await service.paperState(context, {
+      revision: initial.revision,
+      state: { ...state, startedAt: 1 },
+    });
+    expect(stale.saved).toBe(false);
+    expect(stale.state).toEqual(state);
+    expect((await service.paperState(otherContext)).state).toBeNull();
+  });
+
+  it('cada conta tem sua própria lista', async () => {
     for (let index = 0; index < POLYMARKET_FAVORITES_LIMIT; index += 1)
       await service.addFavorite(otherContext, otherContext.userId, {
         proxyWallet: wallet(300 + index),
@@ -251,9 +243,7 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     const other = await service.listFavorites(otherContext, otherContext.userId);
     expect(other.used).toBe(POLYMARKET_FAVORITES_LIMIT);
     // E o usuário cheio continua cheio: as listas NÃO se misturam.
-    expect((await service.listFavorites(context, context.userId)).used).toBe(
-      POLYMARKET_FAVORITES_LIMIT,
-    );
+    expect((await service.listFavorites(context, context.userId)).used).toBe(12);
   });
 
   it('re-favoritar devolve o MESMO registro, e a lista não cresce', async () => {

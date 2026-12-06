@@ -260,6 +260,20 @@
       "when": 1790900000036,
       "tag": "0036_polymarket_tip_category_combined",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1790900000037,
+      "tag": "0037_polymarket_unlimited_favorites",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1790900000038,
+      "tag": "0038_polymarket_paper_state",
+      "breakpoints": true
     }
   ]
 }

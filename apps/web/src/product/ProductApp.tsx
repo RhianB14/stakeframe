@@ -1170,7 +1170,7 @@ function ProductShell({
           ) : page === 'hedge' ? (
             <HedgePage workspace={workspace} onStepChange={setFlowStep} />
           ) : page === 'finance' ? (
-            <FinancePage workspace={workspace} open={open} />
+            <FinancePage workspace={workspace} open={open} owner={owner.id} />
           ) : page === 'imports' ? (
             <ImportsPage workspace={workspace} open={open} />
           ) : page === 'calendar' ? (

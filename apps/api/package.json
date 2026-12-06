@@ -13,6 +13,7 @@
     "@better-auth/core": "1.7.7",
     "@better-auth/drizzle-adapter": "1.7.7",
     "@fastify/swagger": "9.8.1",
+    "@polymarket/client": "0.21.0",
     "@sentry/node": "11.20.0",
     "@stakeframe/db": "workspace:*",
     "@stakeframe/shared": "workspace:*",
@@ -22,6 +23,7 @@
     "fastify-type-provider-zod": "7.0.0",
     "openapi-types": "12.1.3",
     "posthog-node": "5.54.1",
+    "viem": "2.58.10",
     "zod": "4.6.6"
   }
 }
