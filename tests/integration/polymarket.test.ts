@@ -234,30 +234,57 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
       quantity: 5,
       price: 0.5,
     };
-    const partialFill = { ...trade, id: 'partial-fill', timestamp: now + 3 };
-    const laterPurchase = { ...trade, id: 'later-purchase', timestamp: now + 124 };
+    const partialFill = { ...trade, id: 'partial-fill', timestamp: now + 3, quantity: 1 };
+    const laterPurchase = { ...trade, id: 'later-purchase', timestamp: now + 124, quantity: 1 };
+    const reinforcement = {
+      ...trade,
+      id: 'reinforcement',
+      timestamp: now + 130,
+      quantity: 2,
+      price: 0.75,
+    };
     const otherTrades = Array.from({ length: 11 }, (_, index) => ({
       ...trade,
       id: `another-${index}`,
       tokenId: `selection-${index}`,
     }));
-    await trades.record(wallet, now + 124, [trade, partialFill, laterPurchase, ...otherTrades]);
-    const args = { organizationId, userId, trade, mode: 'all' as const };
-    const claimed = await Promise.all([
-      trades.claimDelivery(args),
-      trades.claimDelivery(args),
-      trades.claimDelivery({ ...args, trade: partialFill }),
+    await trades.record(wallet, now + 130, [
+      trade,
+      partialFill,
+      laterPurchase,
+      reinforcement,
+      ...otherTrades,
     ]);
-    expect(claimed.filter(Boolean)).toHaveLength(1);
-    expect(await trades.claimDelivery({ ...args, trade: laterPurchase })).toBe(true);
+    const args = {
+      organizationId,
+      userId,
+      trade,
+      mode: 'all' as const,
+      since: new Date(now * 1000),
+    };
+    expect(await trades.claimDelivery({ ...args, allowInitial: false })).toBeNull();
+    const claimed = await Promise.all([trades.claimDelivery(args), trades.claimDelivery(args)]);
+    expect(claimed.filter(Boolean)).toEqual([
+      { total: 2.5, average_price: 0.5, reinforcement: false },
+    ]);
+    await trades.completeDelivery(organizationId, userId, trade.id, true);
+    expect(await trades.claimDelivery({ ...args, trade: partialFill })).toBeNull();
+    expect(await trades.claimDelivery({ ...args, trade: laterPurchase })).toBeNull();
+    const reinforced = await Promise.all(
+      [reinforcement, reinforcement].map((fill) =>
+        trades.claimDelivery({ ...args, trade: fill, allowInitial: false }),
+      ),
+    );
+    expect(reinforced.filter(Boolean)).toEqual([
+      { total: 5, average_price: expect.closeTo(5 / 9), reinforcement: true },
+    ]);
     const otherClaims = await Promise.all(
       otherTrades.map((other) => trades.claimDelivery({ ...args, trade: other })),
     );
     expect(otherClaims.every(Boolean)).toBe(true);
-    await trades.completeDelivery(organizationId, userId, trade.id, true);
-    expect(await trades.claimDelivery(args)).toBe(false);
+    expect(await trades.claimDelivery(args)).toBeNull();
     await trades.setAlertMode(organizationId, userId, 'off');
-    expect(await trades.claimDelivery({ ...args, trade: { ...trade, id: 'paused' } })).toBe(false);
+    expect(await trades.claimDelivery({ ...args, trade: { ...trade, id: 'paused' } })).toBeNull();
   });
   beforeEach(async () => {
     await database.pool.query(

@@ -472,6 +472,30 @@ describe('STK-F2-14 §15 — job parcial NAO e sucesso', () => {
 });
 
 describe('perfil público Polymarket v2', () => {
+  it('separa posições resolvidas retornadas no feed OPEN e preserva a paginação', async () => {
+    const wallet = '0x' + 'a'.repeat(40);
+    const fetchImpl = vi.fn(async () =>
+      Response.json({
+        data: [
+          { proxy_wallet: wallet, token_id: 'open', status: 'OPEN', current_price: 0 },
+          {
+            proxy_wallet: wallet,
+            token_id: 'lost',
+            status: 'REDEEMABLE',
+            redeemable: true,
+            current_price: 0,
+          },
+          { proxy_wallet: wallet, token_id: 'won', status: 'REDEEMABLE_LOST', current_price: 1 },
+        ],
+        pagination: { next_cursor: 'next' },
+      }),
+    );
+    const result = await readPolymarketProfile(wallet, 'OPEN', undefined, fetchImpl);
+    expect(result.positions.map((row) => row.tokenId)).toEqual(['open']);
+    expect(result.resolvedPositions?.map((row) => row.tokenId)).toEqual(['lost', 'won']);
+    expect(result.nextCursor).toBe('next');
+  });
+
   it('mantém os filtros durante a paginação e usa o lucro realizado no histórico', async () => {
     const wallet = '0x' + 'a'.repeat(40);
     const fetchImpl = vi.fn(

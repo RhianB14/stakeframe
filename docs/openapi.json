@@ -20343,6 +20343,40 @@
                         "additionalProperties": false
                       }
                     },
+                    "resolvedPositions": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "tokenId": { "type": "string" },
+                          "title": { "type": "string" },
+                          "outcome": { "type": "string" },
+                          "eventSlug": { "type": "string" },
+                          "activityAt": {
+                            "nullable": true,
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "entryPrice": { "nullable": true, "type": "number" },
+                          "currentPrice": { "nullable": true, "type": "number" },
+                          "entryCost": { "nullable": true, "type": "number" },
+                          "pnl": { "nullable": true, "type": "number" }
+                        },
+                        "required": [
+                          "tokenId",
+                          "title",
+                          "outcome",
+                          "eventSlug",
+                          "activityAt",
+                          "entryPrice",
+                          "currentPrice",
+                          "entryCost",
+                          "pnl"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "nextCursor": { "nullable": true, "type": "string" },
                     "snapshot": {
                       "type": "object",
