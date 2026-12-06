@@ -27,16 +27,24 @@ export async function readPolymarketProfile(
   if (rows.some((row) => row.proxy_wallet.toLowerCase() !== wallet.toLowerCase())) {
     throw new Error('POLYMARKET_POSITION_WALLET_MISMATCH');
   }
-  return {
-    name: rows.find((row) => row.name?.trim())?.name ?? '',
-    positions: rows.map((row) => ({
+  const positions: PolymarketProfile['positions'] = [];
+  const resolvedPositions: PolymarketProfile['positions'] = [];
+  for (const row of rows) {
+    const resolved =
+      status === 'OPEN' &&
+      (row.redeemable ||
+        row.status === 'REDEEMABLE' ||
+        row.status === 'REDEEMABLE_LOST' ||
+        row.status === 'CLOSED');
+    const target = resolved ? resolvedPositions : positions;
+    target.push({
       tokenId: row.token_id,
       title: row.title || 'Mercado sem título',
       outcome: row.outcome || '—',
       eventSlug: row.event_slug ?? '',
       activityAt: row.last_event_at ?? null,
       entryPrice: row.avg_price ?? null,
-      currentPrice: status === 'OPEN' ? (row.current_price ?? null) : null,
+      currentPrice: status === 'OPEN' && !resolved ? (row.current_price ?? null) : null,
       entryCost:
         status === 'OPEN'
           ? (row.entry_cost_usdc ?? null)
@@ -44,7 +52,12 @@ export async function readPolymarketProfile(
             ? null
             : row.total_size * row.avg_price,
       pnl: (status === 'OPEN' ? row.total_pnl : row.realized_pnl) ?? null,
-    })),
+    });
+  }
+  return {
+    name: rows.find((row) => row.name?.trim())?.name ?? '',
+    positions,
+    ...(resolvedPositions.length ? { resolvedPositions } : {}),
     nextCursor: page.pagination.next_cursor,
   };
 }

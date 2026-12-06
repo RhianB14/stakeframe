@@ -9,21 +9,22 @@ export const polymarketProfileQuerySchema = z.object({
 
 const nullableAmount = z.number().finite().nullable();
 
+const profilePosition = z.object({
+  tokenId: z.string(),
+  title: z.string(),
+  outcome: z.string(),
+  eventSlug: z.string(),
+  activityAt: z.number().int().nonnegative().nullable(),
+  entryPrice: nullableAmount,
+  currentPrice: nullableAmount,
+  entryCost: nullableAmount,
+  pnl: nullableAmount,
+});
+
 export const polymarketProfileSchema = z.object({
   name: z.string(),
-  positions: z.array(
-    z.object({
-      tokenId: z.string(),
-      title: z.string(),
-      outcome: z.string(),
-      eventSlug: z.string(),
-      activityAt: z.number().int().nonnegative().nullable(),
-      entryPrice: nullableAmount,
-      currentPrice: nullableAmount,
-      entryCost: nullableAmount,
-      pnl: nullableAmount,
-    }),
-  ),
+  positions: z.array(profilePosition),
+  resolvedPositions: z.array(profilePosition).optional(),
   nextCursor: z.string().nullable(),
   snapshot: z
     .object({
@@ -37,6 +38,8 @@ export type PolymarketProfile = z.infer<typeof polymarketProfileSchema>;
 
 const sourcePosition = z.object({
   proxy_wallet: z.string(),
+  status: z.string().nullish(),
+  redeemable: z.boolean().nullish(),
   token_id: z.string(),
   title: z.string().nullish(),
   outcome: z.string().nullish(),

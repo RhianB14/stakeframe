@@ -229,10 +229,7 @@ export function startPolymarketTradeFeed(
             )
         )
           continue;
-        if (pref.mode === 'above-average' && (trade.exposure?.multiple ?? 0) <= 1) {
-          await store.recordTipDecision(organizationId, userId, trade.id, 'exposure');
-          continue;
-        }
+        const allowInitial = pref.mode !== 'above-average' || (trade.exposure?.multiple ?? 0) > 1;
         const category = favorite.tipCategory ?? 'ALL';
         if (category !== 'ALL') {
           const marketCategory = resolveTipCategory(trade.eventSlug);
@@ -242,15 +239,20 @@ export function startPolymarketTradeFeed(
               : marketCategory === category;
           if (!matches) continue;
         }
-        if (
-          !(await store.claimDelivery({
-            organizationId,
-            userId,
-            trade,
-            mode: pref.mode,
-          }))
-        )
+        const delivery = await store.claimDelivery({
+          organizationId,
+          userId,
+          trade,
+          mode: pref.mode,
+          since: new Date(favorite.createdAt),
+          allowInitial,
+        });
+        if (!delivery) {
+          if (!allowInitial)
+            await store.recordTipDecision(organizationId, userId, trade.id, 'exposure');
           continue;
+        }
+        const price = delivery.average_price;
         const units =
           trade.exposure && trade.exposure.sample >= 10
             ? polymarketExposureStake(trade.exposure.multiple)
@@ -264,14 +266,19 @@ export function startPolymarketTradeFeed(
             config.chatId,
             [
               `🎯 <b>${escapeHtml(favorite.userName.trim().replace(/^@+\s*/, '') || trade.wallet)}</b>`,
+              ...(delivery.reinforcement ? ['<b>Reforço</b>'] : []),
               escapeHtml(trade.market.slice(0, 500)),
               '',
               `<b>Lado:</b> ${escapeHtml(trade.outcome.slice(0, 150))}`,
-              `<b>Cotação:</b> ${percent.format(trade.price)}${trade.price > 0 ? ` (Odd ${decimal.format(1 / trade.price)})` : ''}`,
-              `<b>Investido:</b> ${usd.format(trade.price * trade.quantity)}`,
-              units === null
-                ? '<b>Confiança:</b> Sem base'
-                : `<b>Confiança:</b> ${confidence[units]} · <b>${decimal.format(units)} U</b>`,
+              `<b>${delivery.reinforcement ? 'Cotação média' : 'Cotação'}:</b> ${percent.format(price)}${price > 0 ? ` (Odd ${decimal.format(1 / price)})` : ''}`,
+              `<b>${delivery.reinforcement ? 'Investido acumulado' : 'Investido'}:</b> ${usd.format(delivery.total)}`,
+              ...(delivery.reinforcement
+                ? []
+                : [
+                    units === null
+                      ? '<b>Confiança:</b> Sem base'
+                      : `<b>Confiança:</b> ${confidence[units]} · <b>${decimal.format(units)} U</b>`,
+                  ]),
               ...(marketLink ? ['', `🔗 <a href="${escapeHtml(marketLink)}">Ver mercado</a>`] : []),
             ].join('\n'),
             { html: true, stop: controller.signal },

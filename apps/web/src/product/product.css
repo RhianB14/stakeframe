@@ -5261,6 +5261,23 @@
   flex-wrap: wrap;
   gap: 8px 20px;
 }
+
+.polymarket-sport-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.polymarket-sport-filter select {
+  min-height: var(--tap);
+  padding-inline: 8px;
+}
+
+.tipster-position-state {
+  display: block;
+  color: var(--text-secondary);
+}
 .global-filter-group {
   display: flex;
   flex-wrap: wrap;

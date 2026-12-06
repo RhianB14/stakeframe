@@ -93,10 +93,80 @@ const ROI_TRADER_BATCH = 80;
 const ROI_HISTORY_PAGE_LIMIT = 16;
 const ROI_CONCURRENCY = 4;
 
+type RecommendationCategory = 'OVERALL' | 'SPORTS' | 'ESPORTS';
+
+const recommendationSports = [
+  {
+    id: 'football',
+    label: 'Futebol',
+    category: 'SPORTS',
+    slug: /^(?:epl|ucl|uel|mls|lal|bun|lig1|sea|itsb|bra|por|chi1|col1|fif|tur|spl|mex|arg|uec)-/i,
+  },
+  {
+    id: 'basketball',
+    label: 'Basquete',
+    category: 'SPORTS',
+    slug: /^(?:nba|wnba|ncaab|ncaawb|cbb|euroleague)-/i,
+  },
+  { id: 'tennis', label: 'Tênis', category: 'SPORTS', slug: /^(?:atp|wta|itf|challenger)-/i },
+  {
+    id: 'american-football',
+    label: 'Futebol americano',
+    category: 'SPORTS',
+    slug: /^(?:nfl|ncaaf|cfb)-/i,
+  },
+  { id: 'hockey', label: 'Hóquei', category: 'SPORTS', slug: /^(?:nhl|ahl|khl)-/i },
+  { id: 'baseball', label: 'Beisebol', category: 'SPORTS', slug: /^(?:mlb|npb|kbo)-/i },
+  { id: 'mma', label: 'MMA', category: 'SPORTS', slug: /^(?:ufc|mma|pfl|bellator)-/i },
+  { id: 'motorsport', label: 'Automobilismo', category: 'SPORTS', slug: /^(?:f1|nascar|motogp)-/i },
+  {
+    id: 'cs2',
+    label: 'Counter-Strike 2',
+    category: 'ESPORTS',
+    slug: /^(?:cs2|csgo)-/i,
+    title: /^Counter-Strike:/i,
+  },
+  {
+    id: 'dota',
+    label: 'Dota 2',
+    category: 'ESPORTS',
+    slug: /^(?:dota2|dota)-/i,
+    title: /^Dota 2:/i,
+  },
+  {
+    id: 'lol',
+    label: 'League of Legends',
+    category: 'ESPORTS',
+    slug: /^lol-/i,
+    title: /^League of Legends:/i,
+  },
+  {
+    id: 'valorant',
+    label: 'Valorant',
+    category: 'ESPORTS',
+    slug: /^(?:val|valorant)-/i,
+    title: /^Valorant:/i,
+  },
+  {
+    id: 'other-esports',
+    label: 'Outros e-sports',
+    category: 'ESPORTS',
+    slug: /^(?:ow2|r6|rl|sc2|cod|mlbb|hok)-/i,
+    title: /^(?:Overwatch|Rocket League):/i,
+  },
+] as const;
+
+function recommendationSportOf(row: PolymarketProfile['positions'][number]) {
+  return recommendationSports.find(
+    (sport) => sport.slug.test(row.eventSlug) || ('title' in sport && sport.title.test(row.title)),
+  );
+}
+
 type UnitHistory = {
   roi: number;
   profit: number;
   unitsWon: number;
+  invested: number;
   positions: number;
   drawdown: number;
   positiveWeeks: number;
@@ -110,6 +180,7 @@ function summarizeUnitHistory(
   roi: number,
   profit: number,
   unitsWon: number,
+  invested: number,
 ): UnitHistory {
   const weeks = new Map<number, number>();
   let balance = 0;
@@ -134,6 +205,7 @@ function summarizeUnitHistory(
     roi,
     profit,
     unitsWon,
+    invested,
     positions: rows.length,
     drawdown,
     positiveWeeks: [...weeks.values()].filter((value) => value > 0).length,
@@ -143,17 +215,19 @@ function summarizeUnitHistory(
   };
 }
 type RoiResult = number | UnitHistory | null | 'incomplete' | 'error';
-const roiWalletKey = (wallet: string, start?: number) => [
-  'polymarket',
-  'realized-roi-wallet',
-  wallet,
-  start,
-];
+const roiWalletKey = (
+  wallet: string,
+  start?: number,
+  category?: RecommendationCategory,
+  sport?: string,
+) => ['polymarket', 'realized-roi-wallet', wallet, start, category, sport];
 
 async function realizedRoi(
   wallet: string,
   signal: AbortSignal,
   start?: number,
+  category: RecommendationCategory = 'OVERALL',
+  sport?: string,
 ): Promise<RoiResult> {
   const cursors = new Set<string>();
   const positions = new Map<string, PolymarketProfile['positions'][number]>();
@@ -174,7 +248,13 @@ async function realizedRoi(
     if (!start && !cursor && snapshot?.complete) return snapshot.roi;
     for (const row of batch) {
       if (start !== undefined && (row.activityAt === null || row.activityAt < start)) continue;
-      positions.set(row.tokenId, row);
+      if (category !== 'OVERALL') {
+        const modality = recommendationSportOf(row);
+        if (modality?.category !== category || (sport && modality.id !== sport)) continue;
+      }
+      const previous = positions.get(row.tokenId);
+      if (!previous || (row.activityAt ?? -1) > (previous.activityAt ?? -1))
+        positions.set(row.tokenId, row);
     }
     if (!nextCursor) {
       let pnl = 0;
@@ -189,7 +269,7 @@ async function realizedRoi(
       const roi = pnl / cost;
       if (cost <= 0 || !Number.isFinite(roi) || !Number.isFinite(unitsWon)) return null;
       return start !== undefined
-        ? summarizeUnitHistory([...positions.values()], roi, pnl, unitsWon)
+        ? summarizeUnitHistory([...positions.values()], roi, pnl, unitsWon, cost)
         : roi;
     }
     if (cursors.has(nextCursor)) return 'incomplete';
@@ -198,54 +278,71 @@ async function realizedRoi(
   }
   return 'incomplete';
 }
-function useRealizedRoi(wallets: string[], enabled: boolean, start?: number) {
+function useRealizedRoi(
+  wallets: string[],
+  enabled: boolean,
+  start?: number,
+  category?: RecommendationCategory,
+  sport?: string,
+) {
   const client = useQueryClient();
   const staleTime = 30 * 60_000;
   const observed = useQueries({
     queries: (enabled ? wallets : []).map((wallet) => ({
-      queryKey: roiWalletKey(wallet, start),
+      queryKey: roiWalletKey(wallet, start, category, sport),
       enabled: false,
-      queryFn: ({ signal }: { signal: AbortSignal }) => realizedRoi(wallet, signal, start),
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        realizedRoi(wallet, signal, start, category, sport),
     })),
   });
   const batch = useQuery({
-    queryKey: ['polymarket', 'realized-roi', wallets, start],
+    queryKey: ['polymarket', 'realized-roi', wallets, start, category, sport],
     enabled: enabled && wallets.length > 0,
     staleTime,
     retry: false,
     queryFn: async ({ signal }) => {
       let index = 0;
+      const results: Record<string, RoiResult> = {};
       async function loadWallets() {
         while (!signal.aborted && index < wallets.length) {
           const wallet = wallets[index++]!;
-          const key = roiWalletKey(wallet, start);
+          const key = roiWalletKey(wallet, start, category, sport);
           const cached = client.getQueryState<RoiResult>(key);
           if (
             cached?.data !== undefined &&
             cached.data !== 'error' &&
             Date.now() - cached.dataUpdatedAt < staleTime
-          )
+          ) {
+            results[wallet] = cached.data;
             continue;
+          }
           try {
-            const value = await realizedRoi(wallet, signal, start);
-            if (!signal.aborted) client.setQueryData(key, value);
+            const value = await realizedRoi(wallet, signal, start, category, sport);
+            if (!signal.aborted) {
+              results[wallet] = value;
+              client.setQueryData(key, value);
+            }
           } catch {
-            if (!signal.aborted) client.setQueryData(key, 'error');
+            if (!signal.aborted) {
+              results[wallet] = 'error';
+              client.setQueryData(key, 'error');
+            }
           }
         }
       }
       await Promise.all(
         Array.from({ length: Math.min(ROI_CONCURRENCY, wallets.length) }, loadWallets),
       );
-      return true;
+      return results;
     },
   });
   const data: Record<string, number | null> = {};
   const statuses: Record<string, RoiResult> = {};
   const unitHistories: Record<string, UnitHistory> = {};
-  observed.forEach(({ data: value }, index) => {
+  wallets.forEach((wallet, index) => {
+    const cached = observed[index]?.data;
+    const value = cached === undefined ? batch.data?.[wallet] : cached;
     if (value === undefined) return;
-    const wallet = wallets[index]!;
     statuses[wallet] = value;
     if (typeof value === 'number' || value === null) data[wallet] = value;
     else if (typeof value === 'object') unitHistories[wallet] = value;
@@ -253,8 +350,9 @@ function useRealizedRoi(wallets: string[], enabled: boolean, start?: number) {
   return { ...batch, data, statuses, unitHistories };
 }
 
-const recommendationProfitCandidates = 16;
-const recommendationVolumeCandidates = 10;
+const recommendationCandidateLimit = 100;
+const recommendationDisplayLimit = 24;
+const recommendationVolumeConcurrency = 4;
 const recommendationMinPositions = 20;
 const recommendationCategories = [
   { value: 'OVERALL', label: 'Todos' },
@@ -263,22 +361,29 @@ const recommendationCategories = [
 ] as const;
 
 export function PolymarketRecommendationsPage() {
+  const client = useQueryClient();
   const [savedCategory, setCategory] = useSavedFilter<
     (typeof recommendationCategories)[number]['value']
   >('pm-recommendations.category', 'OVERALL');
   const category = recommendationCategories.some(({ value }) => value === savedCategory)
     ? savedCategory
     : 'OVERALL';
+  const [savedSport, setSport] = useSavedFilter('pm-recommendations.sport', '');
+  const sportOptions = recommendationSports.filter(
+    (sport) => category === 'OVERALL' || sport.category === category,
+  );
+  const selectedSport = sportOptions.find((sport) => sport.id === savedSport);
+  const rankingCategory = selectedSport?.category ?? category;
   const [savedDays, setDays] = useSavedFilter<14 | 30 | 60>('pm-recommendations.period', 30);
   const days = savedDays === 14 || savedDays === 60 ? savedDays : 30;
   const utcDay = Math.floor(Date.now() / 86_400_000);
   const start = (utcDay - days + 1) * 86_400;
   const sources = useQueries({
     queries: (['PNL', 'VOL'] as const).map((orderBy) => ({
-      queryKey: ['polymarket', 'ranking', category, orderBy, 'MONTH'],
+      queryKey: ['polymarket', 'ranking', rankingCategory, orderBy, 'MONTH'],
       queryFn: ({ signal }: { signal: AbortSignal }) => {
         const params = new URLSearchParams({
-          category,
+          category: rankingCategory,
           timePeriod: 'MONTH',
           orderBy,
           limit: String(POLYMARKET_RANKING_MAX_LIMIT),
@@ -303,78 +408,111 @@ export function PolymarketRecommendationsPage() {
     ),
   );
   const favoriteCandidates = (favorites.data?.favorites ?? []).filter(
-    (trader) => category === 'OVERALL' || matched.has(trader.proxyWallet.toLowerCase()),
+    (trader) => rankingCategory === 'OVERALL' || matched.has(trader.proxyWallet.toLowerCase()),
   );
-  const candidates = [
-    ...new Map(
-      [
-        ...(profitSource?.data?.rows.slice(0, recommendationProfitCandidates) ?? []),
-        ...(volumeSource?.data?.rows.slice(0, recommendationVolumeCandidates) ?? []),
-        ...favoriteCandidates,
-      ].map((trader) => [trader.proxyWallet.toLowerCase(), trader] as const),
-    ).values(),
-  ];
-  const volumes = useQueries({
-    queries: candidates.map(({ proxyWallet }) => ({
-      queryKey: ['polymarket', 'recent-volume', proxyWallet, days, utcDay],
+  const candidatesByWallet = new Map<string, { proxyWallet: string; userName: string }>(
+    favoriteCandidates.map((trader) => [trader.proxyWallet.toLowerCase(), trader] as const),
+  );
+  const candidateLists = [profitSource?.data?.rows ?? [], volumeSource?.data?.rows ?? []];
+  for (
+    let rank = 0;
+    rank < Math.max(...candidateLists.map((rows) => rows.length)) &&
+    candidatesByWallet.size < recommendationCandidateLimit;
+    rank += 1
+  ) {
+    for (const rows of candidateLists) {
+      const trader = rows[rank];
+      if (trader && candidatesByWallet.size < recommendationCandidateLimit) {
+        const wallet = trader.proxyWallet.toLowerCase();
+        if (!candidatesByWallet.has(wallet)) candidatesByWallet.set(wallet, trader);
+      }
+    }
+  }
+  const candidates = [...candidatesByWallet.values()];
+  const volumeStaleTime = 5 * 60_000;
+  const volumeCandidates = rankingCategory === 'OVERALL' ? candidates : [];
+  const volumeKeys = volumeCandidates.map(({ proxyWallet }) => [
+    'polymarket',
+    'recent-volume',
+    proxyWallet,
+    days,
+    utcDay,
+  ]);
+  const volumeStates = volumeKeys.map((key) => client.getQueryState(key));
+  let volumeSlots =
+    recommendationVolumeConcurrency -
+    volumeStates.filter((state) => state?.fetchStatus === 'fetching').length;
+  const volumeQueries = volumeCandidates.map(({ proxyWallet }, index) => {
+    const queryKey = volumeKeys[index]!;
+    const state = volumeStates[index];
+    const fresh = state?.status === 'success' && Date.now() - state.dataUpdatedAt < volumeStaleTime;
+    const enabled =
+      !candidateLoading &&
+      (state?.fetchStatus === 'fetching' ||
+        (!fresh && state?.status !== 'error' && volumeSlots-- > 0));
+    return {
+      queryKey,
+      enabled,
       queryFn: ({ signal }: { signal: AbortSignal }) =>
         request(
           `/api/v1/polymarket/traders/${proxyWallet}/recent-volume?days=${days}`,
           polymarketRecentVolumeSchema,
           { signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) },
         ),
-      staleTime: 5 * 60_000,
-      refetchInterval: 10 * 60_000,
+      staleTime: volumeStaleTime,
       retry: false,
-    })),
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+    };
   });
+  const volumes = useQueries({ queries: volumeQueries });
   const volumeLoading = volumes.some((item) => item.isPending);
   const volumeFailures = volumes.filter((item) => item.isError);
-  const activeCandidates = candidates.flatMap((trader, index) => {
-    const observed = volumes[index]?.data;
-    return observed && observed.volume > 0
-      ? [
-          {
-            trader,
-            volume: observed.volume,
-            complete: observed.complete,
-          },
-        ]
-      : [];
-  });
-  // Volume and closed positions are independent reads for the selected window.
   const roi = useRealizedRoi(
     candidates.map(({ proxyWallet }) => proxyWallet.toLowerCase()),
     !candidateLoading,
     start,
+    rankingCategory,
+    selectedSport?.id,
   );
-  const eligible = activeCandidates.flatMap((candidate) => {
-    const history = roi.unitHistories[candidate.trader.proxyWallet];
+  const eligible = candidates.flatMap((trader, index) => {
+    const history = roi.unitHistories[trader.proxyWallet.toLowerCase()];
+    const observed = volumes[index]?.data;
+    const volume = rankingCategory === 'OVERALL' ? observed?.volume : history?.invested;
     return history &&
+      volume &&
+      volume > 0 &&
       history.profit > 0 &&
       history.roi > 0 &&
       history.unitsWon > 0 &&
       history.positions >= recommendationMinPositions
-      ? [{ ...candidate, ...history }]
+      ? [{ trader, volume, complete: observed?.complete ?? true, ...history }]
       : [];
   });
   const suggestions = eligible
     .map((item) => {
-      const rank = (metric: 'profit' | 'volume' | 'roi' | 'unitsWon') =>
+      const rank = (metric: 'profit' | 'volume' | 'roi' | 'unitsWon' | 'positiveWeeks') =>
         1 + eligible.filter((other) => other[metric] > item[metric]).length;
       return {
         ...item,
-        combinedRank: rank('profit') + rank('volume') + rank('roi') + rank('unitsWon'),
+        combinedRank:
+          rank('profit') +
+          rank('volume') +
+          rank('roi') +
+          2 * rank('unitsWon') +
+          2 * rank('positiveWeeks'),
       };
     })
     .sort(
       (a, b) =>
         a.combinedRank - b.combinedRank ||
         b.unitsWon - a.unitsWon ||
+        (a.bestShare ?? 1) - (b.bestShare ?? 1) ||
         b.positions - a.positions ||
         b.profit - a.profit ||
         a.trader.proxyWallet.localeCompare(b.trader.proxyWallet),
-    );
+    )
+    .slice(0, recommendationDisplayLimit);
 
   return (
     <section className="panel" aria-labelledby="pm-recommendations-title">
@@ -398,6 +536,20 @@ export function PolymarketRecommendationsPage() {
             </button>
           ))}
         </div>
+        <label className="polymarket-sport-filter">
+          Modalidade
+          <select
+            value={selectedSport?.id ?? ''}
+            onChange={(event) => setSport(event.target.value)}
+          >
+            <option value="">Todas as modalidades</option>
+            {sportOptions.map(({ id, label }) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
         <div className="global-filter-group" role="group" aria-label="Período da comparação">
           {([14, 30, 60] as const).map((value) => (
             <button
@@ -413,10 +565,12 @@ export function PolymarketRecommendationsPage() {
         </div>
       </div>
       <p className="panel-footnote">
-        Candidatos dos rankings mensais por lucro e volume da categoria e dos seus favoritos. As
-        quatro métricas usam os mesmos {days} dias de calendário UTC, incluindo hoje. Para comparar,
-        são necessárias pelo menos {recommendationMinPositions} posições encerradas com dados
-        válidos no período. O saldo simula 1 U por posição.
+        Até {recommendationCandidateLimit} perfis dos rankings mensais por lucro e volume e dos seus
+        favoritos. A classificação dá mais peso ao saldo em unidades e às semanas positivas nos
+        últimos {days} dias UTC. Cada seleção conta uma vez, com 1 U simulada e mínimo de{' '}
+        {recommendationMinPositions} posições encerradas.
+        {rankingCategory !== 'OVERALL' &&
+          ' As métricas usam seleções da categoria identificadas no histórico.'}
       </p>
       <p className="panel-footnote">
         {candidates.length} perfis na amostra · {Object.keys(roi.unitHistories).length} históricos
@@ -455,7 +609,13 @@ export function PolymarketRecommendationsPage() {
             disabled={roi.isFetching}
             onClick={() => {
               if (Object.values(roi.statuses).includes('error')) void roi.refetch();
-              for (const failed of volumeFailures) void failed.refetch();
+              volumes.forEach((item, index) => {
+                if (item.isError)
+                  void client.resetQueries({
+                    queryKey: volumeQueries[index]!.queryKey,
+                    exact: true,
+                  });
+              });
             }}
           >
             Tentar novamente
@@ -526,7 +686,11 @@ export function PolymarketRecommendationsPage() {
                           <dd>{compactUsd(String(profit))}</dd>
                         </div>
                         <div>
-                          <dt>Volume em {days} dias</dt>
+                          <dt>
+                            {rankingCategory === 'OVERALL'
+                              ? `Volume em ${days} dias`
+                              : `Investido em ${days} dias`}
+                          </dt>
                           <dd>
                             {!complete && '≥ '}
                             {compactUsd(String(volume))}
@@ -1138,6 +1302,19 @@ const positionDate = new Intl.DateTimeFormat('pt-BR', {
   timeZone: 'America/Sao_Paulo',
 });
 
+function latestPositions(pages: readonly PolymarketProfile[] = []) {
+  const positions = new Map<string, PolymarketProfile['positions'][number]>();
+  for (const page of pages) {
+    for (const position of page.positions) {
+      const saved = positions.get(position.tokenId);
+      if (!saved || (position.activityAt ?? -1) > (saved.activityAt ?? -1)) {
+        positions.set(position.tokenId, position);
+      }
+    }
+  }
+  return [...positions.values()];
+}
+
 function tipsterPositions(wallet: string, status: 'OPEN' | 'CLOSED') {
   return infiniteQueryOptions({
     queryKey: ['polymarket', 'positions', wallet, status],
@@ -1179,20 +1356,22 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
     enabled: status === 'CLOSED' || Boolean(open.data?.pages.some((page) => page.positions.length)),
   });
   const query = status === 'OPEN' ? open : closed;
-  const rows = [
-    ...new Map(
-      query.data?.pages.flatMap((page) => page.positions.map((row) => [row.tokenId, row] as const)),
-    ).values(),
-  ].sort(
+  const resolved = latestPositions(
+    open.data?.pages.map((page) => ({ ...page, positions: page.resolvedPositions ?? [] })),
+  );
+  const closedRows = latestPositions(closed.data?.pages);
+  const closedTokens = new Set(closedRows.map((row) => row.tokenId));
+  const pendingSettlement = new Set(
+    resolved.filter((row) => !closedTokens.has(row.tokenId)).map((row) => row.tokenId),
+  );
+  const rows = (
+    status === 'OPEN'
+      ? latestPositions(open.data?.pages)
+      : [...closedRows, ...resolved.filter((row) => pendingSettlement.has(row.tokenId))]
+  ).sort(
     (a, b) => (b.activityAt ?? -1) - (a.activityAt ?? -1) || a.tokenId.localeCompare(b.tokenId),
   );
-  const history = [
-    ...new Map(
-      closed.data?.pages.flatMap((page) =>
-        page.positions.map((row) => [row.tokenId, row] as const),
-      ),
-    ).values(),
-  ]
+  const history = latestPositions(closed.data?.pages)
     .flatMap((row) =>
       row.activityAt !== null && row.entryCost !== null && row.entryCost > 0 && row.pnl !== null
         ? [{ date: row.activityAt, basis: row.entryCost, tokenId: row.tokenId }]
@@ -1216,11 +1395,12 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
       .find((page) => page.name)
       ?.name.trim()
       .replace(/^@+\s*/, '') || wallet;
-  const invested = rows.every((row) => row.entryCost !== null)
-    ? rows.reduce((sum, row) => sum + (row.entryCost ?? 0), 0)
+  const summaryRows = status === 'OPEN' ? rows : closedRows;
+  const invested = summaryRows.every((row) => row.entryCost !== null)
+    ? summaryRows.reduce((sum, row) => sum + (row.entryCost ?? 0), 0)
     : null;
-  const sumPnl = rows.every((row) => row.pnl !== null)
-    ? rows.reduce((sum, row) => sum + (row.pnl ?? 0), 0)
+  const sumPnl = summaryRows.every((row) => row.pnl !== null)
+    ? summaryRows.reduce((sum, row) => sum + (row.pnl ?? 0), 0)
     : null;
   const value = (amount: number | null) => (amount === null ? '—' : money.format(amount));
   const formatRoi = (amount: number | null) => (amount === null ? '—' : probability.format(amount));
@@ -1253,7 +1433,7 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
         odds(item.entryPrice),
         odds(item.currentPrice),
         item.entryCost,
-        item.pnl,
+        pendingSettlement.has(item.tokenId) ? null : item.pnl,
         suggestedStakes.get(item.tokenId) ?? null,
       ]),
     ]
@@ -1338,7 +1518,8 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
           <>
             <div className="form-actions tipster-profile-tools">
               <span>
-                {rows.length} {rows.length === 1 ? 'posição carregada' : 'posições carregadas'}
+                {rows.length} {rows.length === 1 ? 'posição carregada' : 'posições carregadas'} ·
+                Uma por seleção
               </span>
               {status === 'CLOSED' ? (
                 <button
@@ -1353,7 +1534,7 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
                 Exportar CSV ({rows.length})
               </button>
             </div>
-            {status === 'CLOSED' && showSimulation ? <TraderSimulation rows={rows} /> : null}
+            {status === 'CLOSED' && showSimulation ? <TraderSimulation rows={closedRows} /> : null}
             <div className="pm-position-table pm-profile-positions">
               <table className="product-table">
                 <thead>
@@ -1375,6 +1556,8 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
                 </thead>
                 <tbody>
                   {rows.map((row) => {
+                    const awaitingSettlement = pendingSettlement.has(row.tokenId);
+                    const pnl = awaitingSettlement ? null : row.pnl;
                     const stake = suggestedStakes.get(row.tokenId);
                     return (
                       <tr key={row.tokenId}>
@@ -1394,6 +1577,11 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
                             </a>
                           ) : (
                             row.title
+                          )}
+                          {awaitingSettlement && (
+                            <small className="tipster-position-state">
+                              Mercado resolvido · aguardando liquidação
+                            </small>
                           )}
                         </td>
                         <td data-label="Seleção">{row.outcome}</td>
@@ -1419,22 +1607,18 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
                         <td data-label="Investido">{value(row.entryCost)}</td>
                         <td data-label="ROI">
                           {formatRoi(
-                            row.entryCost !== null && row.entryCost > 0 && row.pnl !== null
-                              ? row.pnl / row.entryCost
+                            row.entryCost !== null && row.entryCost > 0 && pnl !== null
+                              ? pnl / row.entryCost
                               : null,
                           )}
                         </td>
                         <td
                           data-label="Resultado"
                           className={
-                            row.pnl === null || row.pnl === 0
-                              ? ''
-                              : row.pnl > 0
-                                ? 'pm-gain'
-                                : 'pm-loss'
+                            pnl === null || pnl === 0 ? '' : pnl > 0 ? 'pm-gain' : 'pm-loss'
                           }
                         >
-                          {value(row.pnl)}
+                          {value(pnl)}
                         </td>
                       </tr>
                     );
@@ -1480,9 +1664,7 @@ export function TipsterHistoricalSimulation({ wallet }: { wallet: string }) {
   useEffect(() => {
     if (autoLoading && !isFetching) void fetchNextPage();
   }, [autoLoading, fetchNextPage, isFetching]);
-  const positions = new Map(
-    data?.pages.flatMap((page) => page.positions.map((row) => [row.tokenId, row] as const)),
-  );
+  const positions = latestPositions(data?.pages);
   return (
     <>
       {isPending && <LoadingStatus>Carregando posições encerradas…</LoadingStatus>}
@@ -1495,7 +1677,7 @@ export function TipsterHistoricalSimulation({ wallet }: { wallet: string }) {
           {data.pages[0].snapshot.complete ? 'Coleta completa' : 'Coleta parcial'}
         </p>
       )}
-      {data && <TraderSimulation rows={[...positions.values()]} />}
+      {data && <TraderSimulation rows={positions} />}
       {hasNextPage && (
         <>
           <p className="muted" role="status">
@@ -1550,10 +1732,7 @@ function TraderSimulation({ rows }: { rows: PolymarketProfile['positions'] }) {
     { key: 1, label: 'Média', color: '#e4af62' },
     { key: 0.5, label: 'Baixa', color: '#e17d89' },
   ] as const;
-  const sample =
-    weighted || periodComparisons.length > 0
-      ? periodComparisons
-      : periodRows.map((item) => ({ ...item, stake: 0 }));
+  const sample = weighted ? periodComparisons : periodRows.map((item) => ({ ...item, stake: 1 }));
   const positions = sample.map((item) => {
     const invested = weighted ? item.stake : 1;
     return { ...item, invested, profit: item.roi * invested };
@@ -1608,6 +1787,9 @@ function TraderSimulation({ rows }: { rows: PolymarketProfile['positions'] }) {
   return (
     <section className="panel tipster-analysis" aria-label="Simulação histórica do perfil">
       <h3>Análise em unidades</h3>
+      <p className="panel-footnote">
+        Cada seleção entra uma vez, com o resultado consolidado da posição.
+      </p>
       <div className="global-filter-group" role="group" aria-label="Período da simulação">
         {simulationPeriods.map(({ days, label }) => (
           <button

@@ -87,22 +87,30 @@ test('a rota legada #ranking abre o Ranking global, sem Composite Score', async 
 test('o perfil abre posições reais do contrato e troca para o histórico', async ({ page }) => {
   await page.route('**/api/v1/polymarket/traders/*/positions?*', (route) => {
     const history = new URL(route.request().url()).searchParams.get('status') === 'CLOSED';
+    const position = {
+      tokenId: '123',
+      title: history ? 'Mercado encerrado' : 'Mercado aberto',
+      outcome: 'Sim',
+      eventSlug: '',
+      activityAt: 1796200000,
+      entryPrice: 0.5,
+      currentPrice: history ? null : 0.6,
+      entryCost: 20,
+      pnl: history ? -5 : 4,
+    };
     return route.fulfill({
       json: {
         name: 'Trader do teste',
-        positions: [
-          {
-            tokenId: '123',
-            title: history ? 'Mercado encerrado' : 'Mercado aberto',
-            outcome: 'Sim',
-            eventSlug: '',
-            activityAt: 1796200000,
-            entryPrice: 0.5,
-            currentPrice: history ? null : 0.6,
-            entryCost: 20,
-            pnl: history ? -5 : 4,
-          },
-        ],
+        positions: history
+          ? [position, { ...position, activityAt: position.activityAt - 60, entryCost: 10, pnl: 4 }]
+          : [position],
+        ...(!history
+          ? {
+              resolvedPositions: [
+                { ...position, tokenId: '234', title: 'Mercado resolvido no OPEN' },
+              ],
+            }
+          : {}),
         nextCursor: null,
       },
     });
@@ -111,11 +119,15 @@ test('o perfil abre posições reais do contrato e troca para o histórico', asy
   await page.getByTestId('global-card').first().getByRole('link').click();
   await expect(page.getByRole('heading', { name: 'Trader do teste' })).toBeVisible();
   await expect(page.getByText('Mercado aberto')).toBeVisible();
+  await expect(page.getByText('Mercado resolvido no OPEN', { exact: true })).toHaveCount(0);
   const openPosition = page.getByRole('row').filter({ hasText: 'Mercado aberto' });
   await expect(openPosition.locator('td[data-label="Odd de entrada"]')).toHaveText('2,00');
   await expect(openPosition.locator('td[data-label="Odd atual"]')).toHaveText('1,67');
   await page.getByRole('tab', { name: 'Histórico' }).click();
-  await expect(page.getByText('Mercado encerrado')).toBeVisible();
+  await expect(page.getByText('Mercado encerrado')).toHaveCount(1);
+  await expect(
+    page.getByRole('row').filter({ hasText: 'Mercado resolvido no OPEN' }),
+  ).toContainText('aguardando liquidação');
   await expect(page.getByText('Mercado aberto')).toHaveCount(0);
   await page.getByRole('button', { name: 'Analisar em unidades' }).click();
   const exposure = page.getByRole('button', { name: 'Por exposição', exact: false });
@@ -146,8 +158,45 @@ test('recomendações aplica categoria e período e distingue falha de amostra v
   await page.route('**/api/v1/polymarket/traders/*/recent-volume?*', (route) =>
     route.fulfill({ json: { volume: 0, complete: true } }),
   );
+  const utcDay = Math.floor(Date.now() / 86_400_000);
+  const esportsPosition = {
+    title: 'Counter-Strike: Time A vs Time B',
+    outcome: 'Time A',
+    eventSlug: 'cs2-timea-timeb',
+    activityAt: utcDay * 86_400,
+    entryPrice: 0.5,
+    currentPrice: null,
+    entryCost: 10,
+    pnl: 1,
+  };
   await page.route('**/api/v1/polymarket/traders/*/positions?*', (route) =>
-    route.fulfill({ json: { name: '', positions: [], nextCursor: null } }),
+    route.fulfill({
+      json: {
+        name: '',
+        positions: [
+          ...Array.from({ length: 20 }, (_, index) => ({
+            ...esportsPosition,
+            tokenId: String(index),
+          })),
+          { ...esportsPosition, tokenId: '0' },
+          {
+            ...esportsPosition,
+            title: 'Dota 2: Time A vs Time B',
+            eventSlug: 'dota2-timea-timeb',
+            tokenId: 'dota',
+            pnl: 700,
+          },
+          {
+            ...esportsPosition,
+            title: 'NBA',
+            eventSlug: 'nba-timea-timeb',
+            tokenId: 'nba',
+            pnl: 500,
+          },
+        ],
+        nextCursor: null,
+      },
+    }),
   );
   await page.route('**/api/v1/polymarket/ranking?*', (route) =>
     new URL(route.request().url()).searchParams.get('category') === 'SPORTS'
@@ -166,12 +215,23 @@ test('recomendações aplica categoria e período e distingue falha de amostra v
   );
   await section.getByRole('button', { name: 'E-sports', exact: true }).click();
   await esports;
-  const volume = page.waitForRequest((request) => {
+  const history = page.waitForRequest((request) => {
     const url = new URL(request.url());
-    return url.pathname.endsWith('/recent-volume') && url.searchParams.get('days') === '14';
+    return (
+      url.pathname.endsWith('/positions') &&
+      url.searchParams.get('start') === String((utcDay - 13) * 86_400)
+    );
   });
+  await section.getByLabel('Modalidade').selectOption('cs2');
   await section.getByRole('button', { name: '14 dias', exact: true }).click();
-  await volume;
+  await history;
+  const first = section
+    .getByRole('list', { name: 'Tipsters recomendados' })
+    .getByRole('article')
+    .first();
+  await expect(first.getByText(/20 posições encerradas/)).toBeVisible();
+  await expect(first.getByText('Investido em 14 dias', { exact: true })).toBeVisible();
+  await expect(first.getByText('+2,00 U', { exact: true })).toBeVisible();
   await expect(section.getByRole('button', { name: 'E-sports', pressed: true })).toBeVisible();
   await expect(section.getByRole('button', { name: '14 dias', pressed: true })).toBeVisible();
 });

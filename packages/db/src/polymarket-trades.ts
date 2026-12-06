@@ -23,7 +23,9 @@ export function createPolymarketTradeStore(database: Database) {
     async claimDelivery(input: {
       organizationId: string;
       userId: string;
-      trade: Pick<PolymarketTrade, 'id' | 'wallet' | 'tokenId' | 'timestamp'>;
+      trade: Pick<PolymarketTrade, 'id' | 'wallet' | 'tokenId'>;
+      since: Date;
+      allowInitial?: boolean;
       mode: PolymarketTradeAlertMode;
     }) {
       const { organizationId, userId, trade, mode } = input;
@@ -32,23 +34,60 @@ export function createPolymarketTradeStore(database: Database) {
         await client.query('BEGIN');
         const positionKey = JSON.stringify([organizationId, userId, trade.wallet, trade.tokenId]);
         await client.query('select pg_advisory_xact_lock(hashtextextended($1, 0))', [positionKey]);
-        const result = await client.query(
-          `insert into integration.polymarket_trade_delivery(organization_id,user_id,source_key)
-           select $1,$2,$3 from integration.polymarket_trade_alert_preference p
-           where p.organization_id=$1 and p.user_id=$2 and p.mode=$4 and p.mode<>'off'
-             and not exists (
-               select 1 from integration.polymarket_trade_feed f
-               join integration.polymarket_trade_delivery d on d.source_key=f.source_key
-               where d.organization_id=p.organization_id and d.user_id=p.user_id
-                 and f.wallet=$5 and f.payload->>'tokenId'=$6
-                 and f.occurred_at between to_timestamp($7) - interval '2 minutes'
-                                       and to_timestamp($7) + interval '2 minutes'
-             )
-           on conflict do nothing`,
-          [organizationId, userId, trade.id, mode, trade.wallet, trade.tokenId, trade.timestamp],
+        const result = await client.query<{
+          total: number;
+          average_price: number;
+          reinforcement: boolean;
+        }>(
+          `with buys as (
+             select f.source_key, f.occurred_at,
+                    (f.payload->>'price')::numeric as price,
+                    (f.payload->>'quantity')::numeric as quantity
+             from integration.polymarket_trade_feed f
+             where f.wallet=$5 and f.payload->>'tokenId'=$6 and f.occurred_at >= $7
+               and f.payload->>'side'='BUY'
+           ), accumulated as (
+             select source_key, occurred_at,
+                    sum(price * quantity) over sequence as total,
+                    sum(quantity) over sequence as quantity
+             from buys
+             window sequence as (order by occurred_at, source_key rows unbounded preceding)
+           ), previous as (
+             select a.* from accumulated a
+             join integration.polymarket_trade_delivery d using(source_key)
+             where d.organization_id=$1 and d.user_id=$2
+             order by a.occurred_at desc, a.source_key desc limit 1
+           ), candidate as (
+             select a.total, (a.total / nullif(a.quantity,0)) as average_price,
+                    previous.source_key is not null as reinforcement
+             from accumulated a
+             left join previous on true
+             join integration.polymarket_trade_alert_preference p
+               on p.organization_id=$1 and p.user_id=$2 and p.mode=$4 and p.mode<>'off'
+             where a.source_key=$3 and a.total>0
+               and ((previous.source_key is null and $8::boolean) or (
+                 (a.occurred_at,a.source_key) > (previous.occurred_at,previous.source_key)
+                 and a.total >= previous.total * 2
+               ))
+           ), claimed as (
+             insert into integration.polymarket_trade_delivery(organization_id,user_id,source_key)
+             select $1,$2,$3 from candidate on conflict do nothing returning source_key
+           )
+           select c.total::float8,c.average_price::float8,c.reinforcement
+           from candidate c cross join claimed`,
+          [
+            organizationId,
+            userId,
+            trade.id,
+            mode,
+            trade.wallet,
+            trade.tokenId,
+            input.since,
+            input.allowInitial ?? true,
+          ],
         );
         await client.query('COMMIT');
-        return result.rowCount === 1;
+        return result.rows[0] ?? null;
       } catch (error) {
         await client.query('ROLLBACK');
         throw error;
