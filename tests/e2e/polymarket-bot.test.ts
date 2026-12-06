@@ -239,7 +239,9 @@ test('settles a persisted position by market result while the bot is paused', as
   const row = page
     .getByRole('table', { name: /Posições encerradas/ })
     .getByRole('row', { name: /Aurora/ });
-  await expect(row).toContainText(/5,13.*10,00.*Lucro/);
+  await expect(row).toContainText(/Aurora × Central · Aurora.*5,13.*10,00.*Lucro/);
+  await page.getByRole('combobox', { name: 'Tipster' }).selectOption({ label: 'alpha_odds' });
+  await expect(row).toBeVisible();
 });
 
 test('shows the independent Polymarket bankroll and general currency selector', async ({

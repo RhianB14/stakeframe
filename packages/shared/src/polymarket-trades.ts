@@ -32,6 +32,7 @@ const paperSnapshot = z.object({
       reason: z.string().optional(),
       pnl: z.number().optional(),
       settledAt: z.number().optional(),
+      settlementLoggedAt: z.number().optional(),
       exitPending: z.boolean().optional(),
       exit: z
         .object({ filled: z.number(), proceeds: z.number(), fingerprint: z.string() })

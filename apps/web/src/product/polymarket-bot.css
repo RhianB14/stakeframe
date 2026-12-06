@@ -280,3 +280,26 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+.paper-position-history :is(th, td):first-child {
+  width: 1%;
+}
+
+.paper-position-history :is(th, td):nth-child(2) {
+  width: 1%;
+  white-space: nowrap;
+}
+
+.paper-position-history :is(th, td):nth-child(n + 5) {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.paper-game-time {
+  display: block;
+  color: var(--text-secondary);
+}
+
+.paper-selection {
+  font-weight: 600;
+}
