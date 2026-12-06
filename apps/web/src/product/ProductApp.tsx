@@ -110,6 +110,10 @@ const PolymarketSimulationPage = lazy(() =>
   })),
 );
 
+const PolymarketBot = lazy(() =>
+  import('./polymarket-bot.js').then(({ PolymarketBot }) => ({ default: PolymarketBot })),
+);
+
 export type Modal =
   | { kind: 'initialize' | 'freebet' | 'unit' | 'settings' | 'upload' | 'import-batch' }
   | { kind: 'import'; id: string }
@@ -161,7 +165,11 @@ type Page =
   | 'telegram-bilhetes'
   | 'pm-telegram'
   | 'pm-simulation'
-  | 'pm-tipster';
+  | 'pm-tipster'
+  | 'pm-bot-account'
+  | 'pm-bot-settings'
+  | 'pm-bot-activate'
+  | 'pm-bot-results';
 // STK-F2-18: `icon` é um identificador do traçado em nav-icons.tsx, não um
 // glifo. Um caractere Unicode como ícone varia entre plataformas, não aceita
 // `currentColor` e some em algumas fontes — e o desenho passava a ser a única
@@ -226,6 +234,10 @@ const polymarketItems = [
   { id: 'pm-favorites', title: 'Favoritos', icon: 'favorite', count: true },
   { id: 'pm-telegram', title: 'Telegram · Tips', icon: 'telegram' },
   { id: 'pm-simulation', title: 'Simulação', icon: 'simulation' },
+  { id: 'pm-bot-account', title: 'Conta Polymarket', icon: 'simulation' },
+  { id: 'pm-bot-settings', title: 'Configurar bot', icon: 'simulation' },
+  { id: 'pm-bot-activate', title: 'Ativar bot', icon: 'simulation' },
+  { id: 'pm-bot-results', title: 'Resultados do bot', icon: 'simulation' },
 ] as const satisfies ReadonlyArray<{
   id: Page;
   title: string;
@@ -1032,6 +1044,10 @@ function ProductShell({
                         'telegram-bilhetes': 'Telegram · Bilhetes',
                         'pm-telegram': 'Telegram · Tips',
                         'pm-simulation': 'SIMULATION',
+                        'pm-bot-account': 'Conta Polymarket',
+                        'pm-bot-settings': 'Configurar bot',
+                        'pm-bot-activate': 'Ativar bot',
+                        'pm-bot-results': 'Resultados do bot',
                         'pm-tipster': 'TIPSTER',
                       }[page]
                     : page === 'overview'
@@ -1187,6 +1203,11 @@ function ProductShell({
             <Suspense fallback={<LoadingStatus>Carregando Polymarket…</LoadingStatus>}>
               {page === 'pm-favorites' ? (
                 <PolymarketGlobalPage key="favorites" onlyFavorites />
+              ) : page === 'pm-bot-account' ||
+                page === 'pm-bot-settings' ||
+                page === 'pm-bot-activate' ||
+                page === 'pm-bot-results' ? (
+                <PolymarketBot key={owner.id} page={page} owner={owner.id} />
               ) : page === 'pm-simulation' ? (
                 <PolymarketSimulationPage
                   key={location.hash}

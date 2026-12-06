@@ -1,3 +1,4 @@
+import { recommendationSportOf, recommendationSports } from './polymarket-sports.js';
 import { LoadingStatus } from '../components/ui/loading-status.js';
 import { useSavedFilter } from './saved-filter.js';
 import { Button } from '../components/ui/button.js';
@@ -94,73 +95,6 @@ const ROI_HISTORY_PAGE_LIMIT = 16;
 const ROI_CONCURRENCY = 4;
 
 type RecommendationCategory = 'OVERALL' | 'SPORTS' | 'ESPORTS';
-
-const recommendationSports = [
-  {
-    id: 'football',
-    label: 'Futebol',
-    category: 'SPORTS',
-    slug: /^(?:epl|ucl|uel|mls|lal|bun|lig1|sea|itsb|bra|por|chi1|col1|fif|tur|spl|mex|arg|uec)-/i,
-  },
-  {
-    id: 'basketball',
-    label: 'Basquete',
-    category: 'SPORTS',
-    slug: /^(?:nba|wnba|ncaab|ncaawb|cbb|euroleague)-/i,
-  },
-  { id: 'tennis', label: 'Tênis', category: 'SPORTS', slug: /^(?:atp|wta|itf|challenger)-/i },
-  {
-    id: 'american-football',
-    label: 'Futebol americano',
-    category: 'SPORTS',
-    slug: /^(?:nfl|ncaaf|cfb)-/i,
-  },
-  { id: 'hockey', label: 'Hóquei', category: 'SPORTS', slug: /^(?:nhl|ahl|khl)-/i },
-  { id: 'baseball', label: 'Beisebol', category: 'SPORTS', slug: /^(?:mlb|npb|kbo)-/i },
-  { id: 'mma', label: 'MMA', category: 'SPORTS', slug: /^(?:ufc|mma|pfl|bellator)-/i },
-  { id: 'motorsport', label: 'Automobilismo', category: 'SPORTS', slug: /^(?:f1|nascar|motogp)-/i },
-  {
-    id: 'cs2',
-    label: 'Counter-Strike 2',
-    category: 'ESPORTS',
-    slug: /^(?:cs2|csgo)-/i,
-    title: /^Counter-Strike:/i,
-  },
-  {
-    id: 'dota',
-    label: 'Dota 2',
-    category: 'ESPORTS',
-    slug: /^(?:dota2|dota)-/i,
-    title: /^Dota 2:/i,
-  },
-  {
-    id: 'lol',
-    label: 'League of Legends',
-    category: 'ESPORTS',
-    slug: /^lol-/i,
-    title: /^League of Legends:/i,
-  },
-  {
-    id: 'valorant',
-    label: 'Valorant',
-    category: 'ESPORTS',
-    slug: /^(?:val|valorant)-/i,
-    title: /^Valorant:/i,
-  },
-  {
-    id: 'other-esports',
-    label: 'Outros e-sports',
-    category: 'ESPORTS',
-    slug: /^(?:ow2|r6|rl|sc2|cod|mlbb|hok)-/i,
-    title: /^(?:Overwatch|Rocket League):/i,
-  },
-] as const;
-
-function recommendationSportOf(row: PolymarketProfile['positions'][number]) {
-  return recommendationSports.find(
-    (sport) => sport.slug.test(row.eventSlug) || ('title' in sport && sport.title.test(row.title)),
-  );
-}
 
 type UnitHistory = {
   roi: number;
@@ -345,7 +279,10 @@ function useRealizedRoi(
     if (value === undefined) return;
     statuses[wallet] = value;
     if (typeof value === 'number' || value === null) data[wallet] = value;
-    else if (typeof value === 'object') unitHistories[wallet] = value;
+    else if (typeof value === 'object') {
+      unitHistories[wallet] = value;
+      data[wallet] = value.roi;
+    }
   });
   return { ...batch, data, statuses, unitHistories };
 }
@@ -781,13 +718,43 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
   const [page, setPage] = useState(1);
   const [roiSampleSize, setRoiSampleSize] = useState(ROI_TRADER_BATCH);
   const [favoritesOnly, setFavoritesOnly] = useSavedFilter('pm-global.only-favorites', false);
+  const [search, setSearch] = useSavedFilter('pm-global.search', '');
+  const [rankingSport, setRankingSport] = useSavedFilter('pm-global.sport', '');
+  const [ranges, setRanges] = useSavedFilter('pm-global.ranges', {
+    profitMin: '',
+    profitMax: '',
+    roiMin: '',
+    roiMax: '',
+    positions: '',
+  });
+  const [historyNow] = useState(() => Math.floor(Date.now() / 1000));
+  const term = onlyFavorites ? '' : search.trim().replace(/^@+/, '').toLowerCase();
+  const sportOptions = recommendationSports.filter(
+    (item) => filter === 'ALL' || item.category === filter,
+  );
+  const sport = onlyFavorites ? undefined : sportOptions.find(({ id }) => id === rankingSport);
+  const measuringHistory =
+    !onlyFavorites && Boolean(sport || ranges.roiMin || ranges.roiMax || ranges.positions);
+  const lowerBound = (value: string) => (value === '' ? -Infinity : Number(value));
+  const upperBound = (value: string) => (value === '' ? Infinity : Number(value));
+  const matchesSearch = (trader: { proxyWallet: string; userName: string }) =>
+    !term ||
+    trader.proxyWallet.toLowerCase().includes(term) ||
+    trader.userName.toLowerCase().includes(term);
+  const matchesProfit = (profit: string | number | null) =>
+    onlyFavorites ||
+    (!ranges.profitMin && !ranges.profitMax) ||
+    (profit !== null &&
+      Number(profit) >= lowerBound(ranges.profitMin) &&
+      Number(profit) <= upperBound(ranges.profitMax));
+
   const isDemo =
     !onlyFavorites &&
     import.meta.env.DEV &&
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('previewPolymarket') === 'true';
   const view = isDemo ? globalView(localPolymarketGlobal, { category: filter, sort }) : null;
-  const category = filter === 'ALL' ? 'OVERALL' : filter;
+  const category = sport?.category ?? (filter === 'ALL' ? 'OVERALL' : filter);
   const orderBy = sort === 'VOLUME' ? 'VOL' : 'PNL';
   const query = useQuery({
     queryKey: ['polymarket', 'ranking', category, orderBy, period],
@@ -816,7 +783,8 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
     enabled: !isDemo && showFavorites,
   });
   const wallets = new Set(favorites.data?.favorites.map((item) => item.proxyWallet.toLowerCase()));
-  const filtersActive = favoritesOnly;
+  const filtersActive =
+    favoritesOnly || Boolean(term || sport || Object.values(ranges).some(Boolean));
   const ranked = (query.data?.rows ?? []).filter(
     (trader) => !showFavorites || wallets.has(trader.proxyWallet.toLowerCase()),
   );
@@ -834,18 +802,54 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
             profileImage: undefined,
           }))
       : [];
-  const candidateRows = [...ranked, ...unranked];
+  const candidateRows = [...ranked, ...unranked].filter(
+    (trader) => matchesSearch(trader) && (sport || matchesProfit(trader.pnl)),
+  );
+  const exactWallet = /^0x[a-f0-9]{40}$/.test(term) && candidateRows.length === 0 ? term : null;
+  const historyStart = measuringHistory
+    ? period === 'ALL'
+      ? 1
+      : historyNow - ({ DAY: 1, WEEK: 7, MONTH: 30 }[period] ?? 30) * 86_400
+    : undefined;
   const roiWallets = candidateRows.slice(0, roiSampleSize).map((row) => row.proxyWallet);
   const nextRoiBatch = Math.min(ROI_TRADER_BATCH, candidateRows.length - roiWallets.length);
-  const roi = useRealizedRoi(roiWallets, !isDemo && sort === 'ROI');
+  const roi = useRealizedRoi(
+    roiWallets,
+    !isDemo && (sort === 'ROI' || measuringHistory),
+    historyStart,
+    measuringHistory ? category : undefined,
+    sport?.id,
+  );
+  const filteredRows = measuringHistory
+    ? candidateRows.flatMap((trader) => {
+        const history = roi.unitHistories[trader.proxyWallet];
+        if (
+          !history ||
+          (sport && !matchesProfit(history.profit)) ||
+          history.roi * 100 < lowerBound(ranges.roiMin) ||
+          history.roi * 100 > upperBound(ranges.roiMax) ||
+          history.positions < Number(ranges.positions || 0)
+        )
+          return [];
+        return [
+          sport
+            ? { ...trader, pnl: String(history.profit), vol: String(history.invested) }
+            : trader,
+        ];
+      })
+    : candidateRows;
   const roiAvailable = Object.values(roi.data ?? {}).filter((value) => value !== null).length;
   const rows =
     sort === 'ROI'
-      ? [...candidateRows].sort(
+      ? [...filteredRows].sort(
           (a, b) =>
             (roi.data?.[b.proxyWallet] ?? -Infinity) - (roi.data?.[a.proxyWallet] ?? -Infinity),
         )
-      : candidateRows;
+      : sport
+        ? [...filteredRows].sort((a, b) =>
+            sort === 'VOLUME' ? Number(b.vol) - Number(a.vol) : Number(b.pnl) - Number(a.pnl),
+          )
+        : filteredRows;
   const rowCount = view?.cards.length ?? rows.length;
   const pageCount = Math.max(1, Math.ceil(rowCount / pageSize));
   const currentPage = Math.min(page, pageCount);
@@ -853,10 +857,10 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
   const demoCards = view?.cards.slice(firstIndex, firstIndex + pageSize) ?? [];
   const liveCards = rows.slice(firstIndex, firstIndex + pageSize);
   const pageWallets = liveCards.map((row) => row.proxyWallet);
-  const cardRoi = useRealizedRoi(pageWallets, !isDemo && sort !== 'ROI');
-  const roiByWallet = sort === 'ROI' ? roi.data : cardRoi.data;
-  const roiFetching = sort === 'ROI' ? roi.isFetching : cardRoi.isFetching;
-  const roiStatuses = sort === 'ROI' ? roi.statuses : cardRoi.statuses;
+  const cardRoi = useRealizedRoi(pageWallets, !isDemo && sort !== 'ROI' && !measuringHistory);
+  const roiByWallet = sort === 'ROI' || measuringHistory ? roi.data : cardRoi.data;
+  const roiFetching = sort === 'ROI' || measuringHistory ? roi.isFetching : cardRoi.isFetching;
+  const roiStatuses = sort === 'ROI' || measuringHistory ? roi.statuses : cardRoi.statuses;
   const sortOptions = view
     ? POLYMARKET_GLOBAL_SORTS.map((value) => ({
         value,
@@ -867,6 +871,7 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
   const lastVisible = Math.min(firstIndex + pageSize, rowCount);
 
   const changeFilter = (next: PolymarketGlobalFilter) => {
+    setRankingSport('');
     setFilter(next);
     setRoiSampleSize(ROI_TRADER_BATCH);
     setPage(1);
@@ -905,6 +910,45 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
         <p className="notice warning" role="status">
           Limite de {favorites.data.limit} favoritos atingido. Remova um favorito para adicionar
           outro.
+        </p>
+      )}
+      {!view && !onlyFavorites && (
+        <div className="ranking-search-row">
+          <label>
+            Buscar tipster
+            <input
+              type="search"
+              value={search}
+              placeholder="Nome ou carteira 0x…"
+              onChange={(event) => {
+                setSearch(event.target.value);
+                setRoiSampleSize(ROI_TRADER_BATCH);
+                setPage(1);
+              }}
+            />
+          </label>
+          <button
+            className={`global-chip${period === 'WEEK' && sort === 'VOLUME' ? ' is-active' : ''}`}
+            aria-pressed={period === 'WEEK' && sort === 'VOLUME'}
+            title="Ordenar por volume nos últimos 7 dias"
+            type="button"
+            onClick={() => {
+              setPeriod('WEEK');
+              changeSort('VOLUME');
+            }}
+          >
+            Em alta na semana
+          </button>
+          <a className="global-chip" href="#pm-recommendations">
+            Recomendações
+          </a>
+        </div>
+      )}
+      {exactWallet && query.isSuccess && (
+        <p className="panel-footnote">
+          <a href={`#/polymarket/tipster/${exactWallet}`}>
+            Abrir perfil da carteira {exactWallet.slice(0, 8)}…{exactWallet.slice(-4)}
+          </a>
         </p>
       )}
       <div className={view ? 'global-filters' : 'global-filters global-ranking-filters'}>
@@ -961,6 +1005,52 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
             </button>
           ))}
         </div>
+        {!view && !onlyFavorites && (
+          <div className="ranking-advanced-filters">
+            <label>
+              Modalidade
+              <select
+                value={sport?.id ?? ''}
+                onChange={(event) => {
+                  setRankingSport(event.target.value);
+                  setRoiSampleSize(ROI_TRADER_BATCH);
+                  setPage(1);
+                }}
+              >
+                <option value="">Todas as modalidades</option>
+                {sportOptions.map(({ id, label }) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {(
+              [
+                ['profitMin', 'Lucro mínimo (US$)'],
+                ['profitMax', 'Lucro máximo (US$)'],
+                ['roiMin', 'ROI mínimo (%)'],
+                ['roiMax', 'ROI máximo (%)'],
+                ['positions', 'Mín. posições encerradas'],
+              ] as const
+            ).map(([key, label]) => (
+              <label key={key}>
+                {label}
+                <input
+                  type="number"
+                  min={key === 'positions' ? 0 : undefined}
+                  step={key === 'positions' ? 1 : 'any'}
+                  value={ranges[key]}
+                  onChange={(event) => {
+                    setRanges({ ...ranges, [key]: event.target.value });
+                    setRoiSampleSize(ROI_TRADER_BATCH);
+                    setPage(1);
+                  }}
+                />
+              </label>
+            ))}
+          </div>
+        )}
         {!view && (
           <div
             className="global-filter-group global-ranking-actions"
@@ -986,6 +1076,10 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
               disabled={!filtersActive && filter === 'ALL' && period === 'MONTH' && sort === 'PNL'}
               onClick={() => {
                 setFavoritesOnly(false);
+                setSearch('');
+                setRankingSport('');
+                setRanges({ profitMin: '', profitMax: '', roiMin: '', roiMax: '', positions: '' });
+                setRoiSampleSize(ROI_TRADER_BATCH);
                 setPeriod('MONTH');
                 setFilter('ALL');
                 setSort('PNL');
@@ -1014,14 +1108,15 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
         </div>
       ) : null}
 
-      {!view && sort === 'ROI' ? (
+      {!view && (sort === 'ROI' || measuringHistory) ? (
         <div className="global-list-controls">
           <p className="panel-footnote" role="status">
             {roi.isFetching ? 'Calculando ROI das posições encerradas… ' : ''}
-            ROI realizado sobre o custo das compras, em todo o período. O cálculo exige o histórico
-            completo em até {ROI_HISTORY_PAGE_LIMIT} páginas por perfil.
+            {measuringHistory
+              ? 'Filtros de histórico usam as posições encerradas consultadas no período selecionado. Quando há uma modalidade, o valor investido é o custo das posições encerradas nela.'
+              : `ROI realizado sobre o custo das compras, em todo o período. O cálculo exige histórico completo em até ${ROI_HISTORY_PAGE_LIMIT} páginas por perfil.`}
             {roi.isSuccess
-              ? ` ROI calculado para ${roiAvailable} de ${roiWallets.length} perfis consultados. Os demais tipsters ficam ao final.`
+              ? ` ROI calculado para ${roiAvailable} de ${roiWallets.length} perfis consultados. ${measuringHistory ? 'A lista inclui somente perfis que passaram pelos filtros.' : 'Os demais tipsters ficam ao final.'}`
               : ''}
           </p>
           {nextRoiBatch > 0 && (
@@ -1034,7 +1129,9 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
                 setPage(1);
               }}
             >
-              Calcular ROI de mais {nextRoiBatch} tipsters
+              {measuringHistory
+                ? `Analisar mais ${nextRoiBatch} tipsters`
+                : `Calcular ROI de mais ${nextRoiBatch} tipsters`}
             </button>
           )}
         </div>
@@ -1107,7 +1204,7 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
       query.data?.series.available &&
       rows.length === 0 &&
       (!showFavorites || favorites.isSuccess) &&
-      (sort !== 'ROI' || !roi.isFetching) ? (
+      ((sort !== 'ROI' && !measuringHistory) || !roi.isFetching) ? (
         <div className="empty-state">
           <h3>
             {onlyFavorites && !wallets.size
@@ -1145,7 +1242,7 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
                   <a
                     className="global-card-link"
                     href={`#/polymarket/tipster/${trader.proxyWallet}`}
-                    aria-label={`${name}, rank ${sort === 'ROI' && roi.data?.[trader.proxyWallet] != null ? firstIndex + index + 1 : (trader.rank ?? '—')}, P and L ${trader.pnl === null ? 'Sem base' : formatExactDecimal(trader.pnl)}, volume ${trader.vol === null ? 'Sem base' : formatExactDecimal(trader.vol)}`}
+                    aria-label={`${name}, rank ${sort === 'ROI' && roi.data?.[trader.proxyWallet] != null ? firstIndex + index + 1 : (trader.rank ?? '—')}, P and L ${trader.pnl === null ? 'Sem base' : formatExactDecimal(trader.pnl)}, ${sport ? 'investido' : 'volume'} ${trader.vol === null ? 'Sem base' : formatExactDecimal(trader.vol)}`}
                   >
                     <header className="global-card-head">
                       <span className="global-avatar" aria-hidden="true">
@@ -1222,7 +1319,7 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
                         </dd>
                       </div>
                       <div>
-                        <dt>Volume</dt>
+                        <dt>{sport ? 'Investido' : 'Volume'}</dt>
                         <dd
                           title={trader.vol === null ? 'Sem base' : formatExactDecimal(trader.vol)}
                         >

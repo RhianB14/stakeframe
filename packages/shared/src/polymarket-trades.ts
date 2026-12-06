@@ -53,3 +53,8 @@ export function polymarketExposureStake(multiple: number): 0.5 | 1 | 1.5 {
 }
 
 export const polymarketRecentVolumeSchema = z.object({ volume: amount, complete: z.boolean() });
+
+export const polymarketRegionCheckSchema = z.object({
+  status: z.enum(['allowed', 'blocked', 'unavailable']),
+  country: z.string().length(2).nullable(),
+});
