@@ -78,7 +78,7 @@ export function paperTelegramMessages(state: Snapshot, now: number) {
     (row) => row.settledAt! >= start && row.settledAt! < boundary,
   );
   const entered = positions.filter((row) => row.at >= start && row.at < boundary).length;
-  if (midnight || state.startedAt !== null || entered || periodPositions.length) {
+  if (state.startedAt !== null || entered || periodPositions.length) {
     const title = midnight
       ? '📊 Resumo do dia · ' + date
       : '📊 Resumo da hora · ' + clock.format(start) + '–' + clock.format(boundary);
