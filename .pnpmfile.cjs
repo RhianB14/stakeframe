@@ -12,6 +12,16 @@ module.exports = {
           delete manifest.peerDependenciesMeta[name];
         }
       }
+      // Polymarket dependency types use the workspace compiler at build time.
+      const compilerPeers = {
+        viem: ['2.58.10'],
+        ox: ['0.14.67', '0.14.71'],
+        abitype: ['1.2.3', '1.3.0'],
+      };
+      if (compilerPeers[manifest.name]?.includes(manifest.version)) {
+        delete manifest.peerDependencies?.typescript;
+        delete manifest.peerDependenciesMeta?.typescript;
+      }
       return manifest;
     },
   },
