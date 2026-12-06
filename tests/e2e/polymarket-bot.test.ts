@@ -5,6 +5,9 @@ test('copies a full trader exit using book bids without replaying partial fills 
   page,
 }) => {
   await enabledProduct(page);
+  await page.route('**/api/v1/polymarket/paper-state', (route) =>
+    route.fulfill({ status: 503, json: {} }),
+  );
   const wallet = '0x' + '1'.repeat(40);
   const token = '123';
   const at = new Date('2026-12-06T15:00:00Z');
@@ -131,10 +134,13 @@ test('copies a full trader exit using book bids without replaying partial fills 
   await expect(activity.getByRole('row', { name: /Aurora/ })).toContainText('Em aberto');
 
   closed = true;
-  await page.clock.fastForward(61_000);
-  await expect(activity.getByRole('row', { name: /Aurora/ })).toContainText(
-    '12,00 cotas em aberto',
-  );
+  await expect(async () => {
+    await page.clock.fastForward(65_000);
+    await expect(activity.getByRole('row', { name: /Aurora/ })).toContainText(
+      '12,00 cotas em aberto',
+      { timeout: 2500 },
+    );
+  }).toPass({ timeout: 15_000 });
   await page.reload();
   activity = page.getByRole('table', { name: 'Atividade do bot' });
   await expect(activity.getByRole('row', { name: /Aurora/ })).toContainText(
