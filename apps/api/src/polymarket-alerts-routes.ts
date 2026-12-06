@@ -21,6 +21,7 @@ import {
   polymarketFavoritesResponseSchema,
   polymarketWalletSchema,
   polymarketTradeFeedSchema,
+  polymarketRegionCheckSchema,
   polymarketTradeAlertSchema,
   polymarketTipCategorySettingSchema,
 } from '@stakeframe/shared';
@@ -122,6 +123,45 @@ export function registerPolymarketAlertsRoutes(
   };
   const common = { tags: ['Integrações'], security: ownerSessionSecurity };
   const walletParams = z.object({ proxyWallet: polymarketWalletSchema });
+
+  app.get(
+    '/api/v1/polymarket/execution-region',
+    {
+      onRequest: authorize,
+      schema: {
+        ...common,
+        operationId: 'checkPolymarketExecutionRegion',
+        summary: 'Verificar disponibilidade de ordens a partir do servidor',
+        response: { 200: polymarketRegionCheckSchema, ...errors },
+      },
+    },
+    async (_request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      try {
+        const response = await fetch('https://polymarket.com/api/geoblock', {
+          signal: AbortSignal.timeout(5000),
+          redirect: 'error',
+        });
+        if (response.ok) {
+          const result = z
+            .object({
+              blocked: z.boolean(),
+              country: z.string().regex(/^[A-Z]{2}$/),
+            })
+            .safeParse(await response.json());
+          if (result.success) {
+            return {
+              status: result.data.blocked ? 'blocked' : 'allowed',
+              country: result.data.country,
+            };
+          }
+        }
+      } catch {
+        // A failed lookup cannot confirm that orders are available.
+      }
+      return { status: 'unavailable', country: null };
+    },
+  );
 
   app.get(
     '/api/v1/polymarket/favorites/feed',

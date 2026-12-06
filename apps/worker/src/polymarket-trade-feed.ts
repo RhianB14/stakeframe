@@ -253,10 +253,16 @@ export function startPolymarketTradeFeed(
           continue;
         }
         const price = delivery.average_price;
-        const units =
+        const exposureUnits =
           trade.exposure && trade.exposure.sample >= 10
             ? polymarketExposureStake(trade.exposure.multiple)
             : null;
+        const suggestedUnits = `<b>${decimal.format(exposureUnits ?? 0.5)} U</b>`;
+        const confidenceLabel =
+          exposureUnits === null ? 'Sem base histórica' : confidence[exposureUnits];
+        const stakeLine = delivery.reinforcement
+          ? `<b>Unidade adicional sugerida:</b> ${suggestedUnits} · ${confidenceLabel}`
+          : `<b>Confiança:</b> ${confidenceLabel} · ${suggestedUnits}`;
         const marketLink = trade.eventSlug
           ? `https://polymarket.com/event/${encodeURIComponent(trade.eventSlug)}`
           : null;
@@ -272,13 +278,7 @@ export function startPolymarketTradeFeed(
               `<b>Lado:</b> ${escapeHtml(trade.outcome.slice(0, 150))}`,
               `<b>${delivery.reinforcement ? 'Cotação média' : 'Cotação'}:</b> ${percent.format(price)}${price > 0 ? ` (Odd ${decimal.format(1 / price)})` : ''}`,
               `<b>${delivery.reinforcement ? 'Investido acumulado' : 'Investido'}:</b> ${usd.format(delivery.total)}`,
-              ...(delivery.reinforcement
-                ? []
-                : [
-                    units === null
-                      ? '<b>Confiança:</b> Sem base'
-                      : `<b>Confiança:</b> ${confidence[units]} · <b>${decimal.format(units)} U</b>`,
-                  ]),
+              stakeLine,
               ...(marketLink ? ['', `🔗 <a href="${escapeHtml(marketLink)}">Ver mercado</a>`] : []),
             ].join('\n'),
             { html: true, stop: controller.signal },

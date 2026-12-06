@@ -293,7 +293,13 @@ test('a página cabe na tela e mantém os dois destinos do Telegram', async ({ p
   await expect(page.getByTestId('simulacao-resultado')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   const nav = page.locator('.product-sidebar nav');
-  await expect(nav.locator('a')).toHaveCount(13);
+  const botNav = nav.locator('section[aria-label="Bot Polymarket"]');
+  await expect(botNav.locator('a')).toHaveText([
+    /Conta Polymarket/i,
+    /Configuração/i,
+    /Ativação/i,
+    /Resultados/i,
+  ]);
   await expect(nav.locator('a[href="#pm-recommendations"]')).toHaveText(/Recomendações/i);
   await expect(nav.locator('a[href="#telegram-bilhetes"]')).toHaveText(/Telegram · Bilhetes/i);
   await expect(nav.locator('a[href="#pm-telegram"]')).toHaveText(/Telegram · Tips/i);

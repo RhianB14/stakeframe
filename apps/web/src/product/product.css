@@ -4530,7 +4530,7 @@
   white-space: nowrap;
 }
 .calendar-grid button.calendar-day.is-positive {
-  --calendar-result-color: var(--web-avatar-green);
+  --calendar-result-color: var(--web-profit);
 }
 .calendar-grid button.calendar-day.is-negative {
   --calendar-result-color: var(--web-avatar-red);
@@ -13486,6 +13486,40 @@
   font-weight: 400;
 }
 
+.ranking-search-row,
+.ranking-advanced-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px 14px;
+}
+
+.ranking-search-row label,
+.ranking-advanced-filters label {
+  display: grid;
+  gap: 4px;
+  font-size: var(--text-xs);
+}
+
+.ranking-search-row label {
+  flex: 1 1 220px;
+}
+
+.ranking-search-row input,
+.ranking-advanced-filters :is(input, select) {
+  min-width: 0;
+  min-height: var(--tap);
+  padding-inline: 8px;
+}
+
+.ranking-advanced-filters {
+  grid-column: 1 / -1;
+}
+
+.ranking-advanced-filters label {
+  flex: 1 1 120px;
+}
+
 .global-ranking-filters {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
@@ -13545,4 +13579,31 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+/* Shared desktop gutters for the pages in the sidebar. */
+@media (min-width: 761px) {
+  .bettrack-theme
+    .product-main:is(
+      .bettrack-page-overview,
+      .bettrack-page-bets,
+      .bettrack-page-calendar,
+      .bettrack-page-finance,
+      .bettrack-page-analytics,
+      .bettrack-page-settings,
+      .bettrack-page-telegram-bilhetes,
+      .bettrack-page-pm-global,
+      .bettrack-page-pm-recommendations,
+      .bettrack-page-pm-favorites,
+      .bettrack-page-pm-telegram,
+      .bettrack-page-pm-simulation,
+      .bettrack-page-pm-bot-account,
+      .bettrack-page-pm-bot-settings,
+      .bettrack-page-pm-bot-activate,
+      .bettrack-page-pm-bot-results
+    ):not(.bettrack-ticket-edit-page, .bettrack-ticket-detail-route) {
+    max-width: 1600px;
+    margin-inline: auto;
+    padding-inline: 24px;
+  }
 }

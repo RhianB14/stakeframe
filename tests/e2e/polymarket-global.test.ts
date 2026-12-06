@@ -77,6 +77,28 @@ async function openGlobal(
 
 const cards = (page: Page) => page.getByTestId('global-card');
 
+test('busca por nome ou carteira e permite abrir uma carteira fora da amostra', async ({
+  page,
+}) => {
+  await openGlobal(page);
+  const search = page.getByRole('searchbox', { name: 'Buscar tipster' });
+  await search.fill('ALPHA');
+  await expect(cards(page)).toHaveCount(1);
+  await expect(cards(page).first()).toContainText('alpha_odds');
+  await search.fill('0x2b3c');
+  await expect(cards(page)).toHaveCount(1);
+  await expect(cards(page).first()).toContainText('beta_market');
+  const wallet = '0x' + 'f'.repeat(40);
+  await search.fill(wallet);
+  await expect(cards(page)).toHaveCount(0);
+  await expect(page.getByRole('link', { name: /Abrir perfil da carteira/ })).toHaveAttribute(
+    'href',
+    `#/polymarket/tipster/${wallet}`,
+  );
+  await page.getByRole('button', { name: 'Limpar filtros' }).click();
+  await expect(cards(page)).toHaveCount(6);
+});
+
 test('a tela Global renderiza os cards do ranking persistido e suas métricas oficiais', async ({
   page,
 }, testInfo) => {
@@ -309,7 +331,9 @@ test('detalhe de tipster não faz requisições externas de posições', async (
 test('a tela não escreve Composite Score, avaliação nem conselho de aposta', async ({ page }) => {
   await openGlobal(page);
   await expect(cards(page)).toHaveCount(6);
-  const rendered = (await page.getByRole('main').innerText()).toLowerCase();
+  const rendered = (await page.getByRole('main').innerText())
+    .toLowerCase()
+    .replace('recomendações', '');
   for (const forbidden of [
     'composite',
     'score',

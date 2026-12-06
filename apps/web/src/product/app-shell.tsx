@@ -161,7 +161,6 @@ export function BetTrackSidebar({
     ['calendar', 'CALENDAR'],
     ['finance', 'BANKROLL'],
     ['analytics', 'ANALYTICS'],
-    ['hedge', 'HEDGE'],
     ['settings', 'SETTINGS'],
     ['telegram-bilhetes', 'Telegram · Bilhetes'],
   ] as const;
@@ -200,28 +199,44 @@ export function BetTrackSidebar({
             ) : null}
           </div>
         ))}
-        <section className="bettrack-nav-group" aria-label="Polymarket">
-          <h2>POLYMARKET</h2>
-          <div>
-            {[
+        {[
+          {
+            label: 'Polymarket',
+            links: [
               ['pm-global', 'GLOBAL RANKING'],
               ['pm-recommendations', 'Recomendações'],
               ['pm-favorites', 'FAVORITES'],
               ['pm-telegram', 'Telegram · Tips'],
               ['pm-simulation', 'SIMULATION'],
-            ].map(([id, label]) => (
-              <div className="bettrack-nav-item" key={id}>
-                <a
-                  href={`#${id}`}
-                  aria-current={activePage === id ? 'page' : undefined}
-                  onClick={onNavigate}
-                >
-                  {label}
-                </a>
-              </div>
-            ))}
-          </div>
-        </section>
+            ],
+          },
+          {
+            label: 'Bot Polymarket',
+            links: [
+              ['pm-bot-account', 'Conta Polymarket'],
+              ['pm-bot-settings', 'Configuração'],
+              ['pm-bot-activate', 'Ativação'],
+              ['pm-bot-results', 'Resultados'],
+            ],
+          },
+        ].map(({ label, links }) => (
+          <section className="bettrack-nav-group" aria-label={label} key={label}>
+            <h2>{label}</h2>
+            <div>
+              {links.map(([id, title]) => (
+                <div className="bettrack-nav-item" key={id}>
+                  <a
+                    href={`#${id}`}
+                    aria-current={activePage === id ? 'page' : undefined}
+                    onClick={onNavigate}
+                  >
+                    {title}
+                  </a>
+                </div>
+              ))}
+            </div>
+          </section>
+        ))}
       </nav>
       <Button
         className="product-new-bet"
