@@ -18,19 +18,8 @@ export async function reconcileCopyIntent(client, intent, attempt) {
   if (attempt.status !== 'responded') return { status: 'pending-reconciliation' };
   const { response } = attempt;
   if (!response.ok) return { status: 'rejected', code: response.code };
-  if (response.status !== 'matched') {
-    const order = await fetchOrder(
-      client,
-      { orderId: response.orderId },
-      {
-        signal: AbortSignal.timeout(5000),
-      },
-    ).catch(() => null);
-    if (order && /^cancel(?:led|ed)$/i.test(order.status) && Number(order.sizeMatched) === 0) {
-      return { status: 'rejected', code: 'ORDEM_CANCELADA_SEM_EXECUCAO' };
-    }
-    return { status: 'pending-reconciliation', orderId: response.orderId };
-  }
+  if (response.status !== 'matched')
+    return reconcileDelayedFill(client, response.orderId);
 
   const making = Number(response.makingAmount);
   const taking = Number(response.takingAmount);
@@ -53,7 +42,7 @@ export async function reconcileCopyIntent(client, intent, attempt) {
     const trade = page?.items.find(
       (item) => item.id === id && item.takerOrderId === response.orderId,
     );
-    if (!trade || !/^confirmed$/i.test(trade.status)) {
+    if (!trade || !/^(?:TRADE_STATUS_)?CONFIRMED$/i.test(trade.status)) {
       return { status: 'pending-reconciliation', orderId: response.orderId };
     }
     const matchedAt = Date.parse(trade.matchedAt);
@@ -68,4 +57,40 @@ export async function reconcileCopyIntent(client, intent, attempt) {
     collateral: intent.side === 'buy' ? making : taking,
     settlement,
   };
+}
+
+async function reconcileDelayedFill(client, orderId) {
+  const pending = { status: 'pending-reconciliation', orderId };
+  const options = () => ({ signal: AbortSignal.timeout(5000) });
+  const order = await fetchOrder(client, { orderId }, options()).catch(() => null);
+  if (!order) return pending;
+
+  const shares = Number(order.sizeMatched);
+  const canceled = /^(?:ORDER_STATUS_)?CANCEL(?:LED|ED)$/i.test(order.status);
+  if (canceled && shares === 0)
+    return { status: 'rejected', code: 'ORDEM_CANCELADA_SEM_EXECUCAO' };
+  if (!canceled && !/^(?:ORDER_STATUS_)?MATCHED$/i.test(order.status)) return pending;
+  if (!Number.isFinite(shares) || shares <= 0 || !order.associateTrades?.length) return pending;
+
+  let filled = 0;
+  let collateral = 0;
+  let executedAt;
+  for (const id of new Set(order.associateTrades)) {
+    const page = await listAccountTrades(client, { id }, options()).firstPage().catch(() => null);
+    const trade = page?.items.find((item) => item.id === id && item.takerOrderId === orderId);
+    if (!trade || !/^(?:TRADE_STATUS_)?CONFIRMED$/i.test(trade.status)) return pending;
+
+    const size = Number(trade.size);
+    const price = Number(trade.price);
+    if (!Number.isFinite(size) || size <= 0 || !Number.isFinite(price) || price <= 0 || price >= 1)
+      return pending;
+
+    filled += size;
+    collateral += size * price;
+    const matchedAt = Date.parse(trade.matchedAt);
+    if (Number.isFinite(matchedAt)) executedAt = Math.max(executedAt ?? 0, matchedAt);
+  }
+
+  if (Math.abs(filled - shares) > 1e-6) return pending;
+  return { status: 'confirmed', orderId, shares, collateral, executedAt };
 }
