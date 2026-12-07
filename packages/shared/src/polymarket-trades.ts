@@ -45,9 +45,33 @@ const paperSnapshot = z.object({
   real: z
     .object({
       checkedAt: z.number().optional(),
+      buyingPower: amount.optional(),
+      rejected: z.array(paperEntry).optional(),
+      annotations: z
+        .record(
+          z.string().min(1).max(160),
+          z.object({
+            label: z.string().trim().max(240),
+            sport: z.string().trim().max(80),
+            note: z.string().trim().max(1000),
+          }),
+        )
+        .optional(),
+      closedOnly: z.boolean().optional(),
       requestedAt: z.number().nullable(),
       issue: z.string().optional(),
-      entries: z.array(paperEntry.extend({ shares: amount, orderId: z.string() })),
+      entries: z.array(
+        paperEntry.extend({
+          shares: amount,
+          orderId: z.string(),
+          signalOdd: amount.optional(),
+          signalAt: amount.optional(),
+          executedAt: amount.optional(),
+          received: amount.optional(),
+          marketResolvedAt: z.number().optional(),
+          closeOrderId: z.string().optional(),
+        }),
+      ),
     })
     .optional(),
   log: z

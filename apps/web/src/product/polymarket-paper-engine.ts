@@ -57,9 +57,22 @@ export type State = {
   entries: Entry[];
   real?: {
     checkedAt?: number;
+    buyingPower?: number;
+    rejected?: Entry[];
+    annotations?: Record<string, { label: string; sport: string; note: string }>;
+    closedOnly?: boolean;
     requestedAt: number | null;
     issue?: string;
-    entries: (Entry & { shares: number; orderId: string })[];
+    entries: (Entry & {
+      shares: number;
+      orderId: string;
+      signalOdd?: number;
+      signalAt?: number;
+      executedAt?: number;
+      received?: number;
+      marketResolvedAt?: number;
+      closeOrderId?: string;
+    })[];
   };
   log?: LogEvent[];
   reinforcementSeen?: string[];

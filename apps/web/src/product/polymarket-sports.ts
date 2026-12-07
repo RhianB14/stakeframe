@@ -9,7 +9,9 @@ export const recommendationSports = [
     id: 'basketball',
     label: 'Basquete',
     category: 'SPORTS',
-    slug: /^(?:nba|wnba|ncaab|ncaawb|cbb|euroleague)-/i,
+    slug: /^(?:nba|wnba|ncaab|ncaawb|cbb|euroleague|cba)-/i,
+    title:
+      /\b(?:Fujian Sturgeons|Guangzhou Loong Lions|Golden State Warriors|New Orleans Pelicans)\b|\bWarriors\b.+\bPelicans\b/i,
   },
   { id: 'tennis', label: 'Tênis', category: 'SPORTS', slug: /^(?:atp|wta|itf|challenger)-/i },
   {
@@ -27,7 +29,7 @@ export const recommendationSports = [
     label: 'Counter-Strike 2',
     category: 'ESPORTS',
     slug: /^(?:cs2|csgo)-/i,
-    title: /^Counter-Strike:/i,
+    title: /^Counter-Strike:|\bPGL Major\b/i,
   },
   {
     id: 'dota',

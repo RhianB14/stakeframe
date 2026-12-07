@@ -1,14 +1,47 @@
-import { executeCopyIntent } from './polymarket-executor-copy.mjs';
+import { listMarketOrderAttempts } from './polymarket-executor-orders.mjs';
+import { executeCopyIntent, reconcileCopyIntent } from './polymarket-executor-copy.mjs';
 import { checkTradingWallet, connectTradingWallet } from './polymarket-executor-wallet.mjs';
 
 export async function createTradingExecutor(credentialFile, journal) {
   const client = await connectTradingWallet(credentialFile);
   return {
     check: async () => {
-      const { restriction } = await checkTradingWallet(client);
-      return !restriction;
+      const { collateral, restriction } = await checkTradingWallet(client);
+      return {
+        closedOnly: restriction,
+        balance: Number(collateral.balance) / 1e6,
+        allowance: Math.max(
+          0,
+          ...Object.values(collateral.allowances).map((value) => Number(value) / 1e6),
+        ),
+      };
     },
-    execute: (intent) => executeCopyIntent(client, journal, intent),
+    async *recover(entries) {
+      for (const { intent, attempt } of await listMarketOrderAttempts(client, journal)) {
+        const entry = entries.find((row) => row.id === intent.entry?.id);
+        if (
+          intent.side === 'buy'
+            ? entry
+            : !entry ||
+              entry.pnl !== undefined ||
+              (entry.exit?.filled ?? 0) > (intent.previouslyFilled ?? 0)
+        )
+          continue;
+        yield { intent, result: await reconcileCopyIntent(client, intent, attempt) };
+      }
+    },
+    async execute(intent) {
+      if (intent.side === 'buy') {
+        const { collateral, restriction } = await checkTradingWallet(client);
+        const required = BigInt(Math.ceil(intent.amount * 1e6));
+        if (restriction) return { status: 'rejected', code: 'CONTA_SOMENTE_ENCERRAMENTO' };
+        if (collateral.balance < required)
+          return { status: 'rejected', code: 'SALDO_INSUFICIENTE' };
+        if (!Object.values(collateral.allowances).some((value) => value >= required))
+          return { status: 'rejected', code: 'AUTORIZACAO_INSUFICIENTE' };
+      }
+      return executeCopyIntent(client, journal, intent);
+    },
   };
 }
 
@@ -19,14 +52,33 @@ export async function copyPositions({
   traders,
   books,
   profiles,
+  resolutions = new Map(),
   selectEntries,
+  allowBuy = true,
 }) {
   const real = state.real ?? { requestedAt: null, entries: [] };
   const entries = real.entries.map((entry) => ({ ...entry }));
-  if (real.requestedAt === null) return state;
+  for await (const { intent, result } of executor.recover?.(entries) ?? []) {
+    if (result.status === 'pending-reconciliation') {
+      return { ...state, real: { ...real, entries, issue: 'Ordem anterior aguarda confirmação.' } };
+    }
+    if (result.status !== 'confirmed') continue;
+    if (intent.side === 'buy' && intent.entry) {
+      entries.push(confirmedBuy(intent.entry, result));
+    } else if (intent.side === 'sell') {
+      const entry = entries.find((row) => row.id === intent.entry?.id);
+      if (entry) applySale(entry, result);
+    }
+  }
 
   for (const entry of entries) {
     if (entry.pnl !== undefined) continue;
+    const resolved = resolutions.get(entry.token);
+    if (resolved) {
+      entry.marketResolvedAt = entry.marketResolvedAt ?? Date.now();
+      continue;
+    }
+    if (entry.marketResolvedAt !== undefined) continue;
     const profile = profiles.get(entry.wallet.toLowerCase());
     if (!profile?.complete || profile.open.some((position) => position.tokenId === entry.token))
       continue;
@@ -41,20 +93,24 @@ export async function copyPositions({
       ...bids.filter((bid) => Number(bid.size) > 0).map((bid) => Number(bid.price)),
     );
     if (best <= 0 || best < minimum) continue;
+    const filled = entry.exit?.filled ?? 0;
     const result = await executor.execute({
-      id: 'sell:' + entry.id,
+      id: 'sell:' + entry.id + (filled > 0 ? ':' + filled : ''),
+      previouslyFilled: filled,
+      entry: { id: entry.id },
       side: 'sell',
       assetId: entry.token,
-      amount: entry.shares,
+      amount: entry.shares - filled,
       price: Math.max(minimum, Math.min(best, 0.99)),
     });
     if (result.status === 'confirmed') {
-      entry.pnl = result.collateral - entry.stake;
-      entry.settledAt = Date.now();
+      applySale(entry, result);
     } else if (result.status === 'pending-reconciliation') {
       return { ...state, real: { ...real, entries, issue: 'Venda aguarda confirmação.' } };
     }
   }
+
+  if (!allowBuy || real.requestedAt === null) return { ...state, real: { ...real, entries } };
 
   const copyState = {
     ...state,
@@ -66,9 +122,15 @@ export async function copyPositions({
     log: [],
   };
   const candidates = selectEntries(copyState, trades, traders, books);
+  const rejected = new Map((real.rejected ?? []).map((row) => [row.id, row]));
   const known = new Set(entries.map((entry) => entry.id));
+  let issue = '';
   for (const entry of candidates.entries) {
-    if (known.has(entry.id) || entry.reason) continue;
+    if (known.has(entry.id) || rejected.has(entry.id)) continue;
+    if (entry.reason) {
+      rejected.set(entry.id, entry);
+      continue;
+    }
     const signal = trades.find((trade) => trade.id === entry.id);
     if (!signal) continue;
     const price =
@@ -77,25 +139,61 @@ export async function copyPositions({
         state.settings.minOdd,
         state.settings.maxOddDrop > 0 ? 1 / signal.price - state.settings.maxOddDrop : 0,
       );
+    const signalEntry = {
+      ...entry,
+      signalOdd: 1 / signal.price,
+      signalAt: signal.timestamp * 1000,
+    };
     const result = await executor.execute({
       id: 'buy:' + entry.id,
+      entry: signalEntry,
       side: 'buy',
       assetId: entry.token,
       amount: state.settings.stake,
       price,
     });
     if (result.status === 'confirmed') {
-      entries.push({
-        ...entry,
-        shares: result.shares,
-        orderId: result.orderId,
-        odd: result.shares / result.collateral,
-        stake: result.collateral,
-        entryFees: 0,
-      });
+      entries.push(confirmedBuy(signalEntry, result));
     } else if (result.status === 'pending-reconciliation') {
-      return { ...state, real: { ...real, entries, issue: 'Compra aguarda confirmação.' } };
+      return {
+        ...state,
+        real: {
+          ...real,
+          entries,
+          issue: 'Compra aguarda confirmação.',
+          rejected: [...rejected.values()].slice(-500),
+        },
+      };
+    } else {
+      issue = 'Compra recusada pela Polymarket: ' + result.code;
+      rejected.set(entry.id, { ...entry, reason: issue });
     }
   }
-  return { ...state, real: { ...real, entries, issue: '' } };
+  return {
+    ...state,
+    real: { ...real, entries, issue, rejected: [...rejected.values()].slice(-500) },
+  };
+}
+
+function confirmedBuy(entry, result) {
+  return {
+    ...entry,
+    shares: result.shares,
+    orderId: result.orderId,
+    odd: result.shares / result.collateral,
+    executedAt: result.executedAt,
+    stake: result.collateral,
+    entryFees: undefined,
+  };
+}
+
+function applySale(entry, result) {
+  const filled = (entry.exit?.filled ?? 0) + result.shares;
+  const proceeds = (entry.exit?.proceeds ?? 0) + result.collateral;
+  entry.exit = { filled, proceeds, fingerprint: result.orderId };
+  if (entry.shares - filled > 1e-6) return;
+  entry.pnl = proceeds - entry.stake;
+  entry.settledAt = Date.now();
+  entry.received = proceeds;
+  entry.closeOrderId = result.orderId;
 }

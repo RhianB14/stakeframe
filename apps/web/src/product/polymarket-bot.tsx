@@ -1,3 +1,4 @@
+import { executionDelay, formatExecutionDelay } from './polymarket-real-summary.js';
 import {
   applyPaperEntries,
   applyPaperSettlements,
@@ -549,6 +550,8 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
   const realReady =
     Date.now() - Date.parse(remoteExecutor?.lastSeenAt ?? '') < 120_000 &&
     Date.now() - (state.real?.checkedAt ?? 0) < 120_000;
+  const realCanBuy =
+    realReady && !state.real?.closedOnly && (state.real?.buyingPower ?? 0) >= state.settings.stake;
   useEffect(() => {
     if (realActive) setMode('real');
   }, [realActive]);
@@ -872,7 +875,24 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
   });
 
   const timingByTrade = new Map(feed.data?.trades.map((trade) => [trade.id, trade.timing]));
-  const history = state.entries
+  const realComparison = new Map(state.real?.entries.map((row) => [row.id, row]));
+  const history = (
+    mode === 'real'
+      ? [
+          ...(state.real?.entries ?? []).map((entry) => {
+            const annotation = state.real?.annotations?.[entry.orderId];
+            return annotation
+              ? {
+                  ...entry,
+                  market: annotation.label || entry.market,
+                  sport: annotation.sport || entry.sport,
+                }
+              : entry;
+          }),
+          ...(state.real?.rejected ?? []),
+        ].sort((a, b) => a.at - b.at)
+      : state.entries
+  )
     .map((row) => {
       const timing = timingByTrade.get(row.id);
       return row.timing || !timing ? row : { ...row, timing };
@@ -992,7 +1012,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
 
   const logEvents = showLog
     ? [
-        ...(state.log ?? []),
+        ...(mode === 'real' ? [] : (state.log ?? [])),
         ...history.flatMap((row): LogEvent[] => {
           const selection = row.side + ' · Odd ' + odds.format(row.odd);
           const events: LogEvent[] = [
@@ -1004,7 +1024,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                 }
               : {
                   at: row.at,
-                  title: 'Entrada simulada',
+                  title: mode === 'real' ? 'Entrada confirmada' : 'Entrada simulada',
                   detail: shortTipster(row.trader),
                   lines: [row.market, selection + ' · Stake ' + currency.format(row.stake)],
                 },
@@ -1016,7 +1036,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               detail: shortTipster(row.trader),
               lines: [
                 row.market + ' · ' + row.side,
-                'Resultado estimado ' + currency.format(row.pnl),
+                (mode === 'real' ? 'Resultado ' : 'Resultado estimado ') + currency.format(row.pnl),
               ],
             });
           }
@@ -1045,10 +1065,14 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               <th scope="col">Esporte</th>
               <th scope="col">Jogo</th>
               <th scope="col">Tipster</th>
-              <th scope="col">Odd de entrada</th>
+              <th scope="col">{mode === 'real' ? 'Odd executada' : 'Odd de entrada'}</th>
+              {mode === 'real' && <th scope="col">Odd do tipster</th>}
+              {mode === 'real' && <th scope="col">Tempo até execução</th>}
               {activity && (
                 <th scope="col" title="Melhor oferta de compra disponível">
-                  Odd atual
+                  <span title="Cotações extremas são exibidas em probabilidade implícita.">
+                    Odd atual
+                  </span>
                 </th>
               )}
               <th scope="col">Valor apostado</th>
@@ -1066,7 +1090,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                 <td>
                   {row.sport ??
                     recommendationSportOf({ eventSlug: '', title: row.market })?.label ??
-                    '—'}
+                    'Não identificado'}
                 </td>
                 <td>
                   {row.market}
@@ -1102,11 +1126,34 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                   </a>
                 </td>
                 <td>{odds.format(row.odd)}</td>
+                {mode === 'real' && (
+                  <>
+                    <td>
+                      {realComparison.get(row.id)?.signalOdd === undefined
+                        ? '—'
+                        : odds.format(realComparison.get(row.id)!.signalOdd!)}
+                    </td>
+                    <td>
+                      {formatExecutionDelay(executionDelay(realComparison.get(row.id) ?? {}))}
+                    </td>
+                  </>
+                )}
                 {activity && (
                   <td>
-                    {!row.reason && row.pnl === undefined && currentOdds.has(row.token)
-                      ? odds.format(currentOdds.get(row.token)!)
-                      : '—'}
+                    {!row.reason && row.pnl === undefined && currentOdds.has(row.token) ? (
+                      currentOdds.get(row.token)! >= 100 ? (
+                        <span title={odds.format(currentOdds.get(row.token)!) + ' em odd decimal'}>
+                          {(100 / currentOdds.get(row.token)!).toLocaleString('pt-BR', {
+                            maximumFractionDigits: 3,
+                          })}
+                          %
+                        </span>
+                      ) : (
+                        odds.format(currentOdds.get(row.token)!)
+                      )
+                    ) : (
+                      '—'
+                    )}
                   </td>
                 )}
                 <td
@@ -1182,8 +1229,15 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
           ? 'Executor na VPS online · '
           : 'Executor na VPS sem conexão · ')}
       {syncStatus === 'offline' && 'Sincronização indisponível · '}
-      {page === 'pm-bot-activate' && mode === 'real'
-        ? 'Dinheiro real indisponível'
+      {realActive || (page === 'pm-bot-activate' && mode === 'real')
+        ? state.real?.issue ||
+          (!realReady
+            ? 'Aguardando autenticação da carteira na VPS'
+            : realActive
+              ? 'Modo real solicitado'
+              : realCanBuy
+                ? 'Modo real disponível'
+                : 'Aguardando saldo ou autorização')
         : active
           ? 'Modo teste ativo'
           : 'Modo teste pausado'}
@@ -1498,7 +1552,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               <Button
                 disabled={
                   mode === 'real'
-                    ? syncStatus !== 'ready' || (!realActive && !realReady)
+                    ? syncStatus !== 'ready' || (!realActive && !realCanBuy)
                     : realActive
                 }
                 variant={active ? 'secondary' : 'default'}
@@ -1537,55 +1591,53 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               </Button>
             </div>
           </div>
-          {!showLog &&
-            (mode === 'real' ? (
-              <section className="panel paper-panel">
-                <h2>Modo dinheiro real</h2>
-                <p>
-                  {state.real?.issue ||
-                    (realActive
-                      ? 'Execução real solicitada.'
-                      : realReady
-                        ? 'Carteira autenticada na VPS.'
-                        : 'Aguardando autenticação da carteira na VPS.')}
-                </p>
-                <ul>
-                  {state.real?.entries.map((entry) => (
-                    <li key={entry.id}>
-                      {entry.market} · {entry.side} · {entry.trader} ·{' '}
-                      {currency.format(entry.stake)} ·{' '}
-                      {entry.pnl === undefined ? 'Em aberto' : currency.format(entry.pnl)}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ) : (
-              <section className="panel paper-panel">
-                <div className="paper-heading">
-                  <div>
-                    <h2>{active ? 'Modo teste · Em execução' : 'Modo teste · Pausado'}</h2>
-                    <p>
-                      {active
+          {!showLog && (
+            <section className="panel paper-panel">
+              <div className="paper-heading">
+                <div>
+                  <h2>
+                    {mode === 'real'
+                      ? realActive
+                        ? 'Modo dinheiro real · Solicitado'
+                        : 'Modo dinheiro real · Pausado'
+                      : active
+                        ? 'Modo teste · Em execução'
+                        : 'Modo teste · Pausado'}
+                  </h2>
+                  <p>
+                    {mode === 'real'
+                      ? state.real?.issue ||
+                        (realReady
+                          ? 'Carteira autenticada na VPS.'
+                          : 'Aguardando autenticação da carteira na VPS.')
+                      : active
                         ? 'Simulação com as ofertas disponíveis no livro de ordens.'
                         : 'Ative o bot para simular novas entradas.'}
-                    </p>
-                  </div>
+                  </p>
                 </div>
-                {feed.isError && (
-                  <p role="alert">Feed indisponível. A próxima atualização tentará novamente.</p>
-                )}
-                <div className="paper-metrics">
-                  <Metric label="Tipsters ativos" value={String(followed.length)} />
-                  <Metric label="Stake por entrada" value={currency.format(state.settings.stake)} />
-                  <Metric label="Entradas hoje" value={String(todayEntries.length)} />
+              </div>
+              {mode === 'test' && feed.isError && (
+                <p role="alert">Feed indisponível. A próxima atualização tentará novamente.</p>
+              )}
+              <div className="paper-metrics">
+                {mode === 'real' && (
                   <Metric
-                    label="Posições abertas"
-                    value={String(entries.length - settled.length)}
+                    label="Disponível para negociar"
+                    value={
+                      state.real?.buyingPower === undefined
+                        ? '—'
+                        : currency.format(state.real.buyingPower)
+                    }
                   />
-                  <Metric label="Resultado de hoje" value={currency.format(summarize(daily).pnl)} />
-                </div>
-              </section>
-            ))}
+                )}
+                <Metric label="Tipsters ativos" value={String(followed.length)} />
+                <Metric label="Stake por entrada" value={currency.format(state.settings.stake)} />
+                <Metric label="Entradas hoje" value={String(todayEntries.length)} />
+                <Metric label="Posições abertas" value={String(entries.length - settled.length)} />
+                <Metric label="Resultado de hoje" value={currency.format(summarize(daily).pnl)} />
+              </div>
+            </section>
+          )}
           {bookError && (
             <p role="status">
               Livro de ofertas indisponível. Novas entradas serão reavaliadas na próxima consulta.
@@ -1593,7 +1645,9 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
           )}
           {showLog ? (
             <section aria-labelledby="paper-log-title">
-              <h2 id="paper-log-title">Log de decisões · Modo teste</h2>
+              <h2 id="paper-log-title">
+                Log de decisões · {mode === 'real' ? 'Dinheiro real' : 'Modo teste'}
+              </h2>
               {logEvents.length ? (
                 <ol className="paper-log" ref={logRef}>
                   {logEvents.map((event, index) => (
@@ -1624,105 +1678,114 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               )}
             </section>
           ) : (
-            mode === 'test' && (
-              <section
-                className="panel paper-panel paper-activity"
-                aria-labelledby="paper-activity-title"
-              >
-                <div className="paper-heading">
-                  <h2 id="paper-activity-title">Atividade do bot</h2>
-                  <label className="paper-search">
-                    Buscar atividade
-                    <input
-                      type="search"
-                      placeholder="Mercado, seleção ou tipster"
-                      value={activitySearch}
-                      onChange={(event) => {
-                        setActivitySearch(event.target.value);
-                        setActivityPage(0);
-                      }}
-                    />
-                  </label>
-                </div>
-                <div className="paper-toggle">
-                  <label className="paper-select">
-                    Situação
-                    <select
-                      value={selectedActivity.key}
-                      onChange={(event) => {
-                        setActivityFilter(event.target.value as typeof activityFilter);
-                        setActivityPage(0);
-                      }}
-                    >
-                      {activityOptions.map(({ key, label, rows }) => (
-                        <option key={key} value={key}>
-                          {label} ({rows.length})
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="paper-select">
-                    Por página
-                    <select
-                      value={pageSize}
-                      onChange={(event) => {
-                        setPageSize(Number(event.target.value) as typeof pageSize);
-                        setActivityPage(0);
-                      }}
-                    >
-                      <option value={30}>30</option>
-                      <option value={50}>50</option>
-                      <option value={100}>100</option>
-                    </select>
-                  </label>
-                  {tipsterFilter(activityTipster, (wallet) => {
-                    setActivityTipster(wallet);
-                    setActivityPage(0);
-                  })}
-                </div>
-                {showPositions(
-                  activityRows,
-                  searchTerm
-                    ? 'Nenhuma atividade encontrada para a busca.'
-                    : 'Nenhuma atividade nessa situação.',
-                  true,
-                )}
-                {pageCount > 1 && (
-                  <nav
-                    className="paper-toggle paper-pagination"
-                    aria-label="Paginação da atividade"
+            <section
+              className="panel paper-panel paper-activity"
+              aria-labelledby="paper-activity-title"
+            >
+              <div className="paper-heading">
+                <h2 id="paper-activity-title">Atividade do bot</h2>
+                <label className="paper-search">
+                  Buscar atividade
+                  <input
+                    type="search"
+                    placeholder="Mercado, seleção ou tipster"
+                    value={activitySearch}
+                    onChange={(event) => {
+                      setActivitySearch(event.target.value);
+                      setActivityPage(0);
+                    }}
+                  />
+                </label>
+              </div>
+              <div className="paper-toggle">
+                <label className="paper-select">
+                  Situação
+                  <select
+                    value={selectedActivity.key}
+                    onChange={(event) => {
+                      setActivityFilter(event.target.value as typeof activityFilter);
+                      setActivityPage(0);
+                    }}
                   >
-                    <button
-                      className="global-chip"
-                      disabled={currentPage === 0}
-                      onClick={() => setActivityPage(currentPage - 1)}
-                    >
-                      Anterior
-                    </button>
-                    <span>
-                      Página {currentPage + 1} de {pageCount}
-                    </span>
-                    <button
-                      className="global-chip"
-                      disabled={currentPage + 1 === pageCount}
-                      onClick={() => setActivityPage(currentPage + 1)}
-                    >
-                      Próxima
-                    </button>
-                  </nav>
-                )}
-              </section>
-            )
+                    {activityOptions.map(({ key, label, rows }) => (
+                      <option key={key} value={key}>
+                        {label} ({rows.length})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="paper-select">
+                  Por página
+                  <select
+                    value={pageSize}
+                    onChange={(event) => {
+                      setPageSize(Number(event.target.value) as typeof pageSize);
+                      setActivityPage(0);
+                    }}
+                  >
+                    <option value={30}>30</option>
+                    <option value={50}>50</option>
+                    <option value={100}>100</option>
+                  </select>
+                </label>
+                {tipsterFilter(activityTipster, (wallet) => {
+                  setActivityTipster(wallet);
+                  setActivityPage(0);
+                })}
+              </div>
+              {showPositions(
+                activityRows,
+                searchTerm
+                  ? 'Nenhuma atividade encontrada para a busca.'
+                  : 'Nenhuma atividade nessa situação.',
+                true,
+              )}
+              {pageCount > 1 && (
+                <nav className="paper-toggle paper-pagination" aria-label="Paginação da atividade">
+                  <button
+                    className="global-chip"
+                    disabled={currentPage === 0}
+                    onClick={() => setActivityPage(currentPage - 1)}
+                  >
+                    Anterior
+                  </button>
+                  <span>
+                    Página {currentPage + 1} de {pageCount}
+                  </span>
+                  <button
+                    className="global-chip"
+                    disabled={currentPage + 1 === pageCount}
+                    onClick={() => setActivityPage(currentPage + 1)}
+                  >
+                    Próxima
+                  </button>
+                </nav>
+              )}
+            </section>
           )}
         </>
       ) : (
         <section className="panel paper-panel">
           <div className="paper-heading paper-results-heading">
             <div>
-              <h2>Desempenho simulado</h2>
-              <p>Posições encerradas · Taxas estimadas quando informadas pelo mercado</p>
+              <h2>{mode === 'real' ? 'Desempenho real' : 'Desempenho simulado'}</h2>
+              <p>
+                {mode === 'real'
+                  ? 'Posições encerradas com venda confirmada'
+                  : 'Posições encerradas · Taxas estimadas quando informadas pelo mercado'}
+              </p>
             </div>
             <div className="paper-toggle">
+              <label className="paper-select">
+                Modo
+                <select
+                  value={mode}
+                  onChange={(event) => setMode(event.target.value === 'real' ? 'real' : 'test')}
+                >
+                  <option value="test">Teste</option>
+                  <option value="real">Dinheiro real</option>
+                </select>
+              </label>
               {tipsterFilter(resultsTipster, setResultsTipster)}
               <label className="paper-select">
                 Período
@@ -1745,7 +1808,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
             )}
             <Metric
               primary
-              label="Resultado líquido"
+              label={mode === 'real' ? 'Resultado da execução' : 'Resultado líquido'}
               value={currency.format(result.pnl)}
               tone={
                 result.pnl >= 0.005

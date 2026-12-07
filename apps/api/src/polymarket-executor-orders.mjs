@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, open, readFile } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { OrderSide, OrderType } from '@polymarket/client';
 import { postOrder, waitForOrderFillSettlement } from '@polymarket/client/actions';
@@ -55,7 +55,11 @@ export async function executeMarketOrder(client, journal, intent) {
   try {
     // Persist the intent before submitting. Any ambiguous result requires
     // reconciliation and must never generate a replacement order automatically.
-    await append(file, { status: 'submitting', intent });
+    await append(file, {
+      status: 'submitting',
+      wallet: client.account.wallet.toLowerCase(),
+      intent,
+    });
     const response = await postOrder(client)(signedOrder);
     await append(file, { status: 'responded', response });
     return { status: 'responded', response };
@@ -73,6 +77,30 @@ export async function readMarketOrderAttempt(client, journal, intentId) {
   return records.at(-1);
 }
 
+export async function listMarketOrderAttempts(client, journal) {
+  const wallet = client.account.wallet.toLowerCase();
+  const files = await readdir(journal).catch((error) => {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  });
+  const attempts = [];
+  for (const file of files) {
+    if (!/^[0-9a-f]{64}\.jsonl$/.test(file)) continue;
+    const records = (await readFile(join(journal, file), 'utf8'))
+      .trim()
+      .split('\n')
+      .map(JSON.parse);
+    const first = records[0];
+    if (!first?.intent || (first.wallet && first.wallet !== wallet)) continue;
+    const expected = createHash('sha256')
+      .update(JSON.stringify([wallet, first.intent.id]))
+      .digest('hex');
+    if (file === expected + '.jsonl')
+      attempts.push({ intent: first.intent, attempt: records.at(-1) });
+  }
+  return attempts;
+}
+
 export async function confirmMarketOrderFill(client, response) {
-  return waitForOrderFillSettlement(client, response);
+  return waitForOrderFillSettlement(client, response, { timeoutMs: 5000 });
 }

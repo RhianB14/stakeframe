@@ -120,21 +120,34 @@ async function tick(token) {
           credential + '/trading-wallet',
           process.env.POLYMARKET_ORDER_JOURNAL,
         );
-        if (!(await tradingExecutor.check())) throw new Error('Carteira em modo de encerramento');
-        if (real.issue !== 'Carteira indisponível.') {
-          state = { ...state, real: { ...real, checkedAt } };
-        } else {
-          state = { ...state, real: { ...real, checkedAt, issue: '' } };
-        }
+        const { balance, allowance, closedOnly } = await tradingExecutor.check();
+        state = {
+          ...state,
+          real: {
+            ...real,
+            checkedAt,
+            closedOnly,
+            buyingPower: Math.min(balance, allowance),
+            issue: real.issue === 'Carteira indisponível.' ? '' : real.issue,
+          },
+        };
       } catch {
         tradingExecutor = undefined;
-        state = { ...state, real: { ...real, checkedAt: 0, issue: 'Carteira indisponível.' } };
+        state = {
+          ...state,
+          real: { ...real, checkedAt: 0, buyingPower: 0, issue: 'Carteira indisponível.' },
+        };
       }
     }
-    if (tradingExecutor && current.startedAt === null && state.real?.requestedAt != null) {
+    if (tradingExecutor && state.real) {
+      const allowBuy =
+        current.startedAt === null &&
+        state.real.requestedAt !== null &&
+        !state.real.closedOnly &&
+        (state.real.buyingPower ?? 0) >= state.settings.stake;
       const [favorites, feed] = await Promise.all([
-        request('/favorites', token),
-        request('/favorites/feed', token),
+        request('/favorites', token).catch(() => ({ favorites: [] })),
+        request('/favorites/feed', token).catch(() => ({ trades: [] })),
       ]);
       const traders = new Map(
         favorites.favorites
@@ -148,20 +161,25 @@ async function tick(token) {
         settings: { ...state.settings, reinforcementMin: 0 },
         reinforcementSeen: [],
       };
-      const eligible = eligiblePaperTrades(copyState, feed.trades, traders);
+      const eligible = allowBuy ? eligiblePaperTrades(copyState, feed.trades, traders) : [];
       const open = state.real.entries.filter((entry) => entry.pnl === undefined);
-      const [books, profiles] = await Promise.all([
+      const [books, profiles, resolutions] = await Promise.all([
         getBooks(
           [...eligible.map((row) => row.tokenId), ...open.map((row) => row.token)].filter((id) =>
             tokenPattern.test(id),
           ),
           token,
-        ),
+        ).catch(() => new Map()),
         getProfiles(
           [...new Set(open.map((row) => row.wallet.toLowerCase()))],
           feed.trades,
           now,
           token,
+        ),
+        Promise.allSettled(
+          batches(
+            [...new Set(open.map((row) => row.token))].filter((id) => tokenPattern.test(id)),
+          ).map((tokens) => request('/paper-resolutions', token, { tokens })),
         ),
       ]);
       state = await trading.copyPositions({
@@ -171,7 +189,13 @@ async function tick(token) {
         traders,
         books,
         profiles,
+        resolutions: new Map(
+          resolutions.flatMap((result) =>
+            result.status === 'fulfilled' ? result.value.map((row) => [row.token, row]) : [],
+          ),
+        ),
         selectEntries: applyPaperEntries,
+        allowBuy,
       });
     }
   }
@@ -285,7 +309,7 @@ async function tick(token) {
       };
     }
   }
-  if (state === current) return;
+  if (state === current || JSON.stringify(state) === JSON.stringify(current)) return;
   const saved = await request('/paper-state', token, { revision: snapshot.revision, state }, 'PUT');
   if (saved.saved) console.info('ESTADO_SIMULADO_SALVO', saved.revision);
 }

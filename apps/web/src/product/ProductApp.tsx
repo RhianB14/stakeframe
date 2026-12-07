@@ -1,3 +1,4 @@
+import { PolymarketRealSummary } from './polymarket-real-summary.js';
 import { LoadingStatus } from '../components/ui/loading-status.js';
 import { useSavedFilter } from './saved-filter.js';
 import {
@@ -1140,13 +1141,16 @@ function ProductShell({
           {onboardingActive ? (
             <OnboardingPage workspace={workspace} open={open} />
           ) : page === 'overview' ? (
-            <Overview
-              workspace={workspace}
-              open={open}
-              amountMode={dashboardMode}
-              hideAmounts={hideDashboardAmounts}
-              openBetCount={dashboardOpenCount}
-            />
+            <>
+              <Overview
+                workspace={workspace}
+                open={open}
+                amountMode={dashboardMode}
+                hideAmounts={hideDashboardAmounts}
+                openBetCount={dashboardOpenCount}
+              />
+              <PolymarketRealSummary view="overview" hideAmounts={hideDashboardAmounts} />
+            </>
           ) : page === 'bets' ? (
             betEditId ? (
               <BetEditPage id={betEditId} workspace={workspace} amountMode={betEditAmountMode} />
@@ -1193,6 +1197,7 @@ function ProductShell({
               ) : (
                 <AnalyticsPage workspace={workspace} open={open} />
               )}
+              <PolymarketRealSummary view="analytics" />
             </Suspense>
           ) : page.startsWith('pm-') ? (
             <Suspense fallback={<LoadingStatus>Carregando Polymarket…</LoadingStatus>}>

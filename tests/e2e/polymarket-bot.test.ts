@@ -274,3 +274,86 @@ test('shows native USDC in the results wallet card', async ({ page }) => {
   await page.goto('/#pm-bot-results');
   await expect(page.getByText('12,34 USDC', { exact: true })).toBeVisible();
 });
+
+test('shows confirmed real purchases in Apostas and updates the same row after cashout', async ({
+  page,
+}) => {
+  await enabledProduct(page);
+  const at = Date.now() - 60_000;
+  let annotations = {};
+  let result: { pnl?: number; settledAt?: number } = {};
+  await page.route('**/api/v1/polymarket/paper-state', (route) => {
+    const saved = route.request().method() === 'PUT';
+    if (saved) annotations = route.request().postDataJSON().state.real.annotations;
+    return route.fulfill({
+      json: {
+        revision: 1,
+        saved,
+        executor: { lastSeenAt: new Date().toISOString() },
+        state: {
+          settings: { stake: 5 },
+          startedAt: null,
+          entries: [],
+          real: {
+            requestedAt: at,
+            checkedAt: Date.now(),
+            annotations,
+            entries: [
+              {
+                id: 'trade-1',
+                token: '123',
+                wallet: '0x' + '1'.repeat(40),
+                market: 'Aurora × Central',
+                side: 'Aurora',
+                trader: 'alpha_odds',
+                at,
+                odd: 2,
+                stake: 5,
+                shares: 10,
+                orderId: 'order-1',
+                signalOdd: 2.25,
+                signalAt: at - 2500,
+                executedAt: at,
+                ...result,
+              },
+            ],
+          },
+        },
+      },
+    });
+  });
+  await page.goto('/#pm-bot-activate');
+  await expect(page.getByRole('heading', { name: 'Atividade do bot' })).toBeVisible();
+  await expect(page.getByRole('row', { name: /Aurora.*alpha_odds/ })).toContainText('Em aberto');
+
+  await page.goto('/#bets');
+  const row = page.getByRole('table').getByRole('row', { name: /Aurora.*Feita pelo bot/ });
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText('Em aberto');
+  await expect(row).toContainText(/2,25.*2,5 s/);
+  result = { pnl: 1, settledAt: Date.now() };
+  await expect(row).toContainText('Cashout');
+  await expect(row).toContainText(/6,00.*1,00/);
+  await expect(row).toHaveCount(1);
+
+  await row.getByRole('button', { name: 'Editar' }).click();
+  await page.getByRole('textbox', { name: 'Nome para exibição' }).fill('Aurora · Série final');
+  await page.getByRole('textbox', { name: 'Esporte' }).fill('Basquete');
+  await page.getByRole('textbox', { name: 'Observações' }).fill('Revisada');
+  await page.getByRole('button', { name: 'Salvar alterações' }).click();
+  const edited = page.getByRole('row', { name: /Aurora · Série final.*Feita pelo bot/ });
+  await expect(edited).toContainText(/Basquete.*Cashout.*6,00.*1,00/);
+  await page.reload();
+  await expect(edited).toContainText('Revisada');
+
+  await page.goto('/#finance');
+  await page.getByRole('button', { name: 'Polymarket', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Bot Polymarket · Dinheiro real' })).toBeVisible();
+
+  await page.goto('/#calendar');
+  await expect(page.getByRole('heading', { name: 'Agenda do bot Polymarket' })).toBeVisible();
+
+  await page.goto('/#analytics');
+  await expect(page.getByRole('heading', { name: 'Desempenho real por tipster' })).toBeVisible();
+  await expect(page.getByRole('row', { name: /alpha_odds/ })).toContainText(/1,00.*-0,25.*2,5 s/);
+});

@@ -1,3 +1,10 @@
+import {
+  executionDelay,
+  formatExecutionDelay,
+  updatePolymarketBetAnnotation,
+  usePolymarketRealEntries,
+  PolymarketRealSummary,
+} from './polymarket-real-summary.js';
 import { readSavedFilter, useSavedFilter } from './saved-filter.js';
 import {
   displayLocale,
@@ -714,6 +721,184 @@ function Pagination({
     </div>
   );
 }
+function PolymarketBotBets({ hideAmounts }: { hideAmounts: boolean }) {
+  const [status, setStatus] = useState('all');
+  const [editing, setEditing] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const { data: entries, refetch } = usePolymarketRealEntries();
+  const selected = entries?.find((row) => row.orderId === editing);
+  if (!entries?.length) return null;
+
+  const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' });
+  const when = new Intl.DateTimeFormat('pt-BR', {
+    dateStyle: 'short',
+    timeStyle: 'short',
+    timeZone: 'America/Sao_Paulo',
+  });
+  const showMoney = (value: number) => (hideAmounts ? '••••' : money.format(value));
+  const rows = entries.filter(
+    (row) =>
+      status === 'all' || (status === 'open' ? row.pnl === undefined : row.pnl !== undefined),
+  );
+
+  return (
+    <section className="panel paper-panel" aria-labelledby="bets-polymarket-title">
+      <h2 id="bets-polymarket-title">Apostas do bot Polymarket</h2>
+      {selected && (
+        <form
+          key={selected.orderId}
+          className="paper-config"
+          aria-label="Editar aposta do bot"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            if (saving) return;
+            const fields = new FormData(event.currentTarget);
+            const value = (name: string) => String(fields.get(name) ?? '').trim();
+            setSaving(true);
+            setSaveError('');
+            try {
+              await updatePolymarketBetAnnotation(selected.orderId, {
+                label: value('label'),
+                sport: value('sport'),
+                note: value('note'),
+              });
+              await refetch();
+              setEditing('');
+            } catch {
+              setSaveError('Não foi possível salvar. Tente novamente.');
+            } finally {
+              setSaving(false);
+            }
+          }}
+        >
+          <label>
+            Nome para exibição
+            <input name="label" maxLength={240} defaultValue={selected.displayLabel} />
+          </label>
+          <label>
+            Esporte
+            <input name="sport" maxLength={80} defaultValue={selected.displaySport} />
+          </label>
+          <label>
+            Observações
+            <textarea name="note" maxLength={1000} defaultValue={selected.note} />
+          </label>
+          {saveError && <p role="alert">{saveError}</p>}
+          <Button type="submit" disabled={saving}>
+            Salvar alterações
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            disabled={saving}
+            onClick={() => setEditing('')}
+          >
+            Cancelar
+          </Button>
+        </form>
+      )}
+      <label className="paper-select">
+        Situação das apostas do bot
+        <select value={status} onChange={(event) => setStatus(event.currentTarget.value)}>
+          <option value="all">Todas</option>
+          <option value="open">Em aberto</option>
+          <option value="cashout">Cashout</option>
+        </select>
+      </label>
+      <div
+        className="bets-reference-table-wrap"
+        role="region"
+        aria-label="Apostas reais do bot"
+        tabIndex={0}
+      >
+        <table className="product-table">
+          <thead>
+            <tr>
+              <th scope="col">Entrada</th>
+              <th scope="col">Jogo e seleção</th>
+              <th scope="col">Esporte</th>
+              <th scope="col">Tipster</th>
+              <th scope="col">Odd executada</th>
+              <th scope="col">Odd do tipster</th>
+              <th scope="col">Tempo até execução</th>
+              <th scope="col">Valor apostado</th>
+              <th scope="col">Situação</th>
+              <th scope="col">Encerramento</th>
+              <th scope="col">Valor recebido</th>
+              <th scope="col">Resultado da execução</th>
+              <th scope="col">Ações</th>
+            </tr>
+          </thead>
+          <tbody>
+            {[...rows].reverse().map((row) => (
+              <tr key={row.orderId}>
+                <td>{when.format(row.at)}</td>
+                <td>
+                  {row.displayLabel} · {row.side}
+                  <br />
+                  <small>Feita pelo bot</small>
+                  {row.note && <p>{row.note}</p>}
+                </td>
+                <td>{row.displaySport || 'Não identificado'}</td>
+                <td>{row.trader}</td>
+                <td>{formatDisplayOdds(String(row.odd))}</td>
+                <td>
+                  {row.signalOdd === undefined ? '—' : formatDisplayOdds(String(row.signalOdd))}
+                </td>
+                <td>{formatExecutionDelay(executionDelay(row))}</td>
+                <td>{showMoney(row.stake)}</td>
+                <td>
+                  {row.pnl !== undefined
+                    ? 'Cashout'
+                    : row.marketResolvedAt !== undefined
+                      ? 'Mercado resolvido · Aguardando liquidação'
+                      : row.exit?.filled
+                        ? 'Cashout parcial'
+                        : 'Em aberto'}
+                </td>
+                <td>{row.settledAt === undefined ? '—' : when.format(row.settledAt)}</td>
+                <td>
+                  {row.pnl === undefined
+                    ? row.exit?.filled
+                      ? showMoney(row.exit.proceeds)
+                      : '—'
+                    : showMoney(row.received ?? row.stake + row.pnl)}
+                </td>
+                <td
+                  className={
+                    row.pnl && !hideAmounts ? (row.pnl > 0 ? 'positive' : 'negative') : undefined
+                  }
+                >
+                  {row.pnl === undefined ? '—' : showMoney(row.pnl)}
+                </td>
+                <td>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    onClick={() => {
+                      setSaveError('');
+                      setEditing(row.orderId);
+                    }}
+                  >
+                    Editar
+                  </Button>
+                </td>
+              </tr>
+            ))}
+            {rows.length === 0 && (
+              <tr>
+                <td colSpan={13}>Nenhuma aposta nessa situação.</td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
 export function BetsPage({
   workspace,
   open,
@@ -1716,6 +1901,7 @@ export function BetsPage({
             </Button>
           </div>
         </header>
+        <PolymarketBotBets hideAmounts={hideAmounts} />
 
         <div className="bets-reference-section-heading" id="bets-today">
           <h3>
@@ -3520,6 +3706,7 @@ export function FinancePage({
       {bankrollView === 'polymarket' ? (
         <Suspense fallback={<p>Carregando saldo da Polymarket…</p>}>
           <PolymarketBankroll owner={owner} />
+          <PolymarketRealSummary view="finance" />
         </Suspense>
       ) : (
         <>
