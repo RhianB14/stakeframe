@@ -30,11 +30,23 @@ export function formatExecutionDelay(value: number | undefined) {
   return value === undefined ? '—' : seconds.format(value) + ' s';
 }
 
+const polymarketRealQuery = {
+  queryKey: ['product', 'polymarket-real-entries'],
+  queryFn: ({ signal }: { signal: AbortSignal }) =>
+    request('/api/v1/polymarket/paper-state', polymarketPaperStateSchema, { signal }),
+  refetchInterval: 8000,
+};
+
+export function usePolymarketBuyingPower() {
+  return useQuery({
+    ...polymarketRealQuery,
+    select: (snapshot) => snapshot.state?.real,
+  });
+}
+
 export function usePolymarketRealEntries() {
   return useQuery({
-    queryKey: ['product', 'polymarket-real-entries'],
-    queryFn: ({ signal }) =>
-      request('/api/v1/polymarket/paper-state', polymarketPaperStateSchema, { signal }),
+    ...polymarketRealQuery,
     select: (snapshot) => {
       const real = snapshot.state?.real;
       return (
@@ -53,7 +65,6 @@ export function usePolymarketRealEntries() {
         }) ?? []
       );
     },
-    refetchInterval: 8000,
   });
 }
 

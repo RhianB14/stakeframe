@@ -336,3 +336,26 @@
     grid-column: span 1;
   }
 }
+
+.paper-log-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+  margin: 8px 0 12px;
+}
+
+.paper-log-controls > span,
+.paper-log-state {
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.paper-log li[data-event='discard'] strong {
+  color: var(--warning);
+}
+
+.paper-log li[data-event='entry'] strong,
+.paper-log li[data-event='exit'] strong {
+  color: var(--positive);
+}

@@ -63,6 +63,7 @@ const logTime = new Intl.DateTimeFormat('pt-BR', {
 });
 const logIcons: Readonly<Record<string, string>> = {
   'Entrada simulada': '🎯',
+  'Entrada confirmada': '🎯',
   'Reforço simulado': '➕',
   'Entrada descartada': '⏭️',
   'Posição encerrada': '✅',
@@ -544,6 +545,8 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
   );
   const [mode, setMode] = useState<'test' | 'real'>('test');
   const [showLog, setShowLog] = useState(false);
+  const [logFilter, setLogFilter] = useState('all');
+  const [logSearch, setLogSearch] = useState('');
   const active = state.startedAt !== null;
   const [remoteExecutor, setRemoteExecutor] = useState<{ lastSeenAt: string | null } | null>(null);
   const realActive = state.real?.requestedAt != null;
@@ -1020,7 +1023,8 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               ? {
                   at: row.at,
                   title: 'Entrada descartada',
-                  detail: [shortTipster(row.trader), row.market, selection, row.reason].join(' · '),
+                  detail: shortTipster(row.trader),
+                  lines: [row.market + ' · ' + selection, row.reason],
                 }
               : {
                   at: row.at,
@@ -1045,11 +1049,27 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
       ].sort((a, b) => a.at - b.at)
     : [];
 
-  const newestLogAt = logEvents.at(-1)?.at;
+  const logCategory = (event: LogEvent) => {
+    if (event.title === 'Entrada descartada') return 'discard';
+    if (event.title.startsWith('Entrada') || event.title.startsWith('Reforço')) return 'entry';
+    if (event.title.startsWith('Posição') || event.title.startsWith('Saída')) return 'exit';
+    return 'system';
+  };
+  const logTerm = logSearch.trim().toLocaleLowerCase('pt-BR');
+  const visibleLogs = logEvents.filter(
+    (event) =>
+      (logFilter === 'all' || logCategory(event) === logFilter) &&
+      (!logTerm ||
+        [event.title, event.detail, ...(event.lines ?? [])]
+          .join(' ')
+          .toLocaleLowerCase('pt-BR')
+          .includes(logTerm)),
+  );
+  const newestLogAt = visibleLogs.at(-1)?.at;
   useEffect(() => {
     const log = logRef.current;
     if (log) log.scrollTop = log.scrollHeight;
-  }, [showLog, logEvents.length, newestLogAt]);
+  }, [showLog, logFilter, logTerm, visibleLogs.length, newestLogAt]);
 
   function showPositions(rows: Entry[], empty: string, activity = false) {
     if (!rows.length) return <p className="paper-empty">{empty}</p>;
@@ -1648,10 +1668,42 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               <h2 id="paper-log-title">
                 Log de decisões · {mode === 'real' ? 'Dinheiro real' : 'Modo teste'}
               </h2>
-              {logEvents.length ? (
+              <div className="paper-log-controls">
+                <label className="paper-select">
+                  Tipo de evento
+                  <select
+                    value={logFilter}
+                    onChange={(event) => setLogFilter(event.currentTarget.value)}
+                  >
+                    <option value="all">Todos</option>
+                    <option value="entry">Entradas</option>
+                    <option value="discard">Descartes</option>
+                    <option value="exit">Saídas</option>
+                    <option value="system">Sistema</option>
+                  </select>
+                </label>
+                <label className="paper-search">
+                  Buscar no log
+                  <input
+                    type="search"
+                    value={logSearch}
+                    onChange={(event) => setLogSearch(event.currentTarget.value)}
+                    placeholder="Tipster, jogo ou motivo"
+                  />
+                </label>
+                <span>
+                  {visibleLogs.length} de {logEvents.length} eventos
+                </span>
+              </div>
+              {mode === 'real' && state.real?.issue && (
+                <p role="status" className="paper-log-state">
+                  {state.real.issue}
+                </p>
+              )}
+              {visibleLogs.length ? (
                 <ol className="paper-log" ref={logRef}>
-                  {logEvents.map((event, index) => (
-                    <li key={event.at + ':' + index}>
+                  {visibleLogs.map((event, index) => (
+                    <li key={event.at + ':' + index} data-event={logCategory(event)}>
                       <time
                         dateTime={new Date(event.at).toISOString()}
                         title={day.format(event.at)}
@@ -1674,7 +1726,11 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                   ))}
                 </ol>
               ) : (
-                <p className="paper-empty">Nenhum evento registrado.</p>
+                <p className="paper-empty">
+                  {logEvents.length
+                    ? 'Nenhum evento corresponde ao filtro.'
+                    : 'Nenhum evento registrado.'}
+                </p>
               )}
             </section>
           ) : (
@@ -1803,9 +1859,23 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
             </div>
           </div>
           <div className="paper-metrics paper-results">
-            {botAccount?.verified && walletAddress([botAccount.address]) && (
+            {mode === 'real' ? (
+              <Metric
+                label="Disponível para negociar"
+                value={
+                  realReady && state.real?.buyingPower !== undefined
+                    ? currency.format(state.real.buyingPower)
+                    : '—'
+                }
+                detail={
+                  realReady
+                    ? 'Saldo autorizado pelo executor da VPS'
+                    : 'Aguardando atualização da VPS'
+                }
+              />
+            ) : botAccount?.verified && walletAddress([botAccount.address]) ? (
               <WalletBalance address={botAccount.address} owner={owner} asset="USDC" />
-            )}
+            ) : null}
             <Metric
               primary
               label={mode === 'real' ? 'Resultado da execução' : 'Resultado líquido'}
@@ -1871,7 +1941,9 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
           <h3 id="paper-closed-positions">Posições encerradas ({resultRows.length})</h3>
           {showPositions(
             [...resultRows].reverse(),
-            'Nenhuma posição simulada encerrada neste período.',
+            mode === 'real'
+              ? 'Nenhuma posição real encerrada neste período.'
+              : 'Nenhuma posição simulada encerrada neste período.',
           )}
         </section>
       )}
