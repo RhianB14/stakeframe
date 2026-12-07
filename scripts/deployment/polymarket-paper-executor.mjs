@@ -1,0 +1,237 @@
+import { readFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+import {
+  applyPaperEntries,
+  applyPaperSettlements,
+  defaults,
+  eligiblePaperTrades,
+} from './polymarket-paper-engine.js';
+
+const base = 'https://stakeframe.com.br/api/v1/polymarket';
+const tokenPattern = /^(?:\d{1,78}|0x[0-9a-f]{1,64})$/i;
+const walletPattern = /^0x[0-9a-f]{40}$/i;
+const controller = new AbortController();
+const interval = 8000;
+const credential = process.env.CREDENTIALS_DIRECTORY;
+const once = process.argv.includes('--once');
+
+function batches(values, size = 250) {
+  return Array.from({ length: Math.ceil(values.length / size) }, (_, i) =>
+    values.slice(i * size, (i + 1) * size),
+  );
+}
+
+async function request(path, token, body, method = 'POST') {
+  const response = await fetch(base + path, {
+    redirect: 'error',
+    signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]),
+    headers: {
+      ...(token && { authorization: 'Bearer ' + token }),
+      ...(body && { 'content-type': 'application/json' }),
+    },
+    ...(body && { method, body: JSON.stringify(body) }),
+  });
+  if (!response.ok) throw new Error('StakeFrame HTTP ' + response.status);
+  return response.json();
+}
+
+async function getBooks(tokens, token) {
+  return new Map(
+    (
+      await Promise.all(
+        batches([...new Set(tokens)]).map((tokens) => request('/paper-books', token, { tokens })),
+      )
+    )
+      .flat()
+      .map((row) => [row.asset_id, row]),
+  );
+}
+
+async function getProfile(wallet, token) {
+  const path = '/traders/' + wallet + '/positions?';
+  const read = (status, cursor) =>
+    request(path + new URLSearchParams({ status, ...(cursor && { cursor }) }), token);
+  const [first, closed] = await Promise.all([read('OPEN'), read('CLOSED')]);
+  const open = [...first.positions];
+  const resolved = [...(first.resolvedPositions ?? [])];
+  let cursor = first.nextCursor;
+  for (let i = 1; cursor && i < 10; i++) {
+    const next = await read('OPEN', cursor);
+    open.push(...next.positions);
+    resolved.push(...(next.resolvedPositions ?? []));
+    cursor = next.nextCursor;
+  }
+  return { open, resolved, closed: closed.positions, complete: !cursor };
+}
+
+const profileCache = new Map();
+async function getProfiles(wallets, trades, now, token) {
+  const profiles = new Map();
+  for (const group of batches(wallets, 6)) {
+    await Promise.all(
+      group.map(async (wallet) => {
+        const sellAt = trades.reduce(
+          (last, trade) =>
+            trade.wallet.toLowerCase() === wallet && trade.side === 'SELL'
+              ? Math.max(last, trade.timestamp)
+              : last,
+          0,
+        );
+        const cached = profileCache.get(wallet);
+        if (cached && cached.until > now && cached.sellAt === sellAt) {
+          profiles.set(wallet, cached.profile);
+          return;
+        }
+        try {
+          const profile = await getProfile(wallet, token);
+          profileCache.set(wallet, { profile, sellAt, until: now + 60000 });
+          profiles.set(wallet, profile);
+        } catch {
+          profileCache.delete(wallet);
+        }
+      }),
+    );
+  }
+  for (const key of profileCache.keys()) {
+    if (!wallets.includes(key)) profileCache.delete(key);
+  }
+  return profiles;
+}
+
+async function tick(token) {
+  const snapshot = await request('/paper-state', token);
+  if (!snapshot.state) return;
+  if (!snapshot.executor) throw new Error('Executor não registrado');
+  const current = { ...snapshot.state, settings: { ...defaults, ...snapshot.state.settings } };
+  let state = current;
+  let trades = [];
+  const now = Date.now();
+  if (current.startedAt !== null) {
+    const [favorites, feed] = await Promise.all([
+      request('/favorites', token),
+      request('/favorites/feed', token),
+    ]);
+    trades = feed.trades;
+    const traders = new Map(
+      favorites.favorites
+        .filter((row) => !row.tipsPaused)
+        .map((row) => [row.proxyWallet.toLowerCase(), row]),
+    );
+    const eligible = eligiblePaperTrades(state, trades, traders);
+    if (eligible.length) {
+      try {
+        const books = await getBooks(
+          eligible.map((row) => row.tokenId).filter((id) => tokenPattern.test(id)),
+          token,
+        );
+        state = applyPaperEntries(state, eligible, traders, books);
+      } catch {
+        console.warn('LIVRO_INDISPONIVEL');
+      }
+    }
+  }
+
+  const open = state.entries.filter((entry) => !entry.reason && entry.pnl === undefined);
+  if (open.length) {
+    const tokens = [
+      ...new Set(open.map((entry) => entry.token).filter((id) => tokenPattern.test(id))),
+    ];
+    const wallets = [
+      ...new Set(
+        open
+          .map((entry) => entry.wallet.toLowerCase())
+          .filter((wallet) => walletPattern.test(wallet)),
+      ),
+    ];
+    const [reports, profiles] = await Promise.all([
+      Promise.allSettled(
+        batches(tokens).map((tokens) => request('/paper-resolutions', token, { tokens })),
+      ),
+      state.startedAt === null ? new Map() : getProfiles(wallets, trades, now, token),
+    ]);
+    const official = new Map(
+      reports
+        .flatMap((result) => (result.status === 'fulfilled' ? result.value : []))
+        .map((row) => [row.token, row]),
+    );
+    const resolutions = new Map();
+    const exits = new Set();
+    for (const entry of open) {
+      const resolved = official.get(entry.token);
+      if (resolved) {
+        const at = Date.parse(resolved.resolvedAt ?? '');
+        resolutions.set(entry.id, { payout: resolved.payout, ...(at >= entry.at && { at }) });
+        continue;
+      }
+      const profile = profiles.get(entry.wallet.toLowerCase());
+      if (profile?.open.some((row) => row.tokenId === entry.token)) continue;
+      const position = profile?.resolved.find((row) => row.tokenId === entry.token);
+      if (position?.entryCost > 0 && position.entryPrice !== null && position.pnl !== null) {
+        const payout = Math.max(
+          0,
+          Math.min(1, (1 + position.pnl / position.entryCost) * position.entryPrice),
+        );
+        if (Number.isFinite(payout)) resolutions.set(entry.id, { payout });
+      } else if (
+        entry.exitPending ||
+        (profile?.complete &&
+          profile.closed.some(
+            (row) =>
+              row.tokenId === entry.token &&
+              row.activityAt !== null &&
+              row.activityAt * 1000 >= (entry.lastEntryAt ?? entry.at),
+          ))
+      ) {
+        exits.add(entry.id);
+      }
+    }
+    const exitTokens = open
+      .filter((entry) => exits.has(entry.id))
+      .map((entry) => entry.token)
+      .filter((id) => tokenPattern.test(id));
+    let bids = new Map();
+    if (exitTokens.length) bids = await getBooks(exitTokens, token).catch(() => new Map());
+    state = applyPaperSettlements(state, now, resolutions, exits, bids);
+  }
+  if (state.startedAt !== null) {
+    const log = state.log ?? [];
+    const last = log.findLast((item) => item.title === 'Monitoramento');
+    if (!last || now - last.at >= 300000) {
+      const openCount = state.entries.filter((row) => !row.reason && row.pnl === undefined).length;
+      state = {
+        ...state,
+        log: [
+          ...log,
+          {
+            at: now,
+            title: 'Monitoramento',
+            detail:
+              'Executor VPS · ' +
+              openCount +
+              ' posições abertas · ' +
+              trades.length +
+              ' operações no feed.',
+          },
+        ].slice(-500),
+      };
+    }
+  }
+  if (state === current) return;
+  const saved = await request('/paper-state', token, { revision: snapshot.revision, state }, 'PUT');
+  if (saved.saved) console.info('ESTADO_SIMULADO_SALVO', saved.revision);
+}
+
+for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => controller.abort());
+if (!credential) throw new Error('Credencial do executor ausente');
+const token = (await readFile(credential + '/executor-token', 'utf8')).trim();
+if (!/^[0-9a-f]{64}$/.test(token)) throw new Error('Credencial do executor inválida');
+do {
+  try {
+    await tick(token);
+    if (once) console.info('EXECUTOR_ONLINE');
+  } catch (error) {
+    if (once) throw error;
+    if (!controller.signal.aborted) console.warn('ERRO_NO_CICLO_DO_EXECUTOR');
+  }
+  if (!once) await delay(interval, undefined, { signal: controller.signal }).catch(() => undefined);
+} while (!once && !controller.signal.aborted);

@@ -61,10 +61,11 @@ const paperSnapshot = z.object({
 export const polymarketPaperStateSchema = z.object({
   revision: z.number().int().nonnegative(),
   saved: z.boolean().optional(),
+  executor: z.object({ lastSeenAt: z.iso.datetime().nullable() }).nullable().optional(),
   state: paperSnapshot.nullable(),
 });
 export const polymarketPaperStateUpdateSchema = polymarketPaperStateSchema
-  .omit({ saved: true })
+  .omit({ saved: true, executor: true })
   .extend({
     state: paperSnapshot,
   });

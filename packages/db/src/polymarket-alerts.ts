@@ -112,6 +112,34 @@ export function createPolymarketAlertsService(database: Database) {
    * viaja na resposta para que a tela escreva um número do contrato em vez de
    * um número digitado no componente.
    */
+  async function authenticatePaperExecutor(tokenHash: string, heartbeat: boolean) {
+    const { rows } = await database.pool.query<{ user_id: string; organization_id: string }>(
+      `select e.user_id, m.organization_id
+        from integration.polymarket_paper_executor e
+        join core.membership m on m.user_id=e.user_id and m.role='owner'
+       where e.token_hash=$1 and not exists (
+         select 1 from core.account_deletion d where d.user_id=e.user_id and d.state in ('pending','purged')
+       )`,
+      [tokenHash],
+    );
+    if (rows.length !== 1) return null;
+    const row = rows[0]!;
+    if (heartbeat)
+      await database.pool.query(
+        'update integration.polymarket_paper_executor set last_seen_at=now() where user_id=$1 and token_hash=$2',
+        [row.user_id, tokenHash],
+      );
+    return { userId: row.user_id, organizationId: row.organization_id, role: 'owner' as const };
+  }
+
+  async function paperExecutorStatus(userId: string) {
+    const { rows } = await database.pool.query<{ last_seen_at: Date | null }>(
+      'select last_seen_at from integration.polymarket_paper_executor where user_id=$1',
+      [userId],
+    );
+    return rows.length ? { lastSeenAt: rows[0]?.last_seen_at?.toISOString() ?? null } : null;
+  }
+
   async function paperState(
     context: OrganizationContext,
     update?: { revision: number; state: unknown },
@@ -655,6 +683,8 @@ export function createPolymarketAlertsService(database: Database) {
 
   return {
     paperState,
+    authenticatePaperExecutor,
+    paperExecutorStatus,
     listFavorites,
     addFavorite,
     removeFavorite,

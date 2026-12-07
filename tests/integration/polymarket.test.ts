@@ -744,6 +744,7 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
         'polymarket_history_demand',
         'polymarket_history_snapshot',
         'polymarket_page',
+        'polymarket_paper_executor',
         'polymarket_paper_telegram_delivery',
         'polymarket_retention',
         'polymarket_score_run',

@@ -1,4 +1,15 @@
-import { paperBookExit, paperBookFill, type PaperFee } from './polymarket-paper-fill.js';
+import {
+  applyPaperEntries,
+  applyPaperSettlements,
+  eligiblePaperTrades,
+  currency,
+  defaults,
+  odds,
+  shortTipster,
+  type Entry,
+  type State,
+  type LogEvent,
+} from './polymarket-paper-engine.js';
 import { recommendationSportOf } from './polymarket-sports.js';
 import { useSavedFilter } from './saved-filter.js';
 import { useEffect, useRef, useState } from 'react';
@@ -31,19 +42,6 @@ import './polymarket-bot.css';
 
 export type BotPage = 'pm-bot-account' | 'pm-bot-settings' | 'pm-bot-activate' | 'pm-bot-results';
 
-const defaults = {
-  stake: 5,
-  minOdd: 1.15,
-  maxOdd: 3,
-  maxOpen: 0,
-  maxExposure: 0,
-  maxOddDrop: 0,
-  reinforcementMin: 0,
-  maxPositionStake: 10,
-  minExitPrice: 0,
-};
-const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' });
-const odds = new Intl.NumberFormat('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const day = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'America/Sao_Paulo',
   year: 'numeric',
@@ -72,38 +70,6 @@ const logIcons: Readonly<Record<string, string>> = {
   'Simulação pausada': '⏸️',
   'Feed indisponível': '⚠️',
 };
-type LogEvent = { at: number; title: string; detail?: string; lines?: string[] };
-type Entry = {
-  feeSchedule?: PaperFee | undefined;
-  entryFees?: number | undefined;
-  timing?: { startsAt: string; phase: 'pregame' | 'live' | 'unknown' } | undefined;
-  id: string;
-  token: string;
-  wallet: string;
-  market: string;
-  sport?: string | undefined;
-  side: string;
-  trader: string;
-  at: number;
-  odd: number;
-  stake: number;
-  reason?: string;
-  pnl?: number;
-  settledAt?: number;
-  settlementLoggedAt?: number;
-  exitPending?: boolean;
-  exit?: { filled: number; proceeds: number; fingerprint: string };
-  lastEntryAt?: number;
-};
-type State = {
-  settings: typeof defaults;
-  startedAt: number | null;
-  entries: Entry[];
-  log?: LogEvent[];
-  reinforcementSeen?: string[];
-  reinforcementPending?: Record<string, number>;
-};
-
 function readState(key: string): State {
   try {
     const saved = localStorage.getItem(key);
@@ -210,10 +176,12 @@ function BotAccount({
   owner,
   account,
   setAccount,
+  executor,
 }: {
   owner: string;
   account: BotAccountDetails | null;
   setAccount: (account: BotAccountDetails) => void;
+  executor: { lastSeenAt: string | null } | null;
 }) {
   const key = accountStorageKey(owner);
   const region = useQuery({
@@ -418,7 +386,14 @@ function BotAccount({
                   : 'Carteira desconectada'}
             </strong>
             <p role="status">Servidor do site · {regionStatus}</p>
-            <p>Executor na VPS · ainda não conectado</p>
+            <p>
+              Executor de simulação na VPS ·{' '}
+              {executor?.lastSeenAt && Date.now() - Date.parse(executor.lastSeenAt) < 30000
+                ? 'online'
+                : executor
+                  ? 'sem comunicação'
+                  : 'ainda não conectado'}
+            </p>
             <small>Ordens reais ainda indisponíveis no StakeFrame.</small>
           </div>
           <details className="paper-account-advanced">
@@ -485,12 +460,6 @@ function WalletBalance({
       ? 'Polygon · atualizado às ' + logTime.format(balance.dataUpdatedAt)
       : 'Consultando saldo na Polygon…';
   return <Metric label="Saldo da carteira" value={amount} detail={detail} />;
-}
-
-function shortTipster(name: string) {
-  const address = name.match(/^0x[\da-f]{40}/i)?.[0];
-  if (address) return address.slice(0, 8) + '…' + address.slice(-4);
-  return name.length > 26 ? name.slice(0, 23) + '…' : name;
 }
 
 function Metric({
@@ -565,6 +534,8 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
   const [mode, setMode] = useState<'test' | 'real'>('test');
   const [showLog, setShowLog] = useState(false);
   const active = state.startedAt !== null;
+  const [remoteExecutor, setRemoteExecutor] = useState<{ lastSeenAt: string | null } | null>(null);
+  const localActive = active && !remoteExecutor;
   useEffect(() => {
     try {
       localStorage.setItem(key, JSON.stringify(state));
@@ -618,6 +589,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
             setState(hydrated);
           }
         }
+        if (!upload) setRemoteExecutor(snapshot.executor ?? null);
         revision = snapshot.revision;
         setSyncStatus('ready');
       } catch {
@@ -641,7 +613,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
     queryKey: ['polymarket', 'favorites', 'paper-feed'],
     queryFn: ({ signal }) =>
       request('/api/v1/polymarket/favorites/feed', polymarketTradeFeedSchema, { signal }),
-    enabled: active && syncStatus !== 'loading',
+    enabled: localActive && syncStatus !== 'loading',
     refetchInterval: 8000,
   });
   const currentBot = useRef(state);
@@ -650,7 +622,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
     currentBot.current = state;
   }, [state]);
   useEffect(() => {
-    if (!active || !feed.data || !favorites.data) return;
+    if (!localActive || !feed.data || !favorites.data) return;
     const snapshot = currentBot.current;
     const traders = new Map(
       favorites.data.favorites
@@ -658,35 +630,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
         .map((item) => [item.proxyWallet.toLowerCase(), item]),
     );
     const startedAt = snapshot.startedAt;
-    if (startedAt === null) return;
-    const snapshotSeen = new Set([
-      ...snapshot.entries.map((entry) => entry.id),
-      ...(snapshot.reinforcementSeen ?? []),
-    ]);
-    const copied = new Map(
-      snapshot.entries
-        .filter((entry) => !entry.reason)
-        .map((entry) => [entry.wallet.toLowerCase() + ':' + entry.token, entry]),
-    );
-    const trades = [...feed.data.trades]
-      .sort((a, b) => a.timestamp - b.timestamp)
-      .filter((trade) => {
-        if (
-          !traders.has(trade.wallet.toLowerCase()) ||
-          trade.side !== 'BUY' ||
-          trade.price <= 0 ||
-          trade.timestamp * 1000 < startedAt ||
-          snapshotSeen.has(trade.id)
-        )
-          return false;
-        const prior = copied.get(trade.wallet.toLowerCase() + ':' + trade.tokenId);
-        return (
-          !prior ||
-          (snapshot.settings.reinforcementMin > 0 &&
-            prior.pnl === undefined &&
-            prior.stake < snapshot.settings.maxPositionStake)
-        );
-      });
+    const trades = eligiblePaperTrades(snapshot, feed.data.trades, traders);
     if (!trades.length) return;
     const tokens = [
       ...new Set(
@@ -714,144 +658,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
         setState((current) => {
           if (current.startedAt !== startedAt || current.settings !== snapshot.settings)
             return current;
-          const entries = [...current.entries];
-          const seen = new Set(entries.map((entry) => entry.id));
-          const reinforcementSeen = new Set(current.reinforcementSeen ?? []);
-          const pending = { ...current.reinforcementPending };
-          const log = [...(current.log ?? [])];
-          const positions = new Map(
-            entries.flatMap((entry, index) =>
-              entry.reason
-                ? []
-                : [[entry.wallet.toLowerCase() + ':' + entry.token, index] as const],
-            ),
-          );
-          let open = entries.filter((entry) => !entry.reason && entry.pnl === undefined).length;
-          let exposure = entries.reduce(
-            (total, entry) =>
-              !entry.reason && entry.pnl === undefined
-                ? total + Math.round((entry.stake + (entry.entryFees ?? 0)) * 100)
-                : total,
-            0,
-          );
-          let changed = false;
-          for (const trade of trades) {
-            if (seen.has(trade.id) || reinforcementSeen.has(trade.id)) continue;
-            const wallet = trade.wallet.toLowerCase();
-            const selection = wallet + ':' + trade.tokenId;
-            const priorIndex = positions.get(selection);
-            const prior = priorIndex === undefined ? undefined : entries[priorIndex];
-            const {
-              minOdd,
-              maxOdd,
-              maxOpen,
-              maxExposure,
-              maxOddDrop,
-              reinforcementMin,
-              maxPositionStake,
-            } = current.settings;
-            let stake = current.settings.stake;
-            if (prior) {
-              if (
-                prior.pnl !== undefined ||
-                prior.exitPending ||
-                reinforcementMin <= 0 ||
-                prior.stake >= maxPositionStake
-              )
-                continue;
-              stake = Math.min(
-                stake,
-                (Math.round(maxPositionStake * 100) - Math.round(prior.stake * 100)) / 100,
-              );
-              if (stake <= 0) continue;
-              reinforcementSeen.add(trade.id);
-              changed = true;
-              pending[selection] = (pending[selection] ?? 0) + trade.price * trade.quantity;
-              if (pending[selection] + 1e-9 < reinforcementMin) continue;
-            }
-            const book = books.get(trade.tokenId);
-            const odd = 1 / trade.price;
-            const minAfterDrop = maxOddDrop > 0 ? odd - maxOddDrop : 0;
-
-            const fill = book
-              ? paperBookFill(
-                  book.asks,
-                  stake,
-                  Number(book.min_order_size),
-                  minOdd,
-                  maxOdd,
-                  minAfterDrop,
-                  trade.fee,
-                )
-              : { reason: 'Livro de ofertas indisponível para esta seleção.' };
-            const stakeCents = Math.round((stake + (fill.fees ?? 0)) * 100);
-            let reason = fill.reason;
-            if (!reason && !prior && maxOpen > 0 && open >= maxOpen)
-              reason = 'Limite de posições abertas atingido.';
-            if (
-              !reason &&
-              maxExposure > 0 &&
-              exposure + stakeCents > Math.round(maxExposure * 100)
-            ) {
-              reason = 'Limite de exposição simultânea atingido.';
-            }
-            changed = true;
-            seen.add(trade.id);
-            const appliedOdd = fill.odd ?? odd;
-            if (prior && priorIndex !== undefined && !reason) {
-              const totalStake = prior.stake + stake;
-              entries[priorIndex] = {
-                ...prior,
-                stake: totalStake,
-                entryFees: (prior.entryFees ?? 0) + (fill.fees ?? 0),
-                feeSchedule: trade.fee ?? prior.feeSchedule,
-                lastEntryAt: trade.timestamp * 1000,
-                odd: (prior.stake * prior.odd + stake * appliedOdd) / totalStake,
-              };
-              delete pending[selection];
-              log.push({
-                at: trade.timestamp * 1000,
-                title: 'Reforço simulado',
-                detail: shortTipster(prior.trader) + ' · ' + prior.market + ' · ' + prior.side,
-                lines: [
-                  'Stake adicional ' + currency.format(stake) + ' · Odd ' + odds.format(appliedOdd),
-                  'Stake acumulada ' + currency.format(totalStake),
-                ],
-              });
-            } else {
-              entries.push({
-                id: trade.id,
-                token: trade.tokenId,
-                wallet: trade.wallet,
-                market: trade.market,
-                timing: trade.timing,
-                feeSchedule: trade.fee,
-                entryFees: fill.fees,
-                sport: recommendationSportOf({ eventSlug: trade.eventSlug, title: trade.market })
-                  ?.label,
-                side: trade.outcome,
-                trader: traders.get(wallet)?.userName || trade.wallet,
-                at: trade.timestamp * 1000,
-                odd: appliedOdd,
-                stake,
-                ...(reason ? { reason } : {}),
-              });
-              if (!reason) {
-                positions.set(selection, entries.length - 1);
-                open += 1;
-              }
-            }
-            if (!reason) exposure += stakeCents;
-          }
-          return changed
-            ? {
-                ...current,
-                entries,
-                log: log.slice(-500),
-                reinforcementSeen: [...reinforcementSeen],
-                reinforcementPending: pending,
-              }
-            : current;
+          return applyPaperEntries(current, trades, traders, books);
         });
       } catch {
         if (!controller.signal.aborted) setBookError(true);
@@ -859,11 +666,11 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
     }
     void processTrades();
     return () => controller.abort();
-  }, [active, feed.data, feed.dataUpdatedAt, favorites.data]);
+  }, [localActive, feed.data, feed.dataUpdatedAt, favorites.data]);
 
   useEffect(() => {
     const at = feed.isError ? feed.errorUpdatedAt : feed.dataUpdatedAt;
-    if (!active || !at) return;
+    if (!localActive || !at) return;
     setState((current) => {
       if (current.startedAt === null || at < current.startedAt) return current;
       const log = current.log ?? [];
@@ -887,7 +694,14 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
           ' operações na resposta do feed.';
       return { ...current, log: [...log, { at, title, detail }].slice(-500) };
     });
-  }, [active, feed.data, feed.dataUpdatedAt, feed.errorUpdatedAt, feed.isError, followed.length]);
+  }, [
+    localActive,
+    feed.data,
+    feed.dataUpdatedAt,
+    feed.errorUpdatedAt,
+    feed.isError,
+    followed.length,
+  ]);
 
   const openTokens = [
     ...new Set(
@@ -903,7 +717,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
   ].sort();
   const marketResults = useQuery({
     queryKey: ['polymarket', 'paper-resolutions', openTokens],
-    enabled: syncStatus !== 'loading' && openTokens.length > 0,
+    enabled: !remoteExecutor && syncStatus !== 'loading' && openTokens.length > 0,
     refetchInterval: 60_000,
     queryFn: async ({ signal }) => {
       const batches = Array.from({ length: Math.ceil(openTokens.length / 250) }, (_, i) =>
@@ -962,7 +776,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
           }
           return { open, resolved, closed: closed.positions, complete: !cursor };
         },
-        enabled: active && syncStatus !== 'loading',
+        enabled: localActive && syncStatus !== 'loading',
         refetchInterval: 60_000,
       };
     }),
@@ -1015,7 +829,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
   ].sort();
   const exitBooks = useQuery({
     queryKey: ['polymarket', 'paper-exit-books', exitTokens],
-    enabled: active && exitTokens.length > 0,
+    enabled: localActive && exitTokens.length > 0,
     refetchInterval: 8000,
     queryFn: ({ signal }) =>
       request('/api/v1/polymarket/paper-books', polymarketPaperBooksSchema, {
@@ -1026,80 +840,17 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
       }),
   });
   useEffect(() => {
-    if (!resolutions.size && (!active || !exits.size)) return;
+    if (remoteExecutor || (!resolutions.size && (!localActive || !exits.size))) return;
     const books = new Map(exitBooks.data?.map((book) => [book.asset_id, book]) ?? []);
-    setState((current) => {
-      const at = Date.now();
-      const log = [...(current.log ?? [])];
-      let changed = false;
-      const entries = current.entries.map((entry) => {
-        if (entry.reason || entry.pnl !== undefined) return entry;
-        const shares = entry.stake * entry.odd;
-        const remaining = shares - (entry.exit?.filled ?? 0);
-        const resolution = resolutions.get(entry.id);
-        if (resolution) {
-          changed = true;
-          return {
-            ...entry,
-            pnl:
-              (entry.exit?.proceeds ?? 0) +
-              remaining * resolution.payout -
-              entry.stake -
-              (entry.entryFees ?? 0),
-            settledAt: resolution.at ?? at,
-            settlementLoggedAt: at,
-          };
-        }
-        if (current.startedAt === null || !exits.has(entry.id)) return entry;
-        const book = books.get(entry.token);
-        const fill =
-          !exitBooks.isError && book?.bids
-            ? paperBookExit(
-                book.bids,
-                remaining,
-                Number(book.min_order_size),
-                current.settings.minExitPrice,
-                entry.feeSchedule,
-              )
-            : null;
-        if (!fill || entry.exit?.fingerprint === fill.fingerprint) {
-          if (entry.exitPending) return entry;
-          changed = true;
-          log.push({
-            at,
-            title: 'Saída aguardando liquidez',
-            detail: shortTipster(entry.trader) + ' · ' + entry.market + ' · ' + entry.side,
-          });
-          return { ...entry, exitPending: true };
-        }
-        changed = true;
-        const exit = {
-          filled: (entry.exit?.filled ?? 0) + fill.filled,
-          proceeds: (entry.exit?.proceeds ?? 0) + fill.proceeds,
-          fingerprint: fill.fingerprint,
-        };
-        if (shares - exit.filled <= 1e-9) {
-          return {
-            ...entry,
-            exit,
-            pnl: exit.proceeds - entry.stake - (entry.entryFees ?? 0),
-            settledAt: at,
-            settlementLoggedAt: at,
-          };
-        }
-        log.push({
-          at,
-          title: 'Saída parcial simulada',
-          detail: shortTipster(entry.trader) + ' · ' + entry.market + ' · ' + entry.side,
-          lines: [
-            'Cotas vendidas ' + odds.format(fill.filled),
-            'Cotas restantes ' + odds.format(shares - exit.filled),
-          ],
-        });
-        return { ...entry, exit, exitPending: true };
-      });
-      return changed ? { ...current, entries, log: log.slice(-500) } : current;
-    });
+    setState((current) =>
+      applyPaperSettlements(
+        current,
+        Date.now(),
+        resolutions,
+        exits,
+        exitBooks.isError ? new Map() : books,
+      ),
+    );
   });
 
   const timingByTrade = new Map(feed.data?.trades.map((trade) => [trade.id, trade.timing]));
@@ -1363,6 +1114,10 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
 
   const status = (
     <span className="paper-status">
+      {remoteExecutor &&
+        (remoteExecutor.lastSeenAt && Date.now() - Date.parse(remoteExecutor.lastSeenAt) < 30000
+          ? 'Executor na VPS online · '
+          : 'Executor na VPS sem conexão · ')}
       {syncStatus === 'offline' && 'Sincronização indisponível · '}
       {page === 'pm-bot-activate' && mode === 'real'
         ? 'Dinheiro real indisponível'
@@ -1376,7 +1131,12 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
     <div className="paper-bot">
       {page !== 'pm-bot-activate' && status}
       {page === 'pm-bot-account' ? (
-        <BotAccount owner={owner} account={botAccount} setAccount={setBotAccount} />
+        <BotAccount
+          owner={owner}
+          account={botAccount}
+          setAccount={setBotAccount}
+          executor={remoteExecutor}
+        />
       ) : page === 'pm-bot-settings' ? (
         <section className="panel paper-panel">
           <h2>Regras de entrada</h2>
