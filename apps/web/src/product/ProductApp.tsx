@@ -767,6 +767,12 @@ function ProductShell({
   const [sidebarMode, setSidebarMode] = useState<SidebarMode>(() =>
     readSidebarMode(typeof window === 'undefined' ? null : window.localStorage),
   );
+
+  function toggleSidebar() {
+    const next: SidebarMode = sidebarMode === 'expanded' ? 'hover' : 'expanded';
+    writeSidebarMode(window.localStorage, next);
+    setSidebarMode(next);
+  }
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   useEffect(() => {
     return observeUiLanguage(document.body);
@@ -936,7 +942,7 @@ function ProductShell({
       {variant === 'web' ? (
         <TopBar
           brand="bettrack"
-          collapsed={sidebarMode === 'collapsed'}
+          collapsed={sidebarMode !== 'expanded'}
           mobileNavOpen={mobileNavOpen}
           onToggleMobileNav={() => setMobileNavOpen((open) => !open)}
           ownerName={owner.name}
@@ -946,15 +952,13 @@ function ProductShell({
             window.location.hash = '#bets/new';
           }}
           onSignOut={() => logout.mutate()}
-          onToggleSidebar={() => {
-            const next: SidebarMode = sidebarMode === 'collapsed' ? 'expanded' : 'collapsed';
-            writeSidebarMode(typeof window === 'undefined' ? null : window.localStorage, next);
-            setSidebarMode(next);
-          }}
+          onToggleSidebar={toggleSidebar}
         />
       ) : null}
       {variant === 'web' ? (
         <BetTrackSidebar
+          pinned={sidebarMode === 'expanded'}
+          onTogglePinned={toggleSidebar}
           page={page}
           workspace={workspace}
           disabled={!workspace.initialized || !!actions.pending}

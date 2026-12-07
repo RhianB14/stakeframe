@@ -1,6 +1,5 @@
+import { shortTipster } from './polymarket-paper-engine.js';
 import {
-  executionDelay,
-  formatExecutionDelay,
   updatePolymarketBetAnnotation,
   usePolymarketRealEntries,
   PolymarketRealSummary,
@@ -744,7 +743,7 @@ function PolymarketBotBets({ hideAmounts }: { hideAmounts: boolean }) {
 
   return (
     <section className="panel paper-panel" aria-labelledby="bets-polymarket-title">
-      <h2 id="bets-polymarket-title">Apostas do bot Polymarket</h2>
+      <h4 id="bets-polymarket-title">Apostas do bot Polymarket</h4>
       {selected && (
         <form
           key={selected.orderId}
@@ -812,7 +811,7 @@ function PolymarketBotBets({ hideAmounts }: { hideAmounts: boolean }) {
         aria-label="Apostas reais do bot"
         tabIndex={0}
       >
-        <table className="product-table">
+        <table className="product-table bets-polymarket-table">
           <thead>
             <tr>
               <th scope="col">Entrada</th>
@@ -821,7 +820,6 @@ function PolymarketBotBets({ hideAmounts }: { hideAmounts: boolean }) {
               <th scope="col">Tipster</th>
               <th scope="col">Odd executada</th>
               <th scope="col">Odd do tipster</th>
-              <th scope="col">Tempo até execução</th>
               <th scope="col">Valor apostado</th>
               <th scope="col">Situação</th>
               <th scope="col">Encerramento</th>
@@ -841,12 +839,13 @@ function PolymarketBotBets({ hideAmounts }: { hideAmounts: boolean }) {
                   {row.note && <p>{row.note}</p>}
                 </td>
                 <td>{row.displaySport || 'Não identificado'}</td>
-                <td>{row.trader}</td>
+                <td title={row.trader}>
+                  {/^0x[\da-f]{40}/i.test(row.trader) ? shortTipster(row.trader) : row.trader}
+                </td>
                 <td>{formatDisplayOdds(String(row.odd))}</td>
                 <td>
                   {row.signalOdd === undefined ? '—' : formatDisplayOdds(String(row.signalOdd))}
                 </td>
-                <td>{formatExecutionDelay(executionDelay(row))}</td>
                 <td>{showMoney(row.stake)}</td>
                 <td>
                   {row.pnl !== undefined
@@ -1901,8 +1900,6 @@ export function BetsPage({
             </Button>
           </div>
         </header>
-        <PolymarketBotBets hideAmounts={hideAmounts} />
-
         <div className="bets-reference-section-heading" id="bets-today">
           <h3>
             TODAY'S BETS <span>{scheduledRows.length}</span>
@@ -2237,13 +2234,14 @@ export function BetsPage({
             Loading bet history…
           </p>
         ) : historyRows.length === 0 ? (
-          <div className="bets-reference-history-empty">Your bet history will show here.</div>
+          <div className="bets-reference-history-empty">Nenhuma aposta manual neste histórico.</div>
         ) : (
           renderBetTable(displayedHistoryRows, true)
         )}
         {historyQuery.data && historyQuery.data.total > historyQuery.data.items.length ? (
           <Pagination page={page} total={historyQuery.data.total} size={100} change={setPage} />
         ) : null}
+        <PolymarketBotBets hideAmounts={hideAmounts} />
         <QueryNotice
           error={query.isError || historyQuery.isError}
           loading={query.isPending || historyQuery.isPending}

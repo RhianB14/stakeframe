@@ -182,6 +182,7 @@ function confirmedBuy(entry, result) {
     orderId: result.orderId,
     odd: result.shares / result.collateral,
     executedAt: result.executedAt,
+    confirmedAt: Date.now(),
     stake: result.collateral,
     entryFees: undefined,
   };
