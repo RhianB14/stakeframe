@@ -47,13 +47,14 @@ export function paperTelegramMessages(state: Snapshot, now: number) {
   const recent = (at: number) => at <= now && at > now - 300000;
   const messages: { key: string; text: string }[] = [];
   for (const row of positions) {
-    if (recent(row.at)) {
+    if (state.settings.telegramEntry !== 0 && recent(row.at)) {
       messages.push({
         key: 'entry:' + row.id,
         text: ['🎯 Aposta aberta · Modo teste', ...positionText(row)].join('\n'),
       });
     }
     if (
+      state.settings.telegramClose !== 0 &&
       row.pnl !== undefined &&
       row.settledAt !== undefined &&
       recent(row.settlementLoggedAt ?? row.settledAt)
@@ -78,7 +79,10 @@ export function paperTelegramMessages(state: Snapshot, now: number) {
     (row) => row.settledAt! >= start && row.settledAt! < boundary,
   );
   const entered = positions.filter((row) => row.at >= start && row.at < boundary).length;
-  if (state.startedAt !== null || entered || periodPositions.length) {
+  if (
+    (midnight ? state.settings.telegramMidnight : state.settings.telegramHourly) !== 0 &&
+    (state.startedAt !== null || entered || periodPositions.length)
+  ) {
     const title = midnight
       ? '📊 Resumo do dia · ' + date
       : '📊 Resumo da hora · ' + clock.format(start) + '–' + clock.format(boundary);

@@ -13617,3 +13617,18 @@
 .product-web-theme .recharts-default-tooltip .recharts-tooltip-item {
   color: var(--text-primary) !important;
 }
+
+.global-favorite-star.tipster-favorite-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: auto;
+  min-height: var(--tap);
+  padding-inline: 12px;
+  border: 1px solid var(--border-strong);
+  white-space: nowrap;
+}
+.tipster-favorite-button svg {
+  width: 16px;
+  height: 16px;
+}

@@ -75,7 +75,7 @@ async function main() {
     events = startEventSearch(database, process.env);
     freebets = startFreebetAlerts(database, process.env);
     polymarketAlerts = startPolymarketAlerts(database, process.env);
-    tradeFeed = startPolymarketTradeFeed(database, polymarketTelegram);
+    tradeFeed = startPolymarketTradeFeed(database, null);
     if (process.env.STAKEFRAME_RUNTIME === 'production')
       rankingIngest = startPolymarketRankingIngest(database);
   } catch (error) {

@@ -40,7 +40,8 @@ import { Button } from '../components/ui/button.js';
 import { request } from './api.js';
 import './polymarket-bot.css';
 
-export type BotPage = 'pm-bot-account' | 'pm-bot-settings' | 'pm-bot-activate' | 'pm-bot-results';
+export type BotPage =
+  'pm-bot-account' | 'pm-bot-settings' | 'pm-bot-activate' | 'pm-bot-results' | 'pm-telegram';
 
 const day = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'America/Sao_Paulo',
@@ -394,7 +395,14 @@ function BotAccount({
                   ? 'sem comunicação'
                   : 'ainda não conectado'}
             </p>
-            <small>Ordens reais ainda indisponíveis no StakeFrame.</small>
+            <details>
+              <summary>Por que o dinheiro real está indisponível?</summary>
+              <p>
+                A verificação confirma a carteira. O executor na VPS opera em modo teste. Ordens
+                reais dependem da integração de assinatura e envio e da confirmação de elegibilidade
+                da conta.
+              </p>
+            </details>
           </div>
           <details className="paper-account-advanced">
             <summary>Carteira do navegador e ajuda</summary>
@@ -467,14 +475,16 @@ function Metric({
   value,
   detail,
   tone,
+  primary,
 }: {
   label: string;
   value: string;
   detail?: string;
   tone?: string | undefined;
+  primary?: boolean;
 }) {
   return (
-    <div className="paper-metric">
+    <div className={primary ? 'paper-metric paper-metric-primary' : 'paper-metric'}>
       <span>{label}</span>
       <strong className={tone}>{value}</strong>
       {detail && <small>{detail}</small>}
@@ -914,6 +924,39 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
   );
   const pageCount = Math.max(1, Math.ceil(visibleActivity.length / pageSize));
   const currentPage = Math.min(activityPage, pageCount - 1);
+  const activityRows = visibleActivity.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+  const quoteTokens = [
+    ...new Set(
+      activityRows
+        .filter((row) => !row.reason && row.pnl === undefined)
+        .map((row) => row.token)
+        .filter((token) => polymarketPaperTokenPattern.test(token)),
+    ),
+  ].sort();
+  const liveQuotes = useQuery({
+    queryKey: ['polymarket', 'paper-activity-quotes', quoteTokens],
+    enabled: page === 'pm-bot-activate' && !showLog && quoteTokens.length > 0,
+    refetchInterval: 8000,
+    retry: false,
+    queryFn: ({ signal }) =>
+      request('/api/v1/polymarket/paper-books', polymarketPaperBooksSchema, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ tokens: quoteTokens }),
+        signal,
+      }),
+  });
+  const currentOdds = new Map(
+    liveQuotes.isError
+      ? []
+      : liveQuotes.data?.flatMap((book) => {
+          const price = book.asks.reduce((min, level) => {
+            const price = Number(level.price);
+            return price > 0 && price <= 1 && Number(level.size) > 0 ? Math.min(price, min) : min;
+          }, Infinity);
+          return Number.isFinite(price) ? [[book.asset_id, 1 / price] as const] : [];
+        }),
+  );
   const settled = entries.filter((row) => row.pnl !== undefined && row.settledAt !== undefined);
   const today = day.format(new Date());
   const daily = settled.filter((row) => day.format(row.settledAt) === today);
@@ -994,7 +1037,12 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               <th scope="col">Esporte</th>
               <th scope="col">Jogo</th>
               <th scope="col">Tipster</th>
-              <th scope="col">Odd</th>
+              <th scope="col">Odd de entrada</th>
+              {activity && (
+                <th scope="col" title="Melhor oferta de compra disponível">
+                  Odd atual
+                </th>
+              )}
               <th scope="col">Valor apostado</th>
               <th scope="col">{activity ? 'Situação' : 'Valor recebido'}</th>
             </tr>
@@ -1046,6 +1094,13 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                   </a>
                 </td>
                 <td>{odds.format(row.odd)}</td>
+                {activity && (
+                  <td>
+                    {!row.reason && row.pnl === undefined && currentOdds.has(row.token)
+                      ? odds.format(currentOdds.get(row.token)!)
+                      : '—'}
+                  </td>
+                )}
                 <td
                   title={
                     row.reason
@@ -1137,6 +1192,40 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
           setAccount={setBotAccount}
           executor={remoteExecutor}
         />
+      ) : page === 'pm-telegram' ? (
+        <section className="panel paper-panel paper-telegram">
+          <h2>Avisos do bot no Telegram</h2>
+          <p>
+            Configure os avisos do bot Polymarket. Ele usa um canal separado do Telegram de
+            bilhetes.
+          </p>
+          <div className="paper-telegram-options">
+            {(
+              [
+                ['telegramEntry', 'Apostas abertas'],
+                ['telegramClose', 'Apostas encerradas'],
+                ['telegramHourly', 'Relatório a cada hora'],
+                ['telegramMidnight', 'Resumo diário por tipster à meia-noite de São Paulo'],
+              ] as const
+            ).map(([key, label]) => (
+              <label key={key}>
+                <input
+                  type="checkbox"
+                  checked={state.settings[key] !== 0}
+                  onChange={(event) => {
+                    const enabled = event.currentTarget.checked;
+                    setState((old) => ({
+                      ...old,
+                      settings: { ...old.settings, [key]: enabled ? 1 : 0 },
+                    }));
+                  }}
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+          <small>Os avisos usam o destino configurado para o bot Polymarket no servidor.</small>
+        </section>
       ) : page === 'pm-bot-settings' ? (
         <section className="panel paper-panel">
           <h2>Regras de entrada</h2>
@@ -1183,7 +1272,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                 input.reportValidity();
                 return;
               }
-              setState((old) => ({ ...old, settings }));
+              setState((old) => ({ ...old, settings: { ...old.settings, ...settings } }));
               setRulesSaved(true);
             }}
           >
@@ -1514,7 +1603,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                   })}
                 </div>
                 {showPositions(
-                  visibleActivity.slice(currentPage * pageSize, (currentPage + 1) * pageSize),
+                  activityRows,
                   searchTerm
                     ? 'Nenhuma atividade encontrada para a busca.'
                     : 'Nenhuma atividade nessa situação.',
@@ -1577,6 +1666,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               <WalletBalance address={botAccount.address} owner={owner} asset="USDC" />
             )}
             <Metric
+              primary
               label="Resultado líquido"
               value={currency.format(result.pnl)}
               tone={

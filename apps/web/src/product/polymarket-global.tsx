@@ -1562,7 +1562,7 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
           </a>
           <a href={`#pm-simulation?wallet=${wallet}`}>Simular este tipster</a>
         </div>
-        <FavoriteStar proxyWallet={wallet} traderName={name} />
+        <FavoriteStar proxyWallet={wallet} traderName={name} showLabel />
       </header>
       {rows.length > 0 && (
         <dl className="tipster-profile-summary" aria-label="Resumo das posições carregadas">
@@ -2143,7 +2143,15 @@ function Metric({
   );
 }
 
-function FavoriteStar({ proxyWallet, traderName }: { proxyWallet: string; traderName: string }) {
+function FavoriteStar({
+  proxyWallet,
+  traderName,
+  showLabel = false,
+}: {
+  proxyWallet: string;
+  traderName: string;
+  showLabel?: boolean;
+}) {
   const client = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const favorites = useQuery({
@@ -2193,7 +2201,7 @@ function FavoriteStar({ proxyWallet, traderName }: { proxyWallet: string; trader
     <div className="global-favorite-control">
       <button
         type="button"
-        className={`global-favorite-star${isFavorite ? ' is-favorite' : ''}`}
+        className={`global-favorite-star${isFavorite ? ' is-favorite' : ''}${showLabel ? ' tipster-favorite-button' : ''}`}
         aria-label={actionLabel}
         aria-pressed={isFavorite}
         title={
@@ -2213,6 +2221,7 @@ function FavoriteStar({ proxyWallet, traderName }: { proxyWallet: string; trader
         <svg viewBox="0 0 24 24" aria-hidden="true">
           <path d="m12 2.8 2.85 5.78 6.38.93-4.62 4.5 1.09 6.36L12 17.37l-5.7 3 1.09-6.36-4.62-4.5 6.38-.93L12 2.8Z" />
         </svg>
+        {showLabel && <span>{isFavorite ? 'Favoritado' : 'Adicionar aos favoritos'}</span>}
       </button>
       {error ? (
         <span className="global-favorite-error" role="alert">

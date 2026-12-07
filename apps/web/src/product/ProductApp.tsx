@@ -99,11 +99,6 @@ const PolymarketRecommendationsPage = lazy(() =>
 const PolymarketTipsterPage = lazy(() =>
   import('./polymarket-global.js').then((module) => ({ default: module.PolymarketTipsterPage })),
 );
-const PolymarketTelegramPage = lazy(() =>
-  import('./polymarket-favorites.js').then((module) => ({
-    default: module.PolymarketTelegramPage,
-  })),
-);
 const PolymarketSimulationPage = lazy(() =>
   import('./polymarket-simulation.js').then((module) => ({
     default: module.PolymarketSimulationPage,
@@ -232,7 +227,7 @@ const polymarketItems = [
   { id: 'pm-global', title: 'Ranking global', icon: 'global' },
   { id: 'pm-recommendations', title: 'Recomendações', icon: 'global' },
   { id: 'pm-favorites', title: 'Favoritos', icon: 'favorite', count: true },
-  { id: 'pm-telegram', title: 'Telegram · Tips', icon: 'telegram' },
+  { id: 'pm-telegram', title: 'Telegram do bot', icon: 'telegram' },
   { id: 'pm-simulation', title: 'Simulação', icon: 'simulation' },
   { id: 'pm-bot-account', title: 'Conta Polymarket', icon: 'simulation' },
   { id: 'pm-bot-settings', title: 'Configurar bot', icon: 'simulation' },
@@ -278,7 +273,7 @@ const pageTitles: Partial<Record<Page, { title: string }>> = {
   // continua precisando do rótulo.
   'pm-global': { title: 'Ranking global' },
   'pm-tipster': { title: 'Tipster' },
-  'pm-telegram': { title: 'Telegram · Tips' },
+  'pm-telegram': { title: 'Telegram do bot' },
 };
 
 /**
@@ -1042,7 +1037,7 @@ function ProductShell({
                         'pm-recommendations': 'Recomendações',
                         'pm-favorites': 'FAVORITES',
                         'telegram-bilhetes': 'Telegram · Bilhetes',
-                        'pm-telegram': 'Telegram · Tips',
+                        'pm-telegram': 'Telegram do bot',
                         'pm-simulation': 'SIMULATION',
                         'pm-bot-account': 'Conta Polymarket',
                         'pm-bot-settings': 'Configurar bot',
@@ -1206,7 +1201,8 @@ function ProductShell({
               ) : page === 'pm-bot-account' ||
                 page === 'pm-bot-settings' ||
                 page === 'pm-bot-activate' ||
-                page === 'pm-bot-results' ? (
+                page === 'pm-bot-results' ||
+                page === 'pm-telegram' ? (
                 <PolymarketBot key={owner.id} page={page} owner={owner.id} />
               ) : page === 'pm-simulation' ? (
                 <PolymarketSimulationPage
@@ -1222,9 +1218,7 @@ function ProductShell({
                 <PolymarketRecommendationsPage />
               ) : page === 'pm-global' ? (
                 <PolymarketGlobalPage key="global" />
-              ) : (
-                <PolymarketTelegramPage />
-              )}
+              ) : null}
             </Suspense>
           ) : page === 'telegram-bilhetes' ? (
             <TelegramLinkPanel />
