@@ -58,8 +58,13 @@ export async function copyPositions({
 }) {
   const real = state.real ?? { requestedAt: null, entries: [] };
   const entries = real.entries.map((entry) => ({ ...entry }));
+  const pendingAssets = new Set();
   for await (const { intent, result } of executor.recover?.(entries) ?? []) {
     if (result.status === 'pending-reconciliation') {
+      if (result.orderNotFound && intent.side === 'buy') {
+        pendingAssets.add(intent.assetId);
+        continue;
+      }
       return { ...state, real: { ...real, entries, issue: 'Ordem anterior aguarda confirmação.' } };
     }
     if (result.status !== 'confirmed') continue;
@@ -110,7 +115,11 @@ export async function copyPositions({
     }
   }
 
-  if (!allowBuy || real.requestedAt === null) return { ...state, real: { ...real, entries } };
+  const pendingIssue = pendingAssets.size
+    ? 'Compra ainda não localizada na Polymarket. Apenas a seleção afetada está bloqueada.'
+    : '';
+  if (!allowBuy || real.requestedAt === null)
+    return { ...state, real: { ...real, entries, issue: pendingIssue || real.issue } };
 
   const copyState = {
     ...state,
@@ -124,9 +133,9 @@ export async function copyPositions({
   const candidates = selectEntries(copyState, trades, traders, books);
   const rejected = new Map((real.rejected ?? []).map((row) => [row.id, row]));
   const known = new Set(entries.map((entry) => entry.id));
-  let issue = '';
+  let issue = pendingIssue;
   for (const entry of candidates.entries) {
-    if (known.has(entry.id) || rejected.has(entry.id)) continue;
+    if (known.has(entry.id) || rejected.has(entry.id) || pendingAssets.has(entry.token)) continue;
     if (entry.reason) {
       rejected.set(entry.id, entry);
       continue;

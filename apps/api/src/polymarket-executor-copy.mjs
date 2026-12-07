@@ -18,7 +18,9 @@ export async function reconcileCopyIntent(client, intent, attempt) {
   if (attempt.status !== 'responded') return { status: 'pending-reconciliation' };
   const { response } = attempt;
   if (!response.ok) return { status: 'rejected', code: response.code };
-  if (response.status !== 'matched') return reconcileDelayedFill(client, response.orderId);
+  if (response.status !== 'matched') {
+    return reconcileDelayedFill(client, response.orderId, response.status === 'delayed');
+  }
 
   const making = Number(response.makingAmount);
   const taking = Number(response.takingAmount);
@@ -58,10 +60,16 @@ export async function reconcileCopyIntent(client, intent, attempt) {
   };
 }
 
-async function reconcileDelayedFill(client, orderId) {
+async function reconcileDelayedFill(client, orderId, delayed) {
   const pending = { status: 'pending-reconciliation', orderId };
   const options = () => ({ signal: AbortSignal.timeout(5000) });
-  const order = await fetchOrder(client, { orderId }, options()).catch(() => null);
+  let order;
+  try {
+    order = await fetchOrder(client, { orderId }, options());
+  } catch (error) {
+    if (delayed && error?.status === 404) return { ...pending, orderNotFound: true };
+    return pending;
+  }
   if (!order) return pending;
 
   const shares = Number(order.sizeMatched);
