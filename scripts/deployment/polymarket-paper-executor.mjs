@@ -140,63 +140,76 @@ async function tick(token) {
       }
     }
     if (tradingExecutor && state.real) {
-      const allowBuy =
-        current.startedAt === null &&
-        state.real.requestedAt !== null &&
-        !state.real.closedOnly &&
-        (state.real.buyingPower ?? 0) >= state.settings.stake;
-      const [favorites, feed] = await Promise.all([
-        request('/favorites', token).catch(() => ({ favorites: [] })),
-        request('/favorites/feed', token).catch(() => ({ trades: [] })),
-      ]);
-      const traders = new Map(
-        favorites.favorites
-          .filter((row) => !row.tipsPaused)
-          .map((row) => [row.proxyWallet.toLowerCase(), row]),
-      );
-      const copyState = {
-        ...state,
-        startedAt: state.real.requestedAt,
-        entries: state.real.entries,
-        settings: { ...state.settings, reinforcementMin: 0 },
-        reinforcementSeen: [],
-      };
-      const eligible = allowBuy ? eligiblePaperTrades(copyState, feed.trades, traders) : [];
-      const open = state.real.entries.filter((entry) => entry.pnl === undefined);
-      const [books, profiles, resolutions] = await Promise.all([
-        getBooks(
-          [...eligible.map((row) => row.tokenId), ...open.map((row) => row.token)].filter((id) =>
-            tokenPattern.test(id),
+      const realState = state.real;
+      try {
+        const allowBuy =
+          current.startedAt === null &&
+          state.real.requestedAt !== null &&
+          !state.real.closedOnly &&
+          (state.real.buyingPower ?? 0) >= state.settings.stake;
+        const [favorites, feed] = await Promise.all([
+          request('/favorites', token).catch(() => ({ favorites: [] })),
+          request('/favorites/feed', token).catch(() => ({ trades: [] })),
+        ]);
+        const traders = new Map(
+          favorites.favorites
+            .filter((row) => !row.tipsPaused)
+            .map((row) => [row.proxyWallet.toLowerCase(), row]),
+        );
+        const copyState = {
+          ...state,
+          startedAt: state.real.requestedAt,
+          entries: state.real.entries,
+          settings: { ...state.settings, reinforcementMin: 0 },
+          reinforcementSeen: [],
+        };
+        const eligible = allowBuy ? eligiblePaperTrades(copyState, feed.trades, traders) : [];
+        const open = state.real.entries.filter((entry) => entry.pnl === undefined);
+        const [books, profiles, resolutions] = await Promise.all([
+          getBooks(
+            [...eligible.map((row) => row.tokenId), ...open.map((row) => row.token)].filter((id) =>
+              tokenPattern.test(id),
+            ),
+            token,
+          ).catch(() => new Map()),
+          getProfiles(
+            [...new Set(open.map((row) => row.wallet.toLowerCase()))],
+            feed.trades,
+            now,
+            token,
           ),
-          token,
-        ).catch(() => new Map()),
-        getProfiles(
-          [...new Set(open.map((row) => row.wallet.toLowerCase()))],
-          feed.trades,
-          now,
-          token,
-        ),
-        Promise.allSettled(
-          batches(
-            [...new Set(open.map((row) => row.token))].filter((id) => tokenPattern.test(id)),
-          ).map((tokens) => request('/paper-resolutions', token, { tokens })),
-        ),
-      ]);
-      state = await trading.copyPositions({
-        executor: tradingExecutor,
-        state,
-        trades: eligible,
-        traders,
-        books,
-        profiles,
-        resolutions: new Map(
-          resolutions.flatMap((result) =>
-            result.status === 'fulfilled' ? result.value.map((row) => [row.token, row]) : [],
+          Promise.allSettled(
+            batches(
+              [...new Set(open.map((row) => row.token))].filter((id) => tokenPattern.test(id)),
+            ).map((tokens) => request('/paper-resolutions', token, { tokens })),
           ),
-        ),
-        selectEntries: applyPaperEntries,
-        allowBuy,
-      });
+        ]);
+        state = await trading.copyPositions({
+          executor: tradingExecutor,
+          state,
+          trades: eligible,
+          traders,
+          books,
+          profiles,
+          resolutions: new Map(
+            resolutions.flatMap((result) =>
+              result.status === 'fulfilled' ? result.value.map((row) => [row.token, row]) : [],
+            ),
+          ),
+          selectEntries: applyPaperEntries,
+          allowBuy,
+        });
+      } catch {
+        state = {
+          ...state,
+          real: {
+            ...realState,
+            issue:
+              'Falha no ciclo real. Tentativas registradas serão conciliadas no próximo ciclo.',
+          },
+        };
+        console.warn('ERRO_NO_CICLO_REAL');
+      }
     }
   }
   if (current.startedAt !== null) {

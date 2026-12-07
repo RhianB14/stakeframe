@@ -1,3 +1,4 @@
+import { usePolymarketBuyingPower } from './polymarket-real-summary.js';
 import { displayLocale, formatDisplayMoney } from './preferences.js';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -55,6 +56,11 @@ export function OverviewReport({
   const selectedBucket = bucketsByDate.get(selectedDate);
   const openBets = betsQuery.data?.items.filter((bet) => bet.state === 'open') ?? [];
   const openCount = openBetCount ?? openBets.length;
+  const { data: polymarket, isError: polymarketUnavailable } = usePolymarketBuyingPower();
+  const polymarketAvailable =
+    !polymarketUnavailable &&
+    polymarket?.buyingPower !== undefined &&
+    Date.now() - (polymarket.checkedAt ?? 0) < 120_000;
   const bankroll = Number(workspace.bankroll);
   const unitPercent = bankroll > 0 && unit ? (Number(unit.amount) / bankroll) * 100 : null;
   const exposurePercent = bankroll > 0 ? (Number(workspace.exposure) / bankroll) * 100 : null;
@@ -210,6 +216,24 @@ export function OverviewReport({
                 ? 'OUTSIDE 1–3%'
                 : 'WITHIN 1–3%'}
           </small>
+          {polymarket && (
+            <>
+              <div className="bettrack-metric-divider" />
+              <div className="bettrack-metric-unit-value">
+                <span>Polymarket · Disponível para negociar</span>
+                <b>
+                  {hideAmounts
+                    ? '••••'
+                    : polymarketAvailable
+                      ? new Intl.NumberFormat('pt-BR', {
+                          style: 'currency',
+                          currency: 'USD',
+                        }).format(polymarket.buyingPower!)
+                      : 'Indisponível'}
+                </b>
+              </div>
+            </>
+          )}
         </section>
 
         <section className="bettrack-dashboard-metric">
