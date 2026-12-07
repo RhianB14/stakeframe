@@ -56,3 +56,15 @@ autenticação na VPS antes de ativar no painel.
 
 O modo real registra compras e vendas depois da confirmação de liquidação.
 A venda segue a saída total do tipster, respeitando o preço mínimo configurado.
+
+## Recuperação das ordens reais
+
+Inclua o volume de `POLYMARKET_ORDER_JOURNAL` no backup criptografado da VPS.
+O snapshot do banco do StakeFrame protege os registros sincronizados. O
+backup do volume preserva as tentativas feitas antes dessa sincronização.
+
+No ensaio de restauração, mantenha o envio de ordens desligado. Restaure o
+volume com as permissões originais, confira os arquivos com extensão
+`.jsonl` e compare as ordens registradas com o histórico autenticado da
+Polymarket antes de retomar. Uma tentativa sem resposta registrada precisa
+de conferência manual antes de uma ordem substituta.

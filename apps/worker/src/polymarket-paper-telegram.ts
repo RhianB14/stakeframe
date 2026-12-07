@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { Database } from '@stakeframe/db';
 import { polymarketPaperStateSchema } from '@stakeframe/shared';
 import type { PolymarketTelegramConfig } from './polymarket-telegram.js';
-import { createTelegramClient } from './telegram.js';
+import { createTelegramClient, TelegramOperationError } from './telegram.js';
 
 const timezone = 'America/Sao_Paulo';
 const day = new Intl.DateTimeFormat('en-CA', {
@@ -42,27 +42,45 @@ function positionText(row: Position) {
 }
 
 export function paperTelegramMessages(state: Snapshot, now: number) {
-  const positions = state.entries.filter((row) => !row.reason);
+  const messages = telegramMessages(state.entries, state.settings, state.startedAt, now, false);
+  if (state.real) {
+    messages.push(
+      ...telegramMessages(state.real.entries, state.settings, state.real.requestedAt, now, true),
+    );
+  }
+  return messages;
+}
+
+function telegramMessages(
+  entries: Position[],
+  settings: Snapshot['settings'],
+  startedAt: number | null,
+  now: number,
+  real: boolean,
+) {
+  const positions = entries.filter((row) => !row.reason);
+  const mode = real ? 'Dinheiro real' : 'Modo teste';
+  const scope = real ? 'real:' : '';
   const closed = positions.filter((row) => row.pnl !== undefined && row.settledAt !== undefined);
   const recent = (at: number) => at <= now && at > now - 300000;
   const messages: { key: string; text: string }[] = [];
   for (const row of positions) {
-    if (state.settings.telegramEntry !== 0 && recent(row.at)) {
+    if (settings.telegramEntry !== 0 && recent(row.at)) {
       messages.push({
-        key: 'entry:' + row.id,
-        text: ['🎯 Aposta aberta · Modo teste', ...positionText(row)].join('\n'),
+        key: scope + 'entry:' + row.id,
+        text: ['🎯 Aposta aberta · ' + mode, ...positionText(row)].join('\n'),
       });
     }
     if (
-      state.settings.telegramClose !== 0 &&
+      settings.telegramClose !== 0 &&
       row.pnl !== undefined &&
       row.settledAt !== undefined &&
       recent(row.settlementLoggedAt ?? row.settledAt)
     ) {
       messages.push({
-        key: 'close:' + row.id,
+        key: scope + 'close:' + row.id,
         text: [
-          '🏁 Aposta encerrada · Modo teste',
+          (real ? '🏁 Cashout confirmado · ' : '🏁 Aposta encerrada · ') + mode,
           ...positionText(row),
           'Encerrada às ' + clock.format(row.settledAt),
           'Resultado ' + usd.format(row.pnl),
@@ -80,19 +98,19 @@ export function paperTelegramMessages(state: Snapshot, now: number) {
   );
   const entered = positions.filter((row) => row.at >= start && row.at < boundary).length;
   if (
-    (midnight ? state.settings.telegramMidnight : state.settings.telegramHourly) !== 0 &&
-    (state.startedAt !== null || entered || periodPositions.length)
+    (midnight ? settings.telegramMidnight : settings.telegramHourly) !== 0 &&
+    (startedAt !== null || entered || periodPositions.length)
   ) {
     const title = midnight
       ? '📊 Resumo do dia · ' + date
       : '📊 Resumo da hora · ' + clock.format(start) + '–' + clock.format(boundary);
     const report = [
-      title + ' · Modo teste',
+      title + ' · ' + mode,
       'Apostas feitas ' + entered + ' · Encerradas ' + periodPositions.length,
       'Ganhos ' + usd.format(total(periodPositions.filter((row) => row.pnl! > 0))),
       'Perdas ' + usd.format(-total(periodPositions.filter((row) => row.pnl! < 0))),
       'Resultado do período ' + usd.format(total(periodPositions)),
-      'Saldo acumulado simulado ' +
+      (real ? 'Resultado acumulado ' : 'Saldo acumulado simulado ') +
         usd.format(total(closed.filter((row) => row.settledAt! < boundary))),
     ];
     const parts = [report.join('\n')];
@@ -114,7 +132,7 @@ export function paperTelegramMessages(state: Snapshot, now: number) {
     }
     if (now - boundary < 5 * 60000) {
       for (const [index, text] of parts.entries())
-        messages.push({ key: 'report:' + boundary + ':' + index, text });
+        messages.push({ key: scope + 'report:' + boundary + ':' + index, text });
     }
   }
   return messages;
@@ -152,17 +170,66 @@ export function startPaperTelegram(database: Database, config: PolymarketTelegra
           for (const message of messages) {
             if (controller.signal.aborted) break;
             const key = createHash('sha256').update(message.key).digest('hex');
-            const claim = await database.pool.query(
-              'insert into integration.polymarket_paper_telegram_delivery (user_id,event_key) values ($1,$2) on conflict do nothing',
-              [config.recipientUserId, key],
+            await database.pool.query(
+              `insert into integration.polymarket_paper_telegram_delivery
+                (user_id,event_key,delivery_state,chat_id,message_text)
+                values ($1,$2,'pending',$3,$4) on conflict do nothing`,
+              [config.recipientUserId, key, chatId, message.text],
             );
-            if (claim.rowCount !== 1) continue;
-            try {
-              await client.sendMessage(chatId, message.text, { stop: controller.signal });
-            } catch {
-              console.warn('POLYMARKET_PAPER_TELEGRAM_SEND_UNCONFIRMED');
-            }
           }
+        }
+        await database.pool.query(
+          `update integration.polymarket_paper_telegram_delivery
+            set delivery_state='unconfirmed',message_text=null
+            where user_id=$1 and delivery_state='sending' and next_attempt_at<now()`,
+          [config.recipientUserId],
+        );
+        const due = await database.pool.query<{
+          event_key: string;
+          chat_id: string;
+          message_text: string;
+          attempts: number;
+        }>(
+          `select event_key,chat_id,message_text,attempts
+            from integration.polymarket_paper_telegram_delivery
+            where user_id=$1 and delivery_state='pending' and next_attempt_at<=now()
+            order by claimed_at limit 30`,
+          [config.recipientUserId],
+        );
+        for (const row of due.rows) {
+          if (controller.signal.aborted) break;
+          const key = [config.recipientUserId, row.event_key];
+          const claim = await database.pool.query(
+            `update integration.polymarket_paper_telegram_delivery
+              set delivery_state='sending',attempts=attempts+1,next_attempt_at=now()+interval '5 minutes'
+              where user_id=$1 and event_key=$2 and delivery_state='pending' and next_attempt_at<=now()`,
+            key,
+          );
+          if (claim.rowCount !== 1) continue;
+          let delivery = 'sent';
+          let retry = 0;
+          try {
+            await client.sendMessage(Number(row.chat_id), row.message_text, {
+              stop: controller.signal,
+            });
+          } catch (error) {
+            const info = error instanceof TelegramOperationError ? error.info : {};
+            retry = info.retryAfterSeconds ?? 0;
+            delivery =
+              retry && row.attempts < 2
+                ? 'pending'
+                : info.permanent || retry
+                  ? 'failed'
+                  : 'unconfirmed';
+            console.warn('POLYMARKET_PAPER_TELEGRAM_' + delivery.toUpperCase());
+          }
+          await database.pool.query(
+            `update integration.polymarket_paper_telegram_delivery
+              set delivery_state=$3,next_attempt_at=now()+($4::integer*interval '1 second'),
+                  message_text=case when $3='pending' then message_text else null end
+              where user_id=$1 and event_key=$2 and delivery_state='sending'`,
+            [...key, delivery, Math.ceil(retry)],
+          );
         }
       } catch {
         console.warn('POLYMARKET_PAPER_TELEGRAM_TICK_FAILED');

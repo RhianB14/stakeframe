@@ -1,3 +1,4 @@
+import { PolymarketRealSummary } from './polymarket-real-summary.js';
 import { LoadingStatus } from '../components/ui/loading-status.js';
 import { useSavedFilter } from './saved-filter.js';
 import { formatDisplayMoney } from './preferences.js';
@@ -152,323 +153,326 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
     monthlyTone = hundredths < 0n ? ' is-negative' : hundredths > 0n ? ' is-positive' : '';
   }
   return (
-    <div className="calendar-layout">
-      <section className="panel calendar-picker" aria-label="Escolher período">
-        <div className="calendar-picker-toolbar">
-          <div className="form-field">
-            <label htmlFor={monthInputId}>Mês do calendário</label>
-            <div className="calendar-month-control">
-              <Button
-                type="button"
-                variant="secondary"
-                aria-label="Mês anterior"
-                disabled={month === firstCalendarMonth}
-                onClick={() => stepMonth(-1)}
+    <>
+      <div className="calendar-layout">
+        <section className="panel calendar-picker" aria-label="Escolher período">
+          <div className="calendar-picker-toolbar">
+            <div className="form-field">
+              <label htmlFor={monthInputId}>Mês do calendário</label>
+              <div className="calendar-month-control">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  aria-label="Mês anterior"
+                  disabled={month === firstCalendarMonth}
+                  onClick={() => stepMonth(-1)}
+                >
+                  <span aria-hidden="true">‹</span>
+                </Button>
+                <input
+                  id={monthInputId}
+                  type="month"
+                  value={month}
+                  min={firstCalendarMonth}
+                  max={lastCalendarMonth}
+                  onChange={(event) => changeMonth(event.target.value)}
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  aria-label="Próximo mês"
+                  disabled={month === lastCalendarMonth}
+                  onClick={() => stepMonth(1)}
+                >
+                  <span aria-hidden="true">›</span>
+                </Button>
+              </div>
+            </div>
+            <Field label="Exibir resultado em">
+              <select
+                value={resultMode}
+                onChange={(event) => setResultMode(event.target.value as typeof resultMode)}
               >
-                <span aria-hidden="true">‹</span>
-              </Button>
-              <input
-                id={monthInputId}
-                type="month"
-                value={month}
-                min={firstCalendarMonth}
-                max={lastCalendarMonth}
-                onChange={(event) => changeMonth(event.target.value)}
-              />
-              <Button
-                type="button"
-                variant="secondary"
-                aria-label="Próximo mês"
-                disabled={month === lastCalendarMonth}
-                onClick={() => stepMonth(1)}
+                <option value="units">Unidades (U)</option>
+                <option value="money">Valor em moeda</option>
+              </select>
+            </Field>
+            <div className="calendar-month-summary">
+              <span>Resultado líquido do mês</span>
+              <output
+                aria-label="Resultado líquido do mês"
+                className={`calendar-month-total${monthlyTone}`}
               >
-                <span aria-hidden="true">›</span>
-              </Button>
+                {monthlyResult}
+              </output>
             </div>
           </div>
-          <Field label="Exibir resultado em">
-            <select
-              value={resultMode}
-              onChange={(event) => setResultMode(event.target.value as typeof resultMode)}
-            >
-              <option value="units">Unidades (U)</option>
-              <option value="money">Valor em moeda</option>
-            </select>
-          </Field>
-          <div className="calendar-month-summary">
-            <span>Resultado líquido do mês</span>
-            <output
-              aria-label="Resultado líquido do mês"
-              className={`calendar-month-total${monthlyTone}`}
-            >
-              {monthlyResult}
-            </output>
+          <div className="calendar-grid" aria-label="Dias do mês">
+            {weekdayNames.map((label) => (
+              <span className="calendar-weekday" aria-hidden="true" key={label.long}>
+                <abbr title={label.long}>{label.short}</abbr>
+              </span>
+            ))}
+            {Array.from({ length: startWeekday }, (_, index) => (
+              <span key={`blank-${index}`} />
+            ))}
+            {Array.from({ length: days }, (_, index) => {
+              const value = `${month}-${String(index + 1).padStart(2, '0')}`;
+              const items = byDay.get(value) ?? [];
+              const dailyResult = resultsByDay.get(value);
+              const displayedResult = dailyResult
+                ? resultMode === 'money'
+                  ? formatDisplayMoney(dailyResult.profit)
+                  : dailyResult.profitUnits === null
+                    ? 'Unid. —'
+                    : formatUnits(dailyResult.profitUnits)
+                : null;
+              const resultValue =
+                resultMode === 'money' ? dailyResult?.profit : dailyResult?.profitUnits;
+              const net = Number(resultValue);
+              const tone = net < 0 ? 'is-negative' : net > 0 ? 'is-positive' : '';
+              // A agenda não soma valor por SELEÇÃO: um mesmo bilhete pode ter
+              // duas seleções no mesmo dia e continuaria sendo uma aposta. A
+              // contagem de chips é de seleções e a legenda diz isso.
+              const selected = day === value;
+              return (
+                <button
+                  type="button"
+                  key={value}
+                  aria-label={[
+                    dayLabel(value),
+                    items.length > 0
+                      ? `${items.length} ${items.length === 1 ? 'seleção' : 'seleções'}`
+                      : '',
+                    displayedResult ? `resultado ${displayedResult}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(', ')}
+                  aria-pressed={selected}
+                  className={[
+                    'calendar-day',
+                    tone,
+                    value === today ? 'calendar-today' : '',
+                    selected ? 'calendar-selected' : '',
+                    items.length > 0 ? 'has-events' : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                  onClick={() => {
+                    setDay(selected ? '' : value);
+                    setView('scheduled');
+                    setPage(1);
+                  }}
+                >
+                  <span className="calendar-daynum">{index + 1}</span>
+                  {displayedResult ? (
+                    <span className="calendar-day-result" title={displayedResult}>
+                      {displayedResult}
+                    </span>
+                  ) : null}
+                  {items.length > 0 ? (
+                    <span className="calendar-chips" aria-hidden="true">
+                      {items.slice(0, 3).map((item) => (
+                        <span
+                          key={item.selection.id}
+                          className={`calendar-chip chip-${item.betState}`}
+                        />
+                      ))}
+                      {items.length > 3 ? (
+                        <span className="calendar-chip chip-more">+{items.length - 3}</span>
+                      ) : null}
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
           </div>
-        </div>
-        <div className="calendar-grid" aria-label="Dias do mês">
-          {weekdayNames.map((label) => (
-            <span className="calendar-weekday" aria-hidden="true" key={label.long}>
-              <abbr title={label.long}>{label.short}</abbr>
+          <div className="calendar-legend" aria-hidden="true">
+            <span>
+              <i className="chip-open" /> Em aberto
             </span>
-          ))}
-          {Array.from({ length: startWeekday }, (_, index) => (
-            <span key={`blank-${index}`} />
-          ))}
-          {Array.from({ length: days }, (_, index) => {
-            const value = `${month}-${String(index + 1).padStart(2, '0')}`;
-            const items = byDay.get(value) ?? [];
-            const dailyResult = resultsByDay.get(value);
-            const displayedResult = dailyResult
-              ? resultMode === 'money'
-                ? formatDisplayMoney(dailyResult.profit)
-                : dailyResult.profitUnits === null
-                  ? 'Unid. —'
-                  : formatUnits(dailyResult.profitUnits)
-              : null;
-            const resultValue =
-              resultMode === 'money' ? dailyResult?.profit : dailyResult?.profitUnits;
-            const net = Number(resultValue);
-            const tone = net < 0 ? 'is-negative' : net > 0 ? 'is-positive' : '';
-            // A agenda não soma valor por SELEÇÃO: um mesmo bilhete pode ter
-            // duas seleções no mesmo dia e continuaria sendo uma aposta. A
-            // contagem de chips é de seleções e a legenda diz isso.
-            const selected = day === value;
-            return (
-              <button
-                type="button"
-                key={value}
-                aria-label={[
-                  dayLabel(value),
-                  items.length > 0
-                    ? `${items.length} ${items.length === 1 ? 'seleção' : 'seleções'}`
-                    : '',
-                  displayedResult ? `resultado ${displayedResult}` : '',
-                ]
-                  .filter(Boolean)
-                  .join(', ')}
-                aria-pressed={selected}
-                className={[
-                  'calendar-day',
-                  tone,
-                  value === today ? 'calendar-today' : '',
-                  selected ? 'calendar-selected' : '',
-                  items.length > 0 ? 'has-events' : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-                onClick={() => {
-                  setDay(selected ? '' : value);
-                  setView('scheduled');
-                  setPage(1);
-                }}
-              >
-                <span className="calendar-daynum">{index + 1}</span>
-                {displayedResult ? (
-                  <span className="calendar-day-result" title={displayedResult}>
-                    {displayedResult}
-                  </span>
-                ) : null}
-                {items.length > 0 ? (
-                  <span className="calendar-chips" aria-hidden="true">
-                    {items.slice(0, 3).map((item) => (
-                      <span
-                        key={item.selection.id}
-                        className={`calendar-chip chip-${item.betState}`}
-                      />
-                    ))}
-                    {items.length > 3 ? (
-                      <span className="calendar-chip chip-more">+{items.length - 3}</span>
-                    ) : null}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-        <div className="calendar-legend" aria-hidden="true">
-          <span>
-            <i className="chip-open" /> Em aberto
-          </span>
-          <span>
-            <i className="chip-settled" /> Liquidada
-          </span>
-          <span>
-            <i className="chip-cancelled" /> Cancelada
-          </span>
-        </div>
-        <Button
-          variant="ghost"
-          type="button"
-          onClick={() => {
-            setDay('');
-            setView('scheduled');
-            setPage(1);
-          }}
-        >
-          Ver o mês inteiro
-        </Button>
-        <p className="muted">
-          Resultados pela data da liquidação, no horário de São Paulo. Datas sem horário de evento
-          permanecem sem hora definida.
-        </p>
-      </section>
-      <section className="panel calendar-agenda" aria-label="Agenda de eventos">
-        <div className="section-heading">
-          <div>
-            <h2>
-              {view === 'pending' ? 'Datas a conferir' : day ? dayLabel(day) : 'Agenda do mês'}
-            </h2>
-            <p>Cada seleção mantém seu vínculo com o bilhete.</p>
+            <span>
+              <i className="chip-settled" /> Liquidada
+            </span>
+            <span>
+              <i className="chip-cancelled" /> Cancelada
+            </span>
           </div>
-        </div>
-        {/* STK-F2-18 (Fase 4): as duas abas eram ambas `default`, ou seja dois
-            botões sólidos no mesmo viewport. A visão ativa vira segmentado —
-            estado de onde se está, não ação — e o e2e continua encontra o
-            botão pelo nome acessível. */}
-        <div className="button-row calendar-tabs" role="group" aria-label="Fonte da agenda">
           <Button
-            type="button"
             variant="ghost"
-            aria-pressed={view === 'scheduled'}
-            className={view === 'scheduled' ? 'segment-selected' : undefined}
-            onClick={() => changeView('scheduled')}
-          >
-            Programação
-          </Button>
-          <Button
             type="button"
-            variant="ghost"
-            aria-pressed={view === 'pending'}
-            className={view === 'pending' ? 'segment-selected' : undefined}
-            onClick={() => changeView('pending')}
-          >
-            Pendências{query.data ? ` (${query.data.pendingSelections})` : ''}
-          </Button>
-        </div>
-        <Field label="Situação das apostas no calendário">
-          <select
-            value={state}
-            onChange={(event) => {
-              setState(event.target.value);
+            onClick={() => {
+              setDay('');
+              setView('scheduled');
               setPage(1);
             }}
           >
-            <option value="open">Em aberto</option>
-            <option value="settled">Liquidadas</option>
-            <option value="cancelled">Canceladas</option>
-            <option value="">Todas</option>
-          </select>
-        </Field>
-        {view === 'pending' ? (
-          <p className="notice warning">
-            Eventos sem data ou adiados, de todos os meses. A aposta pode ser liquidada manualmente
-            enquanto a data é conferida.
+            Ver o mês inteiro
+          </Button>
+          <p className="muted">
+            Resultados pela data da liquidação, no horário de São Paulo. Datas sem horário de evento
+            permanecem sem hora definida.
           </p>
-        ) : null}
-        {query.isError ? (
-          <div className="notice warning product-error-alert" role="alert">
-            <ProductErrorIcon />
+        </section>
+        <section className="panel calendar-agenda" aria-label="Agenda de eventos">
+          <div className="section-heading">
             <div>
-              <p>Não foi possível carregar o calendário.</p>
-              <Button variant="ghost" onClick={() => void query.refetch()}>
-                Tentar novamente
-              </Button>
+              <h2>
+                {view === 'pending' ? 'Datas a conferir' : day ? dayLabel(day) : 'Agenda do mês'}
+              </h2>
+              <p>Cada seleção mantém seu vínculo com o bilhete.</p>
             </div>
           </div>
-        ) : !query.data ? (
-          <LoadingStatus>Carregando agenda…</LoadingStatus>
-        ) : (
-          <>
-            <p className="calendar-summary">
-              {query.data.total} {query.data.total === 1 ? 'seleção' : 'seleções'} ·{' '}
-              {query.data.distinctBets}{' '}
-              {query.data.distinctBets === 1 ? 'aposta distinta' : 'apostas distintas'}
+          {/* STK-F2-18 (Fase 4): as duas abas eram ambas `default`, ou seja dois
+            botões sólidos no mesmo viewport. A visão ativa vira segmentado —
+            estado de onde se está, não ação — e o e2e continua encontra o
+            botão pelo nome acessível. */}
+          <div className="button-row calendar-tabs" role="group" aria-label="Fonte da agenda">
+            <Button
+              type="button"
+              variant="ghost"
+              aria-pressed={view === 'scheduled'}
+              className={view === 'scheduled' ? 'segment-selected' : undefined}
+              onClick={() => changeView('scheduled')}
+            >
+              Programação
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              aria-pressed={view === 'pending'}
+              className={view === 'pending' ? 'segment-selected' : undefined}
+              onClick={() => changeView('pending')}
+            >
+              Pendências{query.data ? ` (${query.data.pendingSelections})` : ''}
+            </Button>
+          </div>
+          <Field label="Situação das apostas no calendário">
+            <select
+              value={state}
+              onChange={(event) => {
+                setState(event.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="open">Em aberto</option>
+              <option value="settled">Liquidadas</option>
+              <option value="cancelled">Canceladas</option>
+              <option value="">Todas</option>
+            </select>
+          </Field>
+          {view === 'pending' ? (
+            <p className="notice warning">
+              Eventos sem data ou adiados, de todos os meses. A aposta pode ser liquidada
+              manualmente enquanto a data é conferida.
             </p>
-            {query.data.items.length === 0 ? (
-              <div className="empty-state">
-                <h3>Nenhum evento nesta lista</h3>
-                <p>Confira as pendências ou selecione outro período.</p>
-              </div>
-            ) : (
-              <div className="event-list">
-                {query.data.items.map((item) => (
-                  <article className="event-card" key={item.selection.id}>
-                    <div className="event-timing">
-                      <strong>
-                        {item.selection.eventDate
-                          ? item.selection.eventDate.split('-').reverse().join('/')
-                          : 'Sem data'}
-                      </strong>
-                      <span>
-                        {item.selection.eventAt
-                          ? timeValue(item.selection.eventAt).slice(0, 5)
-                          : 'Hora a definir'}
-                      </span>
-                    </div>
-                    <div className="event-description">
-                      <h3>{item.selection.event}</h3>
-                      <p>
-                        {item.selection.market} · {item.selection.selection}
-                      </p>
-                      <small>
-                        {item.bookmaker}
-                        {item.betReference ? ` · ${item.betReference}` : ''}
-                      </small>
-                      <div className="button-row">
-                        <span
-                          className={`status-badge ${item.selection.dateStatus === 'confirmed' ? '' : 'warning'}`}
-                        >
-                          {certaintyNames[item.selection.dateStatus]}
-                        </span>
-                        {item.scheduleStatus !== 'scheduled' ? (
-                          <span className="status-badge warning">
-                            {item.scheduleStatus === 'postponed' ? 'Adiado' : 'Evento cancelado'}
-                          </span>
-                        ) : null}
-                      </div>
-                    </div>
-                    <div className="event-actions">
-                      <Button
-                        size="small"
-                        variant="ghost"
-                        onClick={() => open({ kind: 'detail', id: item.betId })}
-                      >
-                        Ver aposta
-                      </Button>
-                    </div>
-                  </article>
-                ))}
-              </div>
-            )}
-            <div className="pagination">
-              <span>Página {page}</span>
-              <div className="button-row">
-                <Button
-                  size="small"
-                  variant="secondary"
-                  disabled={page === 1}
-                  onClick={() => setPage(page - 1)}
-                >
-                  Anterior
-                </Button>
-                <Button
-                  size="small"
-                  variant="secondary"
-                  disabled={page * 25 >= query.data.total}
-                  onClick={() => setPage(page + 1)}
-                >
-                  Próxima
+          ) : null}
+          {query.isError ? (
+            <div className="notice warning product-error-alert" role="alert">
+              <ProductErrorIcon />
+              <div>
+                <p>Não foi possível carregar o calendário.</p>
+                <Button variant="ghost" onClick={() => void query.refetch()}>
+                  Tentar novamente
                 </Button>
               </div>
             </div>
-          </>
-        )}
-        <p className="muted">
-          O resultado diário soma o lucro líquido das liquidações. As seleções da agenda continuam
-          vinculadas às datas dos eventos.
-        </p>
-      </section>
-    </div>
+          ) : !query.data ? (
+            <LoadingStatus>Carregando agenda…</LoadingStatus>
+          ) : (
+            <>
+              <p className="calendar-summary">
+                {query.data.total} {query.data.total === 1 ? 'seleção' : 'seleções'} ·{' '}
+                {query.data.distinctBets}{' '}
+                {query.data.distinctBets === 1 ? 'aposta distinta' : 'apostas distintas'}
+              </p>
+              {query.data.items.length === 0 ? (
+                <div className="empty-state">
+                  <h3>Nenhum evento nesta lista</h3>
+                  <p>Confira as pendências ou selecione outro período.</p>
+                </div>
+              ) : (
+                <div className="event-list">
+                  {query.data.items.map((item) => (
+                    <article className="event-card" key={item.selection.id}>
+                      <div className="event-timing">
+                        <strong>
+                          {item.selection.eventDate
+                            ? item.selection.eventDate.split('-').reverse().join('/')
+                            : 'Sem data'}
+                        </strong>
+                        <span>
+                          {item.selection.eventAt
+                            ? timeValue(item.selection.eventAt).slice(0, 5)
+                            : 'Hora a definir'}
+                        </span>
+                      </div>
+                      <div className="event-description">
+                        <h3>{item.selection.event}</h3>
+                        <p>
+                          {item.selection.market} · {item.selection.selection}
+                        </p>
+                        <small>
+                          {item.bookmaker}
+                          {item.betReference ? ` · ${item.betReference}` : ''}
+                        </small>
+                        <div className="button-row">
+                          <span
+                            className={`status-badge ${item.selection.dateStatus === 'confirmed' ? '' : 'warning'}`}
+                          >
+                            {certaintyNames[item.selection.dateStatus]}
+                          </span>
+                          {item.scheduleStatus !== 'scheduled' ? (
+                            <span className="status-badge warning">
+                              {item.scheduleStatus === 'postponed' ? 'Adiado' : 'Evento cancelado'}
+                            </span>
+                          ) : null}
+                        </div>
+                      </div>
+                      <div className="event-actions">
+                        <Button
+                          size="small"
+                          variant="ghost"
+                          onClick={() => open({ kind: 'detail', id: item.betId })}
+                        >
+                          Ver aposta
+                        </Button>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              )}
+              <div className="pagination">
+                <span>Página {page}</span>
+                <div className="button-row">
+                  <Button
+                    size="small"
+                    variant="secondary"
+                    disabled={page === 1}
+                    onClick={() => setPage(page - 1)}
+                  >
+                    Anterior
+                  </Button>
+                  <Button
+                    size="small"
+                    variant="secondary"
+                    disabled={page * 25 >= query.data.total}
+                    onClick={() => setPage(page + 1)}
+                  >
+                    Próxima
+                  </Button>
+                </div>
+              </div>
+            </>
+          )}
+          <p className="muted">
+            O resultado diário soma o lucro líquido das liquidações. As seleções da agenda continuam
+            vinculadas às datas dos eventos.
+          </p>
+        </section>
+      </div>
+      <PolymarketRealSummary view="calendar" from={from} to={to} />
+    </>
   );
 }
 export function EventReview({

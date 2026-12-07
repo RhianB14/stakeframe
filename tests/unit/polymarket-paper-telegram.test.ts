@@ -27,6 +27,22 @@ it('reports the preceding São Paulo day at midnight and groups settled P&L by w
   ]);
   expect(messages[2]?.text).toContain('Resumo do dia · 2026-12-06');
   expect(messages[2]?.text).toMatch(/alpha_odds · 1 encerradas · .*5,00/);
+  const real = paperTelegramMessages(
+    {
+      settings: {},
+      startedAt: null,
+      entries: [],
+      real: { requestedAt: 1, entries: [{ ...entry, shares: 10, orderId: 'order-one' }] },
+    },
+    midnight,
+  );
+  expect(real.map(({ key }) => key)).toEqual([
+    'real:entry:one',
+    'real:close:one',
+    'real:report:' + midnight + ':0',
+  ]);
+  expect(real[1]?.text).toContain('Cashout confirmado · Dinheiro real');
+  expect(real[2]?.text).toMatch(/Resumo do dia.*Dinheiro real/);
   expect(
     paperTelegramMessages({ settings: {}, startedAt: 1, entries: [entry] }, midnight + 300000),
   ).toEqual([]);

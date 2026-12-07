@@ -21657,6 +21657,93 @@
                           "type": "object",
                           "properties": {
                             "checkedAt": { "type": "number" },
+                            "buyingPower": { "type": "number", "minimum": 0 },
+                            "rejected": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": { "type": "string" },
+                                  "token": { "type": "string" },
+                                  "wallet": { "type": "string" },
+                                  "market": { "type": "string" },
+                                  "sport": { "type": "string" },
+                                  "side": { "type": "string" },
+                                  "trader": { "type": "string" },
+                                  "at": { "type": "number" },
+                                  "odd": { "type": "number" },
+                                  "stake": { "type": "number" },
+                                  "reason": { "type": "string" },
+                                  "pnl": { "type": "number" },
+                                  "settledAt": { "type": "number" },
+                                  "settlementLoggedAt": { "type": "number" },
+                                  "exitPending": { "type": "boolean" },
+                                  "exit": {
+                                    "type": "object",
+                                    "properties": {
+                                      "filled": { "type": "number" },
+                                      "proceeds": { "type": "number" },
+                                      "fingerprint": { "type": "string" }
+                                    },
+                                    "required": ["filled", "proceeds", "fingerprint"],
+                                    "additionalProperties": false
+                                  },
+                                  "lastEntryAt": { "type": "number" },
+                                  "entryFees": { "type": "number" },
+                                  "feeSchedule": {
+                                    "type": "object",
+                                    "properties": {
+                                      "rate": { "type": "number", "minimum": 0, "maximum": 1 },
+                                      "exponent": { "type": "number", "minimum": 0, "maximum": 10 }
+                                    },
+                                    "required": ["rate", "exponent"],
+                                    "additionalProperties": false
+                                  },
+                                  "timing": {
+                                    "type": "object",
+                                    "properties": {
+                                      "startsAt": {
+                                        "type": "string",
+                                        "format": "date-time",
+                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                      },
+                                      "phase": {
+                                        "type": "string",
+                                        "enum": ["pregame", "live", "unknown"]
+                                      }
+                                    },
+                                    "required": ["startsAt", "phase"],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "token",
+                                  "wallet",
+                                  "market",
+                                  "side",
+                                  "trader",
+                                  "at",
+                                  "odd",
+                                  "stake"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "annotations": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "object",
+                                "properties": {
+                                  "label": { "type": "string", "maxLength": 240 },
+                                  "sport": { "type": "string", "maxLength": 80 },
+                                  "note": { "type": "string", "maxLength": 1000 }
+                                },
+                                "required": ["label", "sport", "note"],
+                                "additionalProperties": false
+                              }
+                            },
+                            "closedOnly": { "type": "boolean" },
                             "requestedAt": { "nullable": true, "type": "number" },
                             "issue": { "type": "string" },
                             "entries": {
@@ -21717,7 +21804,13 @@
                                     "additionalProperties": false
                                   },
                                   "shares": { "type": "number", "minimum": 0 },
-                                  "orderId": { "type": "string" }
+                                  "orderId": { "type": "string" },
+                                  "signalOdd": { "type": "number", "minimum": 0 },
+                                  "signalAt": { "type": "number", "minimum": 0 },
+                                  "executedAt": { "type": "number", "minimum": 0 },
+                                  "received": { "type": "number", "minimum": 0 },
+                                  "marketResolvedAt": { "type": "number" },
+                                  "closeOrderId": { "type": "string" }
                                 },
                                 "required": [
                                   "id",
@@ -21915,6 +22008,88 @@
                         "type": "object",
                         "properties": {
                           "checkedAt": { "type": "number" },
+                          "buyingPower": { "type": "number", "minimum": 0 },
+                          "rejected": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": { "type": "string" },
+                                "token": { "type": "string" },
+                                "wallet": { "type": "string" },
+                                "market": { "type": "string" },
+                                "sport": { "type": "string" },
+                                "side": { "type": "string" },
+                                "trader": { "type": "string" },
+                                "at": { "type": "number" },
+                                "odd": { "type": "number" },
+                                "stake": { "type": "number" },
+                                "reason": { "type": "string" },
+                                "pnl": { "type": "number" },
+                                "settledAt": { "type": "number" },
+                                "settlementLoggedAt": { "type": "number" },
+                                "exitPending": { "type": "boolean" },
+                                "exit": {
+                                  "type": "object",
+                                  "properties": {
+                                    "filled": { "type": "number" },
+                                    "proceeds": { "type": "number" },
+                                    "fingerprint": { "type": "string" }
+                                  },
+                                  "required": ["filled", "proceeds", "fingerprint"]
+                                },
+                                "lastEntryAt": { "type": "number" },
+                                "entryFees": { "type": "number" },
+                                "feeSchedule": {
+                                  "type": "object",
+                                  "properties": {
+                                    "rate": { "type": "number", "minimum": 0, "maximum": 1 },
+                                    "exponent": { "type": "number", "minimum": 0, "maximum": 10 }
+                                  },
+                                  "required": ["rate", "exponent"]
+                                },
+                                "timing": {
+                                  "type": "object",
+                                  "properties": {
+                                    "startsAt": {
+                                      "type": "string",
+                                      "format": "date-time",
+                                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                    },
+                                    "phase": {
+                                      "type": "string",
+                                      "enum": ["pregame", "live", "unknown"]
+                                    }
+                                  },
+                                  "required": ["startsAt", "phase"]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "token",
+                                "wallet",
+                                "market",
+                                "side",
+                                "trader",
+                                "at",
+                                "odd",
+                                "stake"
+                              ]
+                            }
+                          },
+                          "annotations": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "object",
+                              "properties": {
+                                "label": { "type": "string", "maxLength": 240 },
+                                "sport": { "type": "string", "maxLength": 80 },
+                                "note": { "type": "string", "maxLength": 1000 }
+                              },
+                              "required": ["label", "sport", "note"]
+                            }
+                          },
+                          "closedOnly": { "type": "boolean" },
                           "requestedAt": { "nullable": true, "type": "number" },
                           "issue": { "type": "string" },
                           "entries": {
@@ -21972,7 +22147,13 @@
                                   "required": ["startsAt", "phase"]
                                 },
                                 "shares": { "type": "number", "minimum": 0 },
-                                "orderId": { "type": "string" }
+                                "orderId": { "type": "string" },
+                                "signalOdd": { "type": "number", "minimum": 0 },
+                                "signalAt": { "type": "number", "minimum": 0 },
+                                "executedAt": { "type": "number", "minimum": 0 },
+                                "received": { "type": "number", "minimum": 0 },
+                                "marketResolvedAt": { "type": "number" },
+                                "closeOrderId": { "type": "string" }
                               },
                               "required": [
                                 "id",
@@ -22134,6 +22315,93 @@
                           "type": "object",
                           "properties": {
                             "checkedAt": { "type": "number" },
+                            "buyingPower": { "type": "number", "minimum": 0 },
+                            "rejected": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": { "type": "string" },
+                                  "token": { "type": "string" },
+                                  "wallet": { "type": "string" },
+                                  "market": { "type": "string" },
+                                  "sport": { "type": "string" },
+                                  "side": { "type": "string" },
+                                  "trader": { "type": "string" },
+                                  "at": { "type": "number" },
+                                  "odd": { "type": "number" },
+                                  "stake": { "type": "number" },
+                                  "reason": { "type": "string" },
+                                  "pnl": { "type": "number" },
+                                  "settledAt": { "type": "number" },
+                                  "settlementLoggedAt": { "type": "number" },
+                                  "exitPending": { "type": "boolean" },
+                                  "exit": {
+                                    "type": "object",
+                                    "properties": {
+                                      "filled": { "type": "number" },
+                                      "proceeds": { "type": "number" },
+                                      "fingerprint": { "type": "string" }
+                                    },
+                                    "required": ["filled", "proceeds", "fingerprint"],
+                                    "additionalProperties": false
+                                  },
+                                  "lastEntryAt": { "type": "number" },
+                                  "entryFees": { "type": "number" },
+                                  "feeSchedule": {
+                                    "type": "object",
+                                    "properties": {
+                                      "rate": { "type": "number", "minimum": 0, "maximum": 1 },
+                                      "exponent": { "type": "number", "minimum": 0, "maximum": 10 }
+                                    },
+                                    "required": ["rate", "exponent"],
+                                    "additionalProperties": false
+                                  },
+                                  "timing": {
+                                    "type": "object",
+                                    "properties": {
+                                      "startsAt": {
+                                        "type": "string",
+                                        "format": "date-time",
+                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                      },
+                                      "phase": {
+                                        "type": "string",
+                                        "enum": ["pregame", "live", "unknown"]
+                                      }
+                                    },
+                                    "required": ["startsAt", "phase"],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "token",
+                                  "wallet",
+                                  "market",
+                                  "side",
+                                  "trader",
+                                  "at",
+                                  "odd",
+                                  "stake"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "annotations": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "object",
+                                "properties": {
+                                  "label": { "type": "string", "maxLength": 240 },
+                                  "sport": { "type": "string", "maxLength": 80 },
+                                  "note": { "type": "string", "maxLength": 1000 }
+                                },
+                                "required": ["label", "sport", "note"],
+                                "additionalProperties": false
+                              }
+                            },
+                            "closedOnly": { "type": "boolean" },
                             "requestedAt": { "nullable": true, "type": "number" },
                             "issue": { "type": "string" },
                             "entries": {
@@ -22194,7 +22462,13 @@
                                     "additionalProperties": false
                                   },
                                   "shares": { "type": "number", "minimum": 0 },
-                                  "orderId": { "type": "string" }
+                                  "orderId": { "type": "string" },
+                                  "signalOdd": { "type": "number", "minimum": 0 },
+                                  "signalAt": { "type": "number", "minimum": 0 },
+                                  "executedAt": { "type": "number", "minimum": 0 },
+                                  "received": { "type": "number", "minimum": 0 },
+                                  "marketResolvedAt": { "type": "number" },
+                                  "closeOrderId": { "type": "string" }
                                 },
                                 "required": [
                                   "id",

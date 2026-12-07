@@ -113,7 +113,10 @@ export async function financialIntegrity(client) {
   const bad = (
     await client.query(`select count(*)::text as count from
     (select j.id from finance.journal j left join finance.posting p on p.journal_id=j.id
-     group by j.id having count(p.account_id)<2 or coalesce(sum(p.amount),0)<>0) unbalanced`)
+     group by j.id, j.kind, j.reversal_of
+     having coalesce(sum(p.amount),0)<>0
+       or (count(p.account_id)<2 and not
+           (count(p.account_id)=0 and j.kind='opening' and j.reversal_of is null))) unbalanced`)
   ).rows[0].count;
   assert.equal(bad, '0', 'OPS_LEDGER_UNBALANCED');
   const exposure = (

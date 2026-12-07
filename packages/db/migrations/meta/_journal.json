@@ -288,6 +288,13 @@
       "when": 1790900000040,
       "tag": "0040_polymarket_paper_executor",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1790900000041,
+      "tag": "0041_polymarket_telegram_delivery_state",
+      "breakpoints": true
     }
   ]
 }
