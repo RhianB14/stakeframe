@@ -234,6 +234,18 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     expect((await service.paperState(otherContext)).state).toBeNull();
   });
 
+  it('autentica o executor com o hash exato e registra a última consulta', async () => {
+    const hash = '1'.repeat(64);
+    await database.pool.query(
+      'insert into integration.polymarket_paper_executor (user_id,token_hash) values ($1,$2)',
+      [context.userId, hash],
+    );
+    expect(await service.authenticatePaperExecutor('2'.repeat(64), true)).toBeNull();
+    expect(await service.paperExecutorStatus(otherContext.userId)).toBeNull();
+    expect(await service.authenticatePaperExecutor(hash, true)).toEqual(context);
+    expect((await service.paperExecutorStatus(context.userId))?.lastSeenAt).toBeTruthy();
+  });
+
   it('cada conta tem sua própria lista', async () => {
     for (let index = 0; index < POLYMARKET_FAVORITES_LIMIT; index += 1)
       await service.addFavorite(otherContext, otherContext.userId, {

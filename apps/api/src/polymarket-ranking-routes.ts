@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { fromNodeHeaders } from 'better-auth/node';
 import { z } from 'zod';
@@ -20,7 +21,11 @@ import { ownerSessionSecurity } from './openapi.js';
 import { readCachedPolymarketProfile } from './polymarket-profile.js';
 import { readRecentVolume } from './polymarket-recent-volume.js';
 import { sendApiError } from './api-errors.js';
-import { PolymarketRankingError, type PolymarketRankingStore } from '@stakeframe/db';
+import {
+  PolymarketRankingError,
+  type PolymarketRankingStore,
+  type PolymarketAlertsService,
+} from '@stakeframe/db';
 
 /**
  * STK-F2-15 — a rota de leitura do ranking oficial Polymarket.
@@ -44,7 +49,7 @@ export function registerPolymarketRankingRoutes(
   app: FastifyInstance,
   auth: OwnerAuth | undefined,
   store: PolymarketRankingStore | undefined,
-  options: { minSample: number },
+  options: { minSample: number; executorAuth?: PolymarketAlertsService | undefined },
 ) {
   const errors = {
     400: apiErrorSchema,
@@ -74,7 +79,20 @@ export function registerPolymarketRankingRoutes(
   app.get(
     '/api/v1/polymarket/traders/:wallet/positions',
     {
-      onRequest: authorize,
+      async onRequest(request, reply) {
+        const authorization = request.headers.authorization;
+        if (!authorization?.startsWith('Bearer ')) return authorize(request, reply);
+        const token = /^Bearer ([0-9a-f]{64})$/.exec(authorization)?.[1];
+        if (
+          !token ||
+          !(await options.executorAuth?.authenticatePaperExecutor(
+            createHash('sha256').update(token).digest('hex'),
+            false,
+          ))
+        )
+          return sendApiError(request, reply, 401, 'UNAUTHENTICATED');
+        if (!store) return sendApiError(request, reply, 503, 'AUTH_UNAVAILABLE');
+      },
       schema: {
         tags: ['Integrações'],
         security: ownerSessionSecurity,

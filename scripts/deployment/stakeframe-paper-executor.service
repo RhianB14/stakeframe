@@ -1,0 +1,20 @@
+[Unit]
+Description=StakeFrame Polymarket paper executor
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/docker run --rm --name stakeframe-paper-executor --read-only --cap-drop ALL --security-opt no-new-privileges --memory 256m --pids-limit 64 --mount type=bind,src=/opt/stakeframe-executor,dst=/app,readonly --mount type=bind,src=/etc/stakeframe-executor/executor-token,dst=/run/stakeframe/executor-token,readonly --env CREDENTIALS_DIRECTORY=/run/stakeframe --workdir /app node:24.20.0-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e node /app/polymarket-paper-executor.mjs
+ExecStop=-/usr/bin/docker stop -t 15 stakeframe-paper-executor
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=25s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -22,19 +22,24 @@ máquina e a aprovação da região não instalam nem ativam o executor.
 4. Confirme a elegibilidade da conta e do uso da API com a Polymarket antes
    de provisionar credenciais de negociação ou depositar fundos para o bot.
 
-## Integração a implementar
+## Executor de simulação
 
-- A interface web salva regras e ativação no StakeFrame. O executor abre
-  conexões HTTPS de saída para consultar os comandos da conta. A comunicação
-  usa uma credencial própria, revogável, sem acesso ao banco.
-- O servidor persiste uma instrução única por entrada e o executor devolve
-  o status e o horário da última comunicação. Em caso de desconexão ou
-  resposta incerta, o executor suspende novas entradas e reconcilia o estado
-  antes de tentar novamente.
-- O primeiro aceite é em simulação. Ative pelo site, feche a aba e verifique
-  se a segunda VPS continua registrando atividade. Reinicie o executor e
-  confira que a mesma instrução não aparece duas vezes. Só depois vem a
-  integração de assinatura, consulta do livro e submissão de ordens reais.
-- O modo teste atual é independente dessa migração. Ele continua rodando
-  no navegador e a nova VPS não precisa receber acesso à carteira durante
-  os testes de infraestrutura.
+A VPS usa uma credencial dedicada por proprietário. Registre somente o SHA-256
+do token em `integration.polymarket_paper_executor` após aplicar a migração 0040. Guarde o token em `/etc/stakeframe-executor/executor-token` com acesso
+somente ao root. Para revogar o acesso, remova o registro do executor.
+
+Compile `apps/web/src/product/polymarket-paper-engine.ts` com TypeScript para
+ESM e instale os arquivos emitidos, `polymarket-paper-executor.mjs` e um
+`package.json` com `{"type":"module"}` em `/opt/stakeframe-executor`.
+Instale a unidade `stakeframe-paper-executor.service` em
+`/etc/systemd/system`. A unidade usa a imagem Node fixada por digest e inicia
+depois do Docker. O executor só faz conexões HTTPS de saída.
+
+Depois de iniciar a unidade, confira o status do executor em **Ativação**.
+A configuração e a ativação são feitas pelo site. Enquanto a conta estiver
+vinculada ao executor, o navegador só sincroniza o estado e envia comandos de
+ativação e regras. O executor usa revisão do estado para rejeitar gravações
+desatualizadas.
+
+A unidade executa simulação. Assinatura e envio de ordens reais dependem de
+uma integração própria e confirmação de elegibilidade da conta.

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createPublicClient, erc20Abi, formatUnits, http } from 'viem';
 import { polygon } from 'viem/chains';
 import { AssetType, createSecureClient } from '@polymarket/client';
@@ -119,6 +120,21 @@ export function registerPolymarketAlertsRoutes(
     // rotas privadas; o `userId` do contexto é o dono dos favoritos.
     contexts.set(request, await finance.ensureContext(owner.user.id));
   };
+  const authorizePaper = async (request: FastifyRequest, reply: FastifyReply) => {
+    const header = request.headers.authorization;
+    if (!header?.startsWith('Bearer ')) return authorize(request, reply);
+    const token = /^Bearer ([0-9a-f]{64})$/.exec(header)?.[1];
+    if (!token || !service) return sendApiError(request, reply, 401, 'UNAUTHENTICATED');
+    const heartbeat =
+      request.method === 'GET' && request.routeOptions.url === '/api/v1/polymarket/paper-state';
+    const context = await service.authenticatePaperExecutor(
+      createHash('sha256').update(token).digest('hex'),
+      heartbeat,
+    );
+    if (!context) return sendApiError(request, reply, 401, 'UNAUTHENTICATED');
+    contexts.set(request, context);
+  };
+
   const execute = async (
     request: FastifyRequest,
     reply: FastifyReply,
@@ -271,7 +287,7 @@ export function registerPolymarketAlertsRoutes(
   app.get(
     '/api/v1/polymarket/paper-state',
     {
-      onRequest: authorize,
+      onRequest: authorizePaper,
       schema: {
         ...common,
         operationId: 'getPolymarketPaperState',
@@ -280,13 +296,18 @@ export function registerPolymarketAlertsRoutes(
     },
     async (request, reply) => {
       reply.header('Cache-Control', 'no-store');
-      return service!.paperState(contexts.get(request)!);
+      const context = contexts.get(request)!;
+      const [snapshot, executor] = await Promise.all([
+        service!.paperState(context),
+        service!.paperExecutorStatus(context.userId),
+      ]);
+      return { ...snapshot, executor };
     },
   );
   app.put(
     '/api/v1/polymarket/paper-state',
     {
-      onRequest: authorize,
+      onRequest: authorizePaper,
       bodyLimit: 8 * 1024 * 1024,
       schema: {
         ...common,
@@ -312,7 +333,7 @@ export function registerPolymarketAlertsRoutes(
   app.post(
     '/api/v1/polymarket/paper-resolutions',
     {
-      onRequest: authorize,
+      onRequest: authorizePaper,
       schema: {
         ...common,
         operationId: 'getPolymarketPaperResolutions',
@@ -386,7 +407,7 @@ export function registerPolymarketAlertsRoutes(
   app.post(
     '/api/v1/polymarket/paper-books',
     {
-      onRequest: authorize,
+      onRequest: authorizePaper,
       schema: {
         ...common,
         operationId: 'quotePolymarketPaperBooks',
@@ -420,7 +441,7 @@ export function registerPolymarketAlertsRoutes(
   app.get(
     '/api/v1/polymarket/favorites/feed',
     {
-      onRequest: authorize,
+      onRequest: authorizePaper,
       schema: {
         ...common,
         operationId: 'listPolymarketFavoriteTrades',
@@ -517,7 +538,7 @@ export function registerPolymarketAlertsRoutes(
   app.get(
     '/api/v1/polymarket/favorites',
     {
-      onRequest: authorize,
+      onRequest: authorizePaper,
       schema: {
         ...common,
         operationId: 'listPolymarketFavorites',

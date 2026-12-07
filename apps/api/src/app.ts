@@ -319,6 +319,7 @@ export function createApp(options: {
       // Aqui ele é um PADRÃO DE MONTAGEM, e o servidor sempre passa o valor
       // configurado — nenhuma tela decide sozinha o que é amostra pequena.
       minSample: options.dashboardMinSample ?? 30,
+      executorAuth: options.polymarketAlerts,
     });
     // STK-F2-17 — a simulação MERAMENTE INDICATIVA. Fica ao lado do ranking
     // porque as duas leem o MESMO status gravado pela F2-14 e precisam dizer a
