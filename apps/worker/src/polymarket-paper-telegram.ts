@@ -26,7 +26,10 @@ const usd = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' 
 const odd = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 });
 const hourMs = 3600000;
 type Snapshot = NonNullable<ReturnType<typeof polymarketPaperStateSchema.parse>['state']>;
-type Position = Snapshot['entries'][number] & { executedAt?: number; confirmedAt?: number };
+type Position = Snapshot['entries'][number] & {
+  executedAt?: number | undefined;
+  confirmedAt?: number | undefined;
+};
 
 function total(rows: Position[]) {
   return rows.reduce((sum, row) => sum + (row.pnl ?? 0), 0);
