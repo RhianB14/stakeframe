@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto';
 import { mkdir, open, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { OrderSide, OrderType } from '@polymarket/client';
-import { postOrder, waitForOrderFillSettlement } from '@polymarket/client/actions';
+import { fetchTickSize, postOrder, waitForOrderFillSettlement } from '@polymarket/client/actions';
 
 const tokenPattern = /^(?:[0-9]{1,78}|0x[0-9a-f]{1,64})$/i;
 
-function orderRequest(intent) {
+export function marketOrderRequest(intent, tickSize) {
   if (
     !intent.id ||
     !tokenPattern.test(intent.assetId) ||
@@ -19,6 +19,16 @@ function orderRequest(intent) {
   ) {
     throw new Error('Ordem inválida');
   }
+  const tick = Number(tickSize);
+  if (![0.1, 0.01, 0.001, 0.0001].includes(tick)) throw new Error('Incremento de preço inválido');
+  const scale = Math.round(1 / tick);
+  const units = intent.price * scale;
+  const nearest = Math.round(units);
+  const exactUnits = Math.abs(units - nearest) < 1e-9 ? nearest : units;
+  const priceUnits = intent.side === 'buy' ? Math.floor(exactUnits) : Math.ceil(exactUnits);
+  if (priceUnits < 1 || priceUnits >= scale)
+    throw new Error('Preço fora da faixa válida do mercado');
+  const price = (priceUnits / scale).toFixed(Math.round(Math.log10(scale)));
   const common = { assetId: intent.assetId, orderType: OrderType.FOK };
   return intent.side === 'buy'
     ? {
@@ -26,9 +36,9 @@ function orderRequest(intent) {
         side: OrderSide.BUY,
         amount: intent.amount,
         maxSpend: intent.amount,
-        maxPrice: intent.price,
+        maxPrice: price,
       }
-    : { ...common, side: OrderSide.SELL, shares: intent.amount, minPrice: intent.price };
+    : { ...common, side: OrderSide.SELL, shares: intent.amount, minPrice: price };
 }
 
 async function append(file, record) {
@@ -37,7 +47,14 @@ async function append(file, record) {
 }
 
 export async function executeMarketOrder(client, journal, intent) {
-  const request = orderRequest(intent);
+  const tickSize = await fetchTickSize(
+    client,
+    { assetId: intent.assetId },
+    {
+      signal: AbortSignal.timeout(5000),
+    },
+  );
+  const request = marketOrderRequest(intent, tickSize);
   await mkdir(journal, { recursive: true, mode: 0o700 });
   const id = createHash('sha256')
     .update(JSON.stringify([client.account.wallet.toLowerCase(), intent.id]))
