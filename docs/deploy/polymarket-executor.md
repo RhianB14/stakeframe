@@ -41,5 +41,18 @@ vinculada ao executor, o navegador só sincroniza o estado e envia comandos de
 ativação e regras. O executor usa revisão do estado para rejeitar gravações
 desatualizadas.
 
-A unidade executa simulação. Assinatura e envio de ordens reais dependem de
-uma integração própria e confirmação de elegibilidade da conta.
+## Execução real
+
+A unidade padrão inicia em simulação. Para instalar o modo real, copie
+`polymarket-executor-{runtime,copy,orders,wallet}.mjs` de `apps/api/src` para o
+bundle e inclua as dependências de runtime do SDK e do assinador.
+
+Monte o arquivo privado `trading-wallet` no diretório de credenciais do
+executor. O JSON contém `wallet` (endereço do perfil) e `key` (chave privada).
+Monte um diretório privado, persistente e gravável para o registro das
+tentativas e aponte `POLYMARKET_ORDER_JOURNAL` para ele. Preserve esse registro
+entre reinícios. Use `polymarket-executor-preflight.mjs` para conferir a
+autenticação na VPS antes de ativar no painel.
+
+O modo real registra compras e vendas depois da confirmação de liquidação.
+A venda segue a saída total do tipster, respeitando o preço mínimo configurado.

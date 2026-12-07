@@ -6,7 +6,7 @@ Requires=docker.service
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/docker run --rm --name stakeframe-paper-executor --read-only --cap-drop ALL --security-opt no-new-privileges --memory 256m --pids-limit 64 --mount type=bind,src=/opt/stakeframe-executor,dst=/app,readonly --mount type=bind,src=/etc/stakeframe-executor/executor-token,dst=/run/stakeframe/executor-token,readonly --env CREDENTIALS_DIRECTORY=/run/stakeframe --workdir /app node:24.20.0-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e node /app/polymarket-paper-executor.mjs
+ExecStart=/usr/bin/docker run --rm --name stakeframe-paper-executor --read-only --cap-drop ALL --security-opt no-new-privileges --memory 256m --pids-limit 64 --mount type=bind,src=/opt/stakeframe-executor,dst=/app,readonly --mount type=bind,src=/etc/stakeframe-executor,dst=/run/stakeframe,readonly --mount type=bind,src=/var/lib/stakeframe-executor/orders,dst=/orders --env CREDENTIALS_DIRECTORY=/run/stakeframe --env POLYMARKET_ORDER_JOURNAL=/orders --workdir /app node:24.20.0-bookworm-slim@sha256:ba849c60be29959425b8734d57b8b4b7d56f98edd9504c9af091d5281095a71e node /app/polymarket-paper-executor.mjs
 ExecStop=-/usr/bin/docker stop -t 15 stakeframe-paper-executor
 Restart=on-failure
 RestartSec=5s

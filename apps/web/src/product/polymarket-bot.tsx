@@ -545,6 +545,13 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
   const [showLog, setShowLog] = useState(false);
   const active = state.startedAt !== null;
   const [remoteExecutor, setRemoteExecutor] = useState<{ lastSeenAt: string | null } | null>(null);
+  const realActive = state.real?.requestedAt != null;
+  const realReady =
+    Date.now() - Date.parse(remoteExecutor?.lastSeenAt ?? '') < 120_000 &&
+    Date.now() - (state.real?.checkedAt ?? 0) < 120_000;
+  useEffect(() => {
+    if (realActive) setMode('real');
+  }, [realActive]);
   const localActive = active && !remoteExecutor;
   useEffect(() => {
     try {
@@ -567,6 +574,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
       try {
         const hasChanges =
           local.startedAt !== null ||
+          local.real?.requestedAt != null ||
           local.entries.length > 0 ||
           Boolean(local.log?.length) ||
           JSON.stringify(local.settings) !== JSON.stringify(defaults);
@@ -1433,7 +1441,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                 Modo
                 <select
                   value={mode}
-                  disabled={active}
+                  disabled={active || realActive}
                   onChange={(event) => setMode(event.target.value === 'real' ? 'real' : 'test')}
                 >
                   <option value="test">Teste</option>
@@ -1441,11 +1449,21 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                 </select>
               </label>
               <Button
-                disabled={!active && mode === 'real'}
+                disabled={
+                  mode === 'real'
+                    ? syncStatus !== 'ready' || (!realActive && !realReady)
+                    : realActive
+                }
                 variant={active ? 'secondary' : 'default'}
                 onClick={() =>
                   setState((old) => {
                     const at = Date.now();
+                    if (mode === 'real') {
+                      return {
+                        ...old,
+                        real: { entries: [], ...old.real, requestedAt: realActive ? null : at },
+                      };
+                    }
                     const stopping = old.startedAt !== null;
                     const event = {
                       at,
@@ -1468,7 +1486,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                   })
                 }
               >
-                {active ? 'Desativar bot' : 'Ativar bot'}
+                {(mode === 'real' ? realActive : active) ? 'Desativar bot' : 'Ativar bot'}
               </Button>
             </div>
           </div>
@@ -1477,9 +1495,22 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               <section className="panel paper-panel">
                 <h2>Modo dinheiro real</h2>
                 <p>
-                  A ativação depende da autenticação da conta e da integração de ordens da
-                  Polymarket.
+                  {state.real?.issue ||
+                    (realActive
+                      ? 'Execução real solicitada.'
+                      : realReady
+                        ? 'Carteira autenticada na VPS.'
+                        : 'Aguardando autenticação da carteira na VPS.')}
                 </p>
+                <ul>
+                  {state.real?.entries.map((entry) => (
+                    <li key={entry.id}>
+                      {entry.market} · {entry.side} · {entry.trader} ·{' '}
+                      {currency.format(entry.stake)} ·{' '}
+                      {entry.pnl === undefined ? 'Em aberto' : currency.format(entry.pnl)}
+                    </li>
+                  ))}
+                </ul>
               </section>
             ) : (
               <section className="panel paper-panel">

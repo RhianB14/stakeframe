@@ -13,6 +13,11 @@ const walletPattern = /^0x[0-9a-f]{40}$/i;
 const controller = new AbortController();
 const interval = 8000;
 const credential = process.env.CREDENTIALS_DIRECTORY;
+const trading = process.env.POLYMARKET_ORDER_JOURNAL
+  ? await import('./polymarket-executor-runtime.mjs')
+  : null;
+let tradingExecutor;
+let checkedAt = 0;
 const once = process.argv.includes('--once');
 
 function batches(values, size = 250) {
@@ -106,6 +111,70 @@ async function tick(token) {
   let state = current;
   let trades = [];
   const now = Date.now();
+  if (trading) {
+    const real = current.real ?? { requestedAt: null, entries: [] };
+    if (now - checkedAt > 60_000) {
+      checkedAt = now;
+      try {
+        tradingExecutor ??= await trading.createTradingExecutor(
+          credential + '/trading-wallet',
+          process.env.POLYMARKET_ORDER_JOURNAL,
+        );
+        if (!(await tradingExecutor.check())) throw new Error('Carteira em modo de encerramento');
+        if (real.issue !== 'Carteira indisponível.') {
+          state = { ...state, real: { ...real, checkedAt } };
+        } else {
+          state = { ...state, real: { ...real, checkedAt, issue: '' } };
+        }
+      } catch {
+        tradingExecutor = undefined;
+        state = { ...state, real: { ...real, checkedAt: 0, issue: 'Carteira indisponível.' } };
+      }
+    }
+    if (tradingExecutor && current.startedAt === null && state.real?.requestedAt != null) {
+      const [favorites, feed] = await Promise.all([
+        request('/favorites', token),
+        request('/favorites/feed', token),
+      ]);
+      const traders = new Map(
+        favorites.favorites
+          .filter((row) => !row.tipsPaused)
+          .map((row) => [row.proxyWallet.toLowerCase(), row]),
+      );
+      const copyState = {
+        ...state,
+        startedAt: state.real.requestedAt,
+        entries: state.real.entries,
+        settings: { ...state.settings, reinforcementMin: 0 },
+        reinforcementSeen: [],
+      };
+      const eligible = eligiblePaperTrades(copyState, feed.trades, traders);
+      const open = state.real.entries.filter((entry) => entry.pnl === undefined);
+      const [books, profiles] = await Promise.all([
+        getBooks(
+          [...eligible.map((row) => row.tokenId), ...open.map((row) => row.token)].filter((id) =>
+            tokenPattern.test(id),
+          ),
+          token,
+        ),
+        getProfiles(
+          [...new Set(open.map((row) => row.wallet.toLowerCase()))],
+          feed.trades,
+          now,
+          token,
+        ),
+      ]);
+      state = await trading.copyPositions({
+        executor: tradingExecutor,
+        state,
+        trades: eligible,
+        traders,
+        books,
+        profiles,
+        selectEntries: applyPaperEntries,
+      });
+    }
+  }
   if (current.startedAt !== null) {
     const [favorites, feed] = await Promise.all([
       request('/favorites', token),

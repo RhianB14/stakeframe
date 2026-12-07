@@ -53,6 +53,12 @@ export type State = {
   settings: typeof defaults;
   startedAt: number | null;
   entries: Entry[];
+  real?: {
+    checkedAt?: number;
+    requestedAt: number | null;
+    issue?: string;
+    entries: (Entry & { shares: number; orderId: string })[];
+  };
   log?: LogEvent[];
   reinforcementSeen?: string[];
   reinforcementPending?: Record<string, number>;
