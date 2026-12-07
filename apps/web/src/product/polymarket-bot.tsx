@@ -1207,6 +1207,53 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
             Configure os avisos do bot Polymarket. Ele usa um canal separado do Telegram de
             bilhetes.
           </p>
+          <form
+            className="paper-config"
+            key={state.settings.telegramChatId}
+            onSubmit={(event) => {
+              event.preventDefault();
+              const field = event.currentTarget.elements.namedItem('chatId') as HTMLInputElement;
+              const chatId = Number(field.value);
+              if (!Number.isSafeInteger(chatId) || chatId === 0) return;
+              setState((old) => ({
+                ...old,
+                settings: { ...old.settings, telegramChatId: chatId, telegramTestAt: 0 },
+              }));
+            }}
+          >
+            <label>
+              ID da conversa ou grupo
+              <input
+                name="chatId"
+                pattern="-?[1-9][0-9]{0,14}"
+                defaultValue={state.settings.telegramChatId || ''}
+                required
+              />
+            </label>
+            <Button type="submit">Salvar destino</Button>
+          </form>
+          <p>
+            {state.settings.telegramChatId
+              ? syncStatus === 'ready'
+                ? 'Destino selecionado. Envie uma mensagem de teste para conferir a entrega.'
+                : 'Destino selecionado. Aguardando sincronização.'
+              : 'Abra o bot de avisos no Telegram e toque em Iniciar, ou adicione-o ao grupo.'}
+          </p>
+          {!!state.settings.telegramChatId && (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={syncStatus !== 'ready'}
+              onClick={() => {
+                setState((old) => ({
+                  ...old,
+                  settings: { ...old.settings, telegramTestAt: Date.now() },
+                }));
+              }}
+            >
+              Enviar mensagem de teste
+            </Button>
+          )}
           <div className="paper-telegram-options">
             {(
               [
@@ -1232,7 +1279,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               </label>
             ))}
           </div>
-          <small>Os avisos usam o destino configurado para o bot Polymarket no servidor.</small>
+          <small>O token do bot Polymarket fica no servidor.</small>
         </section>
       ) : page === 'pm-bot-settings' ? (
         <section className="panel paper-panel">

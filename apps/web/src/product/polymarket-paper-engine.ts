@@ -16,6 +16,8 @@ export const defaults = {
   reinforcementMin: 0,
   maxPositionStake: 10,
   minExitPrice: 0,
+  telegramChatId: 0,
+  telegramTestAt: 0,
   telegramEntry: 1,
   telegramClose: 1,
   telegramHourly: 1,

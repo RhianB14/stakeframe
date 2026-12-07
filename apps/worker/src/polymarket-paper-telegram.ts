@@ -132,7 +132,24 @@ export function startPaperTelegram(database: Database, config: PolymarketTelegra
         );
         const snapshot = polymarketPaperStateSchema.safeParse(result.rows[0]?.snapshot);
         if (snapshot.success && snapshot.data.state) {
-          for (const message of paperTelegramMessages(snapshot.data.state, Date.now())) {
+          const state = snapshot.data.state;
+          const now = Date.now();
+          const selected = state.settings.telegramChatId;
+          const chatId = selected && Number.isSafeInteger(selected) ? selected : config.chatId;
+          const requested = state.settings.telegramTestAt;
+          const messages = paperTelegramMessages(state, now);
+          if (
+            requested &&
+            Number.isSafeInteger(requested) &&
+            requested <= now &&
+            now - requested < 60000
+          ) {
+            messages.unshift({
+              key: 'test:' + requested,
+              text: 'Teste de entrega do bot Polymarket · StakeFrame',
+            });
+          }
+          for (const message of messages) {
             if (controller.signal.aborted) break;
             const key = createHash('sha256').update(message.key).digest('hex');
             const claim = await database.pool.query(
@@ -141,7 +158,7 @@ export function startPaperTelegram(database: Database, config: PolymarketTelegra
             );
             if (claim.rowCount !== 1) continue;
             try {
-              await client.sendMessage(config.chatId, message.text, { stop: controller.signal });
+              await client.sendMessage(chatId, message.text, { stop: controller.signal });
             } catch {
               console.warn('POLYMARKET_PAPER_TELEGRAM_SEND_UNCONFIRMED');
             }
