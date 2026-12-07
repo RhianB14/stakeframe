@@ -14,37 +14,42 @@ export const polymarketTradeSchema = z.object({
   quantity: amount,
 });
 export type PolymarketTrade = z.infer<typeof polymarketTradeSchema>;
+const paperEntry = z.object({
+  id: z.string(),
+  token: z.string(),
+  wallet: z.string(),
+  market: z.string(),
+  sport: z.string().optional(),
+  side: z.string(),
+  trader: z.string(),
+  at: z.number(),
+  odd: z.number(),
+  stake: z.number(),
+  reason: z.string().optional(),
+  pnl: z.number().optional(),
+  settledAt: z.number().optional(),
+  settlementLoggedAt: z.number().optional(),
+  exitPending: z.boolean().optional(),
+  exit: z.object({ filled: z.number(), proceeds: z.number(), fingerprint: z.string() }).optional(),
+  lastEntryAt: z.number().optional(),
+  entryFees: z.number().optional(),
+  feeSchedule: z.object({ rate: amount.max(1), exponent: amount.max(10) }).optional(),
+  timing: z
+    .object({ startsAt: z.iso.datetime(), phase: z.enum(['pregame', 'live', 'unknown']) })
+    .optional(),
+});
 const paperSnapshot = z.object({
   settings: z.record(z.string(), z.number().finite()),
   startedAt: z.number().int().nullable(),
-  entries: z.array(
-    z.object({
-      id: z.string(),
-      token: z.string(),
-      wallet: z.string(),
-      market: z.string(),
-      sport: z.string().optional(),
-      side: z.string(),
-      trader: z.string(),
-      at: z.number(),
-      odd: z.number(),
-      stake: z.number(),
-      reason: z.string().optional(),
-      pnl: z.number().optional(),
-      settledAt: z.number().optional(),
-      settlementLoggedAt: z.number().optional(),
-      exitPending: z.boolean().optional(),
-      exit: z
-        .object({ filled: z.number(), proceeds: z.number(), fingerprint: z.string() })
-        .optional(),
-      lastEntryAt: z.number().optional(),
-      entryFees: z.number().optional(),
-      feeSchedule: z.object({ rate: amount.max(1), exponent: amount.max(10) }).optional(),
-      timing: z
-        .object({ startsAt: z.iso.datetime(), phase: z.enum(['pregame', 'live', 'unknown']) })
-        .optional(),
-    }),
-  ),
+  entries: z.array(paperEntry),
+  real: z
+    .object({
+      checkedAt: z.number().optional(),
+      requestedAt: z.number().nullable(),
+      issue: z.string().optional(),
+      entries: z.array(paperEntry.extend({ shares: amount, orderId: z.string() })),
+    })
+    .optional(),
   log: z
     .array(
       z.object({
