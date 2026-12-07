@@ -330,7 +330,8 @@ test('shows confirmed real purchases in Apostas and updates the same row after c
   const row = page.getByRole('table').getByRole('row', { name: /Aurora.*Feita pelo bot/ });
   await expect(row).toHaveCount(1);
   await expect(row).toContainText('Em aberto');
-  await expect(row).toContainText(/2,25.*2,5 s/);
+  await expect(row).toContainText('2,25');
+  await expect(row).not.toContainText('2,5 s');
   result = { pnl: 1, settledAt: Date.now() };
   await expect(row).toContainText('Cashout');
   await expect(row).toContainText(/6,00.*1,00/);

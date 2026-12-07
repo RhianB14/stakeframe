@@ -13643,6 +13643,10 @@
 }
 
 @media (min-width: 761px) {
+  .bettrack-theme.sidebar-mode-expanded {
+    --sidebar-w-active: var(--sidebar-w);
+  }
+
   .bettrack-theme:is(.sidebar-mode-hover, .sidebar-mode-collapsed) {
     --sidebar-w-collapsed: 56px;
     --sidebar-w-active: var(--sidebar-w-collapsed);
