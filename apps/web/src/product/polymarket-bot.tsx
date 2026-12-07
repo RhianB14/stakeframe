@@ -1023,13 +1023,13 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               ? {
                   at: row.at,
                   title: 'Entrada descartada',
-                  detail: shortTipster(row.trader),
+                  detail: row.trader,
                   lines: [row.market + ' · ' + selection, row.reason],
                 }
               : {
                   at: row.at,
                   title: mode === 'real' ? 'Entrada confirmada' : 'Entrada simulada',
-                  detail: shortTipster(row.trader),
+                  detail: row.trader,
                   lines: [row.market, selection + ' · Stake ' + currency.format(row.stake)],
                 },
           ];
@@ -1037,7 +1037,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
             events.push({
               at: row.settledAt,
               title: 'Posição encerrada',
-              detail: shortTipster(row.trader),
+              detail: row.trader,
               lines: [
                 row.market + ' · ' + row.side,
                 (mode === 'real' ? 'Resultado ' : 'Resultado estimado ') + currency.format(row.pnl),

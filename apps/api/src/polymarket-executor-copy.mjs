@@ -18,8 +18,7 @@ export async function reconcileCopyIntent(client, intent, attempt) {
   if (attempt.status !== 'responded') return { status: 'pending-reconciliation' };
   const { response } = attempt;
   if (!response.ok) return { status: 'rejected', code: response.code };
-  if (response.status !== 'matched')
-    return reconcileDelayedFill(client, response.orderId);
+  if (response.status !== 'matched') return reconcileDelayedFill(client, response.orderId);
 
   const making = Number(response.makingAmount);
   const taking = Number(response.takingAmount);
@@ -67,8 +66,7 @@ async function reconcileDelayedFill(client, orderId) {
 
   const shares = Number(order.sizeMatched);
   const canceled = /^(?:ORDER_STATUS_)?CANCEL(?:LED|ED)$/i.test(order.status);
-  if (canceled && shares === 0)
-    return { status: 'rejected', code: 'ORDEM_CANCELADA_SEM_EXECUCAO' };
+  if (canceled && shares === 0) return { status: 'rejected', code: 'ORDEM_CANCELADA_SEM_EXECUCAO' };
   if (!canceled && !/^(?:ORDER_STATUS_)?MATCHED$/i.test(order.status)) return pending;
   if (!Number.isFinite(shares) || shares <= 0 || !order.associateTrades?.length) return pending;
 
@@ -76,7 +74,9 @@ async function reconcileDelayedFill(client, orderId) {
   let collateral = 0;
   let executedAt;
   for (const id of new Set(order.associateTrades)) {
-    const page = await listAccountTrades(client, { id }, options()).firstPage().catch(() => null);
+    const page = await listAccountTrades(client, { id }, options())
+      .firstPage()
+      .catch(() => null);
     const trade = page?.items.find((item) => item.id === id && item.takerOrderId === orderId);
     if (!trade || !/^(?:TRADE_STATUS_)?CONFIRMED$/i.test(trade.status)) return pending;
 

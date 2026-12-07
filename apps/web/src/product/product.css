@@ -1538,6 +1538,11 @@
   text-align: left;
   font-size: var(--text-sm);
 }
+.bets-polymarket-table :is(th, td):nth-child(2) {
+  min-inline-size: 16rem;
+  width: 30%;
+}
+
 .product-table th {
   font-size: var(--text-xs);
   font-weight: 500;
@@ -13631,4 +13636,61 @@
 .tipster-favorite-button svg {
   width: 16px;
   height: 16px;
+}
+
+.bettrack-sidebar-control {
+  display: none;
+}
+
+@media (min-width: 761px) {
+  .bettrack-theme:is(.sidebar-mode-hover, .sidebar-mode-collapsed) {
+    --sidebar-w-collapsed: 56px;
+    --sidebar-w-active: var(--sidebar-w-collapsed);
+  }
+
+  .bettrack-theme .product-content,
+  .bettrack-theme .product-content:has(.product-main.bettrack-ticket-edit-page),
+  .bettrack-theme .product-content:has(.product-main.bettrack-ticket-detail-route) {
+    margin-left: var(--sidebar-w-active);
+    width: calc(100% - var(--sidebar-w-active));
+  }
+
+  .bettrack-theme:is(.sidebar-mode-hover, .sidebar-mode-collapsed) .bettrack-sidebar {
+    overflow-x: hidden;
+  }
+
+  .bettrack-theme:is(.sidebar-mode-hover, .sidebar-mode-collapsed)
+    .bettrack-sidebar:not(:hover):not(:has(:focus-visible)) {
+    width: var(--sidebar-w-collapsed);
+  }
+
+  .bettrack-theme:is(.sidebar-mode-hover, .sidebar-mode-collapsed)
+    .bettrack-sidebar:not(:hover):not(:has(:focus-visible))
+    :is(nav, .product-new-bet, .bettrack-sidebar-control-label) {
+    visibility: hidden;
+  }
+
+  .bettrack-sidebar-control {
+    position: sticky;
+    bottom: 0;
+    order: 1;
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    margin-top: auto;
+    padding: 4px 8px;
+    border: 1px solid var(--web-border);
+    background: var(--web-sidebar);
+    color: var(--web-text);
+    font: inherit;
+    text-align: left;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .bettrack-sidebar-control:hover {
+    background: var(--web-panel);
+  }
 }

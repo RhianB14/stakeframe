@@ -26,7 +26,7 @@ const usd = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' 
 const odd = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 });
 const hourMs = 3600000;
 type Snapshot = NonNullable<ReturnType<typeof polymarketPaperStateSchema.parse>['state']>;
-type Position = Snapshot['entries'][number];
+type Position = Snapshot['entries'][number] & { executedAt?: number; confirmedAt?: number };
 
 function total(rows: Position[]) {
   return rows.reduce((sum, row) => sum + (row.pnl ?? 0), 0);
@@ -36,7 +36,7 @@ function positionText(row: Position) {
   return [
     row.market.slice(0, 400) + ' · ' + row.side.slice(0, 120),
     'Tipster ' + row.trader.slice(0, 100),
-    'Entrada às ' + clock.format(row.at) + ' · Odd ' + odd.format(row.odd),
+    'Entrada às ' + clock.format(row.executedAt ?? row.at) + ' · Odd ' + odd.format(row.odd),
     'Valor apostado ' + usd.format(row.stake + (row.entryFees ?? 0)),
   ];
 }
@@ -62,10 +62,11 @@ function telegramMessages(
   const mode = real ? 'Dinheiro real' : 'Modo teste';
   const scope = real ? 'real:' : '';
   const closed = positions.filter((row) => row.pnl !== undefined && row.settledAt !== undefined);
-  const recent = (at: number) => at <= now && at > now - 300000;
+  const eventWindow = real ? 24 * hourMs : 5 * 60000;
+  const recent = (at: number) => at <= now && at > now - eventWindow;
   const messages: { key: string; text: string }[] = [];
   for (const row of positions) {
-    if (settings.telegramEntry !== 0 && recent(row.at)) {
+    if (settings.telegramEntry !== 0 && recent(row.confirmedAt ?? row.executedAt ?? row.at)) {
       messages.push({
         key: scope + 'entry:' + row.id,
         text: ['🎯 Aposta aberta · ' + mode, ...positionText(row)].join('\n'),
@@ -96,7 +97,10 @@ function telegramMessages(
   const periodPositions = closed.filter(
     (row) => row.settledAt! >= start && row.settledAt! < boundary,
   );
-  const entered = positions.filter((row) => row.at >= start && row.at < boundary).length;
+  const entered = positions.filter((row) => {
+    const at = row.executedAt ?? row.at;
+    return at >= start && at < boundary;
+  }).length;
   if (
     (midnight ? settings.telegramMidnight : settings.telegramHourly) !== 0 &&
     (startedAt !== null || entered || periodPositions.length)

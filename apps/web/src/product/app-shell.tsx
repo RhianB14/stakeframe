@@ -118,6 +118,8 @@ export function TopBar({
 
 export function BetTrackSidebar({
   page,
+  pinned,
+  onTogglePinned,
   workspace,
   disabled,
   onNewBet,
@@ -125,6 +127,8 @@ export function BetTrackSidebar({
   onNavigate,
 }: {
   page: string;
+  pinned: boolean;
+  onTogglePinned: () => void;
   workspace: Workspace;
   disabled: boolean;
   onNewBet: () => void;
@@ -170,11 +174,24 @@ export function BetTrackSidebar({
       document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' }),
     );
   };
+  const sidebarAction = pinned ? 'Recolher menu lateral' : 'Fixar menu lateral';
   return (
     <aside
       className={`product-sidebar bettrack-sidebar${mobileOpen ? ' is-mobile-open' : ''}`}
       aria-label="StakeFrame"
     >
+      <button
+        type="button"
+        className="bettrack-sidebar-control"
+        aria-label={sidebarAction}
+        title={sidebarAction}
+        onClick={onTogglePinned}
+      >
+        <span aria-hidden="true">{pinned ? '‹' : '›'}</span>
+        <span className="bettrack-sidebar-control-label">
+          {pinned ? 'Recolher menu' : 'Fixar menu'}
+        </span>
+      </button>
       <nav aria-label="Main navigation">
         {items.map(([id, label]) => (
           <div className="bettrack-nav-item" key={id}>
