@@ -16,6 +16,10 @@ export const defaults = {
   reinforcementMin: 0,
   maxPositionStake: 10,
   minExitPrice: 0,
+  telegramEntry: 1,
+  telegramClose: 1,
+  telegramHourly: 1,
+  telegramMidnight: 1,
 };
 export const currency = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' });
 export const odds = new Intl.NumberFormat('pt-BR', {

@@ -206,7 +206,6 @@ export function BetTrackSidebar({
               ['pm-global', 'GLOBAL RANKING'],
               ['pm-recommendations', 'Recomendações'],
               ['pm-favorites', 'FAVORITES'],
-              ['pm-telegram', 'Telegram · Tips'],
               ['pm-simulation', 'SIMULATION'],
             ],
           },
@@ -217,6 +216,7 @@ export function BetTrackSidebar({
               ['pm-bot-settings', 'Configuração'],
               ['pm-bot-activate', 'Ativação'],
               ['pm-bot-results', 'Resultados'],
+              ['pm-telegram', 'Telegram'],
             ],
           },
         ].map(({ label, links }) => (

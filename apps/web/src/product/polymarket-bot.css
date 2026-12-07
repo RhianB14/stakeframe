@@ -303,3 +303,36 @@
 .paper-selection {
   font-weight: 600;
 }
+
+.paper-results {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
+}
+.paper-results .paper-metric {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-1);
+  min-height: 70px;
+}
+.paper-results .paper-metric-primary {
+  grid-column: span 2;
+  border-color: var(--accent);
+  background: linear-gradient(110deg, var(--accent-soft), var(--surface-1));
+}
+.paper-metric-primary strong {
+  font-size: clamp(1.5rem, 3vw, 2.2rem);
+}
+.paper-telegram-options {
+  display: grid;
+  gap: 12px;
+  margin-block: 18px;
+}
+.paper-telegram-options label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+@media (max-width: 480px) {
+  .paper-results .paper-metric-primary {
+    grid-column: span 1;
+  }
+}

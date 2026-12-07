@@ -297,9 +297,7 @@ test('favoritos são um destino próprio da navegação', async ({ page }) => {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test('mantém as operações fora de Favoritos e salva a opção no Telegram de tips', async ({
-  page,
-}) => {
+test('mantém as operações fora de Favoritos e mostra as notificações do bot', async ({ page }) => {
   const favorites = favoritesPayload(1, false);
   await openFavorites(page, { ranking: rankingPayload(), favorites });
   const wallet = favorites.favorites[0]!.proxyWallet;
@@ -357,29 +355,9 @@ test('mantém as operações fora de Favoritos e salva a opção no Telegram de 
   await expect(page.getByText('Mercado Esportes')).toHaveCount(0);
   await expect(page.getByText('Mercado Política')).toHaveCount(0);
   await page.goto('/#pm-telegram');
-  await expect(page.getByText('Configurar alerta por volume', { exact: true })).toHaveCount(0);
-  await expect(page.getByTestId('alert-config')).toHaveCount(0);
-  const aboveAverage = page.getByRole('button', { name: 'Acima da média', exact: true });
-  await aboveAverage.click();
-  await expect(aboveAverage).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByText('Tips ativadas', { exact: true })).toBeVisible();
-  const card = page.getByRole('article').filter({ hasText: 'trader_1' });
-  await card.getByRole('button', { name: 'Editar categoria de trader_1' }).click();
-  await card.getByRole('combobox').selectOption('SPORTS_AND_ESPORTS');
-  await card.getByRole('button', { name: 'Salvar', exact: true }).click();
-  await expect(card.getByText('Esportes e e-sports', { exact: true })).toBeVisible();
-  await page.reload();
-  await expect(card.getByText('Esportes e e-sports', { exact: true })).toBeVisible();
-  await card.getByRole('button', { name: 'Editar categoria de trader_1' }).click();
-  await card.getByRole('checkbox', { name: 'Pausar tips deste tipster' }).check();
-  await card.getByRole('button', { name: 'Salvar', exact: true }).click();
-  await expect(card.getByText('Tipster pausado', { exact: true })).toBeVisible();
-  await expect(aboveAverage).toHaveAttribute('aria-pressed', 'true');
-  await page.reload();
-  await expect(card.getByText('Tipster pausado', { exact: true })).toBeVisible();
-  await card.getByRole('button', { name: 'Editar categoria de trader_1' }).click();
-  await card.getByRole('checkbox', { name: 'Pausar tips deste tipster' }).uncheck();
-  await card.getByRole('button', { name: 'Salvar', exact: true }).click();
-  await expect(card.getByText('Incluído no envio', { exact: true })).toBeVisible();
-  await expect(card.getByText('Esportes e e-sports', { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Avisos do bot no Telegram' })).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: 'Apostas abertas' })).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'Apostas encerradas' })).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: 'Relatório a cada hora' })).toBeChecked();
+  await expect(page.getByRole('checkbox', { name: /Resumo diário por tipster/ })).toBeChecked();
 });

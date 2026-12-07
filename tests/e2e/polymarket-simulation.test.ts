@@ -299,10 +299,11 @@ test('a página cabe na tela e mantém os dois destinos do Telegram', async ({ p
     /Configuração/i,
     /Ativação/i,
     /Resultados/i,
+    /^Telegram$/i,
   ]);
   await expect(nav.locator('a[href="#pm-recommendations"]')).toHaveText(/Recomendações/i);
   await expect(nav.locator('a[href="#telegram-bilhetes"]')).toHaveText(/Telegram · Bilhetes/i);
-  await expect(nav.locator('a[href="#pm-telegram"]')).toHaveText(/Telegram · Tips/i);
+  await expect(nav.locator('a[href="#pm-telegram"]')).toHaveText(/^Telegram$/i);
   // E a janela é mostrada em TEXTO, e é a janela padrão do produto.
   //
   // STK-F3-04: `getByText(/Janela:/)` virou AMBÍGUO. A tela passou a
