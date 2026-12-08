@@ -1180,7 +1180,7 @@ test('lista apostas manuais e do bot juntas e mantém o arquivamento após recar
   await expect(botRow).toBeVisible();
   await botRow.getByRole('button', { name: /Restaurar aposta do bot/ }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Restaurar', exact: true }).click();
-  await expect.poll(() => state.real.annotations[order.orderId].archived).toBe(false);
+  await expect.poll(() => state.real.annotations[order.orderId]?.archived).toBe(false);
   await expect(botRow).toHaveCount(0);
   await page.getByRole('button', { name: 'Todas as datas' }).click();
   await expect(botRow).toBeVisible();
