@@ -42,6 +42,19 @@ const paperSnapshot = z.object({
   settings: z.record(z.string(), z.number().finite()),
   startedAt: z.number().int().nullable(),
   entries: z.array(paperEntry),
+  bankroll: z
+    .object({
+      initial: amount.optional(),
+      movements: z.array(
+        z.object({
+          id: z.uuid(),
+          kind: z.enum(['deposit', 'withdrawal']),
+          amount: amount.positive(),
+          at: z.number().int().nonnegative(),
+        }),
+      ),
+    })
+    .optional(),
   real: z
     .object({
       checkedAt: z.number().optional(),
