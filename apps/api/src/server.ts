@@ -17,6 +17,7 @@ import {
   createTelegramLinkService,
   createTelegramTicketService,
   createPolymarketRankingStore,
+  createPolymarketRecommendationStore,
   createPolymarketSimulationStore,
   createTenantContext,
   createPolymarketAlertsService,
@@ -122,6 +123,7 @@ async function main() {
     // aqui: ela existe para pagar por uma chamada, e esta rota não paga por
     // nenhuma. O limiar de amostra é o mesmo do dashboard analítico.
     polymarketRanking: createPolymarketRankingStore(database),
+    polymarketRecommendations: createPolymarketRecommendationStore(database),
     // STK-F2-17 — a simulação MERAMENTE INDICATIVA. Ela APURA sobre as
     // tabelas que a F2-14 gravou (nenhuma chamada externa nova, portanto
     // nenhuma consulta à porta de entitlement da F2-13) e grava o registro da

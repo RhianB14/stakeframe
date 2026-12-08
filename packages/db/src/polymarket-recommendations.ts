@@ -1,0 +1,359 @@
+import {
+  daySeconds,
+  type PolymarketFavorite,
+  type RecommendationClassification,
+  type RecommendationCoverage,
+  type RecommendationFilters,
+  type RecommendationItem,
+  type RecommendationListQuery,
+  type RecommendationMetricRow,
+  type RecommendationMetrics,
+} from '@stakeframe/shared';
+import type { Database } from './index.js';
+
+type Claim = { wallet: string; attemptedAt: string };
+type ProfileRow = {
+  wallet: string;
+  name: string;
+  coverage: RecommendationCoverage;
+  updated_at: string | Date | null;
+  covered_from: number | null;
+  following: boolean;
+  copying: boolean;
+  metrics: RecommendationMetrics | null;
+};
+
+const orderings: Record<RecommendationListQuery['sort'], string> = {
+  consistency: `(1 + (metrics->>'positiveWeeks')::numeric) / (2 + (metrics->>'activeWeeks')::numeric)
+    desc nulls last, (metrics->>'activeWeeks')::int desc nulls last,
+    (metrics->>'drawdown')::numeric asc nulls last, (metrics->>'units')::numeric desc nulls last`,
+  units: "(metrics->>'units')::numeric desc nulls last",
+  roi: "(metrics->>'roi')::numeric desc nulls last",
+  profit: "(metrics->>'profit')::numeric desc nulls last",
+  drawdown: "(metrics->>'drawdown')::numeric asc nulls last",
+  concentration: "(metrics->>'bestShare')::numeric asc nulls last",
+  positions: 'sample desc nulls last',
+  activity: 'last_activity desc nulls last',
+};
+
+const scopedProfiles = `
+  with favorites as (
+    select * from jsonb_to_recordset($6::jsonb)
+      as f(wallet text, name text, paused boolean)
+  ), profiles as (
+    select coalesce(p.wallet,f.wallet) wallet, coalesce(nullif(p.user_name,''),f.name,'') name,
+      case
+        when p.coverage='failed' then 'failed'
+        when p.collected_at is null then 'pending'
+        when p.window_day<>$7 or not coalesce(m.complete,b.complete,false) then 'partial'
+        else 'complete' end as coverage,
+      p.collected_at updated_at, p.covered_from::float8, f.wallet is not null following,
+      coalesce(not f.paused,false) copying, m.sample, m.last_activity, m.metrics
+    from integration.polymarket_recommendation_profile p
+    full join favorites f on p.wallet=f.wallet
+    left join integration.polymarket_recommendation_metric m
+      on m.wallet=p.wallet and m.days=$1 and m.category=$2 and m.sport=$3 and m.league=$4 and m.market=$5
+    left join integration.polymarket_recommendation_metric b
+      on b.wallet=p.wallet and b.days=$1 and b.category='OVERALL'
+      and b.sport='' and b.league='' and b.market=''
+  )
+`;
+
+function argumentsFor(
+  filters: RecommendationFilters,
+  favorites: PolymarketFavorite[],
+  now: number,
+) {
+  return [
+    filters.days,
+    filters.category,
+    filters.sport,
+    filters.league,
+    filters.market,
+    JSON.stringify(
+      favorites.map((favorite) => ({
+        wallet: favorite.proxyWallet.toLowerCase(),
+        name: favorite.userName,
+        paused: favorite.tipsPaused ?? false,
+      })),
+    ),
+    Math.floor(now / (daySeconds * 1000)),
+  ];
+}
+
+function itemOf({ updated_at, covered_from, ...row }: ProfileRow): RecommendationItem {
+  return {
+    ...row,
+    updatedAt: updated_at ? new Date(updated_at).toISOString() : null,
+    coveredFrom: covered_from,
+  };
+}
+
+export function createPolymarketRecommendationStore(database: Database) {
+  async function seed() {
+    await database.pool.query(`
+      with windows as materialized (
+        select unnest(ranking_source_keys) source_key,
+          case time_period when 'WEEK' then 1 when 'MONTH' then 2 else 3 end priority
+        from integration.polymarket_series
+        where category in ('OVERALL','SPORTS','ESPORTS') and time_period in ('WEEK','MONTH','ALL')
+      ), candidates as (
+        select t.proxy_wallet wallet, t.user_name, (w.priority*10000+t.rank::int) priority
+        from windows w join integration.polymarket_trader t using(source_key)
+        where t.rank::int <= case w.priority when 3 then 300 else 1000 end
+        union all
+        select proxy_wallet, user_name, 0 from integration.polymarket_favorite
+      ), newest as (
+        select distinct on (wallet) wallet, user_name, priority from candidates
+        order by wallet, priority, (user_name=''), user_name
+      )
+      insert into integration.polymarket_recommendation_profile (wallet,user_name,source_priority)
+      select wallet,user_name,priority from newest
+      on conflict(wallet) do update set
+        user_name=coalesce(nullif(excluded.user_name,''), polymarket_recommendation_profile.user_name),
+        source_priority=excluded.source_priority
+      where polymarket_recommendation_profile.source_priority<>excluded.source_priority
+         or (excluded.user_name<>'' and polymarket_recommendation_profile.user_name<>excluded.user_name)
+    `);
+  }
+
+  async function requestWallet(wallet: string, name = '') {
+    const result = await database.pool.query(
+      `insert into integration.polymarket_recommendation_profile (wallet,user_name,requested_at)
+       values ($1,$2,now())
+       on conflict(wallet) do update set requested_at=now(),
+         next_check_at=least(now(),polymarket_recommendation_profile.next_check_at)
+       where (polymarket_recommendation_profile.requested_at is null or
+              polymarket_recommendation_profile.requested_at < now()-interval '10 minutes')
+         and (polymarket_recommendation_profile.attempted_at is null or
+              polymarket_recommendation_profile.attempted_at < now()-interval '10 minutes')`,
+      [wallet, name],
+    );
+    return (result.rowCount ?? 0) > 0;
+  }
+
+  async function claim(limit: number): Promise<Claim[]> {
+    const result = await database.pool.query<{ wallet: string; attempted_at: string }>(
+      `with due as (
+        select wallet from integration.polymarket_recommendation_profile
+        where next_check_at<=now()
+        order by
+          coalesce(requested_at > coalesce(attempted_at,'-infinity'::timestamptz), false) desc,
+          source_priority=0 desc, (collected_at is not null), source_priority, next_check_at, wallet
+        for update skip locked limit $1
+      )
+      update integration.polymarket_recommendation_profile p
+        set attempted_at=now(), next_check_at=now()+interval '5 minutes'
+      from due where p.wallet=due.wallet
+      returning p.wallet,p.attempted_at::text`,
+      [limit],
+    );
+    return result.rows.map((row) => ({ wallet: row.wallet, attemptedAt: row.attempted_at }));
+  }
+
+  async function save(
+    task: Claim,
+    data: {
+      name: string;
+      now: number;
+      coveredFrom: number | null;
+      metrics: RecommendationMetricRow[];
+      markets: Map<string, RecommendationClassification>;
+    },
+  ) {
+    const client = await database.pool.connect();
+    try {
+      await client.query('begin');
+      const landed = await client.query(
+        `update integration.polymarket_recommendation_profile
+          set user_name=coalesce(nullif($3,''),user_name),
+              collected_at=to_timestamp($4), window_day=$5, covered_from=$6, coverage=$7,
+              next_check_at=now()+case when source_priority=0 then interval '4 hours' else interval '12 hours' end
+          where wallet=$1 and attempted_at=$2::timestamptz
+            and next_check_at=attempted_at+interval '5 minutes'`,
+        [
+          task.wallet,
+          task.attemptedAt,
+          data.name.slice(0, 200),
+          data.now / 1000,
+          Math.floor(data.now / (daySeconds * 1000)),
+          data.coveredFrom,
+          data.metrics.every(({ complete }) => complete) ? 'complete' : 'partial',
+        ],
+      );
+      if (landed.rowCount) {
+        await client.query(
+          'delete from integration.polymarket_recommendation_metric where wallet=$1',
+          [task.wallet],
+        );
+        await client.query(
+          `insert into integration.polymarket_recommendation_metric
+             (wallet,days,category,sport,league,market,sport_label,league_label,market_label,
+              complete,sample,last_activity,metrics)
+           select $1, days, category, sport, league, market, "sportLabel", "leagueLabel", "marketLabel",
+                complete,(metrics->>'positions')::int,(metrics->>'lastActivity')::bigint,metrics
+           from jsonb_to_recordset($2::jsonb) as x(days int, category text, sport text, league text,
+                 market text, "sportLabel" text, "leagueLabel" text, "marketLabel" text,
+                 complete boolean, metrics jsonb)`,
+          [task.wallet, JSON.stringify(data.metrics)],
+        );
+        await client.query(
+          `insert into integration.polymarket_recommendation_market (token,classification)
+           select token, classification
+           from jsonb_to_recordset($1::jsonb) as m(token text, classification jsonb)
+           order by token
+           on conflict (token) do update set classification=excluded.classification, observed_at=now()
+           where polymarket_recommendation_market.classification is distinct from excluded.classification`,
+          [
+            JSON.stringify(
+              [...data.markets].map(([token, classification]) => ({ token, classification })),
+            ),
+          ],
+        );
+      }
+      await client.query('commit');
+    } catch (error) {
+      await client.query('rollback');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async function fail(task: Claim) {
+    await database.pool.query(
+      `update integration.polymarket_recommendation_profile
+       set coverage='failed', next_check_at=now()+case when collected_at is null
+                                    then interval '15 minutes' else interval '1 hour' end
+       where wallet=$1 and attempted_at=$2::timestamptz
+         and next_check_at=attempted_at+interval '5 minutes'`,
+      [task.wallet, task.attemptedAt],
+    );
+  }
+
+  async function list(
+    filters: RecommendationListQuery,
+    favorites: PolymarketFavorite[],
+    now = Date.now(),
+  ) {
+    const args = argumentsFor(filters, favorites, now);
+    const [result, choices] = await Promise.all([
+      database.pool.query<{
+        total: number;
+        items: ProfileRow[];
+        candidates: number;
+        complete: number;
+        partial: number;
+        failed: number;
+        pending: number;
+        last_update: Date | null;
+      }>(
+        scopedProfiles +
+          `,
+        filtered as (
+          select * from profiles
+          where ($8='' or strpos(lower(name),$8)>0 or strpos(wallet,$8)>0)
+            and ($9<>'following' or following)
+            and ($9<>'eligible' or (
+              coverage='complete' and sample >= $10 and (metrics->>'units')::numeric>0
+              and (metrics->>'profit')::numeric>0))
+            and ($9='eligible' or $10=0 or sample >= $10)
+            and ($11::bigint=0 or last_activity >= $11::bigint)
+            and ($2='OVERALL' and $3='' and $4='' and $5='' or metrics is not null
+                or $8<>'' or $9='following')
+        ), page as (
+          select wallet,name,coverage,updated_at,covered_from,following,copying,metrics-'curve' metrics,
+                 row_number() over (order by ${orderings[filters.sort]}, wallet) position
+          from filtered
+          order by position limit $12 offset $13
+        )
+        select
+          (select count(*)::int from filtered) as total,
+          (select coalesce(jsonb_agg(to_jsonb(page)-'position' order by position),'[]') from page) items,
+          count(*)::int candidates,
+          count(*) filter(where coverage='complete')::int complete,
+          count(*) filter(where coverage='partial')::int partial,
+          count(*) filter(where coverage='failed')::int failed,
+          count(*) filter(where coverage='pending')::int pending,
+          max(updated_at) last_update
+        from profiles`,
+        [
+          ...args,
+          filters.q.toLocaleLowerCase(),
+          filters.view,
+          filters.minPositions,
+          filters.activeDays ? Math.floor(now / 1000) - filters.activeDays * daySeconds : 0,
+          filters.limit,
+          (filters.page - 1) * filters.limit,
+        ],
+      ),
+      database.pool.query<{ kind: 'sports' | 'leagues' | 'markets'; value: string; label: string }>(
+        `select * from (
+           select 'sports' kind,sport value,min(sport_label) label
+           from integration.polymarket_recommendation_metric
+           where days=$1 and category=$2 and sport<>'' and league='' and market='' group by sport
+           union all
+           select 'leagues',league,min(league_label) from integration.polymarket_recommendation_metric
+           where days=$1 and category=$2 and sport=$3 and league<>'' and market='' group by league
+           union all
+           select 'markets',market,min(market_label) from integration.polymarket_recommendation_metric
+           where days=$1 and category=$2 and sport=$3 and league=$4 and market<>'' group by market
+         ) options order by kind,label,value`,
+        args.slice(0, 4),
+      ),
+    ]);
+    const row = result.rows[0]!;
+    const options = {
+      sports: [] as { value: string; label: string }[],
+      leagues: [] as { value: string; label: string }[],
+      markets: [] as { value: string; label: string }[],
+    };
+    for (const choice of choices.rows)
+      options[choice.kind].push({ value: choice.value, label: choice.label });
+    return {
+      items: row.items.map(itemOf),
+      total: row.total,
+      page: filters.page,
+      coverage: {
+        candidates: row.candidates,
+        complete: row.complete,
+        partial: row.partial,
+        failed: row.failed,
+        pending: row.pending,
+        lastUpdate: row.last_update?.toISOString() ?? null,
+      },
+      options,
+    };
+  }
+
+  async function compare(
+    filters: RecommendationFilters,
+    favorites: PolymarketFavorite[],
+    wallets: string[],
+    now: number,
+  ) {
+    const result = await database.pool.query<ProfileRow>(
+      scopedProfiles +
+        `
+       select wallet,name,coverage,updated_at,covered_from,following,copying,metrics
+         from profiles where wallet=any($8::text[]) order by array_position($8::text[],wallet)`,
+      [...argumentsFor(filters, favorites, now), wallets],
+    );
+    return result.rows.map(itemOf);
+  }
+
+  async function classifyMarkets(tokens: string[]) {
+    const result = await database.pool.query<{
+      token: string;
+      classification: RecommendationClassification;
+    }>(
+      'select token,classification from integration.polymarket_recommendation_market where token=any($1::text[])',
+      [tokens],
+    );
+    return new Map(result.rows.map(({ token, classification }) => [token, classification]));
+  }
+
+  return { seed, requestWallet, claim, save, fail, list, compare, classifyMarkets };
+}
+
+export type PolymarketRecommendationStore = ReturnType<typeof createPolymarketRecommendationStore>;

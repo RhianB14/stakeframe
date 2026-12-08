@@ -92,11 +92,7 @@ const OverviewReport = lazy(() =>
 const PolymarketGlobalPage = lazy(() =>
   import('./polymarket-global.js').then((module) => ({ default: module.PolymarketGlobalPage })),
 );
-const PolymarketRecommendationsPage = lazy(() =>
-  import('./polymarket-global.js').then((module) => ({
-    default: module.PolymarketRecommendationsPage,
-  })),
-);
+const PolymarketRecommendationsPage = lazy(() => import('./polymarket-recommendations.js'));
 const PolymarketTipsterPage = lazy(() =>
   import('./polymarket-global.js').then((module) => ({ default: module.PolymarketTipsterPage })),
 );

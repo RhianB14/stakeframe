@@ -82,6 +82,7 @@ type FavoriteRow = {
   proxy_wallet: string;
   tip_category: PolymarketTipCategory;
   tips_paused: boolean;
+  copy_enabled_at: Date | null;
   user_name: string;
   created_at: Date;
 };
@@ -94,6 +95,7 @@ function favoriteOf(row: FavoriteRow): PolymarketFavorite {
     userName: row.user_name,
     tipCategory: row.tip_category,
     tipsPaused: row.tips_paused,
+    ...(row.copy_enabled_at ? { copyEnabledAt: row.copy_enabled_at.getTime() } : {}),
     createdAt: row.created_at.toISOString(),
   };
 }
@@ -232,7 +234,7 @@ export function createPolymarketAlertsService(database: Database) {
     return read(context, async (client) => {
       const rows = (
         await client.query<FavoriteRow>(
-          `select id,user_id,proxy_wallet,user_name,created_at,tip_category,tips_paused
+          `select id,user_id,proxy_wallet,user_name,created_at,tip_category,tips_paused,copy_enabled_at
              from integration.polymarket_favorite
             where organization_id=${ORG} and user_id=$1
             order by created_at asc, id asc`,
@@ -259,7 +261,7 @@ export function createPolymarketAlertsService(database: Database) {
   async function addFavorite(
     context: OrganizationContext,
     userId: string,
-    input: { proxyWallet: string; userName: string },
+    input: { proxyWallet: string; userName: string; tipsPaused?: boolean | undefined },
   ): Promise<{ favorite: PolymarketFavorite; created: boolean }> {
     // A carteira é canônica em minúsculas ANTES de qualquer consulta: `0xAB` e
     // `0xab` são o mesmo trader, e a chave de dedup depende disso.
@@ -267,7 +269,7 @@ export function createPolymarketAlertsService(database: Database) {
     return write(context, async (client) => {
       const existing = (
         await client.query<FavoriteRow>(
-          `select id,user_id,proxy_wallet,user_name,created_at,tip_category,tips_paused
+          `select id,user_id,proxy_wallet,user_name,created_at,tip_category,tips_paused,copy_enabled_at
              from integration.polymarket_favorite
             where organization_id=${ORG} and user_id=$1 and proxy_wallet=$2
             for update`,
@@ -277,11 +279,11 @@ export function createPolymarketAlertsService(database: Database) {
       if (existing) return { favorite: favoriteOf(existing), created: false };
       const inserted = (
         await client.query<{ id: string }>(
-          `insert into integration.polymarket_favorite (user_id,proxy_wallet,user_name)
-           values($1,$2,$3)
+          `insert into integration.polymarket_favorite (user_id,proxy_wallet,user_name,tips_paused)
+           values($1,$2,$3,$4)
            on conflict (organization_id,user_id,proxy_wallet) do nothing
            returning id`,
-          [userId, wallet, input.userName.slice(0, 200)],
+          [userId, wallet, input.userName.slice(0, 200), input.tipsPaused ?? false],
         )
       ).rows[0];
       if (!inserted) {
@@ -289,7 +291,7 @@ export function createPolymarketAlertsService(database: Database) {
         // A releitura devolve o registro real em vez de inventar um erro.
         const row = (
           await client.query<FavoriteRow>(
-            `select id,user_id,proxy_wallet,user_name,created_at,tip_category,tips_paused
+            `select id,user_id,proxy_wallet,user_name,created_at,tip_category,tips_paused,copy_enabled_at
                from integration.polymarket_favorite
               where organization_id=${ORG} and user_id=$1 and proxy_wallet=$2`,
             [userId, wallet],
@@ -299,7 +301,7 @@ export function createPolymarketAlertsService(database: Database) {
       }
       const row = (
         await client.query<FavoriteRow>(
-          `select id,user_id,proxy_wallet,user_name,created_at,tip_category,tips_paused
+          `select id,user_id,proxy_wallet,user_name,created_at,tip_category,tips_paused,copy_enabled_at
              from integration.polymarket_favorite
             where organization_id=${ORG} and user_id=$1 and proxy_wallet=$2`,
           [userId, wallet],
@@ -315,12 +317,13 @@ export function createPolymarketAlertsService(database: Database) {
     context: OrganizationContext,
     userId: string,
     wallet: string,
-    category: PolymarketTipCategory,
+    category: PolymarketTipCategory | null,
     paused?: boolean,
   ) {
     return write(context, async (client) => {
       const result = await client.query(
-        `update integration.polymarket_favorite set tip_category=$3, tips_paused=coalesce($4, tips_paused)
+        `update integration.polymarket_favorite set tip_category=coalesce($3, tip_category), tips_paused=coalesce($4, tips_paused),
+           copy_enabled_at=case when $4=false and tips_paused then clock_timestamp() else copy_enabled_at end
          where organization_id=${ORG} and user_id=$1 and proxy_wallet=$2`,
         [userId, wallet.toLowerCase(), category, paused ?? null],
       );

@@ -3053,6 +3053,7 @@
             "enum": ["ALL", "SPORTS", "ESPORTS", "SPORTS_AND_ESPORTS"]
           },
           "tipsPaused": { "type": "boolean" },
+          "copyEnabledAt": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -3064,7 +3065,10 @@
       },
       "PolymarketFavoriteRequestInput": {
         "type": "object",
-        "properties": { "proxyWallet": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" } },
+        "properties": {
+          "proxyWallet": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" },
+          "tipsPaused": { "type": "boolean" }
+        },
         "required": ["proxyWallet"],
         "additionalProperties": false
       },
@@ -9160,6 +9164,7 @@
             "enum": ["ALL", "SPORTS", "ESPORTS", "SPORTS_AND_ESPORTS"]
           },
           "tipsPaused": { "type": "boolean" },
+          "copyEnabledAt": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
           "createdAt": {
             "type": "string",
             "format": "date-time",
@@ -9171,7 +9176,10 @@
       },
       "PolymarketFavoriteRequest": {
         "type": "object",
-        "properties": { "proxyWallet": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" } },
+        "properties": {
+          "proxyWallet": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" },
+          "tipsPaused": { "type": "boolean" }
+        },
         "required": ["proxyWallet"],
         "additionalProperties": false
       },
@@ -21249,6 +21257,833 @@
             }
           },
           "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/polymarket/recommendations": {
+      "get": {
+        "operationId": "listPolymarketRecommendations",
+        "summary": "Listar históricos calculados de tipsters da Polymarket",
+        "tags": ["Integrações"],
+        "parameters": [
+          {
+            "schema": {
+              "default": "OVERALL",
+              "type": "string",
+              "enum": ["OVERALL", "SPORTS", "ESPORTS"]
+            },
+            "in": "query",
+            "name": "category",
+            "required": false
+          },
+          {
+            "schema": { "default": 30, "type": "number" },
+            "in": "query",
+            "name": "days",
+            "required": false
+          },
+          {
+            "schema": { "default": "", "type": "string", "maxLength": 100 },
+            "in": "query",
+            "name": "sport",
+            "required": false
+          },
+          {
+            "schema": { "default": "", "type": "string", "maxLength": 100 },
+            "in": "query",
+            "name": "league",
+            "required": false
+          },
+          {
+            "schema": { "default": "", "type": "string", "maxLength": 100 },
+            "in": "query",
+            "name": "market",
+            "required": false
+          },
+          {
+            "schema": { "default": "", "type": "string", "maxLength": 100 },
+            "in": "query",
+            "name": "q",
+            "required": false
+          },
+          {
+            "schema": {
+              "default": "eligible",
+              "type": "string",
+              "enum": ["eligible", "all", "following"]
+            },
+            "in": "query",
+            "name": "view",
+            "required": false
+          },
+          {
+            "schema": {
+              "default": "consistency",
+              "type": "string",
+              "enum": [
+                "consistency",
+                "units",
+                "roi",
+                "profit",
+                "drawdown",
+                "concentration",
+                "positions",
+                "activity"
+              ]
+            },
+            "in": "query",
+            "name": "sort",
+            "required": false
+          },
+          {
+            "schema": { "default": 20, "type": "integer", "minimum": 0, "maximum": 1000 },
+            "in": "query",
+            "name": "minPositions",
+            "required": false
+          },
+          {
+            "schema": { "default": 0, "type": "integer", "minimum": 0, "maximum": 60 },
+            "in": "query",
+            "name": "activeDays",
+            "required": false
+          },
+          {
+            "schema": { "default": 1, "type": "integer", "minimum": 1, "maximum": 10000 },
+            "in": "query",
+            "name": "page",
+            "required": false
+          },
+          {
+            "schema": { "default": 30, "type": "integer", "minimum": 1, "maximum": 100 },
+            "in": "query",
+            "name": "limit",
+            "required": false
+          }
+        ],
+        "security": [{ "localOwnerSession": [] }, { "secureOwnerSession": [] }],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "wallet": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" },
+                          "name": { "type": "string" },
+                          "coverage": {
+                            "type": "string",
+                            "enum": ["pending", "complete", "partial", "failed"]
+                          },
+                          "updatedAt": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          "coveredFrom": {
+                            "nullable": true,
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "following": { "type": "boolean" },
+                          "copying": { "type": "boolean" },
+                          "metrics": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "positions": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "profit": { "type": "number" },
+                              "invested": { "type": "number", "minimum": 0 },
+                              "roi": { "nullable": true, "type": "number" },
+                              "units": { "type": "number" },
+                              "drawdown": { "type": "number", "minimum": 0 },
+                              "positiveWeeks": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "activeWeeks": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "bestShare": { "nullable": true, "type": "number" },
+                              "lastActivity": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "curve": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "at": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "units": { "type": "number" }
+                                  },
+                                  "required": ["at", "units"],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": [
+                              "positions",
+                              "profit",
+                              "invested",
+                              "roi",
+                              "units",
+                              "drawdown",
+                              "positiveWeeks",
+                              "activeWeeks",
+                              "bestShare",
+                              "lastActivity"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "wallet",
+                          "name",
+                          "coverage",
+                          "updatedAt",
+                          "coveredFrom",
+                          "following",
+                          "copying",
+                          "metrics"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "total": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                    "page": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "exclusiveMinimum": true,
+                      "maximum": 9007199254740991
+                    },
+                    "coverage": {
+                      "type": "object",
+                      "properties": {
+                        "candidates": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "complete": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "partial": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                        "failed": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                        "pending": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                        "lastUpdate": {
+                          "nullable": true,
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        }
+                      },
+                      "required": [
+                        "candidates",
+                        "complete",
+                        "partial",
+                        "failed",
+                        "pending",
+                        "lastUpdate"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "options": {
+                      "type": "object",
+                      "properties": {
+                        "sports": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "value": { "type": "string" },
+                              "label": { "type": "string" }
+                            },
+                            "required": ["value", "label"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "leagues": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "value": { "type": "string" },
+                              "label": { "type": "string" }
+                            },
+                            "required": ["value", "label"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "markets": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "value": { "type": "string" },
+                              "label": { "type": "string" }
+                            },
+                            "required": ["value", "label"],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": ["sports", "leagues", "markets"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": ["items", "total", "page", "coverage", "options"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/polymarket/recommendations/lookup": {
+      "post": {
+        "operationId": "queuePolymarketRecommendationLookup",
+        "summary": "Solicitar análise de uma carteira pública",
+        "tags": ["Integrações"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": { "wallet": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" } },
+                "required": ["wallet"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "security": [{ "localOwnerSession": [] }, { "secureOwnerSession": [] }],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "queued": { "type": "boolean" } },
+                  "required": ["queued"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/polymarket/recommendations/{proxyWallet}/copy": {
+      "put": {
+        "operationId": "setPolymarketRecommendationCopy",
+        "summary": "Ativar ou pausar a cópia de um tipster acompanhado",
+        "tags": ["Integrações"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": { "active": { "type": "boolean" } },
+                "required": ["active"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" },
+            "in": "path",
+            "name": "proxyWallet",
+            "required": true
+          }
+        ],
+        "security": [{ "localOwnerSession": [] }, { "secureOwnerSession": [] }],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "active": { "type": "boolean" } },
+                  "required": ["active"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/polymarket/recommendations/compare": {
+      "get": {
+        "operationId": "comparePolymarketRecommendations",
+        "summary": "Comparar o histórico público e as execuções reais em até três carteiras",
+        "tags": ["Integrações"],
+        "parameters": [
+          {
+            "schema": {
+              "default": "OVERALL",
+              "type": "string",
+              "enum": ["OVERALL", "SPORTS", "ESPORTS"]
+            },
+            "in": "query",
+            "name": "category",
+            "required": false
+          },
+          {
+            "schema": { "default": 30, "type": "number" },
+            "in": "query",
+            "name": "days",
+            "required": false
+          },
+          {
+            "schema": { "default": "", "type": "string", "maxLength": 100 },
+            "in": "query",
+            "name": "sport",
+            "required": false
+          },
+          {
+            "schema": { "default": "", "type": "string", "maxLength": 100 },
+            "in": "query",
+            "name": "league",
+            "required": false
+          },
+          {
+            "schema": { "default": "", "type": "string", "maxLength": 100 },
+            "in": "query",
+            "name": "market",
+            "required": false
+          },
+          {
+            "schema": { "type": "string", "pattern": "^0x[0-9a-f]{40}(?:,0x[0-9a-f]{40}){0,2}$" },
+            "in": "query",
+            "name": "wallets",
+            "required": true
+          }
+        ],
+        "security": [{ "localOwnerSession": [] }, { "secureOwnerSession": [] }],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "wallet": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" },
+                          "name": { "type": "string" },
+                          "coverage": {
+                            "type": "string",
+                            "enum": ["pending", "complete", "partial", "failed"]
+                          },
+                          "updatedAt": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          "coveredFrom": {
+                            "nullable": true,
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "following": { "type": "boolean" },
+                          "copying": { "type": "boolean" },
+                          "metrics": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "positions": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "profit": { "type": "number" },
+                              "invested": { "type": "number", "minimum": 0 },
+                              "roi": { "nullable": true, "type": "number" },
+                              "units": { "type": "number" },
+                              "drawdown": { "type": "number", "minimum": 0 },
+                              "positiveWeeks": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "activeWeeks": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "bestShare": { "nullable": true, "type": "number" },
+                              "lastActivity": {
+                                "nullable": true,
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "curve": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "at": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "units": { "type": "number" }
+                                  },
+                                  "required": ["at", "units"],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": [
+                              "positions",
+                              "profit",
+                              "invested",
+                              "roi",
+                              "units",
+                              "drawdown",
+                              "positiveWeeks",
+                              "activeWeeks",
+                              "bestShare",
+                              "lastActivity"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "bot": {
+                            "type": "object",
+                            "properties": {
+                              "signals": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "confirmed": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "rejected": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "reasons": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "reason": { "type": "string" },
+                                    "count": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "exclusiveMinimum": true,
+                                      "maximum": 9007199254740991
+                                    }
+                                  },
+                                  "required": ["reason", "count"],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "oddsSamples": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "meanSignalOdd": { "nullable": true, "type": "number" },
+                              "meanExecutedOdd": { "nullable": true, "type": "number" },
+                              "meanOddChange": { "nullable": true, "type": "number" },
+                              "latencySamples": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "meanLatencySeconds": { "nullable": true, "type": "number" },
+                              "realizedCount": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "realizedPnl": { "nullable": true, "type": "number" },
+                              "knownEntryFees": {
+                                "nullable": true,
+                                "type": "number",
+                                "minimum": 0
+                              },
+                              "feeSamples": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "signals",
+                              "confirmed",
+                              "rejected",
+                              "reasons",
+                              "oddsSamples",
+                              "meanSignalOdd",
+                              "meanExecutedOdd",
+                              "meanOddChange",
+                              "latencySamples",
+                              "meanLatencySeconds",
+                              "realizedCount",
+                              "realizedPnl",
+                              "knownEntryFees",
+                              "feeSamples"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "wallet",
+                          "name",
+                          "coverage",
+                          "updatedAt",
+                          "coveredFrom",
+                          "following",
+                          "copying",
+                          "metrics",
+                          "bot"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": ["items"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "409": {
             "description": "Default Response",
             "content": {
               "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }

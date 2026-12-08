@@ -1,0 +1,173 @@
+.recommendations-workspace {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.recommendation-toolbar,
+.recommendation-data,
+.recommendation-pagination,
+.recommendation-selection {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.recommendation-search,
+.recommendation-actions,
+.recommendation-selection > div,
+.recommendation-trader {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.recommendation-search {
+  flex: 0 1 28rem;
+}
+
+.recommendation-search input {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+
+.recommendation-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 0.75rem;
+}
+
+.recommendation-filters label,
+.recommendation-pagination label {
+  display: grid;
+  gap: 0.25rem;
+  font-size: 0.8rem;
+}
+
+.recommendation-filters select {
+  width: 100%;
+  min-width: 0;
+}
+
+.recommendation-data {
+  align-items: flex-start;
+  font-size: 0.85rem;
+}
+
+.recommendation-data details {
+  max-width: 46rem;
+  font-size: 0.8rem;
+}
+
+.recommendation-data summary {
+  cursor: pointer;
+}
+
+.recommendation-selection,
+.recommendation-detail {
+  border: 1px solid #3a3d44;
+  border-radius: 6px;
+  padding: 0.8rem;
+}
+
+.recommendation-feedback,
+.recommendation-empty {
+  margin: 0;
+}
+
+.recommendation-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.recommendation-table {
+  min-width: 64rem;
+}
+
+.recommendation-table td,
+.recommendation-table th {
+  white-space: nowrap;
+}
+
+.recommendation-table td:first-child {
+  min-width: 13rem;
+}
+
+.recommendation-table td:last-child {
+  min-width: 13rem;
+}
+
+.recommendation-trader {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+}
+
+.recommendation-identity {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  min-width: 0;
+}
+
+.recommendation-identity a {
+  color: inherit;
+  font-weight: 650;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.recommendation-identity :is(time, small) {
+  font-size: var(--text-xs);
+}
+
+.recommendation-coverage.is-complete {
+  color: #9bd58b;
+}
+
+.recommendation-coverage:is(.is-partial, .is-failed) {
+  color: #ffca77;
+}
+
+.recommendation-comparison {
+  display: grid;
+  gap: 0.8rem;
+  min-width: 0;
+}
+
+.recommendation-chart {
+  min-width: 0;
+}
+
+.recommendation-comparison-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.6rem;
+}
+
+.recommendation-detail dl {
+  display: grid;
+  gap: 0.45rem;
+  font-size: 0.8rem;
+}
+
+.recommendation-detail dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.recommendation-detail dd {
+  text-align: right;
+  margin: 0;
+}
+
+.dialog-content:has(.recommendation-comparison) {
+  width: min(96vw, 68rem);
+}
+
+.recommendation-confirm-wallet {
+  overflow-wrap: anywhere;
+}
