@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { relayerApiKey } from '@polymarket/client';
+import { syncBankrollMovements } from './polymarket-executor-bankroll.mjs';
 import { redeemWinningEntries } from './polymarket-executor-redemption.mjs';
 import { listMarketOrderAttempts } from './polymarket-executor-orders.mjs';
 import { executeCopyIntent, reconcileCopyIntent } from './polymarket-executor-copy.mjs';
@@ -11,6 +12,7 @@ export async function createTradingExecutor(credentialFile, journal) {
   let redemptionClient;
   let nextRedemptionCheck = 0;
   return {
+    syncBankroll: (bankroll, window) => syncBankrollMovements(client, bankroll, window),
     async redeem(entries) {
       if (Date.now() < nextRedemptionCheck || !entries.some((entry) => entry.pnl === undefined))
         return;
@@ -23,7 +25,10 @@ export async function createTradingExecutor(credentialFile, journal) {
           if (error.code === 'ENOENT') return null;
           throw error;
         });
-        if (!config) return;
+        if (!config) {
+          await redeemWinningEntries(client, journal, entries, undefined, { submit: false });
+          return;
+        }
         const { key, address } = JSON.parse(config);
         if (
           typeof key !== 'string' ||

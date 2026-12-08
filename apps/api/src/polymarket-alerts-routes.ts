@@ -94,6 +94,7 @@ export function registerPolymarketAlertsRoutes(
 ) {
   const marketTags = createPolymarketMarketTags();
   const contexts = new WeakMap<FastifyRequest, OrganizationContext>();
+  const executorRequests = new WeakSet<FastifyRequest>();
   const errors = {
     400: apiErrorSchema,
     401: apiErrorSchema,
@@ -133,6 +134,7 @@ export function registerPolymarketAlertsRoutes(
     );
     if (!context) return sendApiError(request, reply, 401, 'UNAUTHENTICATED');
     contexts.set(request, context);
+    executorRequests.add(request);
   };
 
   const execute = async (
@@ -320,6 +322,7 @@ export function registerPolymarketAlertsRoutes(
       service!.paperState(
         contexts.get(request)!,
         polymarketPaperStateUpdateSchema.parse(request.body),
+        executorRequests.has(request),
       ),
   );
 

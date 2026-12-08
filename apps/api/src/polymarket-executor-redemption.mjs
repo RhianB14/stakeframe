@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, open, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  fetchTokenReferences,
   fetchTransaction,
   listActivity,
   listPositions,
@@ -15,9 +16,102 @@ async function append(file, record) {
 }
 
 const positionPrecision = 0.0001;
-const redemptionActions = { fetchTransaction, listActivity, listPositions, redeemPositions };
+const redemptionActions = {
+  fetchTokenReferences,
+  fetchTransaction,
+  listActivity,
+  listPositions,
+  redeemPositions,
+};
 
-export async function redeemWinningEntries(client, journal, entries, actions = redemptionActions) {
+const hashPattern = /^0x[\da-f]{64}$/i;
+
+function settlePayment(group, payment) {
+  const shares = group.reduce((total, row) => total + row.shares, 0);
+  const amount = Number(payment.amount);
+  if (
+    !shares ||
+    !Number.isFinite(amount) ||
+    amount <= 0 ||
+    amount + positionPrecision < shares ||
+    !Number.isSafeInteger(payment.timestamp) ||
+    !hashPattern.test(payment.transactionHash) ||
+    group.some(({ entry }) => payment.timestamp < (entry.executedAt ?? entry.at ?? 0))
+  )
+    return false;
+
+  const payoutPerShare = Math.min(1, amount / shares);
+  for (const row of group) {
+    const received = (row.entry.exit?.proceeds ?? 0) + row.shares * payoutPerShare;
+    Object.assign(row.entry, {
+      settledAt: payment.timestamp,
+      settlementLoggedAt: Date.now(),
+      received,
+      pnl: received - row.entry.stake,
+      redemptionTx: payment.transactionHash,
+    });
+  }
+  return true;
+}
+
+async function reconcileWalletRedemptions(client, entries, groups, actions) {
+  const options = () => ({ signal: AbortSignal.timeout(5000) });
+  const activity = await actions
+    .listActivity(
+      client,
+      {
+        user: client.account.wallet,
+        type: ['REDEEM'],
+        pageSize: 1000,
+      },
+      options(),
+    )
+    .firstPage();
+  const used = new Set(entries.map((entry) => entry.redemptionTx?.toLowerCase()).filter(Boolean));
+  const payments = activity.items.filter(
+    (row) =>
+      row.type === 'REDEEM' &&
+      !row.isCombo &&
+      !used.has(row.transactionHash?.toLowerCase()) &&
+      Number(row.amount) > 0 &&
+      hashPattern.test(row.transactionHash),
+  );
+  if (!payments.length) return;
+
+  const assets = [...groups.keys()].filter((token) => /^\d{1,78}$/.test(token));
+  for (let index = 0; index < assets.length; index += 50) {
+    const references = await actions.fetchTokenReferences(
+      client,
+      { assetIds: assets.slice(index, index + 50) },
+      options(),
+    );
+    for (const reference of references) {
+      if (!reference.resolved || Number(reference.finalPrice) !== 1) continue;
+      const group = groups.get(reference.assetId);
+      if (!group) continue;
+      const cutoff = Math.max(...group.map(({ entry }) => entry.executedAt ?? entry.at ?? 0));
+      const payment = payments.find(
+        (row) =>
+          row.timestamp >= cutoff &&
+          row.conditionId?.toLowerCase() === reference.conditionId.toLowerCase() &&
+          !used.has(row.transactionHash.toLowerCase()) &&
+          (row.outcomeIndex === undefined || row.outcomeIndex === reference.outcomeIndex),
+      );
+      if (payment && settlePayment(group, payment)) {
+        groups.delete(reference.assetId);
+        used.add(payment.transactionHash.toLowerCase());
+      }
+    }
+  }
+}
+
+export async function redeemWinningEntries(
+  client,
+  journal,
+  entries,
+  actions = redemptionActions,
+  { submit = true } = {},
+) {
   const groups = new Map();
   for (const entry of entries) {
     if (entry.pnl !== undefined) continue;
@@ -26,6 +120,13 @@ export async function redeemWinningEntries(client, journal, entries, actions = r
     const group = groups.get(entry.token) ?? [];
     group.push({ entry, shares });
     groups.set(entry.token, group);
+  }
+  if (!groups.size) return;
+  // Reconcile wallet-side redemptions before looking for positions still held.
+  try {
+    await reconcileWalletRedemptions(client, entries, groups, actions);
+  } catch {
+    console.warn('ATIVIDADE_DE_RESGATE_INDISPONIVEL');
   }
   if (!groups.size) return;
   await mkdir(journal, { recursive: true, mode: 0o700 });
@@ -74,23 +175,10 @@ export async function redeemWinningEntries(client, journal, entries, actions = r
           row.transactionHash.toLowerCase() === result.transactionHash.toLowerCase(),
       );
       const tracked = group.filter(({ entry }) => record.orderIds.includes(entry.orderId));
-      const trackedShares = tracked.reduce((sum, row) => sum + row.shares, 0);
-      const actualPayout = Number(payment?.amount);
-      if (!payment || !(actualPayout > 0) || actualPayout + positionPrecision < trackedShares)
-        continue;
-      const payoutPerShare = Math.min(1, actualPayout / trackedShares);
-      const settledAt = payment.timestamp;
-      for (const { entry, shares } of tracked) {
-        const received = (entry.exit?.proceeds ?? 0) + shares * payoutPerShare;
-        Object.assign(entry, {
-          settledAt,
-          received,
-          pnl: received - entry.stake,
-          redemptionTx: result.transactionHash,
-        });
-      }
+      if (payment) settlePayment(tracked, payment);
       continue;
     }
+    if (!submit) continue;
     positions ??= (
       await actions
         .listPositions(
@@ -123,7 +211,12 @@ export async function redeemWinningEntries(client, journal, entries, actions = r
       // A timeout after submission is ambiguous. Preserve the original attempt.
       await append(file, { status: 'submitting', orderIds });
       const result = await actions.redeemPositions(client, { conditionId: position.conditionId });
-      await append(file, { status: 'submitted', orderIds, transactionId: result.transactionId });
+      await append(file, {
+        status: 'submitted',
+        orderIds,
+        conditionId: position.conditionId,
+        transactionId: result.transactionId,
+      });
     } finally {
       await file.close();
     }

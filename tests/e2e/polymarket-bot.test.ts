@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { enabledProduct } from './product-fixtures.js';
+import { bet, enabledProduct, fixture } from './product-fixtures.js';
 
 test('copies a full trader exit using book bids without replaying partial fills after reload', async ({
   page,
@@ -259,6 +259,45 @@ test('shows the independent Polymarket bankroll and general currency selector', 
   await expect(currency).toHaveValue('USD');
 });
 
+test('shows imported cash movements in the Polymarket bankroll', async ({ page }) => {
+  await enabledProduct(page);
+  const at = Date.now() - 60_000;
+  await page.route('**/api/v1/polymarket/paper-state', (route) =>
+    route.fulfill({
+      json: {
+        revision: 1,
+        state: {
+          settings: {},
+          startedAt: null,
+          entries: [],
+          bankroll: {
+            initial: 423.12,
+            sync: { wallet: '0x' + '1'.repeat(40), from: at, checkedAt: Date.now() },
+            movements: [
+              {
+                id: '10000000-0000-4000-8000-000000000010',
+                kind: 'deposit',
+                amount: 25.125,
+                at,
+                transactionHash: '0x' + '2'.repeat(64),
+              },
+            ],
+          },
+        },
+      },
+    }),
+  );
+
+  await page.goto('/#finance');
+  await page.getByRole('button', { name: 'Polymarket', exact: true }).click();
+  await expect(page.getByText(/Depósitos e saques sincronizados/)).toBeVisible();
+  await expect(page.getByText(/Saldo inicial.*423,12 USDC/)).toBeVisible();
+  await expect(page.getByRole('row', { name: /Depósito · Polymarket/ })).toContainText(
+    '25,125 USDC',
+  );
+  await expect(page.getByRole('button', { name: 'Registrar depósito' })).toHaveCount(0);
+});
+
 test('shows native USDC in the results wallet card', async ({ page }) => {
   await enabledProduct(page);
   const address = '0x' + '1'.repeat(40);
@@ -278,7 +317,12 @@ test('shows native USDC in the results wallet card', async ({ page }) => {
 test('shows confirmed real purchases in Apostas and updates the same row after cashout', async ({
   page,
 }) => {
-  await enabledProduct(page);
+  await enabledProduct(page, fixture(), [
+    {
+      ...bet,
+      selections: bet.selections.map((selection) => ({ ...selection, event: 'Norte × Sul' })),
+    },
+  ]);
   const at = Date.now() - 60_000;
   let annotations = {};
   let result: { pnl?: number; settledAt?: number } = {};
@@ -327,23 +371,27 @@ test('shows confirmed real purchases in Apostas and updates the same row after c
   await expect(page.getByRole('row', { name: /Aurora.*alpha_odds/ })).toContainText('Em aberto');
 
   await page.goto('/#bets');
-  const row = page.getByRole('table').getByRole('row', { name: /Aurora.*Feita pelo bot/ });
+  const history = page.getByRole('region', {
+    name: /Tabela do histórico de apostas|Bet history table/,
+  });
+  const row = history.getByRole('row', { name: /Aurora.*Feita pelo bot/ });
   await expect(row).toHaveCount(1);
+  await expect(history.getByRole('row', { name: /Norte × Sul/ })).toHaveCount(1);
   await expect(row).toContainText('Em aberto');
-  await expect(row).toContainText('2,25');
+  await expect(row.locator('[title="Odd do tipster 2,25"]')).toHaveText('2,00');
   await expect(row).not.toContainText('2,5 s');
   result = { pnl: 1, settledAt: Date.now() };
   await expect(row).toContainText('Cashout');
-  await expect(row).toContainText(/6,00.*1,00/);
+  await expect(row).toContainText(/1,00.*6,00/);
   await expect(row).toHaveCount(1);
 
-  await row.getByRole('button', { name: 'Editar' }).click();
+  await row.getByRole('button', { name: /Editar aposta do bot/ }).click();
   await page.getByRole('textbox', { name: 'Nome para exibição' }).fill('Aurora · Série final');
   await page.getByRole('textbox', { name: 'Esporte' }).fill('Basquete');
   await page.getByRole('textbox', { name: 'Observações' }).fill('Revisada');
   await page.getByRole('button', { name: 'Salvar alterações' }).click();
   const edited = page.getByRole('row', { name: /Aurora · Série final.*Feita pelo bot/ });
-  await expect(edited).toContainText(/Basquete.*Cashout.*6,00.*1,00/);
+  await expect(edited).toContainText(/Basquete.*Cashout.*1,00.*6,00/);
   await page.reload();
   await expect(edited).toContainText('Revisada');
 

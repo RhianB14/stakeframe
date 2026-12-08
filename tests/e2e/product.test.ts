@@ -2699,6 +2699,39 @@ test('closes the Mini App after saving without waiting for Telegram sync', async
     .toBe(true);
 });
 
+test('saves an incomplete Telegram draft without sending a confirmation', async ({ page }) => {
+  await enabledProduct(page);
+  const detail = importFixture();
+  const patches: unknown[] = [];
+  let confirmations = 0;
+  await importRoutes(page, detail);
+  await page.route(`**/api/v1/imports/${importId}`, (route) => {
+    if (route.request().method() === 'PATCH') {
+      patches.push(route.request().postDataJSON());
+      detail.item.version = 3;
+      return route.fulfill({ json: { version: 3 } });
+    }
+    return route.fulfill({ json: detail });
+  });
+  await page.route(`**/api/v1/imports/${importId}/confirm`, (route) => {
+    confirmations += 1;
+    return route.fulfill({ status: 500, json: {} });
+  });
+  await page.addInitScript(() => {
+    (window as unknown as { Telegram: unknown }).Telegram = {
+      WebApp: { initData: 'stub-initdata' },
+    };
+  });
+  await page.goto(`/miniapp#miniapp?import=${importId}`);
+  await page.getByText('Dinheiro real', { exact: true }).click();
+  await page.getByLabel('Valor apostado (R$)', { exact: true }).fill('');
+  await page.getByRole('button', { name: 'Salvar rascunho' }).click();
+  await expect(page.getByRole('heading', { name: 'Alterações salvas' })).toBeVisible();
+  expect(patches).toHaveLength(1);
+  expect(patches[0]).toMatchObject({ version: 2, betOrigin: 'real', stake: null });
+  expect(confirmations).toBe(0);
+});
+
 test('opens the status section from the Telegram button and liquidates for real (R7)', async ({
   page,
 }) => {

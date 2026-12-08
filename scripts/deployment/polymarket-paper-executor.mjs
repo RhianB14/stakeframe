@@ -18,6 +18,7 @@ const trading = process.env.POLYMARKET_ORDER_JOURNAL
   : null;
 let tradingExecutor;
 let checkedAt = 0;
+let bankrollCheckedAt = 0;
 const once = process.argv.includes('--once');
 
 function batches(values, size = 250) {
@@ -110,6 +111,7 @@ async function tick(token) {
   const current = { ...snapshot.state, settings: { ...defaults, ...snapshot.state.settings } };
   let state = current;
   let trades = [];
+  let bankrollSync;
   const now = Date.now();
   if (trading) {
     const real = current.real ?? { requestedAt: null, entries: [] };
@@ -134,7 +136,10 @@ async function tick(token) {
           balance > 0 &&
           real.requestedAt === null &&
           !real.entries.length
-            ? { bankroll: { movements: [], ...state.bankroll, initial: balance } }
+            ? {
+                bankroll: { movements: [], ...state.bankroll, initial: balance },
+                settings: { ...state.settings, bankrollImportFrom: Date.now() + 1 },
+              }
             : {}),
         };
       } catch {
@@ -144,6 +149,17 @@ async function tick(token) {
           real: { ...real, checkedAt: 0, buyingPower: 0, issue: 'Carteira indisponível.' },
         };
       }
+    }
+    if (
+      tradingExecutor &&
+      state.bankroll?.initial !== undefined &&
+      now - bankrollCheckedAt >= 60_000
+    ) {
+      bankrollCheckedAt = now;
+      bankrollSync = tradingExecutor.syncBankroll(state.bankroll, {
+        now: Date.now(),
+        from: state.settings.bankrollImportFrom,
+      });
     }
     if (tradingExecutor && state.real) {
       const realState = state.real;
@@ -345,6 +361,12 @@ async function tick(token) {
         ].slice(-500),
       };
     }
+  }
+  if (bankrollSync) {
+    const bankroll = await bankrollSync;
+    if (bankroll.sync.issue === 'unavailable')
+      console.warn('MOVIMENTACOES_POLYMARKET_INDISPONIVEIS');
+    state = { ...state, bankroll };
   }
   if (state === current || JSON.stringify(state) === JSON.stringify(current)) return;
   const saved = await request('/paper-state', token, { revision: snapshot.revision, state }, 'PUT');

@@ -476,20 +476,35 @@ export function BetForm({
 }) {
   const [bookmakerId, setBookmaker] = useState(
     bet?.bookmakerId ??
+      review?.bet?.bookmakerId ??
       review?.bookmakerOverrideId ??
       (review?.matches.conflict
         ? ''
         : (review?.matches.captionBookmakerId ?? review?.matches.extractedBookmakerId ?? '')),
   );
   const [tipsterId, setTipster] = useState(
-    bet?.tipsterId ?? review?.tipsterOverrideId ?? review?.matches.tipsterId ?? '',
+    bet?.tipsterId ??
+      review?.bet?.tipsterId ??
+      review?.tipsterOverrideId ??
+      review?.matches.tipsterId ??
+      '',
   );
   const [stake, setStake] = useState(
-    bet?.stake ?? review?.stakeOverride ?? review?.extraction?.stake ?? initialStake ?? '',
+    bet?.stake ??
+      review?.bet?.stake ??
+      review?.stakeOverride ??
+      review?.extraction?.stake ??
+      initialStake ??
+      '',
   );
   const [stakeUnitsDraft, setStakeUnitsDraft] = useState<string | null>(null);
   const [odds, setOdds] = useState(
-    bet?.odds ?? review?.oddsOverride ?? review?.extraction?.odds ?? initialOdds ?? '',
+    bet?.odds ??
+      review?.bet?.odds ??
+      review?.oddsOverride ??
+      review?.extraction?.odds ??
+      initialOdds ??
+      '',
   );
   const [boostEnabled, setBoostEnabled] = useState(false);
   const [boostedOdds, setBoostedOdds] = useState('');
@@ -514,7 +529,10 @@ export function BetForm({
   }, [manualBetStep, placedAt, referenceLayout, stake, workspace.units]);
   const reviewSelections = review?.selectionOverrides.length
     ? review.selectionOverrides
-    : (review?.extraction?.selections ?? []).map(({ event, market, selection }) => ({
+    : (review?.bet?.selections.length
+        ? review.bet.selections
+        : (review?.extraction?.selections ?? [])
+      ).map(({ event, market, selection }) => ({
         event,
         market,
         selection,

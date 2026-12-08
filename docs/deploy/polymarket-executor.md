@@ -44,7 +44,7 @@ desatualizadas.
 ## Execução real
 
 A unidade padrão inicia em simulação. Para instalar o modo real, copie
-`polymarket-executor-{runtime,copy,orders,wallet}.mjs` de `apps/api/src` para o
+`polymarket-executor-{runtime,bankroll,copy,orders,wallet,redemption}.mjs` de `apps/api/src` para o
 bundle e inclua as dependências de runtime do SDK e do assinador.
 
 Monte o arquivo privado `trading-wallet` no diretório de credenciais do
@@ -53,6 +53,14 @@ Monte um diretório privado, persistente e gravável para o registro das
 tentativas e aponte `POLYMARKET_ORDER_JOURNAL` para ele. Preserve esse registro
 entre reinícios. Use `polymarket-executor-preflight.mjs` para conferir a
 autenticação na VPS antes de ativar no painel.
+
+Publique a API com o contrato de sincronização da banca antes de atualizar o
+bundle do executor. Com um saldo inicial registrado, o executor consulta os
+depósitos e saques da carteira a cada minuto, inclusive com o modo real
+pausado. A importação começa após a data de referência do saldo inicial.
+Para contas antigas sem essa referência, a primeira consulta define o início
+da importação. Os lançamentos anteriores permanecem no histórico e o saldo
+inicial é preservado.
 
 O modo real registra compras e vendas depois da confirmação de liquidação.
 A venda segue a saída total do tipster, respeitando o preço mínimo configurado.
