@@ -45,13 +45,9 @@ function positionText(row: Position) {
 }
 
 export function paperTelegramMessages(state: Snapshot, now: number) {
-  const messages = telegramMessages(state.entries, state.settings, state.startedAt, now, false);
-  if (state.real) {
-    messages.push(
-      ...telegramMessages(state.real.entries, state.settings, state.real.requestedAt, now, true),
-    );
-  }
-  return messages;
+  return state.real
+    ? telegramMessages(state.real.entries, state.settings, state.real.requestedAt, now)
+    : [];
 }
 
 function telegramMessages(
@@ -59,13 +55,12 @@ function telegramMessages(
   settings: Snapshot['settings'],
   startedAt: number | null,
   now: number,
-  real: boolean,
 ) {
   const positions = entries.filter((row) => !row.reason);
-  const mode = real ? 'Dinheiro real' : 'Modo teste';
-  const scope = real ? 'real:' : '';
+  const mode = 'Dinheiro real';
+  const scope = 'real:';
   const closed = positions.filter((row) => row.pnl !== undefined && row.settledAt !== undefined);
-  const eventWindow = real ? 24 * hourMs : 5 * 60000;
+  const eventWindow = 24 * hourMs;
   const recent = (at: number) => at <= now && at > now - eventWindow;
   const messages: { key: string; text: string }[] = [];
   for (const row of positions) {
@@ -84,7 +79,7 @@ function telegramMessages(
       messages.push({
         key: scope + 'close:' + row.id,
         text: [
-          (real ? '🏁 Cashout confirmado · ' : '🏁 Aposta encerrada · ') + mode,
+          '🏁 Cashout confirmado · ' + mode,
           ...positionText(row),
           'Encerrada às ' + clock.format(row.settledAt),
           'Resultado ' + usd.format(row.pnl),
@@ -117,8 +112,7 @@ function telegramMessages(
       'Ganhos ' + usd.format(total(periodPositions.filter((row) => row.pnl! > 0))),
       'Perdas ' + usd.format(-total(periodPositions.filter((row) => row.pnl! < 0))),
       'Resultado do período ' + usd.format(total(periodPositions)),
-      (real ? 'Resultado acumulado ' : 'Saldo acumulado simulado ') +
-        usd.format(total(closed.filter((row) => row.settledAt! < boundary))),
+      'Resultado acumulado ' + usd.format(total(closed.filter((row) => row.settledAt! < boundary))),
     ];
     const parts = [report.join('\n')];
     if (midnight) {
@@ -200,6 +194,7 @@ export function startPaperTelegram(database: Database, config: PolymarketTelegra
           `select event_key,chat_id,message_text,attempts
             from integration.polymarket_paper_telegram_delivery
             where user_id=$1 and delivery_state='pending' and next_attempt_at<=now()
+              and split_part(message_text, chr(10), 1) not like '% · Modo teste'
             order by claimed_at limit 30`,
           [config.recipientUserId],
         );

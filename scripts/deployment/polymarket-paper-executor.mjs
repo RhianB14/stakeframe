@@ -130,6 +130,12 @@ async function tick(token) {
             buyingPower: Math.min(balance, allowance),
             issue: real.issue === 'Carteira indisponível.' ? '' : real.issue,
           },
+          ...(state.bankroll?.initial === undefined &&
+          balance > 0 &&
+          real.requestedAt === null &&
+          !real.entries.length
+            ? { bankroll: { movements: [], ...state.bankroll, initial: balance } }
+            : {}),
         };
       } catch {
         tradingExecutor = undefined;
@@ -148,11 +154,12 @@ async function tick(token) {
           !state.real.closedOnly &&
           (state.real.buyingPower ?? 0) >= state.settings.stake;
         const [favorites, feed] = await Promise.all([
-          request('/favorites', token).catch(() => ({ favorites: [] })),
-          request('/favorites/feed', token).catch(() => ({ trades: [] })),
+          request('/favorites', token).catch(() => null),
+          request('/favorites/feed', token).catch(() => null),
         ]);
+        const feedTrades = feed?.trades ?? [];
         const traders = new Map(
-          favorites.favorites
+          (favorites?.favorites ?? [])
             .filter((row) => !row.tipsPaused)
             .map((row) => [row.proxyWallet.toLowerCase(), row]),
         );
@@ -163,7 +170,7 @@ async function tick(token) {
           settings: { ...state.settings, reinforcementMin: 0 },
           reinforcementSeen: [],
         };
-        const eligible = allowBuy ? eligiblePaperTrades(copyState, feed.trades, traders) : [];
+        const eligible = allowBuy ? eligiblePaperTrades(copyState, feedTrades, traders) : [];
         const open = state.real.entries.filter((entry) => entry.pnl === undefined);
         const [books, profiles, resolutions] = await Promise.all([
           getBooks(
@@ -174,7 +181,7 @@ async function tick(token) {
           ).catch(() => new Map()),
           getProfiles(
             [...new Set(open.map((row) => row.wallet.toLowerCase()))],
-            feed.trades,
+            feedTrades,
             now,
             token,
           ),
@@ -199,6 +206,23 @@ async function tick(token) {
           selectEntries: applyPaperEntries,
           allowBuy,
         });
+        if (current.startedAt === null && realState.requestedAt !== null) {
+          const title = favorites && feed ? 'Monitoramento real' : 'Feed real indisponível';
+          const at = Date.now();
+          const log = state.log ?? [];
+          const last = log.findLast(
+            (event) =>
+              event.title === 'Monitoramento real' || event.title === 'Feed real indisponível',
+          );
+          if (!last || last.at < realState.requestedAt || at - last.at >= 300_000) {
+            const openCount = state.real.entries.filter((row) => row.pnl === undefined).length;
+            const detail =
+              favorites && feed
+                ? `Executor VPS online · Feed consultado · ${traders.size} tipsters ativos · ${openCount} posições abertas · ${feedTrades.length} operações no feed.`
+                : 'Executor VPS online · Consulta ao feed ou aos favoritos falhou.';
+            state = { ...state, log: [...log, { at, title, detail }].slice(-500) };
+          }
+        }
       } catch {
         state = {
           ...state,

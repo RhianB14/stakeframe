@@ -20,13 +20,7 @@ it('reports the preceding São Paulo day at midnight and groups settled P&L by w
     { settings: {}, startedAt: 1, entries: [entry] },
     midnight,
   );
-  expect(messages.map(({ key }) => key)).toEqual([
-    'entry:one',
-    'close:one',
-    'report:' + midnight + ':0',
-  ]);
-  expect(messages[2]?.text).toContain('Resumo do dia · 2026-12-06');
-  expect(messages[2]?.text).toMatch(/alpha_odds · 1 encerradas · .*5,00/);
+  expect(messages).toEqual([]);
   const real = paperTelegramMessages(
     {
       settings: {},
@@ -43,6 +37,8 @@ it('reports the preceding São Paulo day at midnight and groups settled P&L by w
   ]);
   expect(real[1]?.text).toContain('Cashout confirmado · Dinheiro real');
   expect(real[2]?.text).toMatch(/Resumo do dia.*Dinheiro real/);
+  expect(real[2]?.text).toContain('Resumo do dia · 2026-12-06');
+  expect(real[2]?.text).toMatch(/alpha_odds · 1 encerradas · .*5,00/);
   expect(
     paperTelegramMessages({ settings: {}, startedAt: 1, entries: [entry] }, midnight + 300000),
   ).toEqual([]);

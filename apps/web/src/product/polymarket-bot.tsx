@@ -69,6 +69,8 @@ const logIcons: Readonly<Record<string, string>> = {
   'Posição encerrada': '✅',
   'Saída parcial simulada': '↘️',
   Monitoramento: '♻️',
+  'Monitoramento real': '♻️',
+  'Feed real indisponível': '⚠️',
   'Modo teste iniciado': '🧪',
   'Simulação pausada': '⏸️',
   'Feed indisponível': '⚠️',
@@ -1015,7 +1017,11 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
 
   const logEvents = showLog
     ? [
-        ...(mode === 'real' ? [] : (state.log ?? [])),
+        ...(state.log ?? []).filter((event) => {
+          const realMonitor =
+            event.title === 'Monitoramento real' || event.title === 'Feed real indisponível';
+          return mode === 'real' ? realMonitor : !realMonitor;
+        }),
         ...history.flatMap((row): LogEvent[] => {
           const selection = row.side + ' · Odd ' + odds.format(row.odd);
           const events: LogEvent[] = [

@@ -2,7 +2,9 @@ import { shortTipster } from './polymarket-paper-engine.js';
 import {
   updatePolymarketBetAnnotation,
   usePolymarketRealEntries,
+  usePolymarketBuyingPower,
   PolymarketRealSummary,
+  PolymarketBankrollMovements,
 } from './polymarket-real-summary.js';
 import { readSavedFilter, useSavedFilter } from './saved-filter.js';
 import {
@@ -3559,11 +3561,33 @@ export function FinancePage({
   open: OpenModal;
   owner: string;
 }) {
-  const [bankrollCurrency, setBankrollCurrency] = useSavedFilter<'BRL' | 'USD' | 'EUR' | 'MXN'>(
+  const [savedBankrollCurrency, setBankrollCurrency] = useSavedFilter<'BRL' | 'USD'>(
     'bankroll.currency.' + owner,
     'BRL',
   );
+  const bankrollCurrency = savedBankrollCurrency === 'USD' ? 'USD' : 'BRL';
   const [bankrollView, setBankrollView] = useState<'general' | 'polymarket'>('general');
+  const polymarket = usePolymarketBuyingPower();
+  const buyingPower = polymarket.data?.buyingPower;
+  const hasLiveBalance =
+    !polymarket.isError &&
+    buyingPower !== undefined &&
+    Date.now() - (polymarket.data?.checkedAt ?? 0) < 120_000;
+  const polymarketBalance = (
+    <div className="bankroll-composition-row">
+      <span>Polymarket · Disponível para operar</span>
+      <b>
+        {hasLiveBalance
+          ? buyingPower.toLocaleString('pt-BR', {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            }) + ' USDC'
+          : polymarket.isPending
+            ? 'Consultando…'
+            : 'Indisponível'}
+      </b>
+    </div>
+  );
   const [page, setPage] = useState(1);
   const [moveKind, setMoveKind] = useState<'deposit' | 'withdrawal'>('deposit');
   const [moveAmount, setMoveAmount] = useState('');
@@ -3703,7 +3727,9 @@ export function FinancePage({
       </div>
       {bankrollView === 'polymarket' ? (
         <Suspense fallback={<p>Carregando saldo da Polymarket…</p>}>
+          <div className="bankroll-reference-card">{polymarketBalance}</div>
           <PolymarketBankroll owner={owner} />
+          <PolymarketBankrollMovements />
           <PolymarketRealSummary view="finance" />
         </Suspense>
       ) : (
@@ -3715,13 +3741,11 @@ export function FinancePage({
                 <select
                   value={bankrollCurrency}
                   onChange={(event) =>
-                    setBankrollCurrency(event.target.value as typeof bankrollCurrency)
+                    setBankrollCurrency(event.target.value === 'USD' ? 'USD' : 'BRL')
                   }
                 >
                   <option value="BRL">Real (BRL)</option>
                   <option value="USD">Dólar (USD)</option>
-                  <option value="EUR">Euro (EUR)</option>
-                  <option value="MXN">Peso mexicano (MXN)</option>
                 </select>
               </label>
               <strong className="bankroll-current-value">
@@ -3737,6 +3761,7 @@ export function FinancePage({
                 <span>Em apostas abertas</span>
                 <b>{formatDisplayMoney(workspace.exposure, bankrollCurrency)}</b>
               </div>
+              {polymarketBalance}
             </section>
             <section className="bankroll-reference-card bankroll-move-card">
               <span className="bankroll-kicker">MOVIMENTAR DINHEIRO</span>
@@ -3842,7 +3867,7 @@ export function FinancePage({
                 <div className="bankroll-rule-card-values">
                   <strong>
                     {dailyLimitQuery.data?.dailyLimit
-                      ? formatDisplayMoney(dailyLimitQuery.data.dailyLimit)
+                      ? formatDisplayMoney(dailyLimitQuery.data.dailyLimit, bankrollCurrency)
                       : 'Não configurado'}
                   </strong>
                   <b>
@@ -3866,7 +3891,7 @@ export function FinancePage({
                   ) : (
                     <span>
                       {dailyLimitQuery.data?.dailyLimitPercent
-                        ? `USADO HOJE ${formatDisplayMoney(dailyLimitQuery.data.usedToday)} · RESTANTE ${formatDisplayMoney(dailyLimitQuery.data.remainingToday ?? '0.00')}`
+                        ? `USADO HOJE ${formatDisplayMoney(dailyLimitQuery.data.usedToday, bankrollCurrency)} · RESTANTE ${formatDisplayMoney(dailyLimitQuery.data.remainingToday ?? '0.00', bankrollCurrency)}`
                         : dailyLimitQuery.isError
                           ? 'LIMITE DIÁRIO INDISPONÍVEL'
                           : 'DEFINA UM PERCENTUAL DA BANCA'}
@@ -3937,7 +3962,7 @@ export function FinancePage({
                 <div className="account-card account-vertical" key={account.id}>
                   <span data-no-translate>{account.name}</span>
                   <strong className={account.balance.startsWith('-') ? 'negative' : ''}>
-                    {formatDisplayMoney(account.balance)}
+                    {formatDisplayMoney(account.balance, bankrollCurrency)}
                   </strong>
                   <Button
                     variant="ghost"
@@ -3989,7 +4014,7 @@ export function FinancePage({
                     {workspace.freebets.map((item) => (
                       <tr key={item.id}>
                         <td>{catalogName(workspace, item.bookmakerId)}</td>
-                        <td>{formatDisplayMoney(item.amount)}</td>
+                        <td>{formatDisplayMoney(item.amount, bankrollCurrency)}</td>
                         <td>{item.expiresOn.split('-').reverse().join('/')}</td>
                         <td>
                           {item.usedBy

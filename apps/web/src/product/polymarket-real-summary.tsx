@@ -1,3 +1,5 @@
+import { useState, type FormEvent } from 'react';
+import { Button } from '../components/ui/button.js';
 import { useQuery } from '@tanstack/react-query';
 import { polymarketPaperStateSchema, saoPauloDate } from '@stakeframe/shared';
 import { request } from './api.js';
@@ -36,6 +38,142 @@ const polymarketRealQuery = {
     request('/api/v1/polymarket/paper-state', polymarketPaperStateSchema, { signal }),
   refetchInterval: 8000,
 };
+
+export function PolymarketBankrollMovements() {
+  const query = useQuery(polymarketRealQuery);
+  const bankroll = query.data?.state?.bankroll;
+  const [kind, setKind] = useState<'deposit' | 'withdrawal'>('deposit');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const usdc = (value: number) =>
+    value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 6 }) + ' USDC';
+
+  async function save(event: FormEvent<HTMLFormElement>, initial = false) {
+    event.preventDefault();
+    if (saving) return;
+    const form = event.currentTarget;
+    const raw = String(new FormData(form).get('amount') ?? '').trim();
+    const amount = Number(raw);
+    if (!raw || !Number.isFinite(amount) || amount < 0 || (!initial && amount === 0)) return;
+    const movement = { id: crypto.randomUUID(), kind, amount, at: Date.now() };
+    const url = '/api/v1/polymarket/paper-state';
+    setError('');
+    setSaving(true);
+    try {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        const { state, revision } = await request(url, polymarketPaperStateSchema);
+        if (!state) throw new Error('Ative ou configure o bot para iniciar o histórico da banca.');
+        const current = state.bankroll ?? { movements: [] };
+        if (initial && current.initial !== undefined) {
+          await query.refetch();
+          return;
+        }
+        const saved = await request(url, polymarketPaperStateSchema, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            revision,
+            state: {
+              ...state,
+              bankroll: initial
+                ? { ...current, initial: amount }
+                : { ...current, movements: [...current.movements, movement] },
+            },
+          }),
+        });
+        if (saved.saved) {
+          form.reset();
+          await query.refetch();
+          return;
+        }
+      }
+      throw new Error('A banca foi atualizada em paralelo. Tente novamente.');
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Falha ao salvar a movimentação.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (query.isPending) return <p role="status">Carregando movimentações…</p>;
+  if (query.isError) return <p role="status">Movimentações indisponíveis. Tentando novamente.</p>;
+
+  return (
+    <section className="bankroll-reference-card" aria-labelledby="polymarket-movements">
+      <h2 id="polymarket-movements">Movimentações Polymarket</h2>
+      <p>Registre depósitos e saques já feitos na Polymarket.</p>
+      <p>
+        <strong>Saldo inicial</strong> ·{' '}
+        {bankroll?.initial === undefined ? 'Pendente' : usdc(bankroll.initial)}
+      </p>
+      {bankroll?.initial === undefined && (
+        <form className="paper-config" onSubmit={(event) => void save(event, true)}>
+          <label>
+            Saldo na primeira conexão, antes da primeira aposta (USDC)
+            <input name="amount" type="number" min="0" step="0.000001" required />
+          </label>
+          <Button type="submit" disabled={saving}>
+            Salvar saldo inicial
+          </Button>
+        </form>
+      )}
+      <form className="paper-config" onSubmit={(event) => void save(event)}>
+        <label>
+          Movimentação
+          <select
+            value={kind}
+            onChange={(event) =>
+              setKind(event.target.value === 'withdrawal' ? 'withdrawal' : 'deposit')
+            }
+          >
+            <option value="deposit">Depósito</option>
+            <option value="withdrawal">Saque</option>
+          </select>
+        </label>
+        <label>
+          Valor (USDC)
+          <input name="amount" type="number" min="0.000001" step="0.000001" required />
+        </label>
+        <Button type="submit" disabled={saving}>
+          {kind === 'deposit' ? 'Registrar depósito' : 'Registrar saque'}
+        </Button>
+      </form>
+      {error && <p role="alert">{error}</p>}
+      {bankroll?.movements.length ? (
+        <div
+          className="bets-reference-table-wrap"
+          role="region"
+          aria-label="Histórico de depósitos e saques"
+          tabIndex={0}
+        >
+          <table className="product-table">
+            <thead>
+              <tr>
+                <th scope="col">Registro</th>
+                <th scope="col">Movimentação</th>
+                <th scope="col">Valor</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[...bankroll.movements].reverse().map((row) => (
+                <tr key={row.id}>
+                  <td>{when.format(row.at)}</td>
+                  <td>{row.kind === 'deposit' ? 'Depósito' : 'Saque'}</td>
+                  <td className={row.kind === 'deposit' ? 'positive' : 'negative'}>
+                    {row.kind === 'deposit' ? '+' : '−'}
+                    {usdc(row.amount)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p>Nenhuma movimentação registrada.</p>
+      )}
+    </section>
+  );
+}
 
 export function usePolymarketBuyingPower() {
   return useQuery({
