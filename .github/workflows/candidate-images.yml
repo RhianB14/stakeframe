@@ -1,74 +1,73 @@
 name: Candidate images
 
-# STK-F1-12: builds the five targets on both architectures, verifies the OCI
-# archives exactly like the release candidate, and publishes the verified
-# indexes to GHCR by digest under immutable sha-specific tags. This workflow
-# Manual runs publish candidates. Opted-in runs after main CI also deploy ARM64.
-
 on:
-  workflow_run:
-    workflows: [CI]
-    branches: [main]
-    types: [completed]
   workflow_dispatch:
     inputs:
       source_sha:
-        description: Current main commit with successful CI (40 hexadecimal characters)
+        description: Main commit to recover
         required: true
         type: string
 
 permissions:
   contents: read
   actions: read
+  packages: write
 
 concurrency:
   group: candidate-images
   cancel-in-progress: false
 
 jobs:
-  images:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (vars.STAKEFRAME_AUTO_DEPLOY == 'true' &&
-      github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
-      github.event.workflow_run.head_repository.full_name == github.repository &&
-      github.event.workflow_run.head_sha == github.sha)
-    name: images-${{ matrix.arch }}
-    outputs:
-      arm64_manifest: ${{ steps.deploy-manifest.outputs.arm64_manifest }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include: >-
-          ${{ fromJSON(github.event_name == 'workflow_dispatch'
-          && '[{"runner":"ubuntu-latest","arch":"amd64"},{"runner":"ubuntu-24.04-arm","arch":"arm64"}]'
-          || '[{"runner":"ubuntu-24.04-arm","arch":"arm64"}]') }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 40
-    permissions:
-      contents: read
-      actions: read
-      packages: write
+  recover:
+    name: recover-operations-arm64
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
     env:
-      SOURCE_SHA: ${{ inputs.source_sha || github.event.workflow_run.head_sha }}
-      TARGET_ARCH: ${{ matrix.arch }}
-      BUILDER: stk-images-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      STAKEFRAME_BUILD_DATE: '2026-12-08T23:07:20Z'
+      BUILDER: stk-images-recovery-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
-      - name: Checkout reviewed workflow source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout the reviewed production source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ inputs.source_sha }}
           persist-credentials: false
       - name: Setup Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
         with:
           node-version-file: .nvmrc
-      - name: Require current main and successful CI on both architectures
+      - name: Verify main and its CI evidence
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/release/source.mjs
-      - name: Start isolated pinned builder
-        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e # v4.3.0
+        run: |
+          set -euo pipefail
+          test "$SOURCE_SHA" = '068b653ff0f477144375fd0e3b241f5cb411a1dd'
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { mkdir, writeFile } from 'node:fs/promises';
+          import { validateSource } from './scripts/release/source.mjs';
+          const sha = process.env.SOURCE_SHA;
+          async function api(path) {
+            const response = await fetch('https://api.github.com/repos/RhianB14/stakeframe/' + path, {
+              headers: { authorization: 'Bearer ' + process.env.GITHUB_TOKEN, accept: 'application/vnd.github+json' },
+              signal: AbortSignal.timeout(30000),
+            });
+            assert.ok(response.ok);
+            return response.json();
+          }
+          const [branch, runs] = await Promise.all([
+            api('branches/main'),
+            api('actions/workflows/ci.yml/runs?head_sha=' + sha + '&event=push&per_page=1'),
+          ]);
+          assert.equal(runs.workflow_runs.length, 1);
+          const jobs = await api('actions/runs/' + runs.workflow_runs[0].id + '/jobs?filter=latest&per_page=100');
+          const evidence = validateSource(sha, branch, runs.workflow_runs, jobs.jobs);
+          await mkdir('.cache/release', { recursive: true });
+          await writeFile('.cache/release/source-validation.json', JSON.stringify(evidence, null, 2));
+          JS
+      - name: Start the pinned release builder
+        uses: docker/setup-buildx-action@37fe631027851001ddb9b187196cc803df7f5f0e
         with:
           version: v0.37.0
           name: ${{ env.BUILDER }}
@@ -79,104 +78,93 @@ jobs:
           buildkitd-config: infra/production/buildkitd.toml
           buildkitd-flags: --debug=false
           cache-binary: false
-      - name: Build five OCI archives and verify content and provenance
+      - name: Build and verify only the missing operations index
         run: |
           set -euo pipefail
-          # The release version comes from the single source of truth at the reviewed
-          # commit (root package.json); the build date is stamped once for all five
-          # artifacts of this run. verify_oci refuses unstamped or malformed labels.
           STAKEFRAME_VERSION="$(node -p "require('./package.json').version")"
-          STAKEFRAME_BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          [[ "$STAKEFRAME_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] \
-            || { echo "RELEASE_VERSION_INVALID"; exit 1; }
-          echo "CANDIDATE_STAMP $STAKEFRAME_VERSION $SOURCE_SHA $STAKEFRAME_BUILD_DATE"
-          for target in api worker migrate web-production operations; do
-            docker buildx build --builder "$BUILDER" --platform "linux/$TARGET_ARCH" \
-              --target "$target" --provenance=mode=max,version=v0.2 \
-              --build-arg "STAKEFRAME_VERSION=$STAKEFRAME_VERSION" \
-              --build-arg "STAKEFRAME_COMMIT=$SOURCE_SHA" \
-              --build-arg "STAKEFRAME_BUILD_DATE=$STAKEFRAME_BUILD_DATE" \
-              --tag "ghcr.io/rhianb14/stakeframe-$target:candidate-$SOURCE_SHA-$TARGET_ARCH" \
-              --label "org.opencontainers.image.source=https://github.com/RhianB14/stakeframe" \
-              --label "org.opencontainers.image.revision=$SOURCE_SHA" \
-              --output "type=oci,dest=.cache/release/$target.oci.tar,oci-artifact=false" \
-              --metadata-file ".cache/release/$target.metadata.json" \
-              "https://github.com/RhianB14/stakeframe.git#$SOURCE_SHA"
-            python3 -B scripts/release/verify_oci.py ".cache/release/$target.oci.tar" \
-              ".cache/release/$target.metadata.json" "$SOURCE_SHA" "$TARGET_ARCH" "$target"
-          done
-          python3 -B scripts/release/manifest.py .cache/release "$SOURCE_SHA" "$TARGET_ARCH"
-          cat .cache/release/summary.md >> "$GITHUB_STEP_SUMMARY"
+          docker buildx build --builder "$BUILDER" --platform linux/arm64 \
+            --target operations --provenance=mode=max,version=v0.2 \
+            --build-arg "STAKEFRAME_VERSION=$STAKEFRAME_VERSION" \
+            --build-arg "STAKEFRAME_COMMIT=$SOURCE_SHA" \
+            --build-arg "STAKEFRAME_BUILD_DATE=$STAKEFRAME_BUILD_DATE" \
+            --tag "ghcr.io/rhianb14/stakeframe-operations:candidate-$SOURCE_SHA-arm64" \
+            --label "org.opencontainers.image.source=https://github.com/RhianB14/stakeframe" \
+            --label "org.opencontainers.image.revision=$SOURCE_SHA" \
+            --output type=oci,dest=.cache/release/operations.oci.tar,oci-artifact=false \
+            --metadata-file .cache/release/operations.metadata.json \
+            "https://github.com/RhianB14/stakeframe.git#$SOURCE_SHA"
+          python3 -B scripts/release/verify_oci.py .cache/release/operations.oci.tar \
+            .cache/release/operations.metadata.json "$SOURCE_SHA" arm64 operations
+      - name: Keep the recoverable operations archive
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
+        with:
+          name: recovered-archive-${{ inputs.source_sha }}-arm64
+          path: |
+            .cache/release/operations.oci.tar
+            .cache/release/operations.metadata.json
+            .cache/release/operations.verified.json
+            .cache/release/source-validation.json
+          include-hidden-files: true
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
       - name: Install registry transport
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends skopeo
-          skopeo --version
-      - name: Publish verified indexes to GHCR by digest
+      - name: Verify existing digests and publish the missing index
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_ACTOR: ${{ github.actor }}
         run: |
           set -euo pipefail
-          python3 -B scripts/release/registry_publish.py publish \
-            --directory .cache/release --arch "$TARGET_ARCH"
-      - name: Pass publication evidence to the deploy job
-        id: deploy-manifest
-        if: github.event_name == 'workflow_run'
-        run: echo "arm64_manifest=$(base64 -w0 .cache/release/published.json)" >> "$GITHUB_OUTPUT"
-      - name: Retain candidate archives for review
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+          PYTHONPATH=scripts/release python3 -B - <<'PY'
+          import json
+          import os
+          import subprocess
+          import tempfile
+          from pathlib import Path
+          from registry_publish import read_tag_digest, registry_readback
+          from verify_oci import require
+
+          sha = os.environ["SOURCE_SHA"]
+          tag = "candidate-" + sha + "-arm64"
+          archive = Path(".cache/release")
+          verified = json.loads((archive / "operations.verified.json").read_text())
+          require(verified["sourceSha"] == sha and verified["architecture"] == "arm64" and verified["target"] == "operations", "OPERATIONS_INDEX_INVALID")
+          digests = {
+              "api": "sha256:26b646e3c0a5d4e22237e267da36ae2ef77c7df9404aee45c2bf66420064d35b",
+              "worker": "sha256:96135408a0c73c2c1958cb4ba62367c37c0cb253ad95c315f018ccfd6835c45e",
+              "migrate": "sha256:4d470924ca51cfa78651a4bf51ddddfa9cf9107d501d1e5502af3f2190237ebe",
+              "web-production": "sha256:c69e2768d53aff7c8bb8d8f6705875d5573a0de6bafb27d5e2e1d216067ed681",
+              "operations": verified["indexDigest"],
+          }
+          images = []
+          with tempfile.TemporaryDirectory(prefix="stk-registry-auth-") as directory:
+              authfile = str(Path(directory) / "auth.json")
+              subprocess.run(["skopeo", "login", "--authfile", authfile, "--username", os.environ["GITHUB_ACTOR"], "--password-stdin", "ghcr.io"], input=os.environ["GITHUB_TOKEN"], text=True, check=True)
+              auth = ["--authfile", authfile]
+              for target, digest in digests.items():
+                  repository = "ghcr.io/rhianb14/stakeframe-" + target
+                  existing = read_tag_digest(repository, tag, auth)
+                  if target == "operations" and existing is None:
+                      subprocess.run(["skopeo", "copy", *auth, "--retry-times", "4", "--all", "--preserve-digests", "oci-archive:" + str(archive / "operations.oci.tar"), "docker://" + repository + ":" + tag], check=True)
+                      existing = read_tag_digest(repository, tag, auth)
+                  require(existing == digest, "REGISTRY_TAG_MISMATCH " + target)
+                  registry_readback(repository, digest, auth)
+                  images.append({"target": target, "repository": repository, "tag": tag, "digest": digest})
+                  print("REGISTRY_VERIFIED", target, digest, flush=True)
+          evidence = {"version": 1, "sourceSha": sha, "architecture": "arm64", "tag": tag, "published": True, "productionDeployed": False, "images": images}
+          (archive / "published.json").write_text(json.dumps(evidence, indent=2) + "\n")
+          PY
+      - name: Retain release evidence
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f
         with:
-          name: candidate-${{ env.SOURCE_SHA }}-${{ matrix.arch }}
+          name: candidate-evidence-${{ inputs.source_sha }}-arm64
           path: |
-            .cache/release/*.oci.tar
-            .cache/release/*.metadata.json
-            .cache/release/*.verified.json
-            .cache/release/source-validation.json
-            .cache/release/candidate.json
-            .cache/release/summary.md
-          include-hidden-files: true
-          compression-level: 0
-          retention-days: 1
-          if-no-files-found: error
-      - name: Retain promotion evidence
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
-        with:
-          name: candidate-evidence-${{ env.SOURCE_SHA }}-${{ matrix.arch }}
-          path: |
-            .cache/release/source-validation.json
-            .cache/release/candidate.json
             .cache/release/published.json
-            .cache/release/summary.md
+            .cache/release/source-validation.json
+            .cache/release/operations.verified.json
           include-hidden-files: true
           retention-days: 30
           if-no-files-found: error
-
-  deploy-main:
-    if: github.event_name == 'workflow_run'
-    needs: images
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    environment: production-auto
-    permissions: {}
-    steps:
-      - name: Send the verified ARM64 manifest to the deployment command
-        env:
-          MANIFEST: ${{ needs.images.outputs.arm64_manifest }}
-          DEPLOY_HOST: ${{ vars.STAKEFRAME_DEPLOY_HOST }}
-          DEPLOY_USER: ${{ vars.STAKEFRAME_DEPLOY_USER }}
-          DEPLOY_KEY: ${{ secrets.STAKEFRAME_DEPLOY_KEY }}
-          DEPLOY_KNOWN_HOSTS: ${{ vars.STAKEFRAME_DEPLOY_KNOWN_HOSTS }}
-        run: |
-          set -euo pipefail
-          [[ "$DEPLOY_HOST" =~ ^[A-Za-z0-9.-]+$ && "$DEPLOY_USER" =~ ^[a-z_][a-z_0-9-]*$ ]]
-          test -n "$MANIFEST"
-          umask 077
-          credentials="$(mktemp -d)"
-          trap 'rm -rf -- "$credentials"' EXIT
-          printf '%s\n' "$DEPLOY_KEY" > "$credentials/key"
-          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$credentials/known_hosts"
-          printf '%s' "$MANIFEST" | base64 --decode |
-            ssh -T -i "$credentials/key" -o BatchMode=yes -o IdentitiesOnly=yes \
-              -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
-              -o UserKnownHostsFile="$credentials/known_hosts" "$DEPLOY_USER@$DEPLOY_HOST"
