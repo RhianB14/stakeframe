@@ -162,10 +162,25 @@ export function createPolymarketAlertsService(database: Database) {
            values ($1, $2, $4::jsonb)
            on conflict (user_id) do update set polymarket_paper_state =
              case when not $5::boolean
-               and core.onboarding_state.polymarket_paper_state#>'{state,bankroll,sync}' is not null
+               and (
+                 core.onboarding_state.polymarket_paper_state#>'{state,bankroll,sync}' is not null
+                 or (
+                   core.onboarding_state.polymarket_paper_state#>'{state,settings,bankrollImportFrom}' is not null
+                   and core.onboarding_state.polymarket_paper_state#>'{state,bankroll,initial}' is not null
+                   and exists (
+                     select 1 from integration.polymarket_paper_executor
+                     where user_id=excluded.user_id
+                   )
+                 )
+               )
              then jsonb_set(
-               excluded.polymarket_paper_state, '{state,bankroll}',
-               core.onboarding_state.polymarket_paper_state#>'{state,bankroll}'
+               case when core.onboarding_state.polymarket_paper_state#>'{state,settings,bankrollImportFrom}' is not null
+                 then jsonb_set(
+                   excluded.polymarket_paper_state, '{state,settings,bankrollImportFrom}',
+                   core.onboarding_state.polymarket_paper_state#>'{state,settings,bankrollImportFrom}'
+                 )
+                 else excluded.polymarket_paper_state
+               end, '{state,bankroll}', core.onboarding_state.polymarket_paper_state#>'{state,bankroll}'
              )
              else excluded.polymarket_paper_state end
            where core.onboarding_state.organization_id = $2

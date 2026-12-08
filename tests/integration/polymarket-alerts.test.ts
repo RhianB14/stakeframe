@@ -244,7 +244,7 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       transactionHash: '0x' + 'a'.repeat(64),
     };
     const state = {
-      settings: {},
+      settings: { bankrollImportFrom: 1000 },
       startedAt: null,
       entries: [],
       bankroll: {
@@ -261,26 +261,48 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     });
     expect(browser.state).not.toHaveProperty('bankroll.sync');
 
+    await database.pool.query(
+      'insert into integration.polymarket_paper_executor (user_id,token_hash) values ($1,$2)',
+      [owner.userId, 'b'.repeat(64)],
+    );
+    const manual = await service.paperState(owner, {
+      revision: 1,
+      state: {
+        ...state,
+        settings: {},
+        bankroll: { ...state.bankroll, movements: [movement] },
+      },
+    });
+    expect(manual).toMatchObject({
+      saved: true,
+      revision: 2,
+      state: {
+        settings: { bankrollImportFrom: 1000 },
+        bankroll: { initial: 423.12, movements: [] },
+      },
+    });
+    expect(manual.state).not.toHaveProperty('bankroll.sync');
+
     const executor = await service.paperState(
       owner,
-      { revision: 1, state: { ...state, bankroll: { ...state.bankroll, movements: [movement] } } },
+      { revision: 2, state: { ...state, bankroll: { ...state.bankroll, movements: [movement] } } },
       true,
     );
     expect(executor).toMatchObject({
-      revision: 2,
+      revision: 3,
       saved: true,
       state: { bankroll: { ...state.bankroll, movements: [movement] } },
     });
 
     const updated = await service.paperState(owner, {
-      revision: 2,
+      revision: 3,
       state: { startedAt: null, entries: [], settings: { stake: 5 } },
     });
     expect(updated).toMatchObject({
-      revision: 3,
+      revision: 4,
       saved: true,
       state: {
-        settings: { stake: 5 },
+        settings: { stake: 5, bankrollImportFrom: 1000 },
         bankroll: { ...state.bankroll, movements: [movement] },
       },
     });

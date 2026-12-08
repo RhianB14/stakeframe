@@ -15,7 +15,11 @@ export async function syncBankrollMovements(
 ) {
   const wallet = client.account.wallet.toLowerCase();
   const cutoff = Number.isSafeInteger(from) && from > 0 && from <= now ? from : now;
-  const currentSync = bankroll.sync ?? { wallet, from: cutoff };
+  const lastManualAt = bankroll.movements.reduce(
+    (last, row) => (row.transactionHash ? last : Math.max(last, row.at)),
+    0,
+  );
+  const currentSync = bankroll.sync ?? { wallet, from: Math.max(cutoff, lastManualAt + 1) };
   if (currentSync.wallet.toLowerCase() !== wallet)
     return { ...bankroll, sync: { ...currentSync, issue: 'wallet-changed' } };
 

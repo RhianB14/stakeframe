@@ -54,6 +54,22 @@ it('preserves the baseline and imports confirmed cash movements once across page
   expect(again.movements).toEqual(first.movements);
 });
 
+it('starts after the last manual entry to avoid importing the same movement twice', async () => {
+  const manual = { id: 'manual', kind: 'deposit', amount: 25.125, at: cutoff + 1500 };
+  const read = vi.fn(async function* () {
+    yield { items: [deposit, withdrawal] };
+  });
+  const synced = await syncBankrollMovements(
+    client,
+    { initial: 423.12, movements: [manual] },
+    { now: cutoff + 5000, from: cutoff },
+    read,
+  );
+
+  expect(synced.sync.from).toBe(manual.at + 1);
+  expect(synced.movements).toMatchObject([manual, { kind: 'withdrawal', amount: 4.5 }]);
+});
+
 it('retries a failed page from the original starting point and stops if the wallet changes', async () => {
   const baseline = { initial: 423.12, movements: [] };
   const failing = vi.fn(async function* () {

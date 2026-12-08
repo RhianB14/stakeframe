@@ -60,7 +60,9 @@ depósitos e saques da carteira a cada minuto, inclusive com o modo real
 pausado. A importação começa após a data de referência do saldo inicial.
 Para contas antigas sem essa referência, a primeira consulta define o início
 da importação. Os lançamentos anteriores permanecem no histórico e o saldo
-inicial é preservado.
+inicial é preservado. Se já houver lançamentos manuais após a data de
+referência, a importação começa depois do último lançamento manual para
+preservar o histórico sem registrar novamente a mesma movimentação.
 
 O modo real registra compras e vendas depois da confirmação de liquidação.
 A venda segue a saída total do tipster, respeitando o preço mínimo configurado.

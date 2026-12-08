@@ -42,6 +42,12 @@ const polymarketRealQuery = {
 export function PolymarketBankrollMovements() {
   const query = useQuery(polymarketRealQuery);
   const bankroll = query.data?.state?.bankroll;
+  const automatic = Boolean(
+    bankroll?.sync ||
+    (bankroll?.initial !== undefined &&
+      query.data?.executor &&
+      query.data.state?.settings.bankrollImportFrom),
+  );
   const [kind, setKind] = useState<'deposit' | 'withdrawal'>('deposit');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -61,10 +67,14 @@ export function PolymarketBankrollMovements() {
     setSaving(true);
     try {
       for (let attempt = 0; attempt < 3; attempt++) {
-        const { state, revision } = await request(url, polymarketPaperStateSchema);
+        const { state, revision, executor } = await request(url, polymarketPaperStateSchema);
         if (!state) throw new Error('Ative ou configure o bot para iniciar o histórico da banca.');
         const current = state.bankroll ?? { movements: [] };
-        if (current.sync || (initial && current.initial !== undefined)) {
+        if (
+          current.sync ||
+          (current.initial !== undefined &&
+            (initial || (executor && state.settings.bankrollImportFrom)))
+        ) {
           await query.refetch();
           return;
         }
@@ -104,13 +114,13 @@ export function PolymarketBankrollMovements() {
   return (
     <section className="bankroll-reference-card" aria-labelledby="polymarket-movements">
       <h2 id="polymarket-movements">Movimentações Polymarket</h2>
-      {bankroll?.sync ? (
+      {automatic ? (
         <p role="status">
-          {bankroll.sync.issue === 'wallet-changed'
+          {bankroll?.sync?.issue === 'wallet-changed'
             ? 'A carteira do executor mudou. A importação de movimentações está pausada.'
-            : bankroll.sync.issue === 'unavailable'
+            : bankroll?.sync?.issue === 'unavailable'
               ? 'A Polymarket não respondeu. A importação será retomada na próxima consulta.'
-              : bankroll.sync.checkedAt
+              : bankroll?.sync?.checkedAt
                 ? `Depósitos e saques sincronizados em ${when.format(bankroll.sync.checkedAt)}.`
                 : 'Preparando a sincronização de depósitos e saques.'}
         </p>
@@ -132,7 +142,7 @@ export function PolymarketBankrollMovements() {
           </Button>
         </form>
       )}
-      {!bankroll?.sync && (
+      {!automatic && (
         <form className="paper-config" onSubmit={(event) => void save(event)}>
           <label>
             Movimentação
