@@ -1150,7 +1150,7 @@ export function BetsPage({
         return { key, label, value, displayValue, clearedValue: key === 'outcome' ? 'all' : '' };
       });
     const sportsByLabel = new Map<string, string>();
-    rows.forEach((row) =>
+    historyQueryRows.forEach((row) =>
       row.bet.selections.forEach((selection) => {
         const sport = selection.sport?.trim() ?? '';
         const label = ticketSportLabel(sport);

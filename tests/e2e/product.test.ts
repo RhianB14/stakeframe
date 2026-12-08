@@ -1151,6 +1151,14 @@ test('lista apostas manuais e do bot juntas e mantém o arquivamento após recar
   const table = page.getByRole('region', { name: 'Tabela de apostas' });
   await expect(table.getByText('Aurora × Central: Mais de 2,5')).toBeVisible();
   await expect(table.getByText('Predators vs Flames: Over 5.5')).toBeVisible();
+  const sportFilter = page.getByRole('combobox').filter({
+    has: page.getByRole('option', { name: 'Hóquei', exact: true }),
+  });
+  await sportFilter.selectOption('Futebol');
+  await page.getByRole('button', { name: 'Aplicar filtros', exact: true }).click();
+  await expect(table.getByText('Aurora × Central: Mais de 2,5')).toBeVisible();
+  await expect(table.getByText('Predators vs Flames: Over 5.5')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Limpar filtros', exact: true }).click();
   await page.getByRole('button', { name: 'Hoje', exact: true }).click();
   await expect(table.getByText('Predators vs Flames: Over 5.5')).toBeVisible();
   await expect(table.getByText('Aurora × Central: Mais de 2,5')).toBeVisible();
