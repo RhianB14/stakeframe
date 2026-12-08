@@ -1245,6 +1245,29 @@ test('private workspace renders real fixture amounts, usable navigation and resp
   await expect(page.getByRole('heading', { name: 'Configurações', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+test('recolhe o menu imediatamente e permite reabrir ao passar o mouse', async ({ page }) => {
+  test.skip((page.viewportSize()?.width ?? 0) <= 760, 'Controle da barra lateral de desktop');
+  await enabledProduct(page);
+  await page.goto('/#overview');
+
+  const sidebar = page.getByRole('complementary', { name: 'StakeFrame' });
+  const navigation = sidebar.getByRole('navigation');
+  const collapse = sidebar.getByRole('button', { name: 'Recolher menu lateral' });
+  await expect(navigation).toBeVisible();
+  await collapse.click({ position: { x: 15, y: 15 } });
+  await expect(navigation).toBeHidden();
+  await expect(sidebar).toHaveCSS('width', '56px');
+
+  await page.mouse.move(400, 150);
+  const pin = sidebar.getByRole('button', { name: 'Fixar menu lateral' });
+  await pin.hover();
+  await expect(navigation).toBeVisible();
+  await pin.click();
+  await page.mouse.move(400, 150);
+  await expect(navigation).toBeVisible();
+  await expect(collapse).toBeVisible();
+});
+
 test('first use requires explicit balance confirmation and preserves decimal strings', async ({
   page,
 }) => {

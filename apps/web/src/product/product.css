@@ -13664,12 +13664,12 @@
   }
 
   .bettrack-theme:is(.sidebar-mode-hover, .sidebar-mode-collapsed)
-    .bettrack-sidebar:not(:hover):not(:has(:focus-visible)) {
+    .bettrack-sidebar:is(.is-preview-suppressed, :not(:hover):not(:has(:focus-visible))) {
     width: var(--sidebar-w-collapsed);
   }
 
   .bettrack-theme:is(.sidebar-mode-hover, .sidebar-mode-collapsed)
-    .bettrack-sidebar:not(:hover):not(:has(:focus-visible))
+    .bettrack-sidebar:is(.is-preview-suppressed, :not(:hover):not(:has(:focus-visible)))
     :is(nav, .product-new-bet, .bettrack-sidebar-control-label) {
     visibility: hidden;
   }

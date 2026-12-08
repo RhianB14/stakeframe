@@ -174,18 +174,26 @@ export function BetTrackSidebar({
       document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' }),
     );
   };
+  const [previewSuppressed, setPreviewSuppressed] = useState(false);
   const sidebarAction = pinned ? 'Recolher menu lateral' : 'Fixar menu lateral';
   return (
     <aside
-      className={`product-sidebar bettrack-sidebar${mobileOpen ? ' is-mobile-open' : ''}`}
+      className={`product-sidebar bettrack-sidebar${mobileOpen ? ' is-mobile-open' : ''}${previewSuppressed ? ' is-preview-suppressed' : ''}`}
       aria-label="StakeFrame"
+      onPointerLeave={() => setPreviewSuppressed(false)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setPreviewSuppressed(false);
+      }}
     >
       <button
         type="button"
         className="bettrack-sidebar-control"
         aria-label={sidebarAction}
         title={sidebarAction}
-        onClick={onTogglePinned}
+        onClick={() => {
+          setPreviewSuppressed(pinned);
+          onTogglePinned();
+        }}
       >
         <span aria-hidden="true">{pinned ? '‹' : '›'}</span>
         <span className="bettrack-sidebar-control-label">
