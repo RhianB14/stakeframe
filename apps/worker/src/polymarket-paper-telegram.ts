@@ -29,6 +29,7 @@ type Snapshot = NonNullable<ReturnType<typeof polymarketPaperStateSchema.parse>[
 type Position = Snapshot['entries'][number] & {
   executedAt?: number | undefined;
   confirmedAt?: number | undefined;
+  redemptionTx?: string | undefined;
 };
 
 function total(rows: Position[]) {
@@ -79,7 +80,7 @@ function telegramMessages(
       messages.push({
         key: scope + 'close:' + row.id,
         text: [
-          '🏁 Cashout confirmado · ' + mode,
+          (row.redemptionTx ? '🏁 Prêmio resgatado · ' : '🏁 Cashout confirmado · ') + mode,
           ...positionText(row),
           'Encerrada às ' + clock.format(row.settledAt),
           'Resultado ' + usd.format(row.pnl),
