@@ -16,39 +16,56 @@ export async function createTradingExecutor(credentialFile, journal) {
   const client = await connectTradingWallet(credentialFile);
   let redemptionClient;
   let nextRedemptionCheck = 0;
+  const firstEligible = new Map();
+  const redemptionLogAt = new Map();
+  function observeRedemption(code) {
+    const now = Date.now();
+    if (now < (redemptionLogAt.get(code) ?? 0)) return;
+    redemptionLogAt.set(code, now + 120_000);
+    if (code === 'RESGATE_CREDITO_CONCILIADO' || code === 'RESGATE_ENVIADO_AO_RELAYER')
+      console.info(code);
+    else console.warn(code);
+  }
   return {
     balances: (checkedAt) => readTradingBalances(client, { checkedAt }),
     syncBankroll: (bankroll, window) => syncBankrollMovements(client, bankroll, window),
     async redeem(entries) {
-      if (Date.now() < nextRedemptionCheck || !entries.some((entry) => entry.pnl === undefined))
-        return;
-      nextRedemptionCheck = Date.now() + 20_000;
+      const now = Date.now();
+      if (now < nextRedemptionCheck || !entries.some((entry) => entry.pnl === undefined)) return;
+      nextRedemptionCheck = now + 20_000;
       if (!redemptionClient) {
-        const config = await readFile(
-          join(dirname(credentialFile), 'redemption-relayer'),
-          'utf8',
-        ).catch((error) => {
-          if (error.code === 'ENOENT') return null;
-          throw error;
-        });
-        if (!config) {
-          await redeemWinningEntries(client, journal, entries, undefined, { submit: false });
-          return;
+        try {
+          const config = await readFile(
+            join(dirname(credentialFile), 'redemption-relayer'),
+            'utf8',
+          ).catch((error) => {
+            if (error.code === 'ENOENT') return null;
+            throw error;
+          });
+          if (config) {
+            const { key, address } = JSON.parse(config);
+            if (
+              typeof key !== 'string' ||
+              !key.trim() ||
+              typeof address !== 'string' ||
+              client.account.signer.toLowerCase() !== address.toLowerCase()
+            )
+              throw new Error('Credencial de resgate inválida ou de outro assinante');
+            redemptionClient = await connectTradingWallet(
+              credentialFile,
+              relayerApiKey({ key, address }),
+            );
+          }
+        } catch {
+          observeRedemption('RESGATE_CREDENCIAL_RELAYER_INDISPONIVEL');
         }
-        const { key, address } = JSON.parse(config);
-        if (
-          typeof key !== 'string' ||
-          !key.trim() ||
-          typeof address !== 'string' ||
-          client.account.signer.toLowerCase() !== address.toLowerCase()
-        )
-          throw new Error('Credencial de resgate inválida ou de outro assinante');
-        redemptionClient = await connectTradingWallet(
-          credentialFile,
-          relayerApiKey({ key, address }),
-        );
       }
-      await redeemWinningEntries(redemptionClient, journal, entries);
+      await redeemWinningEntries(redemptionClient ?? client, journal, entries, undefined, {
+        submit: Boolean(redemptionClient),
+        firstEligible,
+        now,
+        observe: observeRedemption,
+      });
     },
     check: async () => {
       const { collateral, restriction } = await checkTradingWallet(client);

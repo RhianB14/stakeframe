@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
@@ -40,7 +40,7 @@ it('submits once and records the payout only when the confirmed transaction appe
     firstPage: async () => ({
       items:
         request.conditionId && walletCredited
-          ? [{ type: 'REDEEM', transactionHash, timestamp: 123456, amount: '5' }]
+          ? [{ type: 'REDEEM', conditionId, transactionHash, timestamp: 123456, amount: '5' }]
           : [],
     }),
   }));
@@ -60,6 +60,170 @@ it('submits once and records the payout only when the confirmed transaction appe
   } finally {
     await rm(journal, { recursive: true, force: true });
   }
+});
+
+const wallet = '0x' + '1'.repeat(40);
+const conditionId = '0x' + '2'.repeat(64);
+const transactionHash = '0x' + '3'.repeat(64);
+const payment = { type: 'REDEEM', conditionId, transactionHash, timestamp: 123456, amount: '5' };
+
+async function scenario(
+  run: (fixture: Awaited<ReturnType<typeof redemptionFixture>>) => Promise<void>,
+) {
+  const fixture = await redemptionFixture();
+  try {
+    await run(fixture);
+  } finally {
+    await rm(fixture.journal, { recursive: true, force: true });
+  }
+}
+
+async function redemptionFixture() {
+  const journal = await mkdtemp(join(tmpdir(), 'stakeframe-redeem-'));
+  const entries = [{ token: '42', orderId: 'one', shares: 5, stake: 3.5, executedAt: 120000 }];
+  const position = {
+    redeemable: true,
+    tokenId: '42',
+    outcomeIndex: 0,
+    conditionId,
+    currentSize: '5',
+    currentPrice: '1',
+    currentValue: '5',
+  };
+  const actions = {
+    redeemPositions: vi.fn().mockResolvedValue({ transactionId: 'tx-one' }),
+    fetchTransaction: vi.fn().mockResolvedValue({ state: 'STATE_NEW', transactionHash }),
+    listPositions: vi.fn(() => ({ firstPage: async () => ({ items: [position] }) })),
+    listActivity: vi.fn((_client, _request) => ({
+      firstPage: async () => ({ items: [] as (typeof payment)[] }),
+    })),
+    fetchTokenReferences: vi.fn(async () => [
+      { assetId: '42', resolved: true, conditionId, finalPrice: '1', outcomeIndex: 0 },
+    ]),
+  };
+  const observe = vi.fn();
+  const check = (options: Record<string, unknown> = {}) =>
+    redeemWinningEntries({ account: { wallet } }, journal, entries, actions, {
+      observe,
+      ...options,
+    });
+  return { actions, entries, journal, check, observe };
+}
+
+it('gives the platform time to redeem and rechecks the specific market before sending', async () => {
+  await scenario(async ({ actions, entries, check }) => {
+    const firstEligible = new Map();
+    await check({ firstEligible, now: 200000 });
+    await check({ firstEligible, now: 319999 });
+    expect(actions.redeemPositions).not.toHaveBeenCalled();
+
+    actions.listActivity.mockImplementation((_client, request) => ({
+      firstPage: async () => ({ items: request.conditionId ? [payment] : [] }),
+    }));
+    await check({ firstEligible, now: 320000 });
+    expect(actions.redeemPositions).not.toHaveBeenCalled();
+    expect(entries[0]).toMatchObject({ redemptionTx: transactionHash, received: 5, pnl: 1.5 });
+  });
+});
+
+it('uses the fallback after the grace period if the position is still eligible', async () => {
+  await scenario(async ({ actions, check }) => {
+    const firstEligible = new Map();
+    await check({ firstEligible, now: 200000 });
+    await check({ firstEligible, now: 320000 });
+    expect(actions.redeemPositions).toHaveBeenCalledExactlyOnceWith(
+      { account: { wallet } },
+      { conditionId },
+    );
+  });
+});
+
+it.each([false, true])(
+  'waits for a successful activity read (market-specific failure: %s)',
+  async (scoped) => {
+    await scenario(async ({ actions, check, observe }) => {
+      actions.listActivity.mockImplementation((_client, request) => ({
+        firstPage: async () => {
+          if (Boolean(request.conditionId) === scoped) throw new Error('unavailable');
+          return { items: [] };
+        },
+      }));
+      await check();
+      expect(actions.redeemPositions).not.toHaveBeenCalled();
+      expect(observe).toHaveBeenCalledWith(
+        scoped ? 'RESGATE_VERIFICACAO_FINAL_INDISPONIVEL' : 'RESGATE_HISTORICO_INDISPONIVEL',
+      );
+    });
+  },
+);
+
+it('reconciles a later wallet payment when the original send has no transaction ID', async () => {
+  await scenario(async ({ actions, entries, check, observe }) => {
+    actions.redeemPositions.mockRejectedValueOnce(new Error('transport failed after submit'));
+    await check();
+    await check();
+    expect(actions.redeemPositions).toHaveBeenCalledTimes(1);
+    expect(observe).toHaveBeenCalledWith('RESGATE_ENVIO_SEM_IDENTIFICADOR');
+
+    actions.listActivity.mockReturnValue({ firstPage: async () => ({ items: [payment] }) });
+    await check({ submit: false });
+    expect(actions.redeemPositions).toHaveBeenCalledTimes(1);
+    expect(entries[0]).toMatchObject({ redemptionTx: transactionHash, received: 5 });
+  });
+});
+
+it('conciles through the market history when the bulk token index is unavailable', async () => {
+  await scenario(async ({ actions, entries, check, observe }) => {
+    actions.fetchTokenReferences.mockRejectedValueOnce(new Error('index unavailable'));
+    actions.listActivity.mockReturnValue({ firstPage: async () => ({ items: [payment] }) });
+    await check();
+    expect(observe).toHaveBeenCalledWith('RESGATE_REFERENCIAS_DE_MERCADO_INDISPONIVEIS');
+    expect(actions.redeemPositions).not.toHaveBeenCalled();
+    expect(entries[0]).toMatchObject({ redemptionTx: transactionHash, received: 5 });
+  });
+});
+
+it('allows one replacement only after explicit rejection and keeps both attempts', async () => {
+  await scenario(async ({ actions, check, observe, journal }) => {
+    await check();
+    actions.fetchTransaction.mockResolvedValue({ state: 'STATE_FAILED', transactionHash });
+    await Promise.all([check(), check()]);
+    await check();
+    expect(actions.redeemPositions).toHaveBeenCalledTimes(2);
+    expect(observe).toHaveBeenCalledWith('RESGATE_REJEITADO_PELO_RELAYER');
+    expect((await readdir(journal)).filter((file) => file.endsWith('.redeem'))).toHaveLength(2);
+  });
+});
+
+it('conciles multiple winning markets paid in the same on-chain transaction', async () => {
+  await scenario(async ({ actions, entries, check }) => {
+    const otherCondition = '0x' + '4'.repeat(64);
+    entries.push({ token: '43', orderId: 'two', shares: 4, stake: 3, executedAt: 120000 });
+    actions.fetchTokenReferences.mockResolvedValue([
+      { assetId: '42', resolved: true, conditionId, finalPrice: '1', outcomeIndex: 0 },
+      {
+        assetId: '43',
+        resolved: true,
+        conditionId: otherCondition,
+        finalPrice: '1',
+        outcomeIndex: 0,
+      },
+    ]);
+    actions.listActivity.mockReturnValue({
+      firstPage: async () => ({
+        items: [
+          { ...payment, timestamp: 120001, amount: '1' },
+          payment,
+          { ...payment, conditionId: otherCondition, amount: '4' },
+        ],
+      }),
+    });
+    await check({ submit: false });
+    expect(entries).toMatchObject([
+      { redemptionTx: transactionHash, received: 5, pnl: 1.5 },
+      { redemptionTx: transactionHash, received: 4, pnl: 1 },
+    ]);
+  });
 });
 
 it('conciles a Polymarket wallet redemption without resubmitting it', async () => {
