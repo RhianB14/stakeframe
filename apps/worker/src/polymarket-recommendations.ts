@@ -12,17 +12,30 @@ import {
   type PolymarketProfile,
   type RecommendationPosition,
 } from '@stakeframe/shared';
+import { IntegrationError, readJson } from './http.js';
 
 const maxHistoryPages = 24;
 const profilesPerCycle = 2;
 const pollMs = 8_000;
 const rescanMs = 15 * 60_000;
+const metadataCacheLimit = 256;
+const maxMetadataResponseBytes = 4 * 1024 * 1024;
 
 export function startPolymarketRecommendations(database: Database) {
   const controller = new AbortController();
   const { signal } = controller;
   const store = createPolymarketRecommendationStore(database);
-  const marketTags = createPolymarketMarketTags({ ttlMs: 6 * 60 * 60_000, cacheLimit: 10_000 });
+  // The database already saves token classifications across profiles and restarts.
+  const marketTags = createPolymarketMarketTags({
+    ttlMs: 6 * 60 * 60_000,
+    cacheLimit: metadataCacheLimit,
+    readResponse: (response) =>
+      readJson(response, maxMetadataResponseBytes).catch((error: unknown) => {
+        if (error instanceof IntegrationError && error.code === 'RESPONSE_TOO_LARGE')
+          return undefined;
+        throw error;
+      }),
+  });
   const read: typeof fetch = (input, options) =>
     fetch(input, {
       ...options,

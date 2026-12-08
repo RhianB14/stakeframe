@@ -4,7 +4,11 @@ import {
   type PolymarketSourceEventTag as Tag,
 } from '@stakeframe/shared';
 
-export function createPolymarketMarketTags({ ttlMs = 60_000, cacheLimit = 1_000 } = {}) {
+export function createPolymarketMarketTags({
+  ttlMs = 60_000,
+  cacheLimit = 1_000,
+  readResponse = (response: Response): Promise<unknown> => response.json(),
+} = {}) {
   const cache = new Map<
     string,
     { tags: Tag[]; event?: PolymarketSourceEvent | undefined; expires: number }
@@ -21,10 +25,16 @@ export function createPolymarketMarketTags({ ttlMs = 60_000, cacheLimit = 1_000 
         await response.body?.cancel();
         throw new Error('POLYMARKET_TAGS_UNAVAILABLE');
       }
+      const body = await readResponse(response);
+      // A bounded reader can request smaller batches by returning undefined.
+      if (body === undefined && slugs.length > 1) {
+        const midpoint = Math.ceil(slugs.length / 2);
+        await load(slugs.slice(0, midpoint));
+        await load(slugs.slice(midpoint));
+        return;
+      }
       const result = new Map(
-        polymarketEventSourceSchema
-          .parse(await response.json())
-          .map((event) => [event.slug, event]),
+        polymarketEventSourceSchema.parse(body).map((event) => [event.slug, event]),
       );
       for (const slug of slugs) {
         const event = result.get(slug);
