@@ -407,6 +407,7 @@ function ReviewContent({
   const [target, setTarget] = useState(detail.duplicates[0]?.betId ?? '');
   const [reason, setReason] = useState('');
   const actions = useFinanceActions();
+  const incomplete = detail.bet?.completionState === 'incomplete' && detail.bet.state === 'open';
   const terminal = ['imported', 'discarded'].includes(item.state);
   return (
     <div className="import-review">
@@ -452,6 +453,12 @@ function ReviewContent({
         <p role="status" className="notice">
           Extração em andamento. Aguarde a conclusão para revisar ou descartar.
         </p>
+      ) : incomplete ? (
+        workspace.initialized ? (
+          <BetForm review={detail} workspace={workspace} onDone={onDone} />
+        ) : (
+          <p className="notice warning">Confira os saldos iniciais antes de registrar a aposta.</p>
+        )
       ) : terminal ? (
         <div className="notice">
           <p>

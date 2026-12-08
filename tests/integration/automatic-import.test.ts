@@ -426,6 +426,12 @@ describe('automatic import financial boundary', () => {
   it('requires both caption aliases and leaves unknown event dates pending', async () => {
     const invalid = await input({}, 'Unknown tipster\nBet365\nreal');
     expect(await complete(invalid)).toMatchObject({ reason: 'CAPTION_UNRESOLVED' });
+    const incomplete = await createImportService(database).detail(tenantContext, invalid.id);
+    expect(incomplete.bet).toMatchObject({
+      completionState: 'incomplete',
+      bookmakerName: 'Bet365',
+      tipsterId: null,
+    });
     const valid = await input({
       selections: [
         {

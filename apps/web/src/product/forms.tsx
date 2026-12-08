@@ -790,6 +790,21 @@ export function BetForm({
           : freebetId
             ? 'freebet'
             : 'real';
+        if (review?.bet?.completionState === 'incomplete') {
+          return {
+            type: 'bet.complete',
+            id: review.bet.id,
+            bookmakerId,
+            tipsterId: tipsterId || null,
+            stake: decimalInput(stake),
+            odds: decimalInputOdds(effectiveOdds || odds),
+            placedAt: localInstant(placedAt),
+            freebetId: effectiveOrigin === 'real' ? null : freebetId || null,
+            reference,
+            selections: built(),
+            allowMissingUnit,
+          };
+        }
         return bet
           ? {
               type: 'bet.update',
