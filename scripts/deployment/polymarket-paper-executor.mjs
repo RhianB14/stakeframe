@@ -12,6 +12,7 @@ const tokenPattern = /^(?:\d{1,78}|0x[0-9a-f]{1,64})$/i;
 const walletPattern = /^0x[0-9a-f]{40}$/i;
 const controller = new AbortController();
 const interval = 8000;
+const balanceRefreshInterval = 16_000;
 const credential = process.env.CREDENTIALS_DIRECTORY;
 const trading = process.env.POLYMARKET_ORDER_JOURNAL
   ? await import('./polymarket-executor-runtime.mjs')
@@ -112,6 +113,7 @@ async function tick(token) {
   let state = current;
   let trades = [];
   let bankrollSync;
+  let balanceSync;
   const now = Date.now();
   if (trading) {
     const real = current.real ?? { requestedAt: null, entries: [] };
@@ -146,9 +148,22 @@ async function tick(token) {
         tradingExecutor = undefined;
         state = {
           ...state,
-          real: { ...real, checkedAt: 0, buyingPower: 0, issue: 'Carteira indisponível.' },
+          real: {
+            ...real,
+            checkedAt: 0,
+            buyingPower: 0,
+            balances: { checkedAt: now, available: null, portfolio: null },
+            issue: 'Carteira indisponível.',
+          },
         };
       }
+    }
+    if (tradingExecutor && now - (state.real?.balances?.checkedAt ?? 0) >= balanceRefreshInterval) {
+      balanceSync = tradingExecutor.balances(now).catch(() => ({
+        checkedAt: now,
+        available: null,
+        portfolio: null,
+      }));
     }
     if (
       tradingExecutor &&
@@ -361,6 +376,9 @@ async function tick(token) {
         ].slice(-500),
       };
     }
+  }
+  if (state.real && balanceSync) {
+    state = { ...state, real: { ...state.real, balances: await balanceSync } };
   }
   if (bankrollSync) {
     const bankroll = await bankrollSync;

@@ -5,13 +5,19 @@ import { syncBankrollMovements } from './polymarket-executor-bankroll.mjs';
 import { redeemWinningEntries } from './polymarket-executor-redemption.mjs';
 import { listMarketOrderAttempts } from './polymarket-executor-orders.mjs';
 import { executeCopyIntent, reconcileCopyIntent } from './polymarket-executor-copy.mjs';
-import { checkTradingWallet, connectTradingWallet } from './polymarket-executor-wallet.mjs';
+import {
+  checkTradingWallet,
+  collateralValues,
+  connectTradingWallet,
+  readTradingBalances,
+} from './polymarket-executor-wallet.mjs';
 
 export async function createTradingExecutor(credentialFile, journal) {
   const client = await connectTradingWallet(credentialFile);
   let redemptionClient;
   let nextRedemptionCheck = 0;
   return {
+    balances: (checkedAt) => readTradingBalances(client, { checkedAt }),
     syncBankroll: (bankroll, window) => syncBankrollMovements(client, bankroll, window),
     async redeem(entries) {
       if (Date.now() < nextRedemptionCheck || !entries.some((entry) => entry.pnl === undefined))
@@ -48,11 +54,7 @@ export async function createTradingExecutor(credentialFile, journal) {
       const { collateral, restriction } = await checkTradingWallet(client);
       return {
         closedOnly: restriction,
-        balance: Number(collateral.balance) / 1e6,
-        allowance: Math.max(
-          0,
-          ...Object.values(collateral.allowances).map((value) => Number(value) / 1e6),
-        ),
+        ...collateralValues(collateral),
       };
     },
     async *recover(entries) {

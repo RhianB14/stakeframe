@@ -58,6 +58,7 @@ export type State = {
   real?: {
     checkedAt?: number;
     buyingPower?: number;
+    balances?: { checkedAt: number; available: number | null; portfolio: number | null };
     rejected?: Entry[];
     annotations?: Record<string, { label: string; sport: string; note: string }>;
     closedOnly?: boolean;

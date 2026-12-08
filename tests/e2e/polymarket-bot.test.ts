@@ -314,6 +314,61 @@ test('shows native USDC in the results wallet card', async ({ page }) => {
   await expect(page.getByText('12,34 USDC', { exact: true })).toBeVisible();
 });
 
+test('refreshes both real balances in Resultados and distinguishes zero from an unavailable balance', async ({
+  page,
+}, info) => {
+  await enabledProduct(page);
+  const now = Date.now();
+  let balances: { checkedAt: number; available: number | null; portfolio: number | null } = {
+    checkedAt: now,
+    available: 343.11,
+    portfolio: 421.27,
+  };
+  let revision = 1;
+  await page.route('**/api/v1/polymarket/paper-state', (route) =>
+    route.fulfill({
+      json: {
+        revision,
+        executor: { lastSeenAt: new Date().toISOString() },
+        state: {
+          settings: { stake: 5 },
+          startedAt: null,
+          entries: [],
+          real: { requestedAt: now, checkedAt: now, buyingPower: 400, balances, entries: [] },
+        },
+      },
+    }),
+  );
+  await page.goto('/#pm-bot-results');
+  const available = page.locator('.paper-metric').filter({
+    has: page.getByText('Disponível para negociar', { exact: true }),
+  });
+  const portfolio = page.locator('.paper-metric').filter({
+    has: page.getByText('Valor do portfólio', { exact: true }),
+  });
+  await expect(available).toContainText('343,11');
+  await expect(portfolio).toContainText('421,27');
+  await expect(portfolio).toContainText('Atualizado em');
+  await page.screenshot({ path: info.outputPath('stakeframe-saldos-polymarket.png') });
+
+  balances = { checkedAt: Date.now(), available: 0, portfolio: 77.52 };
+  revision += 1;
+  await expect(available.locator('strong')).toHaveText(/0,00/);
+  await expect(portfolio).toContainText('77,52');
+
+  balances = { ...balances, checkedAt: Date.now(), portfolio: null };
+  revision += 1;
+  await expect(portfolio.locator('strong')).toHaveText('—');
+  await expect(portfolio).toContainText('Consulta indisponível');
+  await expect(available.locator('strong')).toHaveText(/0,00/);
+
+  balances = { checkedAt: Date.now() - 65_000, available: 21, portfolio: 83.51 };
+  revision += 1;
+  await expect(portfolio).toContainText('83,51');
+  await expect(portfolio).toContainText('Atualização atrasada');
+  await expect(available).toContainText('Atualização atrasada');
+});
+
 test('shows confirmed real purchases in Apostas and updates the same row after cashout', async ({
   page,
 }) => {
@@ -371,9 +426,7 @@ test('shows confirmed real purchases in Apostas and updates the same row after c
   await expect(page.getByRole('row', { name: /Aurora.*alpha_odds/ })).toContainText('Em aberto');
 
   await page.goto('/#bets');
-  const history = page.getByRole('region', {
-    name: /Tabela do histórico de apostas|Bet history table/,
-  });
+  const history = page.getByRole('region', { name: 'Tabela de apostas' });
   const row = history.getByRole('row', { name: /Aurora.*Feita pelo bot/ });
   await expect(row).toHaveCount(1);
   await expect(history.getByRole('row', { name: /Norte × Sul/ })).toHaveCount(1);
@@ -382,7 +435,8 @@ test('shows confirmed real purchases in Apostas and updates the same row after c
   await expect(row).not.toContainText('2,5 s');
   result = { pnl: 1, settledAt: Date.now() };
   await expect(row).toContainText('Cashout');
-  await expect(row).toContainText(/1,00.*6,00/);
+  await expect(row.locator('.bets-history-column-return')).toHaveText('6,00 USDC');
+  await expect(row.locator('.bets-history-column-result')).toHaveText('1,00 USDC');
   await expect(row).toHaveCount(1);
 
   await row.getByRole('button', { name: /Editar aposta do bot/ }).click();
@@ -391,9 +445,13 @@ test('shows confirmed real purchases in Apostas and updates the same row after c
   await page.getByRole('textbox', { name: 'Observações' }).fill('Revisada');
   await page.getByRole('button', { name: 'Salvar alterações' }).click();
   const edited = page.getByRole('row', { name: /Aurora · Série final.*Feita pelo bot/ });
-  await expect(edited).toContainText(/Basquete.*Cashout.*1,00.*6,00/);
+  await expect(edited).toContainText('Basquete');
+  await expect(edited).toContainText('Cashout');
+  await expect(edited.locator('.bets-history-column-return')).toHaveText('6,00 USDC');
+  await expect(edited.locator('.bets-history-column-result')).toHaveText('1,00 USDC');
   await page.reload();
-  await expect(edited).toContainText('Revisada');
+  await edited.getByRole('button', { name: /Ver aposta do bot/ }).click();
+  await expect(page.getByRole('dialog')).toContainText('Revisada');
 
   await page.goto('/#finance');
   await page.getByRole('button', { name: 'Polymarket', exact: true }).click();

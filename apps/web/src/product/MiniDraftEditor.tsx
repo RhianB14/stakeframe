@@ -479,88 +479,285 @@ export function MiniDraftEditor({
 
   return (
     <div className="draft-controls mini-edit-form">
-      <section className="mini-card mini-card-origin">
-        <header className="mini-card-heading">
+      <section className="mini-ticket-summary" aria-label="Resumo do bilhete">
+        <div className="mini-ticket-summary-top">
+          <span className="mini-ticket-state" data-registered={financialsFixed}>
+            {financialsFixed ? 'Registrada' : 'Em revisão'}
+          </span>
+          {detail.telegramReceivedAt && (
+            <time dateTime={detail.telegramReceivedAt}>
+              Enviado em{' '}
+              {formatDisplayDate(detail.telegramReceivedAt, {
+                dateStyle: 'short',
+                timeStyle: 'short',
+              })}
+            </time>
+          )}
+        </div>
+        <h2>{selections[0]?.event?.trim() || 'Evento a conferir'}</h2>
+        {selections[0]?.selection?.trim() && (
+          <p>
+            {selections[0].selection.trim()}
+            {selections.length > 1 ? ` · +${selections.length - 1}` : ''}
+          </p>
+        )}
+        <dl className="mini-ticket-meta">
           <div>
-            <h2>Origem da aposta</h2>
-            <p>Informe como o valor foi composto.</p>
+            <dt>Casa</dt>
+            <dd>
+              {detail.bookmakers.find((item) => item.id === bookmaker)?.name ??
+                (bookmaker === detail.bet?.bookmakerId ? detail.bet?.bookmakerName : null) ??
+                'A conferir'}
+            </dd>
           </div>
-        </header>
-        <div className="mini-segmented" role="radiogroup" aria-label="Origem da aposta">
+          <div>
+            <dt>Tipster</dt>
+            <dd>
+              {detail.tipsters.find((item) => item.id === tipster)?.name ??
+                (tipster === detail.bet?.tipsterId ? detail.bet?.tipsterName : null) ??
+                'Sem tipster'}
+            </dd>
+          </div>
+        </dl>
+        {detail.item.caption && (
+          <details className="mini-caption-evidence">
+            <summary>Legenda original do Telegram</summary>
+            <p>{detail.item.caption}</p>
+          </details>
+        )}
+      </section>
+      <section className="mini-card mini-card-finance">
+        <h2 className="mini-card-heading">Valores da aposta</h2>
+        <div className="mini-two-columns">
+          <Field
+            label={origin === 'hibrida' ? 'Valor em dinheiro real (R$)' : 'Valor apostado (R$)'}
+            hint={financialsFixed ? 'Valor fixado no registro financeiro.' : undefined}
+          >
+            <input
+              inputMode="decimal"
+              value={stake}
+              readOnly={financialsFixed}
+              onChange={(event) => setStake(event.target.value)}
+            />
+          </Field>
+          <Field
+            label="Odd"
+            hint={financialsFixed ? 'Odd fixada no registro financeiro.' : undefined}
+          >
+            <input
+              inputMode="decimal"
+              value={odds}
+              readOnly={financialsFixed}
+              onChange={(event) => setOdds(event.target.value)}
+            />
+          </Field>
+        </div>
+        <div className="mini-origin-block">
+          <span className="mini-field-label">Origem da aposta</span>
+          <div className="mini-segmented" role="radiogroup" aria-label="Origem da aposta">
+            {(
+              [
+                ['real', 'Dinheiro real'],
+                ['freebet', 'Freebet'],
+                ['hibrida', 'Híbrida'],
+              ] as const
+            ).map(([value, label]) => (
+              <label className={origin === value ? 'selected' : ''} key={value}>
+                <input
+                  type="radio"
+                  name="bet-origin"
+                  checked={origin === value}
+                  onChange={() => chooseOrigin(value)}
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+          {origin === 'hibrida' ? (
+            <p className="mini-helper">Parte com dinheiro real e parte com aposta grátis.</p>
+          ) : origin === 'freebet' ? (
+            <p className="mini-helper">O valor da aposta grátis não retorna ao apostador.</p>
+          ) : origin === null ? (
+            <p className="mini-helper">Escolha a origem para continuar.</p>
+          ) : null}
+          {origin === 'freebet' || origin === 'hibrida' ? (
+            <div className="mini-reveal">
+              <MobilePicker
+                label="Crédito de aposta grátis"
+                value={credit}
+                placeholder={creditsBusy ? 'Carregando créditos…' : 'Selecione o crédito'}
+                options={creditOptions}
+                disabled={creditsBusy || !bookmaker}
+                onChange={(value) => {
+                  setCredit(value);
+                  // Aposta confirmada: o valor já está fixado no registro e não
+                  // tem comando canônico, então a escolha do crédito não o altera.
+                  if (origin === 'freebet' && !financialsFixed) {
+                    const chosen = credits.find((item) => item.id === value);
+                    if (chosen) setStake(chosen.amount);
+                  }
+                }}
+              />
+              {!bookmaker ? (
+                <p className="mini-helper warning">Escolha primeiro a casa de aposta.</p>
+              ) : creditsError ? (
+                <p className="mini-helper warning" role="alert">
+                  {creditsError}
+                </p>
+              ) : !creditsBusy && creditOptions.length === 0 ? (
+                <p className="mini-helper warning" role="status">
+                  Nenhuma aposta grátis compatível e disponível para esta casa.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+        <div className="mini-return-preview">
+          <span>Retorno potencial</span>
+          <strong>{potentialReturn ? formatDisplayMoney(potentialReturn) : 'Pendente'}</strong>
+        </div>
+        <Field label="Status">
+          <select
+            value={status}
+            disabled={busy || detail.bet?.state === 'cancelled'}
+            onChange={(event) => setStatus(event.target.value as StatusChoice)}
+          >
+            {status === '' ? (
+              <option value="">
+                {activeOutcome === 'cashout' || activeOutcome === 'partial_cashout'
+                  ? 'Cashout — escolha um status'
+                  : 'Liquidada — escolha um status'}
+              </option>
+            ) : null}
+            <option value="pending">Pendente</option>
+            <option value="win">Ganha</option>
+            <option value="loss">Perdida</option>
+            <option value="half_win">Meio-Ganha</option>
+            <option value="half_loss">Meio-Perdida</option>
+            <option value="void">Reembolsada</option>
+          </select>
+        </Field>
+      </section>
+
+      <section className="mini-card">
+        <h2 className="mini-card-heading">Seleções</h2>
+        <span className="mini-field-label">Tipo de aposta</span>
+        <div className="mini-segmented" role="radiogroup" aria-label="Tipo de aposta">
           {(
             [
-              ['real', 'Dinheiro real'],
-              ['freebet', 'Freebet'],
-              ['hibrida', 'Híbrida'],
+              ['simple', 'Simples'],
+              ['multiple', 'Múltipla'],
+              ['betbuild', 'BetBuild'],
             ] as const
           ).map(([value, label]) => (
-            <label className={origin === value ? 'selected' : ''} key={value}>
+            <label className={ticketKind === value ? 'selected' : ''} key={value}>
               <input
                 type="radio"
-                name="bet-origin"
-                checked={origin === value}
-                onChange={() => chooseOrigin(value)}
+                name="ticket-kind"
+                checked={ticketKind === value}
+                onChange={() => chooseTicketKind(value)}
               />
               {label}
             </label>
           ))}
         </div>
-        {origin === 'hibrida' ? (
-          <p className="mini-helper">Parte com dinheiro real e parte com aposta grátis.</p>
-        ) : origin === 'freebet' ? (
-          <p className="mini-helper">O valor da aposta grátis não retorna ao apostador.</p>
-        ) : origin === null ? (
-          <p className="mini-helper">Escolha a origem para continuar.</p>
-        ) : null}
-        {origin === 'freebet' || origin === 'hibrida' ? (
-          <div className="mini-reveal">
-            <MobilePicker
-              label="Crédito de aposta grátis"
-              value={credit}
-              placeholder={creditsBusy ? 'Carregando créditos…' : 'Selecione o crédito'}
-              options={creditOptions}
-              disabled={creditsBusy || !bookmaker}
-              onChange={(value) => {
-                setCredit(value);
-                // Aposta confirmada: o valor já está fixado no registro e não
-                // tem comando canônico, então a escolha do crédito não o altera.
-                if (origin === 'freebet' && !financialsFixed) {
-                  const chosen = credits.find((item) => item.id === value);
-                  if (chosen) setStake(chosen.amount);
-                }
-              }}
-            />
-            {!bookmaker ? (
-              <p className="mini-helper warning">Escolha primeiro a casa de aposta.</p>
-            ) : creditsError ? (
-              <p className="mini-helper warning" role="alert">
-                {creditsError}
-              </p>
-            ) : !creditsBusy && creditOptions.length === 0 ? (
-              <p className="mini-helper warning" role="status">
-                Nenhuma aposta grátis compatível e disponível para esta casa.
-              </p>
-            ) : null}
-          </div>
-        ) : null}
+        <fieldset className="mini-selections">
+          <legend>Partidas, apostas e mercados</legend>
+          {selections.map((selection, index) => (
+            <div className="draft-selection" key={index}>
+              <div className="mini-selection-heading">
+                {ticketKind !== 'simple' && <strong>Seleção {index + 1}</strong>}
+                {selections.length > 1 && ticketKind !== 'simple' ? (
+                  <button
+                    type="button"
+                    aria-label={`Remover seleção ${index + 1}`}
+                    onClick={() =>
+                      setSelections((current) =>
+                        current.filter((_, itemIndex) => itemIndex !== index),
+                      )
+                    }
+                  >
+                    Remover
+                  </button>
+                ) : null}
+              </div>
+              <Field label={ticketKind === 'betbuild' ? 'Evento' : `Evento ${index + 1}`}>
+                <input
+                  value={selection.event ?? ''}
+                  onChange={(event) => changeSelection(index, 'event', event.target.value)}
+                />
+              </Field>
+              <Field label={`Aposta ${index + 1}`}>
+                <textarea
+                  rows={2}
+                  value={selection.selection ?? ''}
+                  onChange={(event) => changeSelection(index, 'selection', event.target.value)}
+                />
+              </Field>
+              <Field label={`Mercado ${index + 1}`}>
+                <input
+                  value={selection.market ?? ''}
+                  disabled={ticketKind === 'betbuild'}
+                  onChange={(event) => changeSelection(index, 'market', event.target.value)}
+                />
+              </Field>
+            </div>
+          ))}
+          {ticketKind !== 'simple' ? (
+            <button
+              type="button"
+              className="mini-add-selection"
+              onClick={() =>
+                setSelections((current) => [
+                  ...current,
+                  {
+                    event: ticketKind === 'betbuild' ? (current[0]?.event ?? null) : null,
+                    market: ticketKind === 'betbuild' ? 'BetBuild' : null,
+                    selection: null,
+                  },
+                ])
+              }
+            >
+              ＋ Adicionar seleção
+            </button>
+          ) : null}
+        </fieldset>
       </section>
 
       <section className="mini-card">
-        <header className="mini-card-heading">
-          <div>
-            <h2>Dados do jogo</h2>
-            <p>A data de envio do Telegram permanece registrada.</p>
-          </div>
-        </header>
-        {detail.telegramReceivedAt ? (
-          <p className="mini-received-at" role="status">
-            Enviado em{' '}
-            {formatDisplayDate(detail.telegramReceivedAt, {
-              dateStyle: 'short',
-              timeStyle: 'short',
-            })}
-          </p>
-        ) : null}
+        <h2 className="mini-card-heading">Identificação</h2>
+        <div className="mini-two-columns">
+          <Field label="Casa de aposta">
+            <select
+              value={bookmaker}
+              onChange={(event) => {
+                setBookmaker(event.target.value);
+                setCredit('');
+              }}
+            >
+              <option value="">Selecione a casa</option>
+              {detail.bookmakers.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Tipster">
+            <select value={tipster} onChange={(event) => setTipster(event.target.value)}>
+              <option value="">Sem tipster</option>
+              {detail.tipsters.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
+      </section>
+
+      <section className="mini-card mini-card-event">
+        <h2 className="mini-card-heading">Dados do jogo</h2>
         <div className="mini-event-fields">
           <Field label="Data do jogo">
             <input
@@ -570,7 +767,7 @@ export function MiniDraftEditor({
             />
           </Field>
           <fieldset className="mini-event-time">
-            <legend className="mini-field-label">Hora do jogo · formato de 24 horas</legend>
+            <legend className="mini-field-label">Horário do jogo</legend>
             <div className="mini-two-columns">
               <Field label="Hora">
                 <select value={eventHour} onChange={(event) => setEventHour(event.target.value)}>
@@ -644,217 +841,6 @@ export function MiniDraftEditor({
         />
       </section>
 
-      <section className="mini-card">
-        <header className="mini-card-heading">
-          <div>
-            <h2>Detalhes da aposta</h2>
-            <p>Edite o tipo, as partidas, apostas e mercados.</p>
-          </div>
-        </header>
-        <span className="mini-field-label">Tipo de aposta</span>
-        <div className="mini-segmented" role="radiogroup" aria-label="Tipo de aposta">
-          {(
-            [
-              ['simple', 'Simples'],
-              ['multiple', 'Múltipla'],
-              ['betbuild', 'BetBuild'],
-            ] as const
-          ).map(([value, label]) => (
-            <label className={ticketKind === value ? 'selected' : ''} key={value}>
-              <input
-                type="radio"
-                name="ticket-kind"
-                checked={ticketKind === value}
-                onChange={() => chooseTicketKind(value)}
-              />
-              {label}
-            </label>
-          ))}
-        </div>
-        <fieldset className="mini-selections">
-          <legend>Partidas, apostas e mercados</legend>
-          {selections.map((selection, index) => (
-            <div className="draft-selection" key={index}>
-              <div className="mini-selection-heading">
-                <strong>
-                  {ticketKind === 'betbuild' ? `Seleção ${index + 1}` : `Aposta ${index + 1}`}
-                </strong>
-                {selections.length > 1 && ticketKind !== 'simple' ? (
-                  <button
-                    type="button"
-                    aria-label={`Remover seleção ${index + 1}`}
-                    onClick={() =>
-                      setSelections((current) =>
-                        current.filter((_, itemIndex) => itemIndex !== index),
-                      )
-                    }
-                  >
-                    Remover
-                  </button>
-                ) : null}
-              </div>
-              <Field label={ticketKind === 'betbuild' ? 'Evento' : `Evento ${index + 1}`}>
-                <input
-                  value={selection.event ?? ''}
-                  onChange={(event) => changeSelection(index, 'event', event.target.value)}
-                />
-              </Field>
-              <Field label={`Aposta ${index + 1}`}>
-                <textarea
-                  rows={2}
-                  value={selection.selection ?? ''}
-                  onChange={(event) => changeSelection(index, 'selection', event.target.value)}
-                />
-              </Field>
-              <Field label={`Mercado ${index + 1}`}>
-                <input
-                  value={selection.market ?? ''}
-                  disabled={ticketKind === 'betbuild'}
-                  onChange={(event) => changeSelection(index, 'market', event.target.value)}
-                />
-              </Field>
-            </div>
-          ))}
-          {ticketKind !== 'simple' ? (
-            <button
-              type="button"
-              className="mini-add-selection"
-              onClick={() =>
-                setSelections((current) => [
-                  ...current,
-                  {
-                    event: ticketKind === 'betbuild' ? (current[0]?.event ?? null) : null,
-                    market: ticketKind === 'betbuild' ? 'BetBuild' : null,
-                    selection: null,
-                  },
-                ])
-              }
-            >
-              ＋ Adicionar seleção
-            </button>
-          ) : null}
-        </fieldset>
-      </section>
-
-      <section className="mini-card">
-        <header className="mini-card-heading">
-          <div>
-            <h2>Origem e identificação</h2>
-            <p>As opções vêm dos cadastros ativos na Web.</p>
-          </div>
-        </header>
-        <div className="mini-two-columns">
-          <Field label="Casa de aposta">
-            <select
-              value={bookmaker}
-              onChange={(event) => {
-                setBookmaker(event.target.value);
-                setCredit('');
-              }}
-            >
-              <option value="">Selecione a casa</option>
-              {detail.bookmakers.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Tipster">
-            <select value={tipster} onChange={(event) => setTipster(event.target.value)}>
-              <option value="">Sem tipster</option>
-              {detail.tipsters.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-        </div>
-      </section>
-
-      <section className="mini-card">
-        <header className="mini-card-heading">
-          <div>
-            <h2>Valores e resultado</h2>
-            <p>O retorno considera corretamente a origem escolhida.</p>
-          </div>
-        </header>
-        <div className="mini-two-columns">
-          <Field
-            label={origin === 'hibrida' ? 'Valor em dinheiro real (R$)' : 'Valor apostado (R$)'}
-            hint={
-              financialsFixed
-                ? 'Aposta confirmada: o valor já está fixado no registro financeiro e não tem comando próprio para ser alterado — mexer nele mudaria exposição, liquidação e histórico, o que depende de decisão de produto.'
-                : undefined
-            }
-          >
-            <input
-              inputMode="decimal"
-              value={stake}
-              readOnly={financialsFixed}
-              onChange={(event) => setStake(event.target.value)}
-            />
-          </Field>
-          <Field
-            label="Odd"
-            hint={
-              financialsFixed
-                ? 'Aposta confirmada: a odd total já está fixada no registro financeiro e não tem comando próprio para ser alterada — mexer nela mudaria o retorno e o histórico, o que depende de decisão de produto.'
-                : undefined
-            }
-          >
-            <input
-              inputMode="decimal"
-              value={odds}
-              readOnly={financialsFixed}
-              onChange={(event) => setOdds(event.target.value)}
-            />
-          </Field>
-        </div>
-        <div className="mini-return-preview">
-          <span>Retorno potencial</span>
-          <strong>{potentialReturn ? formatDisplayMoney(potentialReturn) : 'Pendente'}</strong>
-        </div>
-        <Field label="Status">
-          <select
-            value={status}
-            disabled={busy || detail.bet?.state === 'cancelled'}
-            onChange={(event) => setStatus(event.target.value as StatusChoice)}
-          >
-            {status === '' ? (
-              <option value="">
-                {activeOutcome === 'cashout' || activeOutcome === 'partial_cashout'
-                  ? 'Cashout — escolha um status'
-                  : 'Liquidada — escolha um status'}
-              </option>
-            ) : null}
-            <option value="pending">Pendente</option>
-            <option value="win">Ganha</option>
-            <option value="loss">Perdida</option>
-            <option value="half_win">Meio-Ganha</option>
-            <option value="half_loss">Meio-Perdida</option>
-            <option value="void">Reembolsada</option>
-          </select>
-        </Field>
-      </section>
-
-      <section className="mini-card mini-sync-card" aria-label="Sincronização">
-        <h2>Sincronização automática</h2>
-        <p>
-          <span aria-hidden="true">✓</span> Atualizar mensagem do Telegram
-        </p>
-        <p>
-          <span aria-hidden="true">✓</span> Atualizar dados na Web
-        </p>
-        <small>As duas superfícies usam o mesmo registro.</small>
-      </section>
-
-      {error ? (
-        <p className="notice warning mini-save-error" role="alert">
-          {error}
-        </p>
-      ) : null}
       {confirmStatus ? (
         <div className="mini-feedback-layer" role="presentation">
           <div
@@ -882,21 +868,38 @@ export function MiniDraftEditor({
           </div>
         </div>
       ) : null}
-      <div className="mini-sticky-action">
-        {!financialsFixed && confirmSender && (
-          <Button variant="secondary" onClick={() => void save(false)} disabled={busy}>
-            Salvar rascunho
-          </Button>
+      <div className="mini-sticky-action mini-edit-actions">
+        {error && (
+          <p className="mini-save-error mini-action-error" role="alert">
+            {error}
+          </p>
         )}
-        <Button
-          onClick={() => {
-            if (statusChanged && statusSender) setConfirmStatus(true);
-            else void save();
-          }}
-          disabled={busy}
-        >
-          {busy ? 'Salvando…' : confirmSender ? 'Salvar e confirmar aposta' : 'Salvar alterações'}
-        </Button>
+        <div className="mini-action-buttons">
+          {!financialsFixed && confirmSender && (
+            <Button
+              className="mini-edit-draft"
+              variant="secondary"
+              onClick={() => void save(false)}
+              disabled={busy}
+            >
+              Salvar rascunho
+            </Button>
+          )}
+          <Button
+            className="mini-edit-confirm"
+            onClick={() => {
+              if (statusChanged && statusSender) setConfirmStatus(true);
+              else void save();
+            }}
+            disabled={busy}
+          >
+            {busy
+              ? 'Salvando…'
+              : confirmSender && !financialsFixed
+                ? 'Salvar e confirmar aposta'
+                : 'Salvar alterações'}
+          </Button>
+        </div>
       </div>
     </div>
   );

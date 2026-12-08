@@ -41,6 +41,7 @@ import {
   type Workspace,
 } from '@stakeframe/shared';
 import { Button } from '../components/ui/button.js';
+import { Dialog } from '../components/ui/dialog.js';
 import { ProductErrorIcon } from './product-error-icon.js';
 import { BetForm, Field } from './forms.js';
 import { request, dateLabel, localInstant, localNow } from './api.js';
@@ -78,23 +79,27 @@ const outcomeLabels: Record<string, string> = {
   partial_cashout: 'Cashout parcial',
 };
 const BET_HISTORY_COLUMNS = [
-  { key: 'id', label: 'ID', width: 60 },
+  { key: 'selection', label: 'Evento e seleção', width: 226 },
   { key: 'dateTime', label: 'DATE / TIME', width: 108 },
-  { key: 'selection', label: 'SELECTION', width: 129 },
+  { key: 'id', label: 'ID', width: 78 },
   { key: 'bookmaker', label: 'BOOKMAKER', width: 79 },
   { key: 'sport', label: 'SPORT / LEAGUE', width: 88 },
-  { key: 'event', label: 'EVENT', width: 103 },
   { key: 'betType', label: 'BET TYPE', width: 85 },
-  { key: 'tipster', label: 'TIPSTER', width: 68 },
+  { key: 'tipster', label: 'TIPSTER', width: 81 },
   { key: 'stake', label: 'STAKE', width: 71 },
   { key: 'odds', label: 'ODDS', width: 51 },
+  { key: 'return', label: 'Retorno recebido', width: 107 },
   { key: 'status', label: 'STATUS', width: 98 },
-  { key: 'result', label: 'RESULT', width: 80 },
+  { key: 'result', label: 'RESULT', width: 93 },
+  { key: 'technicalId', label: 'ID técnico da aposta', width: 144 },
 ] as const;
-const betHistoryActionsWidth = 76;
+const betHistoryActionsWidth = 100;
 type BetHistoryColumnKey = (typeof BET_HISTORY_COLUMNS)[number]['key'];
 const BET_HISTORY_COLUMN_KEYS = BET_HISTORY_COLUMNS.map((column) => column.key);
 const BET_HISTORY_COLUMN_KEY_SET = new Set<string>(BET_HISTORY_COLUMN_KEYS);
+const DEFAULT_BET_HISTORY_COLUMNS = BET_HISTORY_COLUMN_KEYS.filter(
+  (key) => key !== 'technicalId' && key !== 'betType',
+);
 const betHistoryColumnsStorageKey = (owner: string) => `stakeframe.bet-history-columns.v1.${owner}`;
 const BET_HISTORY_OUTCOMES = [
   ['all', 'ALL'],
@@ -106,17 +111,21 @@ const BET_HISTORY_OUTCOMES = [
   ['cashout', 'CASH OUT'],
 ] as const;
 function readBetHistoryColumns(owner: string): BetHistoryColumnKey[] {
-  const fallback = [...BET_HISTORY_COLUMN_KEYS];
+  const fallback = [...DEFAULT_BET_HISTORY_COLUMNS];
   try {
     const raw = window.localStorage.getItem(betHistoryColumnsStorageKey(owner));
     if (!raw) return fallback;
     const parsed: unknown = JSON.parse(raw);
     if (
       !Array.isArray(parsed) ||
-      parsed.some((key) => typeof key !== 'string' || !BET_HISTORY_COLUMN_KEY_SET.has(key))
+      parsed.some(
+        (key) =>
+          typeof key !== 'string' || (key !== 'event' && !BET_HISTORY_COLUMN_KEY_SET.has(key)),
+      )
     )
       return fallback;
-    const selected = new Set(parsed as BetHistoryColumnKey[]);
+    const selected = new Set(parsed.map((key) => (key === 'event' ? 'selection' : key)));
+    if (parsed.includes('event')) selected.add('return');
     return BET_HISTORY_COLUMNS.filter((column) => selected.has(column.key)).map(
       (column) => column.key,
     );
@@ -172,6 +181,15 @@ function presentBetRows(items: Bet[], workspace: Workspace): BetTableRow[] {
 const betAccessibleTitle = (bet: Bet) =>
   bet.selections[0]?.event?.trim() || bet.reference?.trim() || 'sem título';
 
+function eventAndSelection(event: string, selection: string) {
+  const title = event.trim();
+  const pick = selection.trim();
+  if (!title || title === '—') return pick || '—';
+  const total = /^(.*):\s*O\/U\s+([\d.,]+)$/i.exec(title);
+  if (total && /^(over|under)$/i.test(pick)) return `${total[1]}: ${pick} ${total[2]}`;
+  return pick && pick !== '—' && pick !== title ? `${title}: ${pick}` : title;
+}
+
 function betScheduledDate(bet: Bet) {
   const dates = bet.selections.flatMap((selection) => {
     if (selection.dateStatus !== 'confirmed') return [];
@@ -211,11 +229,6 @@ function unitHundredths(amount: string | null | undefined, unitAmount: string | 
   const sign = amountCents < 0n ? -1n : 1n;
   const absolute = amountCents * sign;
   return sign * ((absolute * 100n + unitCents / 2n) / unitCents);
-}
-
-function formatUnitHundredths(value: bigint) {
-  const absolute = value < 0n ? -value : value;
-  return `${value < 0n ? '−' : ''}${absolute / 100n}.${String(absolute % 100n).padStart(2, '0')}U`;
 }
 
 function selectionScheduleText(selection: Bet['selections'][number]) {
@@ -496,162 +509,6 @@ function BetListDetails({
   );
 }
 
-function BetTrackTicketCard({
-  row,
-  amountMode,
-  hideAmounts,
-  unitAmount,
-}: {
-  row: BetTableRow;
-  amountMode: 'money' | 'units';
-  hideAmounts: boolean;
-  unitAmount: string | null;
-  open: OpenModal;
-}) {
-  const { bet, details } = row;
-  const firstSelection = bet.selections[0];
-  const outcome =
-    bet.state === 'cancelled' || bet.latestOutcome === 'void'
-      ? 'void'
-      : bet.latestOutcome === 'cashout' || bet.latestOutcome === 'partial_cashout'
-        ? 'cashout'
-        : bet.latestOutcome === 'win' || bet.latestOutcome === 'half_win'
-          ? 'won'
-          : bet.latestOutcome === 'loss' || bet.latestOutcome === 'half_loss'
-            ? 'lost'
-            : 'open';
-  const outcomeLabel = {
-    won: 'WON',
-    lost: 'LOST',
-    void: 'VOID',
-    cashout: 'CASH OUT',
-    open: 'OPEN',
-  }[outcome];
-  const sports = [...new Set(bet.selections.map((selection) => ticketSportLabel(selection.sport)))];
-  const typeLabel =
-    bet.ticketKind === 'multiple'
-      ? 'PARLAY'
-      : bet.ticketKind === 'betbuild'
-        ? 'BET BUILDER'
-        : 'STRAIGHT';
-  const cardSport = sports.length > 1 ? 'multi' : (sports[0] ?? 'oth').toLowerCase();
-  const accessibleTitle =
-    bet.ticketKind === 'multiple'
-      ? `${bet.selections.length}-Leg Multi-Sport Parlay`
-      : (firstSelection?.selection ?? details.selection);
-  const financial = betFinancialDisplay(bet);
-  const isPotentialReturn = bet.state === 'open' && financial.qualifier === 'Não liquidado';
-  const displayedReturn = isPotentialReturn ? details.potentialReturn : bet.returnAmount;
-  const amountText = (value: string | null) => {
-    if (hideAmounts) return '••••';
-    if (value === null) return '—';
-    if (amountMode === 'money') return formatDisplayMoney(value);
-    const units = unitsValue(value, unitAmount);
-    if (!units || units === '—') return '—';
-    const numeric = Number(units.replace(/U$/, '').replace('−', '-').replace(',', '.'));
-    return Number.isFinite(numeric) ? `${numeric.toFixed(2).replace('-', '−')}U` : units;
-  };
-  const resultText = amountText(bet.profit);
-
-  return (
-    <a
-      className="bet-list-card bettrack-ticket-card"
-      data-outcome={outcome}
-      data-sport={cardSport}
-      href={`#bets/${bet.id}`}
-      aria-label={`Open ${accessibleTitle} — ${outcome === 'open' ? 'Open' : outcomeLabel}`}
-      onClick={() => {
-        window.sessionStorage.setItem('bettrack:bet-edit-amount-mode', amountMode);
-        window.sessionStorage.removeItem('bettrack:bet-edit-return');
-        window.scrollTo(0, 0);
-      }}
-    >
-      <header className="bettrack-ticket-head">
-        <strong data-no-translate={row.bookmaker === '—' ? undefined : true}>
-          {row.bookmaker === '—' ? 'NO BOOK' : row.bookmaker.toUpperCase()}
-        </strong>
-        <span>#{bet.reference?.trim() || String(bet.ticketNumber).padStart(6, '0')}</span>
-      </header>
-      <div className="bettrack-ticket-meta">
-        {bet.ticketKind === 'multiple' || bet.ticketKind === 'betbuild' ? (
-          <>
-            <span className="bettrack-ticket-kind-label">{typeLabel}</span>
-            <span className="bettrack-ticket-sports">
-              {sports.map((sport, index) => (
-                <span key={sport} data-sport={sport.toLowerCase()}>
-                  {index > 0 ? <i>·</i> : null}
-                  {sport}
-                </span>
-              ))}
-            </span>
-          </>
-        ) : (
-          <>
-            <span className="bettrack-ticket-sports">
-              <span data-sport={(sports[0] ?? 'oth').toLowerCase()}>{sports[0] ?? 'OTH'}</span>
-            </span>
-            <span className="bettrack-ticket-kind-label">{typeLabel}</span>
-          </>
-        )}
-        <b>{formatDisplayOdds(bet.odds)}</b>
-      </div>
-      <div className="bettrack-ticket-content">
-        <span className="bettrack-ticket-title">
-          {bet.ticketKind !== 'simple' && bet.selections.length > 1
-            ? `${bet.selections.length} SELECTIONS`
-            : (firstSelection?.selection ?? details.selection)}
-        </span>
-        {bet.selections.length > 1 ? (
-          <div className="bettrack-ticket-selections">
-            {bet.selections.slice(0, 2).map((selection, index) => (
-              <div key={selection.id ?? `${bet.id}-${index}`}>
-                <span data-sport={ticketSportLabel(selection.sport).toLowerCase()}>
-                  {ticketSportLabel(selection.sport)}
-                </span>
-                <p>
-                  <strong>{selection.selection}</strong>
-                </p>
-                <b>{formatDisplayOdds(selection.odds)}</b>
-              </div>
-            ))}
-            {bet.selections.length > 2 ? (
-              <small className="bettrack-ticket-more">
-                +{bet.selections.length - 2} SELECCIONES
-              </small>
-            ) : null}
-          </div>
-        ) : (
-          <small className="bettrack-ticket-event">{firstSelection?.event ?? details.event}</small>
-        )}
-        {outcome !== 'open' ? (
-          <span className={`bettrack-ticket-stamp is-${outcome}`}>{outcomeLabel}</span>
-        ) : null}
-      </div>
-      <div className="bettrack-ticket-amounts">
-        <div>
-          <small>AMOUNT</small>
-          <strong>{amountText(bet.stake)}</strong>
-        </div>
-        <div>
-          <small>{isPotentialReturn ? 'TO WIN' : 'PAID'}</small>
-          <strong>{amountText(displayedReturn)}</strong>
-        </div>
-      </div>
-      <footer
-        className={`bettrack-ticket-result ${financial.tone}${outcome === 'open' ? ' is-open' : ''}`}
-      >
-        {outcome === 'open' ? (
-          <span className="bettrack-ticket-open-label">OPEN</span>
-        ) : (
-          <>
-            <span>RESULT</span>
-            <strong>{resultText}</strong>
-          </>
-        )}
-      </footer>
-    </a>
-  );
-}
 export function Empty({ title, detail }: { title: string; detail: string }) {
   return (
     <div className="empty-state">
@@ -882,7 +739,7 @@ export function BetsPage({
     });
   };
   const resetHistoryColumns = () => {
-    const next = [...BET_HISTORY_COLUMN_KEYS];
+    const next = [...DEFAULT_BET_HISTORY_COLUMNS];
     writeBetHistoryColumns(owner, next);
     setVisibleHistoryColumns(next);
   };
@@ -906,14 +763,22 @@ export function BetsPage({
   const query = useQuery({
     queryKey: ['product', 'bets', workspace.version, params.toString()],
     queryFn: () => request(`/api/v1/bets?${params}`, betPageSchema),
+    enabled: compact,
   });
   const botBets = usePolymarketRealEntries(!compact);
   const [editingBotOrder, setEditingBotOrder] = useState('');
   const editingBotBet = botBets.data?.find((row) => row.orderId === editingBotOrder);
+  const [viewingBotOrder, setViewingBotOrder] = useState('');
+  const viewingBotBet = botBets.data?.find((row) => row.orderId === viewingBotOrder);
+  const [archivingBotOrder, setArchivingBotOrder] = useState('');
+  const archivingBotBet = botBets.data?.find((row) => row.orderId === archivingBotOrder);
+  const [archivingBot, setArchivingBot] = useState(false);
+  const [archiveError, setArchiveError] = useState('');
+  const [archiveView, setArchiveView] = useState(false);
+  const [onlyToday, setOnlyToday] = useState(false);
   const historyParams = new URLSearchParams({
     page: '1',
     pageSize: '100',
-    historyBefore: saoPauloDate(new Date()),
   });
   if (activeHistoryFilters.search.trim())
     historyParams.set('search', activeHistoryFilters.search.trim());
@@ -950,6 +815,7 @@ export function BetsPage({
     },
     enabled:
       !compact &&
+      !archiveView &&
       activeHistoryFilters.bookmakerId !== 'polymarket-bot' &&
       !activeHistoryFilters.tipsterId.startsWith('pm:'),
   });
@@ -1008,44 +874,20 @@ export function BetsPage({
   // e o piso de largura do CSS não era consultado por ninguém. Agora o aviso
   // aparece quando `scrollWidth` realmente passa de `clientWidth`, que é a
   // condição de fato. Redimensionar a janela ou trocar colunas reavalia.
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const historyScrollRef = useRef<HTMLDivElement | null>(null);
-  const [overflows, setOverflows] = useState(false);
+  const historyScrollRef = useRef<HTMLDivElement>(null);
   const [historyOverflows, setHistoryOverflows] = useState(false);
   useEffect(() => {
-    const elements = [scrollRef.current, historyScrollRef.current].filter(
-      (element): element is HTMLDivElement => element !== null,
-    );
-    if (elements.length === 0 || compact) {
-      setOverflows(false);
-      setHistoryOverflows(false);
-      return;
-    }
-    const measure = () => {
-      const todayTable = scrollRef.current;
-      const historyTable = historyScrollRef.current;
-      setOverflows(!!todayTable && todayTable.scrollWidth > todayTable.clientWidth);
-      setHistoryOverflows(!!historyTable && historyTable.scrollWidth > historyTable.clientWidth);
-    };
+    const table = historyScrollRef.current;
+    if (!table) return;
+    const measure = () => setHistoryOverflows(table.scrollWidth > table.clientWidth);
     measure();
     const observer = new ResizeObserver(measure);
-    elements.forEach((element) => observer.observe(element));
+    observer.observe(table);
     return () => observer.disconnect();
-  }, [
-    compact,
-    columns.length,
-    historyColumns.length,
-    sortedRows.length,
-    historyQueryRows.length,
-    activeHistoryFilters,
-  ]);
+  }, [historyColumnsWidth, historyQueryRows.length, botBets.data?.length]);
 
   if (!compact) {
     const today = saoPauloDate(new Date());
-    const scheduledRows = rows.filter((row) => {
-      const scheduled = betScheduledDate(row.bet);
-      return scheduled !== null && scheduled >= today;
-    });
     const outcomeFor = (bet: Bet) => {
       if (bet.state === 'cancelled' || bet.latestOutcome === 'void') return 'void';
       if (bet.latestOutcome === 'cashout' || bet.latestOutcome === 'partial_cashout')
@@ -1054,56 +896,6 @@ export function BetsPage({
       if (bet.latestOutcome === 'loss' || bet.latestOutcome === 'half_loss') return 'lost';
       return bet.state === 'settled' ? 'settled' : 'open';
     };
-    const displayedScheduledRows = sort
-      ? sortBetRows(scheduledRows, sort.column, sort.direction)
-      : scheduledRows;
-    const todayOpenRows = scheduledRows.filter((row) => row.bet.state === 'open');
-    const todayExposureCents = todayOpenRows.reduce(
-      (total, row) => total + cents(row.bet.remaining ?? row.bet.stake ?? '0'),
-      0n,
-    );
-    const todayProfitCents = scheduledRows
-      .filter((row) => row.bet.state !== 'cancelled')
-      .reduce((total, row) => total + cents(row.bet.profit ?? '0'), 0n);
-    const todayExposureUnitValues = todayOpenRows.map((row) =>
-      unitHundredths(row.bet.remaining ?? row.bet.stake, row.bet.unitAmount),
-    );
-    const todayExposureUnits = todayExposureUnitValues.every((value) => value !== null)
-      ? todayExposureUnitValues.reduce<bigint>((total, value) => total + (value ?? 0n), 0n)
-      : null;
-    const todayProfitUnitValues = scheduledRows
-      .filter((row) => row.bet.state !== 'cancelled')
-      .map((row) => unitHundredths(row.bet.profit ?? '0.00', row.bet.unitAmount));
-    const todayProfitUnits = todayProfitUnitValues.every((value) => value !== null)
-      ? todayProfitUnitValues.reduce<bigint>((total, value) => total + (value ?? 0n), 0n)
-      : null;
-    const exposure =
-      amountMode === 'money'
-        ? formatDisplayMoney(moneyFromCents(todayExposureCents))
-        : todayExposureUnits === null
-          ? '—'
-          : formatUnitHundredths(todayExposureUnits);
-    const dayNet = hideAmounts
-      ? '••••'
-      : amountMode === 'money'
-        ? `${todayProfitCents > 0n ? '+' : ''}${formatDisplayMoney(moneyFromCents(todayProfitCents))}`
-        : todayProfitUnits === null
-          ? '—'
-          : `${todayProfitUnits > 0n ? '+' : ''}${formatUnitHundredths(todayProfitUnits)}`;
-    const dayNetTone =
-      todayProfitCents > 0n ? 'is-positive' : todayProfitCents < 0n ? 'is-negative' : '';
-    const statusText = (bet: Bet) =>
-      bet.state === 'cancelled' || bet.latestOutcome === 'void'
-        ? 'VOID'
-        : bet.latestOutcome === 'win' || bet.latestOutcome === 'half_win'
-          ? 'WON'
-          : bet.latestOutcome === 'loss' || bet.latestOutcome === 'half_loss'
-            ? 'LOST'
-            : bet.latestOutcome === 'cashout' || bet.latestOutcome === 'partial_cashout'
-              ? 'CASH OUT'
-              : bet.state === 'settled'
-                ? 'SETTLED'
-                : 'OPEN';
     const ticketTypeLabelFor = (bet: Bet) =>
       bet.ticketKind === 'multiple'
         ? 'PARLAY'
@@ -1163,9 +955,9 @@ export function BetsPage({
     };
     const searchTerm = activeHistoryFilters.search.trim().toLocaleLowerCase(displayLocale());
     const historyRows = historyQueryRows.filter((row) => {
-      const scheduled = betScheduledDate(row.bet);
-      if (scheduled !== null && scheduled >= today) return false;
       const placedDate = saoPauloDate(new Date(row.bet.placedAt));
+      if (archiveView || (onlyToday && (betScheduledDate(row.bet) ?? placedDate) !== today))
+        return false;
       if (
         activeHistoryFilters.bookmakerId &&
         row.bet.bookmakerId !== activeHistoryFilters.bookmakerId
@@ -1221,8 +1013,11 @@ export function BetsPage({
     const botRows = (botBets.data ?? []).filter((row) => {
       const filters = activeHistoryFilters;
       const date = saoPauloDate(new Date(row.executedAt ?? row.at));
+      const eventDate = row.timing ? saoPauloDate(new Date(row.timing.startsAt)) : date;
       const outcome = botHistoryOutcome(row);
       return (
+        row.archived === archiveView &&
+        (!onlyToday || eventDate === today) &&
         (!filters.bookmakerId || filters.bookmakerId === 'polymarket-bot') &&
         (!filters.tipsterId || filters.tipsterId === 'pm:' + row.wallet.toLowerCase()) &&
         (!filters.from || date >= filters.from) &&
@@ -1270,9 +1065,6 @@ export function BetsPage({
     const completeHistoryPage =
       historyQuery.data !== undefined && historyQuery.data.items.length === historyQuery.data.total;
     const historySummaryFallback = {
-      count: completeHistoryPage
-        ? filteredHistory.length
-        : (historyQuery.data?.total ?? filteredHistory.length),
       stake: moneyFromCents(
         filteredHistory.reduce((total, row) => total + cents(row.bet.stake ?? '0'), 0n),
       ),
@@ -1280,7 +1072,7 @@ export function BetsPage({
         filteredHistory.reduce((total, row) => total + cents(row.bet.profit ?? '0'), 0n),
       ),
       stakeUnits: (() => {
-        if (!completeHistoryPage) return null;
+        if (!completeHistoryPage && !onlyToday && !archiveView) return null;
         const values = filteredHistory.map((row) =>
           unitHundredths(row.bet.stake, row.bet.unitAmount),
         );
@@ -1289,7 +1081,7 @@ export function BetsPage({
           : null;
       })(),
       profitUnits: (() => {
-        if (!completeHistoryPage) return null;
+        if (!completeHistoryPage && !onlyToday && !archiveView) return null;
         const values = filteredHistory.map((row) =>
           unitHundredths(row.bet.profit ?? '0.00', row.bet.unitAmount),
         );
@@ -1302,9 +1094,10 @@ export function BetsPage({
             .length
         : (historyQuery.data?.summary?.missingUnitBets ?? null),
     };
-    const historySummary = completeHistoryPage
-      ? historySummaryFallback
-      : (historyQuery.data?.summary ?? historySummaryFallback);
+    const historySummary =
+      completeHistoryPage || onlyToday || archiveView
+        ? historySummaryFallback
+        : (historyQuery.data?.summary ?? historySummaryFallback);
     const historyTotal = mergedHistory.length;
     const formatBotTotal = (value: number) =>
       hideAmounts
@@ -1357,7 +1150,7 @@ export function BetsPage({
         return { key, label, value, displayValue, clearedValue: key === 'outcome' ? 'all' : '' };
       });
     const sportsByLabel = new Map<string, string>();
-    rows.forEach((row) =>
+    historyQueryRows.forEach((row) =>
       row.bet.selections.forEach((selection) => {
         const sport = selection.sport?.trim() ?? '';
         const label = ticketSportLabel(sport);
@@ -1370,159 +1163,39 @@ export function BetsPage({
     const historySportOptions = [...sportsByLabel]
       .map(([label, value]) => ({ label, value }))
       .sort((left, right) => left.label.localeCompare(right.label));
-    const renderBetTable = (tableRows: BetTableRow[], history = false) => {
-      if (!history) {
-        const sortedTableRows = sort
-          ? sortBetRows(tableRows, sort.column, sort.direction)
-          : tableRows;
-        return (
-          <div
-            ref={scrollRef}
-            className="bets-reference-table-wrap table-scroll bet-table-desktop"
-            role="region"
-            aria-label="Today’s bets table"
-            tabIndex={0}
-          >
-            <table
-              className="product-table bet-detail-table bets-reference-table"
-              style={{ '--bet-columns': String(columns.length + 1) } as CSSProperties}
-            >
-              <caption className="sr-only">Bets with event, selection, amount, and result</caption>
-              <thead>
-                <tr>
-                  {columns.map((column) => (
-                    <th
-                      key={column.key}
-                      data-column={column.key}
-                      aria-sort={column.key === sort?.column ? sort.direction : 'none'}
-                    >
-                      <button
-                        type="button"
-                        className="table-sort"
-                        onClick={() => toggleSort(column.key)}
-                      >
-                        {column.label}
-                      </button>
-                    </th>
-                  ))}
-                  <th data-column="open">
-                    <span className="sr-only">Abrir</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {sortedTableRows.map((row) => {
-                  const financial = betFinancialDisplay(row.bet);
-                  return (
-                    <tr
-                      key={row.bet.id}
-                      data-state={row.bet.state}
-                      data-outcome={row.bet.latestOutcome ?? undefined}
-                    >
-                      {columns.map((column) => (
-                        <td
-                          key={column.key}
-                          data-column={column.key}
-                          className={
-                            column.key === 'return'
-                              ? 'tabular ' + financial.tone
-                              : columnClassNames[column.key]
-                          }
-                        >
-                          <BetTableCell
-                            row={row}
-                            column={column.key}
-                            amountMode={amountMode}
-                            hideAmounts={hideAmounts}
-                          />
-                        </td>
-                      ))}
-                      <td data-column="open" className="bet-actions-cell">
-                        <div className="bet-row-actions">
-                          <Button
-                            variant="ghost"
-                            size="small"
-                            className="bet-row-action"
-                            aria-label={'Ver aposta ' + betAccessibleTitle(row.bet)}
-                            onClick={() => open({ kind: 'detail', id: row.bet.id })}
-                          >
-                            Ver
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="small"
-                            className="bet-row-action"
-                            aria-label={'Editar aposta ' + betAccessibleTitle(row.bet)}
-                            onClick={() => open({ kind: 'bet', bet: row.bet })}
-                          >
-                            Editar
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        );
-      }
+    const renderBetTable = () => {
       return (
         <div
-          ref={history ? historyScrollRef : scrollRef}
-          className={`bets-reference-table-wrap bet-table-desktop${history ? ' bets-history-table-wrap' : ''}`}
+          ref={historyScrollRef}
+          className="bets-reference-table-wrap bet-table-desktop bets-history-table-wrap"
           role="region"
-          aria-label={history ? 'Bet history table' : 'Today’s bets table'}
+          aria-label="Tabela de apostas"
           tabIndex={0}
         >
           <table
-            className={`product-table bet-detail-table bets-reference-table${history ? ' bets-history-table' : ''}`}
-            style={
-              history
-                ? { minWidth: historyColumnsWidth + betHistoryActionsWidth }
-                : ({ '--bet-columns': '6' } as CSSProperties)
-            }
+            className="product-table bet-detail-table bets-reference-table bets-history-table"
+            style={{ minWidth: historyColumnsWidth + betHistoryActionsWidth }}
           >
-            {history ? (
-              <colgroup>
-                {historyColumns.map((column) => (
-                  <col
-                    key={column.key}
-                    style={{ width: `${(column.width / historyColumnsWidth) * 100}%` }}
-                  />
-                ))}
-                <col style={{ width: betHistoryActionsWidth }} />
-              </colgroup>
-            ) : null}
+            <colgroup>
+              {historyColumns.map((column) => (
+                <col key={column.key} style={{ width: column.width }} />
+              ))}
+              <col style={{ width: betHistoryActionsWidth }} />
+            </colgroup>
             <thead>
               <tr>
-                {history ? (
-                  historyColumns.map((column) => (
-                    <th
-                      key={column.key}
-                      className={`bets-history-column-${column.key}`}
-                      scope="col"
-                    >
-                      {column.key === 'bookmaker'
-                        ? 'BOOK'
-                        : column.key === 'stake'
-                          ? amountMode === 'units'
-                            ? 'UNIT'
-                            : 'AMOUNT'
-                          : column.label}
-                    </th>
-                  ))
-                ) : (
-                  <>
-                    <th>SP</th>
-                    <th>SELECTION</th>
-                    <th>ODDS</th>
-                    <th>AMOUNT</th>
-                    <th>STATUS</th>
-                    <th>RESULT</th>
-                  </>
-                )}
-                {history ? <th scope="col">Ações</th> : null}
+                {historyColumns.map((column) => (
+                  <th key={column.key} className={`bets-history-column-${column.key}`} scope="col">
+                    {column.key === 'bookmaker'
+                      ? 'BOOK'
+                      : column.key === 'stake'
+                        ? amountMode === 'units'
+                          ? 'UNIT'
+                          : 'AMOUNT'
+                        : column.label}
+                  </th>
+                ))}
+                <th scope="col">Ações</th>
               </tr>
             </thead>
             <tbody>
@@ -1542,18 +1215,12 @@ export function BetsPage({
                     dateTime: formatDisplayDate(at) + ' · ' + placedTime(at),
                     selection: (
                       <>
-                        <span>{row.side}</span>
-                        {row.note && <small>{row.note}</small>}
+                        <span>{eventAndSelection(row.displayLabel, row.side)}</span>
+                        <small>Feita pelo bot</small>
                       </>
                     ),
                     bookmaker: 'Polymarket',
                     sport: row.displaySport || '—',
-                    event: (
-                      <>
-                        {row.displayLabel}
-                        <small>Feita pelo bot</small>
-                      </>
-                    ),
                     betType: 'Simples',
                     tipster: <span title={row.trader}>{shortTipster(row.trader)}</span>,
                     stake: usdc(row.stake),
@@ -1568,6 +1235,7 @@ export function BetsPage({
                         {formatDisplayOdds(String(row.odd))}
                       </span>
                     ),
+                    return: row.pnl === undefined ? '—' : usdc(row.received ?? row.stake + row.pnl),
                     status: row.redemptionTx
                       ? 'Prêmio resgatado'
                       : row.pnl !== undefined
@@ -1587,9 +1255,9 @@ export function BetsPage({
                           }
                         >
                           {usdc(row.pnl)}
-                          <small>Recebido {usdc(row.received ?? row.stake + row.pnl)}</small>
                         </span>
                       ),
+                    technicalId: <code title={row.orderId}>{row.orderId}</code>,
                   };
                   return (
                     <tr key={'pm:' + row.orderId}>
@@ -1602,10 +1270,31 @@ export function BetsPage({
                         <div className="bets-history-row-actions">
                           <button
                             type="button"
+                            title="Ver aposta"
+                            aria-label={`Ver aposta do bot ${row.displayLabel}`}
+                            onClick={() => setViewingBotOrder(row.orderId)}
+                          >
+                            <BetTrackActionIcon name="eye" />
+                          </button>
+                          <button
+                            type="button"
+                            title="Editar aposta"
                             aria-label={`Editar aposta do bot ${row.displayLabel}`}
                             onClick={() => setEditingBotOrder(row.orderId)}
                           >
                             <BetTrackActionIcon name="edit" />
+                          </button>
+                          <button
+                            className={row.archived ? undefined : 'bets-history-delete'}
+                            type="button"
+                            title={row.archived ? 'Restaurar aposta' : 'Arquivar aposta'}
+                            aria-label={`${row.archived ? 'Restaurar' : 'Arquivar'} aposta do bot ${row.displayLabel}`}
+                            onClick={() => {
+                              setArchiveError('');
+                              setArchivingBotOrder(row.orderId);
+                            }}
+                          >
+                            <BetTrackActionIcon name={row.archived ? 'restore' : 'delete'} />
                           </button>
                         </div>
                       </td>
@@ -1613,21 +1302,10 @@ export function BetsPage({
                   );
                 }
                 const { row } = item;
-                const expandable =
-                  history && row.bet.ticketKind !== 'simple' && row.bet.selections.length > 1;
+                const expandable = row.bet.ticketKind !== 'simple' && row.bet.selections.length > 1;
                 const expanded = expandedHistorySelections.has(row.bet.id);
                 const displayId =
                   row.bet.reference?.trim() || String(row.bet.ticketNumber).padStart(6, '0');
-                const eventDate = row.bet.selections.find(
-                  (selection) => selection.eventDate,
-                )?.eventDate;
-                const eventDateLabel = eventDate
-                  ? new Intl.DateTimeFormat(displayLocale(), {
-                      month: 'short',
-                      day: 'numeric',
-                      timeZone: 'UTC',
-                    }).format(new Date(`${eventDate}T12:00:00.000Z`))
-                  : null;
                 return (
                   <Fragment key={row.bet.id}>
                     <tr
@@ -1635,262 +1313,204 @@ export function BetsPage({
                       data-outcome={row.bet.latestOutcome ?? undefined}
                       data-sport={sportTag(row.bet).toLowerCase()}
                     >
-                      {history ? (
-                        historyColumns.map((column) => {
-                          const historyColumnClass = `bets-history-column-${column.key}`;
-                          switch (column.key) {
-                            case 'dateTime':
-                              return (
-                                <td
-                                  key={column.key}
-                                  className={`${historyColumnClass} bets-history-date-time tabular`}
-                                >
-                                  {`${formatDisplayDate(row.bet.placedAt, { year: 'numeric', month: 'short', day: 'numeric' })} · ${placedTime(row.bet.placedAt)}`}
-                                </td>
-                              );
-                            case 'selection':
-                              return (
-                                <td
-                                  key={column.key}
-                                  className={`${historyColumnClass} bets-history-selection`}
-                                  title={selectionLabel(row.bet)}
-                                >
-                                  <div className="bets-history-selection-content">
-                                    {expandable ? (
-                                      <button
-                                        className="bets-history-expand"
-                                        type="button"
-                                        aria-label={`${expanded ? 'Hide' : 'Show'} the ${row.bet.selections.length} selections`}
-                                        aria-expanded={expanded}
-                                        onClick={() =>
-                                          setExpandedHistorySelections((current) => {
-                                            const next = new Set(current);
-                                            if (next.has(row.bet.id)) next.delete(row.bet.id);
-                                            else next.add(row.bet.id);
-                                            return next;
-                                          })
-                                        }
-                                      >
-                                        {expanded ? '⌄' : '›'}
-                                      </button>
-                                    ) : null}
-                                    <span>{selectionLabel(row.bet)}</span>
-                                  </div>
-                                </td>
-                              );
-                            case 'id':
-                              return (
-                                <td
-                                  key={column.key}
-                                  className={`${historyColumnClass} bets-history-id`}
-                                  title={`#${displayId}`}
-                                >
-                                  #{displayId}
-                                </td>
-                              );
-                            case 'bookmaker':
-                              return (
-                                <td
-                                  key={column.key}
-                                  className={historyColumnClass}
-                                  title={row.bookmaker}
-                                  data-no-translate
-                                >
-                                  {row.bookmaker}
-                                </td>
-                              );
-                            case 'sport':
-                              return (
-                                <td
-                                  key={column.key}
-                                  className={`${historyColumnClass} bets-history-sport`}
-                                  title={sportsLabel(row.bet)}
-                                >
-                                  {sportsLabel(row.bet)}
-                                </td>
-                              );
-                            case 'betType':
-                              return (
-                                <td
-                                  key={column.key}
-                                  className={historyColumnClass}
-                                  title={typeTitleFor(row.bet)}
-                                >
-                                  {typeLabelFor(row.bet)}
-                                </td>
-                              );
-                            case 'tipster':
-                              return (
-                                <td
-                                  key={column.key}
-                                  className={historyColumnClass}
-                                  title={row.tipster}
-                                >
-                                  {row.tipster}
-                                </td>
-                              );
-                            case 'event':
-                              return (
-                                <td
-                                  key={column.key}
-                                  className={`${historyColumnClass} bets-history-event`}
-                                  title={row.details.event}
-                                >
-                                  {row.details.event}
-                                </td>
-                              );
-                            case 'stake':
-                              return (
-                                <td
-                                  key={column.key}
-                                  className={`${historyColumnClass} tabular`}
-                                  title={row.bet.stake ?? '—'}
-                                >
-                                  {hideAmounts
-                                    ? '••••'
-                                    : amountMode === 'money'
-                                      ? formatDisplayMoney(row.bet.stake)
-                                      : row.bet.stakeUnits === null
-                                        ? '—'
-                                        : `${Number(row.bet.stakeUnits).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}U`}
-                                </td>
-                              );
-                            case 'odds':
-                              return (
-                                <td key={column.key} className={`${historyColumnClass} tabular`}>
-                                  {formatDisplayOdds(row.bet.odds)}
-                                </td>
-                              );
-                            case 'status':
-                              return (
-                                <td key={column.key} className={historyColumnClass}>
-                                  <span
-                                    className={`bets-reference-status is-${statusText(row.bet).toLowerCase().replace(/\s+/g, '-')}`}
-                                  >
-                                    {statusText(row.bet)}
-                                  </span>
-                                </td>
-                              );
-                            case 'result':
-                              return (
-                                <td
-                                  key={column.key}
-                                  className={`${historyColumnClass} tabular ${betFinancialDisplay(row.bet).tone}`}
-                                >
-                                  {hideAmounts
-                                    ? '••••'
-                                    : amountMode === 'money'
-                                      ? betFinancialDisplay(row.bet).profitText
-                                      : (() => {
-                                          const result = unitsValue(
-                                            row.bet.profit,
-                                            row.bet.unitAmount,
-                                          );
-                                          return result &&
-                                            result !== '—' &&
-                                            !result.startsWith('-') &&
-                                            row.bet.profit !== '0.00'
-                                            ? `+${result}`
-                                            : (result?.replace('-', '−') ?? '—');
-                                        })()}
-                                </td>
-                              );
-                          }
-                        })
-                      ) : (
-                        <>
-                          <td
-                            className={`bets-reference-sport is-${sportTag(row.bet).toLowerCase()}`}
-                          >
-                            {expandable ? (
-                              <button
-                                className="bets-history-expand"
-                                type="button"
-                                aria-label={`${expanded ? 'Hide' : 'Show'} the ${row.bet.selections.length} selections`}
-                                aria-expanded={expanded}
-                                onClick={() =>
-                                  setExpandedHistorySelections((current) => {
-                                    const next = new Set(current);
-                                    if (next.has(row.bet.id)) next.delete(row.bet.id);
-                                    else next.add(row.bet.id);
-                                    return next;
-                                  })
-                                }
+                      {historyColumns.map((column) => {
+                        const historyColumnClass = `bets-history-column-${column.key}`;
+                        switch (column.key) {
+                          case 'dateTime':
+                            return (
+                              <td
+                                key={column.key}
+                                className={`${historyColumnClass} bets-history-date-time tabular`}
                               >
-                                {expanded ? '⌄' : '›'}
-                              </button>
-                            ) : null}
-                            <span>{sportTag(row.bet)}</span>
-                          </td>
-                          <td className="bets-reference-selection">
-                            <button
-                              className="bets-row-open"
-                              type="button"
-                              onClick={() => open({ kind: 'detail', id: row.bet.id })}
-                            >
-                              {row.bet.ticketKind === 'multiple' && row.bet.selections.length > 1
-                                ? `Parlay · ${row.bet.selections.length} legs`
-                                : row.details.selection}
-                            </button>
-                            <small>
-                              {row.details.event.trim()}
-                              {eventDateLabel ? ` · ${eventDateLabel}` : ''}
-                            </small>
-                          </td>
-                          <td className="tabular">{formatDisplayOdds(row.bet.odds)}</td>
-                          <td className="tabular">
-                            {hideAmounts
-                              ? '••••'
-                              : amountMode === 'money'
-                                ? formatDisplayMoney(row.bet.stake)
-                                : row.bet.stakeUnits === null
-                                  ? '—'
-                                  : `${Number(row.bet.stakeUnits).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}U`}
-                          </td>
-                          <td>
-                            <span
-                              className={`bets-reference-status is-${statusText(row.bet).toLowerCase().replace(/\s+/g, '-')}`}
-                            >
-                              {statusText(row.bet)}
-                            </span>
-                          </td>
-                          <td className={`tabular ${betFinancialDisplay(row.bet).tone}`}>
-                            {hideAmounts
-                              ? '••••'
-                              : amountMode === 'money'
-                                ? betFinancialDisplay(row.bet).profitText
-                                : (() => {
-                                    const result = unitsValue(row.bet.profit, row.bet.unitAmount);
-                                    return result &&
-                                      result !== '—' &&
-                                      !result.startsWith('-') &&
-                                      row.bet.profit !== '0.00'
-                                      ? `+${result}`
-                                      : (result?.replace('-', '−') ?? '—');
-                                  })()}
-                          </td>
-                        </>
-                      )}
-                      {history ? (
-                        <td>
-                          <BetHistoryActions bet={row.bet} amountMode={amountMode} open={open} />
-                        </td>
-                      ) : null}
+                                {`${formatDisplayDate(row.bet.placedAt, { year: 'numeric', month: 'short', day: 'numeric' })} · ${placedTime(row.bet.placedAt)}`}
+                              </td>
+                            );
+                          case 'selection':
+                            return (
+                              <td
+                                key={column.key}
+                                className={`${historyColumnClass} bets-history-selection`}
+                                title={selectionLabel(row.bet)}
+                              >
+                                <div className="bets-history-selection-content">
+                                  {expandable ? (
+                                    <button
+                                      className="bets-history-expand"
+                                      type="button"
+                                      aria-label={`${expanded ? 'Hide' : 'Show'} the ${row.bet.selections.length} selections`}
+                                      aria-expanded={expanded}
+                                      onClick={() =>
+                                        setExpandedHistorySelections((current) => {
+                                          const next = new Set(current);
+                                          if (next.has(row.bet.id)) next.delete(row.bet.id);
+                                          else next.add(row.bet.id);
+                                          return next;
+                                        })
+                                      }
+                                    >
+                                      {expanded ? '⌄' : '›'}
+                                    </button>
+                                  ) : null}
+                                  <span>
+                                    {eventAndSelection(
+                                      row.bet.selections[0]?.event ?? row.details.event,
+                                      row.bet.selections[0]?.selection ?? row.details.selection,
+                                    )}
+                                    {expandable && (
+                                      <small>{row.bet.selections.length} seleções</small>
+                                    )}
+                                    {!expandable && betScheduledDate(row.bet) && (
+                                      <small>
+                                        {row.details.gameDate} · {row.details.gameTime}
+                                      </small>
+                                    )}
+                                  </span>
+                                </div>
+                              </td>
+                            );
+                          case 'id':
+                            return (
+                              <td
+                                key={column.key}
+                                className={`${historyColumnClass} bets-history-id`}
+                                title={`#${displayId}`}
+                              >
+                                #{displayId}
+                              </td>
+                            );
+                          case 'bookmaker':
+                            return (
+                              <td
+                                key={column.key}
+                                className={historyColumnClass}
+                                title={row.bookmaker}
+                                data-no-translate
+                              >
+                                {row.bookmaker}
+                              </td>
+                            );
+                          case 'sport':
+                            return (
+                              <td
+                                key={column.key}
+                                className={`${historyColumnClass} bets-history-sport`}
+                                title={sportsLabel(row.bet)}
+                              >
+                                {sportsLabel(row.bet)}
+                              </td>
+                            );
+                          case 'betType':
+                            return (
+                              <td
+                                key={column.key}
+                                className={historyColumnClass}
+                                title={typeTitleFor(row.bet)}
+                              >
+                                {typeLabelFor(row.bet)}
+                              </td>
+                            );
+                          case 'tipster':
+                            return (
+                              <td
+                                key={column.key}
+                                className={historyColumnClass}
+                                title={row.tipster}
+                              >
+                                {row.tipster}
+                              </td>
+                            );
+                          case 'stake':
+                            return (
+                              <td
+                                key={column.key}
+                                className={`${historyColumnClass} tabular`}
+                                title={row.bet.stake ?? '—'}
+                              >
+                                {hideAmounts
+                                  ? '••••'
+                                  : amountMode === 'money'
+                                    ? formatDisplayMoney(row.bet.stake)
+                                    : row.bet.stakeUnits === null
+                                      ? '—'
+                                      : `${Number(row.bet.stakeUnits).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}U`}
+                              </td>
+                            );
+                          case 'odds':
+                            return (
+                              <td key={column.key} className={`${historyColumnClass} tabular`}>
+                                {formatDisplayOdds(row.bet.odds)}
+                              </td>
+                            );
+                          case 'return':
+                            return (
+                              <td
+                                key={column.key}
+                                className={`${historyColumnClass} tabular ${betFinancialDisplay(row.bet).tone}`}
+                              >
+                                <BetTableCell
+                                  row={row}
+                                  column="return"
+                                  amountMode={amountMode}
+                                  hideAmounts={hideAmounts}
+                                />
+                              </td>
+                            );
+                          case 'technicalId':
+                            return (
+                              <td key={column.key} className={`${historyColumnClass} bet-id-cell`}>
+                                <BetIdValue bet={row.bet} />
+                              </td>
+                            );
+                          case 'status':
+                            return (
+                              <td key={column.key} className={historyColumnClass}>
+                                <BetStatusTag bet={row.bet} />
+                              </td>
+                            );
+                          case 'result':
+                            return (
+                              <td
+                                key={column.key}
+                                className={`${historyColumnClass} tabular ${betFinancialDisplay(row.bet).tone}`}
+                              >
+                                {hideAmounts
+                                  ? '••••'
+                                  : amountMode === 'money'
+                                    ? betFinancialDisplay(row.bet).profitText
+                                    : (() => {
+                                        const result = unitsValue(
+                                          row.bet.profit,
+                                          row.bet.unitAmount,
+                                        );
+                                        return result &&
+                                          result !== '—' &&
+                                          !result.startsWith('-') &&
+                                          row.bet.profit !== '0.00'
+                                          ? `+${result}`
+                                          : (result?.replace('-', '−') ?? '—');
+                                      })()}
+                              </td>
+                            );
+                        }
+                      })}
+                      <td>
+                        <BetHistoryActions bet={row.bet} amountMode={amountMode} open={open} />
+                      </td>
                     </tr>
                     {expandable && expanded ? (
                       <tr
                         className="bets-history-selections-row"
                         data-sport={sportTag(row.bet).toLowerCase()}
                       >
-                        <td colSpan={history ? historyColumns.length + 1 : 6}>
+                        <td colSpan={historyColumns.length + 1}>
                           <div className="bets-history-selections">
                             {row.bet.selections.map((selection) => (
                               <div key={selection.id ?? `${row.bet.id}-${selection.selection}`}>
                                 <strong>{ticketSportLabel(selection.sport)}</strong>
-                                <span>{selection.selection}</span>
-                                <small>
-                                  {selection.market} · {selection.event}
-                                </small>
+                                <span>
+                                  {eventAndSelection(selection.event, selection.selection)}
+                                </span>
+                                <small>{selection.market}</small>
                                 <b>{formatDisplayOdds(selection.odds)}</b>
                               </div>
                             ))}
@@ -1933,7 +1553,6 @@ export function BetsPage({
                 U
               </button>
             </div>
-            <BetColumnsPanel owner={owner} columns={visibleColumns} onChange={setVisibleColumns} />
             <button
               className="bets-visibility-toggle"
               type="button"
@@ -1952,72 +1571,40 @@ export function BetsPage({
             </Button>
           </div>
         </header>
-        <div className="bets-reference-section-heading" id="bets-today">
-          <h3>
-            TODAY'S BETS <span>{scheduledRows.length}</span>
-          </h3>
-          <div className="bettrack-bets-summary" aria-label="Resumen de apuestas de hoy">
-            <p>
-              <span>AT RISK</span> <strong>{hideAmounts ? '••••' : exposure}</strong>
-            </p>
-            {scheduledRows.length > 0 ? (
-              <p>
-                <span>DAY'S NET</span> <strong className={dayNetTone}>{dayNet}</strong>
-              </p>
-            ) : null}
-          </div>
-        </div>
-        {scheduledRows.length > 0 && overflows ? (
-          <p className="bet-table-scroll-hint">
-            A tabela é mais larga que a tela. Deslize horizontalmente para ver as demais colunas.
-          </p>
-        ) : null}
-        {scheduledRows.length === 0 ? (
-          <div className="bets-reference-empty">
-            <svg className="bets-reference-pitch" viewBox="0 0 100 100" aria-hidden="true">
-              <g transform="rotate(42 50 50)" fill="none" stroke="currentColor" strokeWidth="1">
-                <rect x="20" y="9" width="60" height="82" />
-                <path d="M20 50h60M34 9v16h32V9M34 91V75h32v16M41 9v5h18V9M41 91v-5h18v5" />
-                <circle cx="50" cy="50" r="8" />
-                <circle cx="50" cy="50" r=".8" fill="currentColor" />
-                <path d="M43 9a7 7 0 0 0 14 0M43 91a7 7 0 0 1 14 0M20 14a5 5 0 0 0 5-5M75 9a5 5 0 0 0 5 5M20 86a5 5 0 0 1 5 5M75 91a5 5 0 0 1 5-5" />
-              </g>
-            </svg>
-            <h3>NO BETS FOR TODAY YET</h3>
-            <p>
-              Bets scheduled for today will show here, with their status and result. Earlier bets
-              appear in history.
-            </p>
-            <Button
-              variant="secondary"
-              disabled={!workspace.initialized}
-              onClick={() => open({ kind: 'bet' })}
-            >
-              LOG THE FIRST ONE
-            </Button>
-          </div>
-        ) : (
-          <>
-            <div className="bet-list-cards">
-              {displayedScheduledRows.map((row) => (
-                <BetTrackTicketCard
-                  key={row.bet.id}
-                  row={row}
-                  amountMode={amountMode}
-                  hideAmounts={hideAmounts}
-                  unitAmount={row.bet.unitAmount}
-                  open={open}
-                />
-              ))}
-            </div>
-            {renderBetTable(displayedScheduledRows)}
-          </>
-        )}
-
-        <div className="bets-reference-section-heading bets-history-heading" id="bets-history">
-          <h3>
-            HISTORY <span>{historyTotal}</span>
-          </h3>
+        <div className="bets-list-scope" role="group" aria-label="Exibição de apostas">
+          <button
+            type="button"
+            aria-pressed={!archiveView && !onlyToday}
+            onClick={() => {
+              setArchiveView(false);
+              setOnlyToday(false);
+              setPage(1);
+            }}
+          >
+            Todas as datas
+          </button>
+          <button
+            type="button"
+            aria-pressed={!archiveView && onlyToday}
+            onClick={() => {
+              setArchiveView(false);
+              setOnlyToday(true);
+              setPage(1);
+            }}
+          >
+            Hoje
+          </button>
+          <button
+            type="button"
+            aria-pressed={archiveView}
+            onClick={() => {
+              setArchiveView(true);
+              setOnlyToday(false);
+              setPage(1);
+            }}
+          >
+            Arquivadas
+          </button>
         </div>
         <div className="bets-history-controls">
           <label className="bets-history-search">
@@ -2025,7 +1612,7 @@ export function BetsPage({
             <input
               type="search"
               value={draftHistoryFilters.search}
-              placeholder="Bet, event, bookmaker or ID"
+              placeholder="Aposta, evento, casa ou ID"
               aria-label="Search bet history"
               onChange={(event) => {
                 changeHistoryDraft('search', event.target.value);
@@ -2171,7 +1758,10 @@ export function BetsPage({
               <button
                 type="button"
                 onClick={resetHistoryColumns}
-                disabled={visibleHistoryColumns.length === BET_HISTORY_COLUMNS.length}
+                disabled={
+                  visibleHistoryColumns.length === DEFAULT_BET_HISTORY_COLUMNS.length &&
+                  DEFAULT_BET_HISTORY_COLUMNS.every((key) => visibleHistoryColumns.includes(key))
+                }
               >
                 RESET COLUMNS
               </button>
@@ -2302,12 +1892,96 @@ export function BetsPage({
           </div>
         </div>
         {historyOverflows ? (
-          <p className="bet-table-scroll-hint">
-            The history table is wider than the screen. Scroll horizontally to see every visible
-            column.
-          </p>
+          <p className="bet-table-scroll-hint">Deslize na tabela para ver as demais colunas.</p>
         ) : null}
         {botBets.isError && <p role="status">Não foi possível consultar as apostas Polymarket.</p>}
+        {viewingBotBet && (
+          <Dialog
+            title="Aposta do bot Polymarket"
+            description={eventAndSelection(viewingBotBet.displayLabel, viewingBotBet.side)}
+            open
+            onClose={() => setViewingBotOrder('')}
+          >
+            <dl className="bets-bot-details">
+              <div>
+                <dt>Esporte</dt>
+                <dd>{viewingBotBet.displaySport || '—'}</dd>
+              </div>
+              <div>
+                <dt>Tipster</dt>
+                <dd title={viewingBotBet.trader}>{shortTipster(viewingBotBet.trader)}</dd>
+              </div>
+              <div>
+                <dt>Odd de entrada</dt>
+                <dd>{formatDisplayOdds(String(viewingBotBet.odd))}</dd>
+              </div>
+              <div>
+                <dt>Valor apostado</dt>
+                <dd>{formatBotTotal(viewingBotBet.stake)}</dd>
+              </div>
+              <div>
+                <dt>Resultado líquido</dt>
+                <dd>
+                  {viewingBotBet.pnl === undefined
+                    ? 'Em aberto'
+                    : formatBotTotal(viewingBotBet.pnl)}
+                </dd>
+              </div>
+              {viewingBotBet.note && (
+                <div>
+                  <dt>Observações</dt>
+                  <dd>{viewingBotBet.note}</dd>
+                </div>
+              )}
+            </dl>
+          </Dialog>
+        )}
+        {archivingBotBet && (
+          <Dialog
+            title={archivingBotBet.archived ? 'Restaurar aposta' : 'Arquivar aposta'}
+            description={
+              archivingBotBet.archived
+                ? 'A aposta voltará à lista de Apostas.'
+                : 'A aposta irá para Arquivadas. A posição e os resultados na Polymarket ficam registrados.'
+            }
+            open
+            onClose={() => {
+              if (!archivingBot) setArchivingBotOrder('');
+            }}
+          >
+            <p>{eventAndSelection(archivingBotBet.displayLabel, archivingBotBet.side)}</p>
+            {archiveError && <p role="alert">{archiveError}</p>}
+            <div className="button-row">
+              <Button
+                variant="secondary"
+                disabled={archivingBot}
+                onClick={() => setArchivingBotOrder('')}
+              >
+                Cancelar
+              </Button>
+              <Button
+                disabled={archivingBot}
+                onClick={async () => {
+                  setArchivingBot(true);
+                  setArchiveError('');
+                  try {
+                    await updatePolymarketBetAnnotation(archivingBotBet.orderId, {
+                      archived: !archivingBotBet.archived,
+                    });
+                    await botBets.refetch();
+                    setArchivingBotOrder('');
+                  } catch {
+                    setArchiveError('Não foi possível atualizar a aposta. Tente novamente.');
+                  } finally {
+                    setArchivingBot(false);
+                  }
+                }}
+              >
+                {archivingBotBet.archived ? 'Restaurar' : 'Arquivar'}
+              </Button>
+            </div>
+          </Dialog>
+        )}
         {editingBotBet && (
           <BotHistoryEditor
             key={editingBotBet.orderId}
@@ -2317,22 +1991,23 @@ export function BetsPage({
           />
         )}
         {historyTotal > 0 ? (
-          renderBetTable([], true)
+          renderBetTable()
         ) : historyQuery.isError ? null : historyQuery.isLoading || botBets.isLoading ? (
           <p className="bets-history-loading" role="status">
             Loading bet history…
           </p>
         ) : (
-          <div className="bets-reference-history-empty">Nenhuma aposta neste histórico.</div>
+          <div className="bets-reference-history-empty">
+            Nenhuma aposta para os filtros selecionados.
+          </div>
         )}
         {historyTotal > 100 && (
           <Pagination page={historyPage} total={historyTotal} size={100} change={setPage} />
         )}
         <QueryNotice
-          error={query.isError || historyQuery.isError}
-          loading={query.isPending || historyQuery.isLoading}
+          error={historyQuery.isError && !archiveView}
+          loading={historyQuery.isLoading}
           retry={() => {
-            void query.refetch();
             void historyQuery.refetch();
           }}
         />
@@ -2478,21 +2153,6 @@ export function BetsPage({
         ) : (
           <>
             {!compact ? (
-              /* STK-F2-18 (PR-3): a condição era `columns.length > 8`, um
-                 proxy que mentia em duas direções — oito colunas cabem numa
-                 janela larga e não cabem numa estreita, e o proxy não sabia
-                 de nada disso. A dica agora depende da geometria real
-                 (`scrollWidth > clientWidth`), que é o que o usuário
-                 sente. `aria-hidden` porque a região rolável já é focável e
-                 anuncia o seu próprio alcance. */
-              overflows ? (
-                <p className="bet-table-scroll-hint">
-                  A tabela é mais larga que a tela. Deslize horizontalmente para ver as demais
-                  colunas, ou use o painel de colunas para escolher quais exibir.
-                </p>
-              ) : null
-            ) : null}
-            {!compact ? (
               <div className="bet-list-cards">
                 {sortedRows.map((row) => (
                   <BetListDetails
@@ -2505,7 +2165,6 @@ export function BetsPage({
               </div>
             ) : null}
             <div
-              ref={scrollRef}
               className={`table-scroll${compact ? '' : ' bet-table-desktop'}`}
               role="region"
               aria-label="Tabela de apostas"
@@ -2786,7 +2445,7 @@ export function BetEditPage({
   );
 }
 
-function BetTrackActionIcon({ name }: { name: 'eye' | 'share' | 'edit' | 'delete' }) {
+function BetTrackActionIcon({ name }: { name: 'eye' | 'share' | 'edit' | 'delete' | 'restore' }) {
   if (name === 'eye')
     return (
       <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -2808,6 +2467,12 @@ function BetTrackActionIcon({ name }: { name: 'eye' | 'share' | 'edit' | 'delete
       <svg viewBox="0 0 24 24" aria-hidden="true">
         <path d="m4 16.8-.8 4 4-.8L20 7.2 16.8 4 4 16.8Z" />
         <path d="m14.9 5.9 3.2 3.2M3.5 21h17" />
+      </svg>
+    );
+  if (name === 'restore')
+    return (
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 11a8 8 0 1 1 .7 5M4 5v6h6" />
       </svg>
     );
   return (
@@ -2868,6 +2533,17 @@ function BetHistoryActions({
   };
   return (
     <div className="bets-history-row-actions">
+      <button
+        type="button"
+        aria-label={`Ver aposta ${title}`}
+        title="Ver aposta"
+        onClick={() => {
+          window.location.hash = `#bets/${bet.id}`;
+          window.scrollTo(0, 0);
+        }}
+      >
+        <BetTrackActionIcon name="eye" />
+      </button>
       <button
         type="button"
         aria-label={`Editar aposta ${title}`}

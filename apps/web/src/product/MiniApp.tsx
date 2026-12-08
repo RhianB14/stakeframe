@@ -143,7 +143,7 @@ export function MiniAppPage() {
   return (
     <div className="miniapp-page">
       <header className="miniapp-heading">
-        <span>Stakeframe · Mini App do Telegram</span>
+        <span className="miniapp-brand">StakeFrame</span>
         <h1>
           {section === 'status'
             ? 'Alterar status'
@@ -155,13 +155,8 @@ export function MiniAppPage() {
                   ? 'Cashout'
                   : 'Editar aposta'}
         </h1>
-        <p>
-          {section
-            ? 'Confira a operação antes de confirmar.'
-            : 'Confira e ajuste os dados antes de salvar.'}
-        </p>
       </header>
-      {detail.data.item.caption ? (
+      {section && detail.data.item.caption ? (
         <details className="mini-caption-evidence">
           <summary>Legenda original do Telegram</summary>
           <p>{detail.data.item.caption}</p>

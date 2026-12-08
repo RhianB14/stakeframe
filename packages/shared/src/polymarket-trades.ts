@@ -71,6 +71,13 @@ const paperSnapshot = z.object({
     .object({
       checkedAt: z.number().optional(),
       buyingPower: amount.optional(),
+      balances: z
+        .object({
+          checkedAt: z.number().int().nonnegative(),
+          available: amount.nullable(),
+          portfolio: amount.nullable(),
+        })
+        .optional(),
       rejected: z.array(paperEntry).optional(),
       annotations: z
         .record(
@@ -79,6 +86,7 @@ const paperSnapshot = z.object({
             label: z.string().trim().max(240),
             sport: z.string().trim().max(80),
             note: z.string().trim().max(1000),
+            archived: z.boolean().optional(),
           }),
         )
         .optional(),

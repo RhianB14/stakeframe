@@ -1,10 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { betPageSchema, saoPauloDate, type Workspace } from '@stakeframe/shared';
 import { Button } from '../components/ui/button.js';
-import { NavGlyph } from './nav-icons.js';
+import { NavGlyph, type NavIcon } from './nav-icons.js';
 import { SIDEBAR_MODES, writeSidebarMode, type SidebarMode } from './sidebar-mode.js';
-import { request } from './api.js';
 
 /** Cabeçalho do produto: marca, identidade conectada e saída de sessão. */
 
@@ -116,66 +113,58 @@ export function TopBar({
   );
 }
 
+const sidebarGroups = [
+  {
+    links: [
+      ['overview', 'Painel', 'overview'],
+      ['bets', 'Apostas', 'bets'],
+      ['calendar', 'Calendário', 'calendar'],
+      ['finance', 'Banca', 'finance'],
+      ['analytics', 'Análises', 'analytics'],
+      ['settings', 'Configurações', 'settings'],
+      ['telegram-bilhetes', 'Telegram · Bilhetes', 'telegram'],
+    ],
+  },
+  {
+    label: 'Polymarket',
+    links: [
+      ['pm-global', 'Ranking global', 'global'],
+      ['pm-recommendations', 'Recomendações', 'trend'],
+      ['pm-favorites', 'Favoritos', 'favorite'],
+      ['pm-simulation', 'Simulação', 'simulation'],
+    ],
+  },
+  {
+    label: 'Bot Polymarket',
+    links: [
+      ['pm-bot-account', 'Conta Polymarket', 'wallet'],
+      ['pm-bot-settings', 'Configuração', 'settings'],
+      ['pm-bot-activate', 'Ativação', 'play'],
+      ['pm-bot-results', 'Resultados', 'reports'],
+      ['pm-telegram', 'Telegram', 'telegram'],
+    ],
+  },
+] satisfies { label?: string; links: readonly [string, string, NavIcon][] }[];
+
 export function BetTrackSidebar({
   page,
-  pinned,
-  onTogglePinned,
-  workspace,
+  mode,
+  onChangeMode,
   disabled,
   onNewBet,
   mobileOpen = false,
   onNavigate,
 }: {
   page: string;
-  pinned: boolean;
-  onTogglePinned: () => void;
-  workspace: Workspace;
+  mode: SidebarMode;
+  onChangeMode: (mode: SidebarMode) => void;
   disabled: boolean;
   onNewBet: () => void;
   mobileOpen?: boolean;
   onNavigate?: () => void;
 }) {
-  const params = new URLSearchParams({ page: '1', pageSize: '100' }).toString();
-  const bets = useQuery({
-    queryKey: ['product', 'bets', workspace.version, params],
-    queryFn: () => request(`/api/v1/bets?${params}`, betPageSchema),
-    enabled: page === 'bets',
-  });
-  const today = saoPauloDate(new Date());
-  const scheduleDate = (bet: NonNullable<typeof bets.data>['items'][number]) => {
-    const dates = bet.selections.flatMap((selection) => {
-      if (selection.dateStatus !== 'confirmed') return [];
-      if (selection.eventAt) return [saoPauloDate(new Date(selection.eventAt))];
-      return selection.eventDate ? [selection.eventDate] : [];
-    });
-    return dates.sort()[0] ?? null;
-  };
-  const todayCount = bets.data?.items.filter((bet) => {
-    const date = scheduleDate(bet);
-    return date !== null && date >= today;
-  }).length;
-  const historyCount = bets.data?.items.filter((bet) => {
-    const date = scheduleDate(bet);
-    return date === null || date < today;
-  }).length;
   const activePage = page === 'new-bet' ? 'bets' : page;
-  const items = [
-    ['overview', 'DASHBOARD'],
-    ['bets', 'BETS'],
-    ['calendar', 'CALENDAR'],
-    ['finance', 'BANKROLL'],
-    ['analytics', 'ANALYTICS'],
-    ['settings', 'SETTINGS'],
-    ['telegram-bilhetes', 'Telegram · Bilhetes'],
-  ] as const;
-  const scrollTo = (id: string) => {
-    if (page !== 'bets') window.location.hash = '#bets';
-    window.requestAnimationFrame(() =>
-      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' }),
-    );
-  };
   const [previewSuppressed, setPreviewSuppressed] = useState(false);
-  const sidebarAction = pinned ? 'Recolher menu lateral' : 'Fixar menu lateral';
   return (
     <aside
       className={`product-sidebar bettrack-sidebar${mobileOpen ? ' is-mobile-open' : ''}${previewSuppressed ? ' is-preview-suppressed' : ''}`}
@@ -185,94 +174,49 @@ export function BetTrackSidebar({
         if (!event.currentTarget.contains(event.relatedTarget)) setPreviewSuppressed(false);
       }}
     >
-      <button
-        type="button"
-        className="bettrack-sidebar-control"
-        aria-label={sidebarAction}
-        title={sidebarAction}
-        onClick={() => {
-          setPreviewSuppressed(pinned);
-          onTogglePinned();
-        }}
-      >
-        <span aria-hidden="true">{pinned ? '‹' : '›'}</span>
-        <span className="bettrack-sidebar-control-label">
-          {pinned ? 'Recolher menu' : 'Fixar menu'}
-        </span>
-      </button>
       <nav aria-label="Main navigation">
-        {items.map(([id, label]) => (
-          <div className="bettrack-nav-item" key={id}>
-            <a
-              href={`#${id}`}
-              aria-current={activePage === id ? 'page' : undefined}
-              onClick={onNavigate}
-            >
-              {label}
-            </a>
-            {id === 'bets' && page === 'bets' ? (
-              <div className="bettrack-subnav" aria-label="Bet sections">
-                <button type="button" onClick={() => scrollTo('bets-today')}>
-                  <span>TODAY</span>
-                  <span>{todayCount ?? '—'}</span>
-                </button>
-                <button type="button" onClick={() => scrollTo('bets-history')}>
-                  <span>HISTORY</span>
-                  <span>{historyCount ?? '—'}</span>
-                </button>
-              </div>
-            ) : null}
-          </div>
-        ))}
-        {[
-          {
-            label: 'Polymarket',
-            links: [
-              ['pm-global', 'GLOBAL RANKING'],
-              ['pm-recommendations', 'Recomendações'],
-              ['pm-favorites', 'FAVORITES'],
-              ['pm-simulation', 'SIMULATION'],
-            ],
-          },
-          {
-            label: 'Bot Polymarket',
-            links: [
-              ['pm-bot-account', 'Conta Polymarket'],
-              ['pm-bot-settings', 'Configuração'],
-              ['pm-bot-activate', 'Ativação'],
-              ['pm-bot-results', 'Resultados'],
-              ['pm-telegram', 'Telegram'],
-            ],
-          },
-        ].map(({ label, links }) => (
-          <section className="bettrack-nav-group" aria-label={label} key={label}>
-            <h2>{label}</h2>
-            <div>
-              {links.map(([id, title]) => (
-                <div className="bettrack-nav-item" key={id}>
-                  <a
-                    href={`#${id}`}
-                    aria-current={activePage === id ? 'page' : undefined}
-                    onClick={onNavigate}
-                  >
-                    {title}
-                  </a>
-                </div>
-              ))}
-            </div>
+        {sidebarGroups.map(({ label, links }) => (
+          <section className="bettrack-nav-group" aria-label={label} key={label ?? 'StakeFrame'}>
+            {label && <h2>{label}</h2>}
+            {links.map(([id, title, icon]) => (
+              <a
+                href={`#${id}`}
+                key={id}
+                aria-label={title}
+                aria-current={activePage === id ? 'page' : undefined}
+                title={title}
+                onClick={onNavigate}
+              >
+                <NavGlyph icon={icon} size={18} />
+                <span className="bettrack-nav-label">{title}</span>
+              </a>
+            ))}
           </section>
         ))}
       </nav>
-      <Button
-        className="product-new-bet"
-        disabled={disabled}
-        onClick={() => {
-          onNavigate?.();
-          onNewBet();
-        }}
-      >
-        + NEW BET
-      </Button>
+      <div className="bettrack-sidebar-actions">
+        <button
+          type="button"
+          className="bettrack-sidebar-new"
+          aria-label="Nova aposta"
+          title="Nova aposta"
+          disabled={disabled}
+          onClick={() => {
+            onNavigate?.();
+            onNewBet();
+          }}
+        >
+          <NavGlyph icon="actions" size={18} />
+          <span className="bettrack-nav-label">Nova aposta</span>
+        </button>
+        <SidebarFooter
+          mode={mode}
+          onChange={(next) => {
+            setPreviewSuppressed(next === 'hover');
+            onChangeMode(next);
+          }}
+        />
+      </div>
     </aside>
   );
 }
@@ -292,8 +236,8 @@ export function BetTrackSidebar({
  * precisa conseguir sair com o teclado.
  */
 const MODE_LABELS: Record<SidebarMode, string> = {
-  expanded: 'Expandida',
-  collapsed: 'Recolhida',
+  expanded: 'Fixar expandida',
+  collapsed: 'Fixar recolhida',
   hover: 'Expandir ao passar o cursor',
 };
 
@@ -349,12 +293,13 @@ export function SidebarFooter({
            nome — o leitor de tela anunciaria "botão" sem dizer o que ele
            controla. A regra vale para todo botão que vira só ícone. */
         aria-label="Controle da barra lateral"
+        title="Controle da barra lateral"
         onClick={() => setOpen((value) => !value)}
       >
         <span className="nav-icon">
           <NavGlyph icon="panel" size={18} />
         </span>
-        <span className="nav-label">Barra lateral</span>
+        <span className="bettrack-nav-label">Barra lateral</span>
       </button>
       {open ? (
         <div
@@ -383,9 +328,6 @@ export function SidebarFooter({
           ))}
         </div>
       ) : null}
-      <p className="sidebar-bottom-env">
-        <span className="private-dot" /> Ambiente local · BRT
-      </p>
     </div>
   );
 }

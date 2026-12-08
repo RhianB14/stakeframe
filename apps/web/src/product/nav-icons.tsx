@@ -35,6 +35,9 @@ export type NavIcon =
   // Barra superior e controle da sidebar.
   | 'menu'
   | 'panel'
+  | 'wallet'
+  | 'play'
+  | 'trend'
   | 'search'
   | 'issue'
   | 'pull-request'
@@ -77,6 +80,10 @@ const paths: Record<NavIcon, string> = {
   menu: 'M4 7h16M4 12h16M4 17h16',
   // painel com um divisor: o ícone do "sidebar control"
   panel: 'M3.8 4.6h16.4v14.8H3.8zM9.6 4.6v14.8',
+  wallet:
+    'M19 8V6H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h14v-4M3 8h16a2 2 0 0 1 2 2v6h-6a3 3 0 1 1 0-6h6M16 13h.1',
+  play: 'M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17M10 8.5l5.5 3.5-5.5 3.5z',
+  trend: 'M4 17l5-5 3 3 7-8M15 7h4v4',
   // lupa
   search: 'M11 4.6a6.4 6.4 0 100 12.8 6.4 6.4 0 000-12.8M15.6 15.6l4 4',
   // alvo com círculo central (issues)

@@ -61,6 +61,11 @@ const logTime = new Intl.DateTimeFormat('pt-BR', {
   minute: '2-digit',
   second: '2-digit',
 });
+const balanceTime = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo',
+  dateStyle: 'short',
+  timeStyle: 'medium',
+});
 const logIcons: Readonly<Record<string, string>> = {
   'Entrada simulada': '🎯',
   'Entrada confirmada': '🎯',
@@ -493,6 +498,41 @@ function Metric({
       <strong className={tone}>{value}</strong>
       {detail && <small>{detail}</small>}
     </div>
+  );
+}
+
+function TradingBalances({
+  real,
+  ready,
+  offline,
+}: {
+  real: State['real'];
+  ready: boolean;
+  offline: boolean;
+}) {
+  const balances = real?.balances;
+  const available = balances ? balances.available : ready ? (real?.buyingPower ?? null) : null;
+  const at = balances?.checkedAt ?? real?.checkedAt ?? 0;
+  const stale = offline || Date.now() - at > 60_000;
+  const detail = (amount: number | null) => {
+    if (amount === null) return balances ? 'Consulta indisponível' : 'Aguardando leitura da VPS';
+    const time = balanceTime.format(at);
+    return stale ? `Atualização atrasada · Última leitura em ${time}` : `Atualizado em ${time}`;
+  };
+  const portfolio = balances?.portfolio ?? null;
+  return (
+    <>
+      <Metric
+        label="Disponível para negociar"
+        value={available === null ? '—' : currency.format(available)}
+        detail={detail(available)}
+      />
+      <Metric
+        label="Valor do portfólio"
+        value={portfolio === null ? '—' : currency.format(portfolio)}
+        detail={`Caixa + valor das posições · ${detail(portfolio)}`}
+      />
+    </>
   );
 }
 
@@ -1647,13 +1687,10 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               )}
               <div className="paper-metrics">
                 {mode === 'real' && (
-                  <Metric
-                    label="Disponível para negociar"
-                    value={
-                      state.real?.buyingPower === undefined
-                        ? '—'
-                        : currency.format(state.real.buyingPower)
-                    }
+                  <TradingBalances
+                    real={state.real}
+                    ready={realReady}
+                    offline={syncStatus === 'offline'}
                   />
                 )}
                 <Metric label="Tipsters ativos" value={String(followed.length)} />
@@ -1866,18 +1903,10 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
           </div>
           <div className="paper-metrics paper-results">
             {mode === 'real' ? (
-              <Metric
-                label="Disponível para negociar"
-                value={
-                  realReady && state.real?.buyingPower !== undefined
-                    ? currency.format(state.real.buyingPower)
-                    : '—'
-                }
-                detail={
-                  realReady
-                    ? 'Saldo autorizado pelo executor da VPS'
-                    : 'Aguardando atualização da VPS'
-                }
+              <TradingBalances
+                real={state.real}
+                ready={realReady}
+                offline={syncStatus === 'offline'}
               />
             ) : botAccount?.verified && walletAddress([botAccount.address]) ? (
               <WalletBalance address={botAccount.address} owner={owner} asset="USDC" />

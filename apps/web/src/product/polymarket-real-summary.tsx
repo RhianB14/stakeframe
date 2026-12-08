@@ -232,6 +232,7 @@ export function usePolymarketRealEntries(enabled = true) {
               recommendationSportOf({ eventSlug: '', title: row.market })?.label ||
               '',
             note: annotation?.note || '',
+            archived: annotation?.archived ?? false,
           };
         }) ?? []
       );
@@ -241,7 +242,7 @@ export function usePolymarketRealEntries(enabled = true) {
 
 export async function updatePolymarketBetAnnotation(
   orderId: string,
-  annotation: { label: string; sport: string; note: string },
+  annotation: Partial<{ label: string; sport: string; note: string; archived: boolean }>,
 ) {
   const url = '/api/v1/polymarket/paper-state';
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -258,7 +259,16 @@ export async function updatePolymarketBetAnnotation(
           ...state,
           real: {
             ...state.real,
-            annotations: { ...state.real.annotations, [orderId]: annotation },
+            annotations: {
+              ...state.real.annotations,
+              [orderId]: {
+                label: '',
+                sport: '',
+                note: '',
+                ...state.real.annotations?.[orderId],
+                ...annotation,
+              },
+            },
           },
         },
       }),
