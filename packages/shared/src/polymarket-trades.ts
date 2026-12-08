@@ -45,12 +45,24 @@ const paperSnapshot = z.object({
   bankroll: z
     .object({
       initial: amount.optional(),
+      sync: z
+        .object({
+          wallet: z.string().regex(/^0x[\da-f]{40}$/i),
+          from: z.number().int().nonnegative(),
+          checkedAt: z.number().int().nonnegative().optional(),
+          issue: z.enum(['unavailable', 'wallet-changed']).optional(),
+        })
+        .optional(),
       movements: z.array(
         z.object({
           id: z.uuid(),
           kind: z.enum(['deposit', 'withdrawal']),
           amount: amount.positive(),
           at: z.number().int().nonnegative(),
+          transactionHash: z
+            .string()
+            .regex(/^0x[\da-f]{64}$/i)
+            .optional(),
         }),
       ),
     })
@@ -116,6 +128,7 @@ export const polymarketPaperStateUpdateSchema = polymarketPaperStateSchema
   .extend({
     state: paperSnapshot,
   });
+export type PolymarketPaperStateUpdate = z.infer<typeof polymarketPaperStateUpdateSchema>;
 
 export const polymarketTradeAlertModeSchema = z.enum(['off', 'all', 'above-average']);
 export type PolymarketTradeAlertMode = z.infer<typeof polymarketTradeAlertModeSchema>;

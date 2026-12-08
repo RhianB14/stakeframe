@@ -21657,6 +21657,28 @@
                           "type": "object",
                           "properties": {
                             "initial": { "type": "number", "minimum": 0 },
+                            "sync": {
+                              "type": "object",
+                              "properties": {
+                                "wallet": { "type": "string", "pattern": "^0x[\\da-f]{40}$" },
+                                "from": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "checkedAt": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "issue": {
+                                  "type": "string",
+                                  "enum": ["unavailable", "wallet-changed"]
+                                }
+                              },
+                              "required": ["wallet", "from"],
+                              "additionalProperties": false
+                            },
                             "movements": {
                               "type": "array",
                               "items": {
@@ -21677,6 +21699,10 @@
                                     "type": "integer",
                                     "minimum": 0,
                                     "maximum": 9007199254740991
+                                  },
+                                  "transactionHash": {
+                                    "type": "string",
+                                    "pattern": "^0x[\\da-f]{64}$"
                                   }
                                 },
                                 "required": ["id", "kind", "amount", "at"],
@@ -22047,6 +22073,27 @@
                         "type": "object",
                         "properties": {
                           "initial": { "type": "number", "minimum": 0 },
+                          "sync": {
+                            "type": "object",
+                            "properties": {
+                              "wallet": { "type": "string", "pattern": "^0x[\\da-f]{40}$" },
+                              "from": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "checkedAt": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "issue": {
+                                "type": "string",
+                                "enum": ["unavailable", "wallet-changed"]
+                              }
+                            },
+                            "required": ["wallet", "from"]
+                          },
                           "movements": {
                             "type": "array",
                             "items": {
@@ -22067,6 +22114,10 @@
                                   "type": "integer",
                                   "minimum": 0,
                                   "maximum": 9007199254740991
+                                },
+                                "transactionHash": {
+                                  "type": "string",
+                                  "pattern": "^0x[\\da-f]{64}$"
                                 }
                               },
                               "required": ["id", "kind", "amount", "at"]
@@ -22388,6 +22439,28 @@
                           "type": "object",
                           "properties": {
                             "initial": { "type": "number", "minimum": 0 },
+                            "sync": {
+                              "type": "object",
+                              "properties": {
+                                "wallet": { "type": "string", "pattern": "^0x[\\da-f]{40}$" },
+                                "from": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "checkedAt": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "issue": {
+                                  "type": "string",
+                                  "enum": ["unavailable", "wallet-changed"]
+                                }
+                              },
+                              "required": ["wallet", "from"],
+                              "additionalProperties": false
+                            },
                             "movements": {
                               "type": "array",
                               "items": {
@@ -22408,6 +22481,10 @@
                                     "type": "integer",
                                     "minimum": 0,
                                     "maximum": 9007199254740991
+                                  },
+                                  "transactionHash": {
+                                    "type": "string",
+                                    "pattern": "^0x[\\da-f]{64}$"
                                   }
                                 },
                                 "required": ["id", "kind", "amount", "at"],

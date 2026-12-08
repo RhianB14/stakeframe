@@ -42,6 +42,12 @@ const polymarketRealQuery = {
 export function PolymarketBankrollMovements() {
   const query = useQuery(polymarketRealQuery);
   const bankroll = query.data?.state?.bankroll;
+  const automatic = Boolean(
+    bankroll?.sync ||
+    (bankroll?.initial !== undefined &&
+      query.data?.executor &&
+      query.data.state?.settings.bankrollImportFrom),
+  );
   const [kind, setKind] = useState<'deposit' | 'withdrawal'>('deposit');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -61,10 +67,14 @@ export function PolymarketBankrollMovements() {
     setSaving(true);
     try {
       for (let attempt = 0; attempt < 3; attempt++) {
-        const { state, revision } = await request(url, polymarketPaperStateSchema);
+        const { state, revision, executor } = await request(url, polymarketPaperStateSchema);
         if (!state) throw new Error('Ative ou configure o bot para iniciar o histórico da banca.');
         const current = state.bankroll ?? { movements: [] };
-        if (initial && current.initial !== undefined) {
+        if (
+          current.sync ||
+          (current.initial !== undefined &&
+            (initial || (executor && state.settings.bankrollImportFrom)))
+        ) {
           await query.refetch();
           return;
         }
@@ -75,6 +85,9 @@ export function PolymarketBankrollMovements() {
             revision,
             state: {
               ...state,
+              ...(initial && {
+                settings: { ...state.settings, bankrollImportFrom: movement.at + 1 },
+              }),
               bankroll: initial
                 ? { ...current, initial: amount }
                 : { ...current, movements: [...current.movements, movement] },
@@ -101,7 +114,19 @@ export function PolymarketBankrollMovements() {
   return (
     <section className="bankroll-reference-card" aria-labelledby="polymarket-movements">
       <h2 id="polymarket-movements">Movimentações Polymarket</h2>
-      <p>Registre depósitos e saques já feitos na Polymarket.</p>
+      {automatic ? (
+        <p role="status">
+          {bankroll?.sync?.issue === 'wallet-changed'
+            ? 'A carteira do executor mudou. A importação de movimentações está pausada.'
+            : bankroll?.sync?.issue === 'unavailable'
+              ? 'A Polymarket não respondeu. A importação será retomada na próxima consulta.'
+              : bankroll?.sync?.checkedAt
+                ? `Depósitos e saques sincronizados em ${when.format(bankroll.sync.checkedAt)}.`
+                : 'Preparando a sincronização de depósitos e saques.'}
+        </p>
+      ) : (
+        <p>Registre depósitos e saques já feitos na Polymarket.</p>
+      )}
       <p>
         <strong>Saldo inicial</strong> ·{' '}
         {bankroll?.initial === undefined ? 'Pendente' : usdc(bankroll.initial)}
@@ -117,27 +142,29 @@ export function PolymarketBankrollMovements() {
           </Button>
         </form>
       )}
-      <form className="paper-config" onSubmit={(event) => void save(event)}>
-        <label>
-          Movimentação
-          <select
-            value={kind}
-            onChange={(event) =>
-              setKind(event.target.value === 'withdrawal' ? 'withdrawal' : 'deposit')
-            }
-          >
-            <option value="deposit">Depósito</option>
-            <option value="withdrawal">Saque</option>
-          </select>
-        </label>
-        <label>
-          Valor (USDC)
-          <input name="amount" type="number" min="0.000001" step="0.000001" required />
-        </label>
-        <Button type="submit" disabled={saving}>
-          {kind === 'deposit' ? 'Registrar depósito' : 'Registrar saque'}
-        </Button>
-      </form>
+      {!automatic && (
+        <form className="paper-config" onSubmit={(event) => void save(event)}>
+          <label>
+            Movimentação
+            <select
+              value={kind}
+              onChange={(event) =>
+                setKind(event.target.value === 'withdrawal' ? 'withdrawal' : 'deposit')
+              }
+            >
+              <option value="deposit">Depósito</option>
+              <option value="withdrawal">Saque</option>
+            </select>
+          </label>
+          <label>
+            Valor (USDC)
+            <input name="amount" type="number" min="0.000001" step="0.000001" required />
+          </label>
+          <Button type="submit" disabled={saving}>
+            {kind === 'deposit' ? 'Registrar depósito' : 'Registrar saque'}
+          </Button>
+        </form>
+      )}
       {error && <p role="alert">{error}</p>}
       {bankroll?.movements.length ? (
         <div
@@ -155,16 +182,21 @@ export function PolymarketBankrollMovements() {
               </tr>
             </thead>
             <tbody>
-              {[...bankroll.movements].reverse().map((row) => (
-                <tr key={row.id}>
-                  <td>{when.format(row.at)}</td>
-                  <td>{row.kind === 'deposit' ? 'Depósito' : 'Saque'}</td>
-                  <td className={row.kind === 'deposit' ? 'positive' : 'negative'}>
-                    {row.kind === 'deposit' ? '+' : '−'}
-                    {usdc(row.amount)}
-                  </td>
-                </tr>
-              ))}
+              {[...bankroll.movements]
+                .sort((left, right) => right.at - left.at)
+                .map((row) => (
+                  <tr key={row.id}>
+                    <td>{when.format(row.at)}</td>
+                    <td>
+                      {row.kind === 'deposit' ? 'Depósito' : 'Saque'}
+                      {row.transactionHash ? ' · Polymarket' : ''}
+                    </td>
+                    <td className={row.kind === 'deposit' ? 'positive' : 'negative'}>
+                      {row.kind === 'deposit' ? '+' : '−'}
+                      {usdc(row.amount)}
+                    </td>
+                  </tr>
+                ))}
             </tbody>
           </table>
         </div>
@@ -182,9 +214,10 @@ export function usePolymarketBuyingPower() {
   });
 }
 
-export function usePolymarketRealEntries() {
+export function usePolymarketRealEntries(enabled = true) {
   return useQuery({
     ...polymarketRealQuery,
+    enabled,
     select: (snapshot) => {
       const real = snapshot.state?.real;
       return (

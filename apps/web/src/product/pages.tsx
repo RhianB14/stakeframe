@@ -723,184 +723,78 @@ function Pagination({
     </div>
   );
 }
-function PolymarketBotBets({ hideAmounts }: { hideAmounts: boolean }) {
-  const [status, setStatus] = useState('all');
-  const [editing, setEditing] = useState('');
+type BotHistoryEntry = NonNullable<ReturnType<typeof usePolymarketRealEntries>['data']>[number];
+
+function BotHistoryEditor({
+  selected,
+  refetch,
+  close,
+}: {
+  selected: BotHistoryEntry;
+  refetch: () => Promise<unknown>;
+  close: () => void;
+}) {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
-  const { data: entries, refetch } = usePolymarketRealEntries();
-  const selected = entries?.find((row) => row.orderId === editing);
-  if (!entries?.length) return null;
-
-  const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' });
-  const when = new Intl.DateTimeFormat('pt-BR', {
-    dateStyle: 'short',
-    timeStyle: 'short',
-    timeZone: 'America/Sao_Paulo',
-  });
-  const showMoney = (value: number) => (hideAmounts ? '••••' : money.format(value));
-  const rows = entries.filter(
-    (row) =>
-      status === 'all' || (status === 'open' ? row.pnl === undefined : row.pnl !== undefined),
-  );
-
+  const editor = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    editor.current?.scrollIntoView?.({ block: 'nearest' });
+    editor.current?.querySelector('input')?.focus();
+  }, []);
   return (
-    <section className="panel paper-panel" aria-labelledby="bets-polymarket-title">
-      <h4 id="bets-polymarket-title">Apostas do bot Polymarket</h4>
-      {selected && (
-        <form
-          key={selected.orderId}
-          className="paper-config"
-          aria-label="Editar aposta do bot"
-          onSubmit={async (event) => {
-            event.preventDefault();
-            if (saving) return;
-            const fields = new FormData(event.currentTarget);
-            const value = (name: string) => String(fields.get(name) ?? '').trim();
-            setSaving(true);
-            setSaveError('');
-            try {
-              await updatePolymarketBetAnnotation(selected.orderId, {
-                label: value('label'),
-                sport: value('sport'),
-                note: value('note'),
-              });
-              await refetch();
-              setEditing('');
-            } catch {
-              setSaveError('Não foi possível salvar. Tente novamente.');
-            } finally {
-              setSaving(false);
-            }
-          }}
-        >
-          <label>
-            Nome para exibição
-            <input name="label" maxLength={240} defaultValue={selected.displayLabel} />
-          </label>
-          <label>
-            Esporte
-            <input name="sport" maxLength={80} defaultValue={selected.displaySport} />
-          </label>
-          <label>
-            Observações
-            <textarea name="note" maxLength={1000} defaultValue={selected.note} />
-          </label>
-          {saveError && <p role="alert">{saveError}</p>}
-          <Button type="submit" disabled={saving}>
-            Salvar alterações
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={saving}
-            onClick={() => setEditing('')}
-          >
-            Cancelar
-          </Button>
-        </form>
-      )}
-      <label className="paper-select">
-        Situação das apostas do bot
-        <select value={status} onChange={(event) => setStatus(event.currentTarget.value)}>
-          <option value="all">Todas</option>
-          <option value="open">Em aberto</option>
-          <option value="cashout">Cashout</option>
-        </select>
+    <form
+      ref={editor}
+      className="paper-config"
+      aria-label="Editar aposta do bot"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        if (saving) return;
+        const fields = new FormData(event.currentTarget);
+        const value = (name: string) => String(fields.get(name) ?? '').trim();
+        setSaving(true);
+        setSaveError('');
+        try {
+          await updatePolymarketBetAnnotation(selected.orderId, {
+            label: value('label'),
+            sport: value('sport'),
+            note: value('note'),
+          });
+          await refetch();
+          close();
+        } catch {
+          setSaveError('Não foi possível salvar. Tente novamente.');
+        } finally {
+          setSaving(false);
+        }
+      }}
+    >
+      <label>
+        Nome para exibição
+        <input name="label" maxLength={240} defaultValue={selected.displayLabel} />
       </label>
-      <div
-        className="bets-reference-table-wrap"
-        role="region"
-        aria-label="Apostas reais do bot"
-        tabIndex={0}
-      >
-        <table className="product-table bets-polymarket-table">
-          <thead>
-            <tr>
-              <th scope="col">Entrada</th>
-              <th scope="col">Jogo e seleção</th>
-              <th scope="col">Esporte</th>
-              <th scope="col">Tipster</th>
-              <th scope="col">Odd executada</th>
-              <th scope="col">Odd do tipster</th>
-              <th scope="col">Valor apostado</th>
-              <th scope="col">Situação</th>
-              <th scope="col">Encerramento</th>
-              <th scope="col">Valor recebido</th>
-              <th scope="col">Resultado da execução</th>
-              <th scope="col">Ações</th>
-            </tr>
-          </thead>
-          <tbody>
-            {[...rows].reverse().map((row) => (
-              <tr key={row.orderId}>
-                <td>{when.format(row.at)}</td>
-                <td>
-                  {row.displayLabel} · {row.side}
-                  <br />
-                  <small>Feita pelo bot</small>
-                  {row.note && <p>{row.note}</p>}
-                </td>
-                <td>{row.displaySport || 'Não identificado'}</td>
-                <td title={row.trader}>
-                  {/^0x[\da-f]{40}/i.test(row.trader) ? shortTipster(row.trader) : row.trader}
-                </td>
-                <td>{formatDisplayOdds(String(row.odd))}</td>
-                <td>
-                  {row.signalOdd === undefined ? '—' : formatDisplayOdds(String(row.signalOdd))}
-                </td>
-                <td>{showMoney(row.stake)}</td>
-                <td>
-                  {row.pnl !== undefined
-                    ? row.redemptionTx
-                      ? 'Prêmio resgatado'
-                      : 'Cashout'
-                    : row.marketResolvedAt !== undefined
-                      ? 'Mercado resolvido · Aguardando liquidação'
-                      : row.exit?.filled
-                        ? 'Cashout parcial'
-                        : 'Em aberto'}
-                </td>
-                <td>{row.settledAt === undefined ? '—' : when.format(row.settledAt)}</td>
-                <td>
-                  {row.pnl === undefined
-                    ? row.exit?.filled
-                      ? showMoney(row.exit.proceeds)
-                      : '—'
-                    : showMoney(row.received ?? row.stake + row.pnl)}
-                </td>
-                <td
-                  className={
-                    row.pnl && !hideAmounts ? (row.pnl > 0 ? 'positive' : 'negative') : undefined
-                  }
-                >
-                  {row.pnl === undefined ? '—' : showMoney(row.pnl)}
-                </td>
-                <td>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="small"
-                    onClick={() => {
-                      setSaveError('');
-                      setEditing(row.orderId);
-                    }}
-                  >
-                    Editar
-                  </Button>
-                </td>
-              </tr>
-            ))}
-            {rows.length === 0 && (
-              <tr>
-                <td colSpan={13}>Nenhuma aposta nessa situação.</td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-    </section>
+      <label>
+        Esporte
+        <input name="sport" maxLength={80} defaultValue={selected.displaySport} />
+      </label>
+      <label>
+        Observações
+        <textarea name="note" maxLength={1000} defaultValue={selected.note} />
+      </label>
+      {saveError && <p role="alert">{saveError}</p>}
+      <Button type="submit" disabled={saving}>
+        Salvar alterações
+      </Button>
+      <Button type="button" variant="secondary" disabled={saving} onClick={() => close()}>
+        Cancelar
+      </Button>
+    </form>
   );
+}
+
+function botHistoryOutcome(row: BotHistoryEntry) {
+  if (row.pnl === undefined) return 'open';
+  if (!row.redemptionTx) return 'cashout';
+  return row.pnl > 0 ? 'won' : row.pnl < 0 ? 'lost' : 'void';
 }
 
 export function BetsPage({
@@ -1013,21 +907,24 @@ export function BetsPage({
     queryKey: ['product', 'bets', workspace.version, params.toString()],
     queryFn: () => request(`/api/v1/bets?${params}`, betPageSchema),
   });
+  const botBets = usePolymarketRealEntries(!compact);
+  const [editingBotOrder, setEditingBotOrder] = useState('');
+  const editingBotBet = botBets.data?.find((row) => row.orderId === editingBotOrder);
   const historyParams = new URLSearchParams({
-    page: String(page),
+    page: '1',
     pageSize: '100',
     historyBefore: saoPauloDate(new Date()),
   });
   if (activeHistoryFilters.search.trim())
     historyParams.set('search', activeHistoryFilters.search.trim());
-  if (activeHistoryFilters.bookmakerId)
+  if (activeHistoryFilters.bookmakerId && activeHistoryFilters.bookmakerId !== 'polymarket-bot')
     historyParams.set('bookmakerId', activeHistoryFilters.bookmakerId);
   if (activeHistoryFilters.sport) historyParams.set('sport', activeHistoryFilters.sport);
   if (activeHistoryFilters.ticketKind)
     historyParams.set('ticketKind', activeHistoryFilters.ticketKind);
   if (activeHistoryFilters.marketType)
     historyParams.set('marketType', activeHistoryFilters.marketType);
-  if (activeHistoryFilters.tipsterId)
+  if (activeHistoryFilters.tipsterId && !activeHistoryFilters.tipsterId.startsWith('pm:'))
     historyParams.set('tipsterId', activeHistoryFilters.tipsterId);
   if (activeHistoryFilters.from) historyParams.set('from', activeHistoryFilters.from);
   if (activeHistoryFilters.to) historyParams.set('to', activeHistoryFilters.to);
@@ -1035,8 +932,26 @@ export function BetsPage({
     historyParams.set('historyOutcome', activeHistoryFilters.outcome);
   const historyQuery = useQuery({
     queryKey: ['product', 'bets', 'history', workspace.version, historyParams.toString()],
-    queryFn: () => request(`/api/v1/bets?${historyParams}`, betPageSchema),
-    enabled: !compact,
+    queryFn: async ({ signal }) => {
+      const first = await request(`/api/v1/bets?${historyParams}`, betPageSchema, { signal });
+      const items = [...first.items];
+      const pages = Math.ceil(first.total / first.pageSize);
+      for (let next = 2; next <= pages; next += 4) {
+        const batch = await Promise.all(
+          Array.from({ length: Math.min(4, pages - next + 1) }, (_, index) => {
+            const params = new URLSearchParams(historyParams);
+            params.set('page', String(next + index));
+            return request(`/api/v1/bets?${params}`, betPageSchema, { signal });
+          }),
+        );
+        items.push(...batch.flatMap((result) => result.items));
+      }
+      return { ...first, items: [...new Map(items.map((bet) => [bet.id, bet])).values()] };
+    },
+    enabled:
+      !compact &&
+      activeHistoryFilters.bookmakerId !== 'polymarket-bot' &&
+      !activeHistoryFilters.tipsterId.startsWith('pm:'),
   });
   const rows = useMemo(
     () => presentBetRows(query.data?.items ?? [], workspace),
@@ -1303,17 +1218,55 @@ export function BetsPage({
       return true;
     });
     const filteredHistory = historyRows;
-    const displayedHistoryRows = [...filteredHistory].sort((left, right) => {
+    const botRows = (botBets.data ?? []).filter((row) => {
+      const filters = activeHistoryFilters;
+      const date = saoPauloDate(new Date(row.executedAt ?? row.at));
+      const outcome = botHistoryOutcome(row);
+      return (
+        (!filters.bookmakerId || filters.bookmakerId === 'polymarket-bot') &&
+        (!filters.tipsterId || filters.tipsterId === 'pm:' + row.wallet.toLowerCase()) &&
+        (!filters.from || date >= filters.from) &&
+        (!filters.to || date <= filters.to) &&
+        (!filters.sport ||
+          row.displaySport.toLocaleLowerCase() === filters.sport.toLocaleLowerCase()) &&
+        (!filters.ticketKind || filters.ticketKind === 'simple') &&
+        (!filters.marketType ||
+          row.market.toLocaleLowerCase().includes(filters.marketType.toLocaleLowerCase())) &&
+        (filters.outcome === 'all' ||
+          filters.outcome === outcome ||
+          (filters.outcome === 'settled' && row.pnl !== undefined)) &&
+        (!searchTerm ||
+          [row.displayLabel, row.side, row.displaySport, row.trader, row.orderId, 'Polymarket bot']
+            .join(' ')
+            .toLocaleLowerCase(displayLocale())
+            .includes(searchTerm))
+      );
+    });
+    const mergedHistory = [
+      ...filteredHistory.map((row) => ({
+        row,
+        at: Date.parse(row.bet.placedAt),
+        odds: Number(row.bet.odds ?? 0),
+        amount: Number(row.bet.stake ?? 0),
+        outcome: outcomeFor(row.bet),
+      })),
+      ...botRows.map((bot) => ({
+        bot,
+        at: bot.executedAt ?? bot.at,
+        odds: bot.odd,
+        amount: bot.stake,
+        outcome: botHistoryOutcome(bot),
+      })),
+    ].sort((left, right) => {
       const compared =
-        historySort === 'date'
-          ? left.bet.placedAt.localeCompare(right.bet.placedAt)
-          : historySort === 'odds'
-            ? Number(left.bet.odds ?? 0) - Number(right.bet.odds ?? 0)
-            : historySort === 'amount'
-              ? Number(left.bet.stake ?? 0) - Number(right.bet.stake ?? 0)
-              : outcomeFor(left.bet).localeCompare(outcomeFor(right.bet));
+        historySort === 'result'
+          ? left.outcome.localeCompare(right.outcome)
+          : left[historySort === 'date' ? 'at' : historySort] -
+            right[historySort === 'date' ? 'at' : historySort];
       return dateDescending ? -compared : compared;
     });
+    const historyPage = Math.min(page, Math.max(1, Math.ceil(mergedHistory.length / 100)));
+    const displayedHistoryRows = mergedHistory.slice((historyPage - 1) * 100, historyPage * 100);
     const completeHistoryPage =
       historyQuery.data !== undefined && historyQuery.data.items.length === historyQuery.data.total;
     const historySummaryFallback = {
@@ -1352,9 +1305,14 @@ export function BetsPage({
     const historySummary = completeHistoryPage
       ? historySummaryFallback
       : (historyQuery.data?.summary ?? historySummaryFallback);
-    const historyTotal = completeHistoryPage
-      ? filteredHistory.length
-      : (historyQuery.data?.total ?? filteredHistory.length);
+    const historyTotal = mergedHistory.length;
+    const formatBotTotal = (value: number) =>
+      hideAmounts
+        ? '••••'
+        : value.toLocaleString('pt-BR', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          }) + ' USDC';
     const historyNetValue = Number(
       amountMode === 'money' ? historySummary.profit : (historySummary.profitUnits ?? '0'),
     );
@@ -1406,6 +1364,9 @@ export function BetsPage({
         if (sport && !sportsByLabel.has(label)) sportsByLabel.set(label, sport);
       }),
     );
+    for (const row of botBets.data ?? []) {
+      if (row.displaySport) sportsByLabel.set(row.displaySport, row.displaySport);
+    }
     const historySportOptions = [...sportsByLabel]
       .map(([label, value]) => ({ label, value }))
       .sort((left, right) => left.label.localeCompare(right.label));
@@ -1565,7 +1526,93 @@ export function BetsPage({
               </tr>
             </thead>
             <tbody>
-              {tableRows.map((row) => {
+              {displayedHistoryRows.map((item) => {
+                if ('bot' in item) {
+                  const row = item.bot;
+                  const at = new Date(item.at).toISOString();
+                  const usdc = (value: number) =>
+                    hideAmounts
+                      ? '••••'
+                      : value.toLocaleString('pt-BR', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        }) + ' USDC';
+                  const cells: Record<BetHistoryColumnKey, ReactNode> = {
+                    id: <small title={row.orderId}>BOT</small>,
+                    dateTime: formatDisplayDate(at) + ' · ' + placedTime(at),
+                    selection: (
+                      <>
+                        <span>{row.side}</span>
+                        {row.note && <small>{row.note}</small>}
+                      </>
+                    ),
+                    bookmaker: 'Polymarket',
+                    sport: row.displaySport || '—',
+                    event: (
+                      <>
+                        {row.displayLabel}
+                        <small>Feita pelo bot</small>
+                      </>
+                    ),
+                    betType: 'Simples',
+                    tipster: <span title={row.trader}>{shortTipster(row.trader)}</span>,
+                    stake: usdc(row.stake),
+                    odds: (
+                      <span
+                        title={
+                          row.signalOdd === undefined
+                            ? undefined
+                            : 'Odd do tipster ' + formatDisplayOdds(String(row.signalOdd))
+                        }
+                      >
+                        {formatDisplayOdds(String(row.odd))}
+                      </span>
+                    ),
+                    status: row.redemptionTx
+                      ? 'Prêmio resgatado'
+                      : row.pnl !== undefined
+                        ? 'Cashout'
+                        : row.marketResolvedAt !== undefined
+                          ? 'Aguardando liquidação'
+                          : row.exit?.filled
+                            ? 'Cashout parcial'
+                            : 'Em aberto',
+                    result:
+                      row.pnl === undefined ? (
+                        '—'
+                      ) : (
+                        <span
+                          className={
+                            row.pnl > 0 ? 'positive' : row.pnl < 0 ? 'negative' : undefined
+                          }
+                        >
+                          {usdc(row.pnl)}
+                          <small>Recebido {usdc(row.received ?? row.stake + row.pnl)}</small>
+                        </span>
+                      ),
+                  };
+                  return (
+                    <tr key={'pm:' + row.orderId}>
+                      {historyColumns.map(({ key }) => (
+                        <td key={key} className={`bets-history-column-${key}`}>
+                          {cells[key]}
+                        </td>
+                      ))}
+                      <td>
+                        <div className="bets-history-row-actions">
+                          <button
+                            type="button"
+                            aria-label={`Editar aposta do bot ${row.displayLabel}`}
+                            onClick={() => setEditingBotOrder(row.orderId)}
+                          >
+                            <BetTrackActionIcon name="edit" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                }
+                const { row } = item;
                 const expandable =
                   history && row.bet.ticketKind !== 'simple' && row.bet.selections.length > 1;
                 const expanded = expandedHistorySelections.has(row.bet.id);
@@ -1992,6 +2039,7 @@ export function BetsPage({
               onChange={(event) => changeHistoryDraft('bookmakerId', event.target.value)}
             >
               <option value="">ALL BOOKMAKERS</option>
+              {!!botBets.data?.length && <option value="polymarket-bot">Polymarket</option>}
               {workspace.catalog
                 .filter((item) => item.kind === 'bookmaker')
                 .map((item) => (
@@ -2059,6 +2107,15 @@ export function BetsPage({
               onChange={(event) => changeHistoryDraft('tipsterId', event.target.value)}
             >
               <option value="">ALL TIPSTERS</option>
+              {[
+                ...new Map(
+                  (botBets.data ?? []).map((bet) => [bet.wallet.toLowerCase(), bet.trader]),
+                ),
+              ].map(([wallet, trader]) => (
+                <option key={wallet} value={'pm:' + wallet}>
+                  {shortTipster(trader)} · Polymarket
+                </option>
+              ))}
               {workspace.catalog
                 .filter((item) => item.kind === 'tipster')
                 .map((item) => (
@@ -2174,17 +2231,33 @@ export function BetsPage({
           <div>
             <span>FILTERED PERIOD</span>
             <strong>
-              {historySummary.count} {historySummary.count === 1 ? 'BET' : 'BETS'}
+              {historyTotal} {historyTotal === 1 ? 'BET' : 'BETS'}
             </strong>
           </div>
           <p>
-            <span>STAKE</span>
+            <span>{botRows.length ? 'Valor das apostas manuais' : 'STAKE'}</span>
             <strong>{historyStakeText}</strong>
           </p>
           <p>
-            <span>NET RESULT</span>
+            <span>{botRows.length ? 'Resultado das apostas manuais' : 'NET RESULT'}</span>
             <strong className={historyNetTone}>{historyNetText}</strong>
           </p>
+          {!!botRows.length && (
+            <>
+              <p>
+                <span>Valor Polymarket</span>
+                <strong>
+                  {formatBotTotal(botRows.reduce((total, row) => total + row.stake, 0))}
+                </strong>
+              </p>
+              <p>
+                <span>Resultado Polymarket</span>
+                <strong>
+                  {formatBotTotal(botRows.reduce((total, row) => total + (row.pnl ?? 0), 0))}
+                </strong>
+              </p>
+            </>
+          )}
         </div>
         <div className="bets-reference-toolbar">
           <div className="bet-state-tabs" role="group" aria-label="Filter history by result">
@@ -2234,22 +2307,30 @@ export function BetsPage({
             column.
           </p>
         ) : null}
-        {historyQuery.isError ? null : historyQuery.isPending ? (
+        {botBets.isError && <p role="status">Não foi possível consultar as apostas Polymarket.</p>}
+        {editingBotBet && (
+          <BotHistoryEditor
+            key={editingBotBet.orderId}
+            selected={editingBotBet}
+            refetch={() => botBets.refetch()}
+            close={() => setEditingBotOrder('')}
+          />
+        )}
+        {historyTotal > 0 ? (
+          renderBetTable([], true)
+        ) : historyQuery.isError ? null : historyQuery.isLoading || botBets.isLoading ? (
           <p className="bets-history-loading" role="status">
             Loading bet history…
           </p>
-        ) : historyRows.length === 0 ? (
-          <div className="bets-reference-history-empty">Nenhuma aposta manual neste histórico.</div>
         ) : (
-          renderBetTable(displayedHistoryRows, true)
+          <div className="bets-reference-history-empty">Nenhuma aposta neste histórico.</div>
         )}
-        {historyQuery.data && historyQuery.data.total > historyQuery.data.items.length ? (
-          <Pagination page={page} total={historyQuery.data.total} size={100} change={setPage} />
-        ) : null}
-        <PolymarketBotBets hideAmounts={hideAmounts} />
+        {historyTotal > 100 && (
+          <Pagination page={historyPage} total={historyTotal} size={100} change={setPage} />
+        )}
         <QueryNotice
           error={query.isError || historyQuery.isError}
-          loading={query.isPending || historyQuery.isPending}
+          loading={query.isPending || historyQuery.isLoading}
           retry={() => {
             void query.refetch();
             void historyQuery.refetch();

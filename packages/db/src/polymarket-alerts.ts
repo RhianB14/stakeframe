@@ -21,6 +21,7 @@ import {
   type PolymarketAlertConfig,
   type PolymarketAlertConfigInput,
   type PolymarketFavorite,
+  type PolymarketPaperStateUpdate,
   type PolymarketWallet,
 } from '@stakeframe/shared';
 import type { PoolClient } from 'pg';
@@ -142,22 +143,54 @@ export function createPolymarketAlertsService(database: Database) {
 
   async function paperState(
     context: OrganizationContext,
-    update?: { revision: number; state: unknown },
+    update?: PolymarketPaperStateUpdate,
+    fromExecutor = false,
   ) {
     return write(context, async (client) => {
       let saved = false;
       if (update) {
+        const state = { ...update.state };
+        if (!fromExecutor && state.bankroll) {
+          const { initial, movements } = state.bankroll;
+          state.bankroll = {
+            initial,
+            movements: movements.map(({ id, kind, amount, at }) => ({ id, kind, amount, at })),
+          };
+        }
         const written = await client.query(
           `insert into core.onboarding_state (user_id, organization_id, polymarket_paper_state)
            values ($1, $2, $4::jsonb)
-           on conflict (user_id) do update set polymarket_paper_state = excluded.polymarket_paper_state
+           on conflict (user_id) do update set polymarket_paper_state =
+             case when not $5::boolean
+               and (
+                 core.onboarding_state.polymarket_paper_state#>'{state,bankroll,sync}' is not null
+                 or (
+                   core.onboarding_state.polymarket_paper_state#>'{state,settings,bankrollImportFrom}' is not null
+                   and core.onboarding_state.polymarket_paper_state#>'{state,bankroll,initial}' is not null
+                   and exists (
+                     select 1 from integration.polymarket_paper_executor
+                     where user_id=excluded.user_id
+                   )
+                 )
+               )
+             then jsonb_set(
+               case when core.onboarding_state.polymarket_paper_state#>'{state,settings,bankrollImportFrom}' is not null
+                 then jsonb_set(
+                   excluded.polymarket_paper_state, '{state,settings,bankrollImportFrom}',
+                   core.onboarding_state.polymarket_paper_state#>'{state,settings,bankrollImportFrom}'
+                 )
+                 else excluded.polymarket_paper_state
+               end, '{state,bankroll}', core.onboarding_state.polymarket_paper_state#>'{state,bankroll}'
+             )
+             else excluded.polymarket_paper_state end
            where core.onboarding_state.organization_id = $2
              and coalesce((core.onboarding_state.polymarket_paper_state->>'revision')::integer, 0) = $3`,
           [
             context.userId,
             context.organizationId,
             update.revision,
-            JSON.stringify({ revision: update.revision + 1, state: update.state }),
+            JSON.stringify({ revision: update.revision + 1, state }),
+            fromExecutor,
           ],
         );
         saved = written.rowCount === 1;

@@ -234,6 +234,80 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     expect((await service.paperState(otherContext)).state).toBeNull();
   });
 
+  it('apenas o executor pode gravar o histórico financeiro sincronizado', async () => {
+    const owner = await organizationFor('bankroll-sync');
+    const movement = {
+      id: randomUUID(),
+      kind: 'deposit' as const,
+      amount: 25,
+      at: 2000,
+      transactionHash: '0x' + 'a'.repeat(64),
+    };
+    const state = {
+      settings: { bankrollImportFrom: 1000 },
+      startedAt: null,
+      entries: [],
+      bankroll: {
+        initial: 423.12,
+        movements: [],
+        sync: { wallet: wallet(12), from: 1000, checkedAt: 2500 },
+      },
+    };
+    const browser = await service.paperState(owner, { revision: 0, state });
+    expect(browser).toMatchObject({
+      revision: 1,
+      saved: true,
+      state: { bankroll: { initial: 423.12, movements: [] } },
+    });
+    expect(browser.state).not.toHaveProperty('bankroll.sync');
+
+    await database.pool.query(
+      'insert into integration.polymarket_paper_executor (user_id,token_hash) values ($1,$2)',
+      [owner.userId, 'b'.repeat(64)],
+    );
+    const manual = await service.paperState(owner, {
+      revision: 1,
+      state: {
+        ...state,
+        settings: {},
+        bankroll: { ...state.bankroll, movements: [movement] },
+      },
+    });
+    expect(manual).toMatchObject({
+      saved: true,
+      revision: 2,
+      state: {
+        settings: { bankrollImportFrom: 1000 },
+        bankroll: { initial: 423.12, movements: [] },
+      },
+    });
+    expect(manual.state).not.toHaveProperty('bankroll.sync');
+
+    const executor = await service.paperState(
+      owner,
+      { revision: 2, state: { ...state, bankroll: { ...state.bankroll, movements: [movement] } } },
+      true,
+    );
+    expect(executor).toMatchObject({
+      revision: 3,
+      saved: true,
+      state: { bankroll: { ...state.bankroll, movements: [movement] } },
+    });
+
+    const updated = await service.paperState(owner, {
+      revision: 3,
+      state: { startedAt: null, entries: [], settings: { stake: 5 } },
+    });
+    expect(updated).toMatchObject({
+      revision: 4,
+      saved: true,
+      state: {
+        settings: { stake: 5, bankrollImportFrom: 1000 },
+        bankroll: { ...state.bankroll, movements: [movement] },
+      },
+    });
+  });
+
   it('autentica o executor com o hash exato e registra a última consulta', async () => {
     const hash = '1'.repeat(64);
     await database.pool.query(

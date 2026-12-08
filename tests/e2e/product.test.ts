@@ -1245,6 +1245,29 @@ test('private workspace renders real fixture amounts, usable navigation and resp
   await expect(page.getByRole('heading', { name: 'Configurações', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+test('recolhe o menu imediatamente e permite reabrir ao passar o mouse', async ({ page }) => {
+  test.skip((page.viewportSize()?.width ?? 0) <= 760, 'Controle da barra lateral de desktop');
+  await enabledProduct(page);
+  await page.goto('/#overview');
+
+  const sidebar = page.getByRole('complementary', { name: 'StakeFrame' });
+  const navigation = sidebar.getByRole('navigation');
+  const collapse = sidebar.getByRole('button', { name: 'Recolher menu lateral' });
+  await expect(navigation).toBeVisible();
+  await collapse.click({ position: { x: 15, y: 15 } });
+  await expect(navigation).toBeHidden();
+  await expect(sidebar).toHaveCSS('width', '56px');
+
+  await page.mouse.move(400, 150);
+  const pin = sidebar.getByRole('button', { name: 'Fixar menu lateral' });
+  await pin.hover();
+  await expect(navigation).toBeVisible();
+  await pin.click();
+  await page.mouse.move(400, 150);
+  await expect(navigation).toBeVisible();
+  await expect(collapse).toBeVisible();
+});
+
 test('first use requires explicit balance confirmation and preserves decimal strings', async ({
   page,
 }) => {
@@ -2697,6 +2720,39 @@ test('closes the Mini App after saving without waiting for Telegram sync', async
       ),
     )
     .toBe(true);
+});
+
+test('saves an incomplete Telegram draft without sending a confirmation', async ({ page }) => {
+  await enabledProduct(page);
+  const detail = importFixture();
+  const patches: unknown[] = [];
+  let confirmations = 0;
+  await importRoutes(page, detail);
+  await page.route(`**/api/v1/imports/${importId}`, (route) => {
+    if (route.request().method() === 'PATCH') {
+      patches.push(route.request().postDataJSON());
+      detail.item.version = 3;
+      return route.fulfill({ json: { version: 3 } });
+    }
+    return route.fulfill({ json: detail });
+  });
+  await page.route(`**/api/v1/imports/${importId}/confirm`, (route) => {
+    confirmations += 1;
+    return route.fulfill({ status: 500, json: {} });
+  });
+  await page.addInitScript(() => {
+    (window as unknown as { Telegram: unknown }).Telegram = {
+      WebApp: { initData: 'stub-initdata' },
+    };
+  });
+  await page.goto(`/miniapp#miniapp?import=${importId}`);
+  await page.getByText('Dinheiro real', { exact: true }).click();
+  await page.getByLabel('Valor apostado (R$)', { exact: true }).fill('');
+  await page.getByRole('button', { name: 'Salvar rascunho' }).click();
+  await expect(page.getByRole('heading', { name: 'Alterações salvas' })).toBeVisible();
+  expect(patches).toHaveLength(1);
+  expect(patches[0]).toMatchObject({ version: 2, betOrigin: 'real', stake: null });
+  expect(confirmations).toBe(0);
 });
 
 test('opens the status section from the Telegram button and liquidates for real (R7)', async ({

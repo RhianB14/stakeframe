@@ -273,7 +273,7 @@ export function MiniDraftEditor({
       }),
     );
 
-  const save = async () => {
+  const save = async (confirm = true) => {
     setBusy(true);
     setError(null);
     try {
@@ -287,14 +287,17 @@ export function MiniDraftEditor({
       // uma segunda forma do mesmo número.
       if (!origin) throw new Error('Escolha a origem da aposta.');
       if (!status) throw new Error('Escolha o status da aposta.');
-      if (!bookmaker) throw new Error('Escolha a casa de aposta.');
+      if ((confirm || financialsFixed) && !bookmaker) throw new Error('Escolha a casa de aposta.');
       if ((eventDate || eventHour || eventMinute) && (!eventDate || !eventTime))
         throw new Error('Informe a data e a hora do jogo juntas.');
       if ((origin === 'freebet' || origin === 'hibrida') && !credit)
         throw new Error('Escolha um crédito de aposta grátis disponível para esta casa.');
-      if (stakeDecimal === null) throw new Error('Informe um valor apostado válido.');
-      if (oddsDecimal === null) throw new Error('Informe uma odd válida.');
+      if (stakeDecimal === null && (confirm || financialsFixed || stake.trim()))
+        throw new Error('Informe um valor apostado válido.');
+      if (oddsDecimal === null && (confirm || financialsFixed || odds.trim()))
+        throw new Error('Informe uma odd válida.');
       if (
+        (confirm || financialsFixed) &&
         selections.some(
           (item) => !item.event?.trim() || !item.selection?.trim() || !item.market?.trim(),
         )
@@ -317,8 +320,8 @@ export function MiniDraftEditor({
           bookmaker,
           tipster,
           eventAt: eventDate && eventTime ? localInstant(`${eventDate}T${eventTime}`) : null,
-          stake: stakeDecimal,
-          odds: oddsDecimal,
+          stake: stakeDecimal ?? '',
+          odds: oddsDecimal ?? '',
           sport,
           tournament,
           country,
@@ -400,7 +403,11 @@ export function MiniDraftEditor({
         // montagem do plano fazia o servidor recusar por VERSION_CONFLICT e
         // deixava o salvamento parcial (a troca de casa já persistida, o
         // rascunho não).
-        result = await sender({ ...plan.patch, version });
+        result = await sender({
+          ...plan.patch,
+          ...(!plan.canonical ? { stake: stakeDecimal, odds: oddsDecimal } : {}),
+          version,
+        });
       } catch (failure) {
         const reason = failure instanceof Error ? failure.message : 'Tente novamente.';
         if (applied.length) {
@@ -418,7 +425,7 @@ export function MiniDraftEditor({
       let confirmed: Awaited<ReturnType<NonNullable<typeof confirmSender>>> | null = null;
       try {
         confirmed =
-          confirmSender && !plan.canonical
+          confirm && confirmSender && !plan.canonical
             ? await confirmSender({ version: result.version })
             : null;
       } catch (failure) {
@@ -428,10 +435,13 @@ export function MiniDraftEditor({
             cause: failure,
           });
         }
-        throw failure;
+        setRecovery({ applied: [...applied], version });
+        throw new Error(`O rascunho foi salvo, mas a aposta não foi confirmada. ${reason}`, {
+          cause: failure,
+        });
       }
       version = confirmed?.version ?? result.version;
-      if (statusChanged && statusSender) {
+      if (confirm && statusChanged && statusSender) {
         let updated: { version: number; betState: string };
         try {
           updated = await statusSender({ version, action: status });
@@ -873,6 +883,11 @@ export function MiniDraftEditor({
         </div>
       ) : null}
       <div className="mini-sticky-action">
+        {!financialsFixed && confirmSender && (
+          <Button variant="secondary" onClick={() => void save(false)} disabled={busy}>
+            Salvar rascunho
+          </Button>
+        )}
         <Button
           onClick={() => {
             if (statusChanged && statusSender) setConfirmStatus(true);
@@ -880,13 +895,7 @@ export function MiniDraftEditor({
           }}
           disabled={busy}
         >
-          {busy
-            ? confirmSender
-              ? 'Salvando e confirmando…'
-              : 'Salvando e sincronizando…'
-            : confirmSender
-              ? 'Salvar e confirmar aposta'
-              : 'Salvar alterações'}
+          {busy ? 'Salvando…' : confirmSender ? 'Salvar e confirmar aposta' : 'Salvar alterações'}
         </Button>
       </div>
     </div>
