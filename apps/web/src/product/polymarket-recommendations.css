@@ -120,7 +120,7 @@
 }
 
 .recommendation-identity :is(time, small) {
-  font-size: 0.72rem;
+  font-size: var(--text-xs);
 }
 
 .recommendation-coverage.is-complete {
