@@ -25,6 +25,43 @@ const redemptionActions = {
 };
 
 const hashPattern = /^0x[\da-f]{64}$/i;
+const terminalFailure = /^(?:STATE_)?(?:FAILED|INVALID)$/i;
+const automaticRedemptionGrace = 120_000;
+const readOptions = () => ({ signal: AbortSignal.timeout(5000) });
+const paymentKey = (token, hash) => token + ':' + hash.toLowerCase();
+
+async function readActivity(client, actions, conditionId) {
+  return (
+    await actions
+      .listActivity(
+        client,
+        { user: client.account.wallet, type: ['REDEEM'], pageSize: 1000, conditionId },
+        readOptions(),
+      )
+      .firstPage()
+  ).items;
+}
+
+function hasPositionPayment(row, conditionId, outcomeIndex, cutoff) {
+  return (
+    row.type === 'REDEEM' &&
+    !row.isCombo &&
+    Number(row.amount) > 0 &&
+    hashPattern.test(row.transactionHash) &&
+    row.timestamp >= cutoff &&
+    row.conditionId?.toLowerCase() === conditionId.toLowerCase() &&
+    (row.outcomeIndex === undefined ||
+      outcomeIndex === undefined ||
+      row.outcomeIndex === outcomeIndex)
+  );
+}
+
+function findPositionPayments(activity, group, conditionId, outcomeIndex) {
+  const cutoff = Math.max(...group.map(({ entry }) => entry.executedAt ?? entry.at ?? 0));
+  return activity
+    .filter((row) => hasPositionPayment(row, conditionId, outcomeIndex, cutoff))
+    .sort((a, b) => a.timestamp - b.timestamp);
+}
 
 function settlePayment(group, payment) {
   const shares = group.reduce((total, row) => total + row.shares, 0);
@@ -54,54 +91,125 @@ function settlePayment(group, payment) {
   return true;
 }
 
-async function reconcileWalletRedemptions(client, entries, groups, actions) {
-  const options = () => ({ signal: AbortSignal.timeout(5000) });
-  const activity = await actions
-    .listActivity(
-      client,
-      {
-        user: client.account.wallet,
-        type: ['REDEEM'],
-        pageSize: 1000,
-      },
-      options(),
-    )
-    .firstPage();
-  const used = new Set(entries.map((entry) => entry.redemptionTx?.toLowerCase()).filter(Boolean));
-  const payments = activity.items.filter(
-    (row) =>
-      row.type === 'REDEEM' &&
-      !row.isCombo &&
-      !used.has(row.transactionHash?.toLowerCase()) &&
-      Number(row.amount) > 0 &&
-      hashPattern.test(row.transactionHash),
-  );
-  if (!payments.length) return;
+function reconcilePosition(token, group, payments, used, observe) {
+  for (const payment of payments) {
+    const key = paymentKey(token, payment.transactionHash);
+    if (used.has(key) || !settlePayment(group, payment)) continue;
+    used.add(key);
+    observe('RESGATE_CREDITO_CONCILIADO');
+    return true;
+  }
+  return false;
+}
 
+async function reconcileWalletRedemptions(client, groups, actions, activity, used, observe) {
+  if (!activity.length) return;
   const assets = [...groups.keys()].filter((token) => /^\d{1,78}$/.test(token));
   for (let index = 0; index < assets.length; index += 50) {
     const references = await actions.fetchTokenReferences(
       client,
       { assetIds: assets.slice(index, index + 50) },
-      options(),
+      readOptions(),
     );
     for (const reference of references) {
-      if (!reference.resolved || Number(reference.finalPrice) !== 1) continue;
+      if (
+        !reference.resolved ||
+        Number(reference.finalPrice) !== 1 ||
+        !hashPattern.test(reference.conditionId)
+      )
+        continue;
       const group = groups.get(reference.assetId);
       if (!group) continue;
-      const cutoff = Math.max(...group.map(({ entry }) => entry.executedAt ?? entry.at ?? 0));
-      const payment = payments.find(
-        (row) =>
-          row.timestamp >= cutoff &&
-          row.conditionId?.toLowerCase() === reference.conditionId.toLowerCase() &&
-          !used.has(row.transactionHash.toLowerCase()) &&
-          (row.outcomeIndex === undefined || row.outcomeIndex === reference.outcomeIndex),
+      const payments = findPositionPayments(
+        activity,
+        group,
+        reference.conditionId,
+        reference.outcomeIndex,
       );
-      if (payment && settlePayment(group, payment)) {
+      if (reconcilePosition(reference.assetId, group, payments, used, observe)) {
         groups.delete(reference.assetId);
-        used.add(payment.transactionHash.toLowerCase());
       }
     }
+  }
+}
+
+async function readAttempt(filename) {
+  const contents = await readFile(filename, 'utf8').catch((error) => {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  });
+  if (contents === null) return null;
+  return JSON.parse(contents.trim().split('\n').at(-1));
+}
+
+async function checkAttempt(client, actions, record, token, group, used, observe) {
+  if (!record.transactionId) {
+    observe('RESGATE_ENVIO_SEM_IDENTIFICADOR');
+    return false;
+  }
+  const result = await actions
+    .fetchTransaction(client, { transactionId: record.transactionId }, readOptions())
+    .catch(() => null);
+  if (!result) {
+    observe('RESGATE_STATUS_RELAYER_INDISPONIVEL');
+    return false;
+  }
+  if (terminalFailure.test(result.state)) {
+    observe('RESGATE_REJEITADO_PELO_RELAYER');
+    return true;
+  }
+  if (
+    !/^(?:STATE_)?CONFIRMED$/i.test(result.state ?? '') ||
+    !hashPattern.test(result.transactionHash ?? '') ||
+    !hashPattern.test(record.conditionId)
+  )
+    return false;
+  const activity = await readActivity(client, actions, record.conditionId);
+  const tracked = group.filter(({ entry }) => record.orderIds.includes(entry.orderId));
+  if (
+    !tracked.length ||
+    !reconcilePosition(
+      token,
+      tracked,
+      findPositionPayments(activity, tracked, record.conditionId).filter(
+        (row) => row.transactionHash.toLowerCase() === result.transactionHash.toLowerCase(),
+      ),
+      used,
+      observe,
+    )
+  )
+    observe('RESGATE_CONFIRMADO_AGUARDANDO_CREDITO');
+  return false;
+}
+
+async function submitRedemption(client, actions, filename, conditionId, group, observe) {
+  const file = await open(filename, 'ax', 0o600).catch((error) => {
+    if (error.code === 'EEXIST') return null;
+    throw error;
+  });
+  if (!file) return;
+  try {
+    const orderIds = group.map(({ entry }) => entry.orderId);
+    // A timeout after submission is ambiguous. Preserve the original attempt.
+    await append(file, { status: 'submitting', orderIds, conditionId });
+    try {
+      const result = await actions.redeemPositions(client, { conditionId });
+      if (typeof result.transactionId !== 'string' || !result.transactionId) {
+        observe('RESGATE_ENVIO_SEM_IDENTIFICADOR');
+        return;
+      }
+      await append(file, {
+        status: 'submitted',
+        orderIds,
+        conditionId,
+        transactionId: result.transactionId,
+      });
+      observe('RESGATE_ENVIADO_AO_RELAYER');
+    } catch {
+      observe('RESGATE_ENVIO_SEM_CONFIRMACAO');
+    }
+  } finally {
+    await file.close();
   }
 }
 
@@ -110,7 +218,7 @@ export async function redeemWinningEntries(
   journal,
   entries,
   actions = redemptionActions,
-  { submit = true } = {},
+  { submit = true, firstEligible, now = Date.now(), observe = () => {} } = {},
 ) {
   const groups = new Map();
   for (const entry of entries) {
@@ -121,12 +229,27 @@ export async function redeemWinningEntries(
     group.push({ entry, shares });
     groups.set(entry.token, group);
   }
+  for (const token of firstEligible?.keys() ?? []) {
+    if (!groups.has(token)) firstEligible.delete(token);
+  }
   if (!groups.size) return;
+  const used = new Set(
+    entries.flatMap((entry) =>
+      hashPattern.test(entry.redemptionTx) ? [paymentKey(entry.token, entry.redemptionTx)] : [],
+    ),
+  );
   // Reconcile wallet-side redemptions before looking for positions still held.
+  let activity;
   try {
-    await reconcileWalletRedemptions(client, entries, groups, actions);
+    activity = await readActivity(client, actions);
   } catch {
-    console.warn('ATIVIDADE_DE_RESGATE_INDISPONIVEL');
+    observe('RESGATE_HISTORICO_INDISPONIVEL');
+    return;
+  }
+  try {
+    await reconcileWalletRedemptions(client, groups, actions, activity, used, observe);
+  } catch {
+    observe('RESGATE_REFERENCIAS_DE_MERCADO_INDISPONIVEIS');
   }
   if (!groups.size) return;
   await mkdir(journal, { recursive: true, mode: 0o700 });
@@ -135,61 +258,36 @@ export async function redeemWinningEntries(
     const id = createHash('sha256')
       .update(JSON.stringify([client.account.wallet.toLowerCase(), token]))
       .digest('hex');
-    const filename = join(journal, id + '.redeem');
-    const records = await readFile(filename, 'utf8').catch((error) => {
-      if (error.code === 'ENOENT') return null;
-      throw error;
-    });
-    if (records !== null) {
-      const record = records.trim().split('\n').filter(Boolean).map(JSON.parse).at(-1);
-      if (!record?.transactionId) continue;
-      const result = await actions
-        .fetchTransaction(
-          client,
-          { transactionId: record.transactionId },
-          {
-            signal: AbortSignal.timeout(5000),
-          },
-        )
-        .catch(() => null);
-      if (
-        !/^(?:STATE_)?CONFIRMED$/i.test(result?.state ?? '') ||
-        !/^0x[\da-f]{64}$/i.test(result.transactionHash ?? '')
-      )
-        continue;
-      const activity = await actions
-        .listActivity(
-          client,
-          {
-            user: client.account.wallet,
-            type: ['REDEEM'],
-            conditionId: record.conditionId,
-          },
-          { signal: AbortSignal.timeout(5000) },
-        )
-        .firstPage()
-        .catch(() => null);
-      const payment = activity?.items.find(
-        (row) =>
-          row.type === 'REDEEM' &&
-          row.transactionHash.toLowerCase() === result.transactionHash.toLowerCase(),
-      );
-      const tracked = group.filter(({ entry }) => record.orderIds.includes(entry.orderId));
-      if (payment) settlePayment(tracked, payment);
+    const initialFile = join(journal, id + '.redeem');
+    const retryFile = join(journal, id + '-2.redeem');
+    let filename = initialFile;
+    try {
+      const retry = await readAttempt(retryFile);
+      const record = retry ?? (await readAttempt(initialFile));
+      if (record) {
+        const failed = await checkAttempt(client, actions, record, token, group, used, observe);
+        if (!failed || retry) continue;
+        filename = retryFile;
+      }
+    } catch {
+      observe('RESGATE_REGISTRO_OU_CONSULTA_INDISPONIVEL');
       continue;
     }
     if (!submit) continue;
-    positions ??= (
-      await actions
-        .listPositions(
-          client,
-          { user: client.account.wallet, status: PositionStatus.Redeemable, pageSize: 1000 },
-          {
-            signal: AbortSignal.timeout(5000),
-          },
-        )
-        .firstPage()
-    ).items;
+    try {
+      positions ??= (
+        await actions
+          .listPositions(
+            client,
+            { user: client.account.wallet, status: PositionStatus.Redeemable, pageSize: 1000 },
+            readOptions(),
+          )
+          .firstPage()
+      ).items;
+    } catch {
+      observe('RESGATE_POSICOES_INDISPONIVEIS');
+      return;
+    }
     const position = positions.find(
       (row) => row.redeemable && row.tokenId === token && Number(row.currentPrice) === 1,
     );
@@ -199,27 +297,35 @@ export async function redeemWinningEntries(
       !/^0x[\da-f]{64}$/i.test(position.conditionId) ||
       !(Number(position.currentSize) + positionPrecision >= shares) ||
       !(Number(position.currentValue) > 0)
-    )
+    ) {
+      firstEligible?.delete(token);
       continue;
-    const file = await open(filename, 'ax', 0o600).catch((error) => {
-      if (error.code === 'EEXIST') return null;
-      throw error;
-    });
-    if (!file) continue;
-    try {
-      const orderIds = group.map(({ entry }) => entry.orderId);
-      // A timeout after submission is ambiguous. Preserve the original attempt.
-      await append(file, { status: 'submitting', orderIds });
-      const result = await actions.redeemPositions(client, { conditionId: position.conditionId });
-      await append(file, {
-        status: 'submitted',
-        orderIds,
-        conditionId: position.conditionId,
-        transactionId: result.transactionId,
-      });
-    } finally {
-      await file.close();
     }
+    // Give the platform's own auto-redemption a chance to settle before sending.
+    if (firstEligible) {
+      const since = firstEligible.get(token) ?? now;
+      firstEligible.set(token, since);
+      if (now - since < automaticRedemptionGrace) continue;
+    }
+    let payments;
+    try {
+      payments = findPositionPayments(
+        await readActivity(client, actions, position.conditionId),
+        group,
+        position.conditionId,
+        position.outcomeIndex,
+      );
+    } catch {
+      observe('RESGATE_VERIFICACAO_FINAL_INDISPONIVEL');
+      continue;
+    }
+    if (payments.length) {
+      if (!reconcilePosition(token, group, payments, used, observe)) {
+        observe('RESGATE_CREDITO_EM_CONCILIACAO');
+      }
+      continue;
+    }
+    await submitRedemption(client, actions, filename, position.conditionId, group, observe);
     break;
   }
 }

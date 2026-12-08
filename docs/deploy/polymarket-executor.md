@@ -72,6 +72,19 @@ preservar o histórico sem registrar novamente a mesma movimentação.
 O modo real registra compras e vendas depois da confirmação de liquidação.
 A venda segue a saída total do tipster, respeitando o preço mínimo configurado.
 
+## Resgate de posições vencedoras
+
+O executor concilia os créditos da carteira antes de enviar um resgate. Quando
+encontra uma posição elegível, dá dois minutos para o resgate automático da
+Polymarket e consulta o histórico do mercado novamente antes de enviar pelo
+relayer. A posição é encerrada após a confirmação do crédito na carteira.
+
+Preserve os arquivos `.redeem` no backup do diário do executor. Uma rejeição
+definitiva do relayer permite uma nova tentativa. Uma tentativa sem
+identificador segue em conciliação pelo histórico, pois a transação pode ter
+sido enviada. Consulte os registros `RESGATE_*` no log do serviço para
+acompanhar o envio e o crédito.
+
 ## Recuperação das ordens reais
 
 Inclua o volume de `POLYMARKET_ORDER_JOURNAL` no backup criptografado da VPS.
