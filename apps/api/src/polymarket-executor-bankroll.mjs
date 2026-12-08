@@ -19,7 +19,8 @@ export async function syncBankrollMovements(
   if (currentSync.wallet.toLowerCase() !== wallet)
     return { ...bankroll, sync: { ...currentSync, issue: 'wallet-changed' } };
 
-  const { issue: _previousIssue, ...sync } = currentSync;
+  const sync = { ...currentSync };
+  delete sync.issue;
   const known = new Set(
     bankroll.movements
       .filter((row) => row.transactionHash)

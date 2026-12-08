@@ -272,10 +272,9 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       state: { bankroll: { ...state.bankroll, movements: [movement] } },
     });
 
-    const { bankroll: _staleBankroll, ...oldBrowser } = state;
     const updated = await service.paperState(owner, {
       revision: 2,
-      state: { ...oldBrowser, settings: { stake: 5 } },
+      state: { startedAt: null, entries: [], settings: { stake: 5 } },
     });
     expect(updated).toMatchObject({
       revision: 3,
