@@ -173,6 +173,7 @@ export async function reconcileManualSales(client, entries, pendingSales, attemp
       rememberOrder(intent.assetId, attempt.response.orderId);
   }
   const origins = new Map();
+  const verifiedAssets = new Set(groups.keys());
   for (const sale of sales) {
     const group = groups.get(sale.asset);
     const orders = knownOrders.get(sale.asset);
@@ -187,9 +188,12 @@ export async function reconcileManualSales(client, entries, pendingSales, attemp
         ).catch(() => new Map());
         origins.set(sale.asset, origin);
       }
-      if (origins.get(sale.asset).get(sale.hash) !== 'external') continue;
+      const origin = origins.get(sale.asset).get(sale.hash);
+      if (!origin) verifiedAssets.delete(sale.asset);
+      if (origin !== 'external') continue;
     }
     allocateSale(group, sale);
   }
   await settleDust(client, api, groups);
+  return verifiedAssets;
 }

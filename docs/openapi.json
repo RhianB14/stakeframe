@@ -22721,6 +22721,7 @@
                                   "confirmedAt": { "type": "number", "minimum": 0 },
                                   "received": { "type": "number", "minimum": 0 },
                                   "marketResolvedAt": { "type": "number" },
+                                  "resolvedLoss": { "type": "boolean", "enum": [true] },
                                   "closeOrderId": { "type": "string" },
                                   "manualSales": {
                                     "type": "array",
@@ -23159,6 +23160,7 @@
                                 "confirmedAt": { "type": "number", "minimum": 0 },
                                 "received": { "type": "number", "minimum": 0 },
                                 "marketResolvedAt": { "type": "number" },
+                                "resolvedLoss": { "type": "boolean", "enum": [true] },
                                 "closeOrderId": { "type": "string" },
                                 "manualSales": {
                                   "type": "array",
@@ -23569,6 +23571,7 @@
                                   "confirmedAt": { "type": "number", "minimum": 0 },
                                   "received": { "type": "number", "minimum": 0 },
                                   "marketResolvedAt": { "type": "number" },
+                                  "resolvedLoss": { "type": "boolean", "enum": [true] },
                                   "closeOrderId": { "type": "string" },
                                   "manualSales": {
                                     "type": "array",

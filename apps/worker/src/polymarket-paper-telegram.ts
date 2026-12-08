@@ -73,11 +73,13 @@ function telegramMessages(
       row.settledAt !== undefined &&
       recent(row.settlementLoggedAt ?? row.settledAt)
     ) {
-      const title = row.redemptionTx
-        ? '🏁 Prêmio resgatado'
-        : row.manualSales?.length && !row.closeOrderId
-          ? '🏁 Cashout manual'
-          : '🏁 Cashout confirmado';
+      const title = row.resolvedLoss
+        ? '🔴 Aposta perdida'
+        : row.redemptionTx
+          ? '🏁 Prêmio resgatado'
+          : row.manualSales?.length && !row.closeOrderId
+            ? '🏁 Cashout manual'
+            : '🏁 Cashout confirmado';
       messages.push({
         key: scope + 'close:' + row.id,
         text: [
