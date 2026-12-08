@@ -18,11 +18,17 @@ it('submits once and records the payout only when the confirmed transaction appe
   const conditionId = '0x' + '2'.repeat(64);
   const transactionHash = '0x' + '3'.repeat(64);
   const entries = [{ token: '42', orderId: 'one', shares: 5, stake: 3.5 }];
-  const resolutions = new Map([['42', { payout: 1 }]]);
   sdk.listPositions.mockReturnValue({
     firstPage: async () => ({
       items: [
-        { redeemable: true, tokenId: '42', conditionId, currentSize: '5', currentValue: '5' },
+        {
+          redeemable: true,
+          tokenId: '42',
+          conditionId,
+          currentSize: '4.9999',
+          currentPrice: '1',
+          currentValue: '5',
+        },
       ],
     }),
   });
@@ -36,10 +42,10 @@ it('submits once and records the payout only when the confirmed transaction appe
       }),
     });
   try {
-    await redeemWinningEntries(client, journal, entries, resolutions, sdk);
-    await redeemWinningEntries(client, journal, entries, resolutions, sdk);
+    await redeemWinningEntries(client, journal, entries, sdk);
+    await redeemWinningEntries(client, journal, entries, sdk);
     expect(entries[0]).not.toHaveProperty('settledAt');
-    await redeemWinningEntries(client, journal, entries, resolutions, sdk);
+    await redeemWinningEntries(client, journal, entries, sdk);
     expect(sdk.redeemPositions).toHaveBeenCalledTimes(1);
     expect(entries[0]).toMatchObject({
       settledAt: 123456,
