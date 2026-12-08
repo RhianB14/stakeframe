@@ -102,6 +102,7 @@ services:
 
   worker:
     <<: *node
+    mem_limit: 1g
     image: ${WORKER_IMAGE:?Immutable worker image required}
     environment: *runtime
     secrets: [db_password]
