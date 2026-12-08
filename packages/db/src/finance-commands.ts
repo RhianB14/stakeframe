@@ -681,7 +681,19 @@ export async function applyFinanceCommand(
     return { id: command.id, before: { ...before, selections } };
   }
   if (type === 'bet.cancel') {
-    const before = requireCompleteBet(await getBetRow(client, command.id));
+    const row = await getBetRow(client, command.id);
+    if (row.completion_state === 'incomplete') {
+      if (row.state !== 'open') throw new FinanceError('STATE_CONFLICT');
+      const effectiveAt = verifyPast(command.effectiveAt, now);
+      if (effectiveAt < row.placed_at) throw new FinanceError('INVALID_FINANCIAL_OPERATION');
+      await client.query(
+        "update finance.bet set state='cancelled' where organization_id=current_setting($$app.organization_id$$, true)::uuid and id=$1",
+        [command.id],
+      );
+      await enqueueCleanupForBet(client, command.id);
+      return { id: command.id, before: row };
+    }
+    const before = requireCompleteBet(row);
     const active = (
       await client.query(
         'select s.id from finance.settlement s left join finance.settlement_reversal r on r.settlement_id=s.id and r.organization_id=s.organization_id where s.organization_id=current_setting($$app.organization_id$$, true)::uuid and s.bet_id=$1 and r.settlement_id is null',

@@ -14,18 +14,13 @@ async function append(file, record) {
   await file.sync();
 }
 
+const positionPrecision = 0.0001;
 const redemptionActions = { fetchTransaction, listActivity, listPositions, redeemPositions };
 
-export async function redeemWinningEntries(
-  client,
-  journal,
-  entries,
-  resolutions,
-  actions = redemptionActions,
-) {
+export async function redeemWinningEntries(client, journal, entries, actions = redemptionActions) {
   const groups = new Map();
   for (const entry of entries) {
-    if (entry.pnl !== undefined || resolutions.get(entry.token)?.payout !== 1) continue;
+    if (entry.pnl !== undefined) continue;
     const shares = entry.shares - (entry.exit?.filled ?? 0);
     if (shares <= 0) continue;
     const group = groups.get(entry.token) ?? [];
@@ -79,14 +74,14 @@ export async function redeemWinningEntries(
           row.transactionHash.toLowerCase() === result.transactionHash.toLowerCase(),
       );
       const tracked = group.filter(({ entry }) => record.orderIds.includes(entry.orderId));
-      if (
-        !payment ||
-        !(Number(payment.amount) + 1e-6 >= tracked.reduce((sum, row) => sum + row.shares, 0))
-      )
+      const trackedShares = tracked.reduce((sum, row) => sum + row.shares, 0);
+      const actualPayout = Number(payment?.amount);
+      if (!payment || !(actualPayout > 0) || actualPayout + positionPrecision < trackedShares)
         continue;
+      const payoutPerShare = Math.min(1, actualPayout / trackedShares);
       const settledAt = payment.timestamp;
       for (const { entry, shares } of tracked) {
-        const received = (entry.exit?.proceeds ?? 0) + shares;
+        const received = (entry.exit?.proceeds ?? 0) + shares * payoutPerShare;
         Object.assign(entry, {
           settledAt,
           received,
@@ -107,12 +102,14 @@ export async function redeemWinningEntries(
         )
         .firstPage()
     ).items;
-    const position = positions.find((row) => row.redeemable && row.tokenId === token);
+    const position = positions.find(
+      (row) => row.redeemable && row.tokenId === token && Number(row.currentPrice) === 1,
+    );
     const shares = group.reduce((sum, row) => sum + row.shares, 0);
     if (
       !position ||
       !/^0x[\da-f]{64}$/i.test(position.conditionId) ||
-      !(Number(position.currentSize) + 1e-6 >= shares) ||
+      !(Number(position.currentSize) + positionPrecision >= shares) ||
       !(Number(position.currentValue) > 0)
     )
       continue;

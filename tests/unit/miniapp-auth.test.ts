@@ -10,6 +10,14 @@ describe('Telegram Mini App initData handoff', () => {
     ).toBe('auth_date=1720000000&query_id=AAF&hash=abc');
   });
 
+  it('reads the plain Telegram handoff on the Mini App menu URL', () => {
+    expect(
+      telegramInitDataFromHash(
+        '#tgWebAppData=auth_date%3D1720000000%26hash%3Dabc&tgWebAppVersion=8.0',
+      ),
+    ).toBe('auth_date=1720000000&hash=abc');
+  });
+
   it('does not treat unrelated hash parameters as initData', () => {
     expect(telegramInitDataFromHash('#miniapp?import=fixture&section=status')).toBe('');
   });

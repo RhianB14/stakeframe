@@ -1084,8 +1084,12 @@ export function createImportService(database: Database, storage?: ObjectStorage)
     ) {
       const route = await read(context, async (client) => {
         const row = (
-          await client.query<{ version: number; imported_bet_id: string | null }>(
-            'select version,imported_bet_id from integration.inbox where organization_id=current_setting($$app.organization_id$$, true)::uuid and id=$1',
+          await client.query<{
+            version: number;
+            imported_bet_id: string | null;
+            completion_state: string | null;
+          }>(
+            'select i.version,i.imported_bet_id,b.completion_state from integration.inbox i left join finance.bet b on b.id=i.imported_bet_id and b.organization_id=i.organization_id where i.organization_id=current_setting($$app.organization_id$$, true)::uuid and i.id=$1',
             [id],
           )
         ).rows[0];
@@ -1097,7 +1101,7 @@ export function createImportService(database: Database, storage?: ObjectStorage)
         bookmakerId: input.bookmakerId,
         freebetId: input.freebetId ?? null,
       });
-      if (!route.imported_bet_id) {
+      if (!route.imported_bet_id || route.completion_state === 'incomplete') {
         // R10 — rascunho ATÔMICO: advisory lock por organização+chave, replay do
         // recibo sob o mesmo lock, efeito + auditoria + outbox + RECIBO na MESMA
         // transação/cliente — queda entre efeito e recibo é impossível.
@@ -1371,15 +1375,19 @@ export function createImportService(database: Database, storage?: ObjectStorage)
       });
       const route = await read(context, async (client) => {
         const row = (
-          await client.query<{ version: number; imported_bet_id: string | null }>(
-            'select version,imported_bet_id from integration.inbox where organization_id=current_setting($$app.organization_id$$, true)::uuid and id=$1',
+          await client.query<{
+            version: number;
+            imported_bet_id: string | null;
+            completion_state: string | null;
+          }>(
+            'select i.version,i.imported_bet_id,b.completion_state from integration.inbox i left join finance.bet b on b.id=i.imported_bet_id and b.organization_id=i.organization_id where i.organization_id=current_setting($$app.organization_id$$, true)::uuid and i.id=$1',
             [id],
           )
         ).rows[0];
         if (!row) throw new FinanceError('NOT_FOUND');
         return row;
       });
-      if (!route.imported_bet_id) {
+      if (!route.imported_bet_id || route.completion_state === 'incomplete') {
         return tenant.withOrganizationTransaction(context, async (client) => {
           await client.query(
             'select pg_advisory_xact_lock(hashtextextended(current_setting($$app.organization_id$$, true) || $1, 0))',

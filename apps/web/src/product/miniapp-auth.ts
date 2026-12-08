@@ -18,8 +18,8 @@ declare global {
 export function telegramInitDataFromHash(hash: string): string {
   try {
     const queryStart = hash.indexOf('?');
-    if (queryStart < 0) return '';
-    return new URLSearchParams(hash.slice(queryStart)).get('tgWebAppData')?.trim() ?? '';
+    const parameters = queryStart < 0 ? hash.replace(/^#/, '') : hash.slice(queryStart + 1);
+    return new URLSearchParams(parameters).get('tgWebAppData')?.trim() ?? '';
   } catch {
     return '';
   }

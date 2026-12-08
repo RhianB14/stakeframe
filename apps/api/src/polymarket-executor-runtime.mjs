@@ -9,14 +9,12 @@ import { checkTradingWallet, connectTradingWallet } from './polymarket-executor-
 export async function createTradingExecutor(credentialFile, journal) {
   const client = await connectTradingWallet(credentialFile);
   let redemptionClient;
+  let nextRedemptionCheck = 0;
   return {
-    async redeem(entries, resolutions) {
-      if (
-        !entries.some(
-          (entry) => entry.pnl === undefined && resolutions.get(entry.token)?.payout === 1,
-        )
-      )
+    async redeem(entries) {
+      if (Date.now() < nextRedemptionCheck || !entries.some((entry) => entry.pnl === undefined))
         return;
+      nextRedemptionCheck = Date.now() + 20_000;
       if (!redemptionClient) {
         const config = await readFile(
           join(dirname(credentialFile), 'redemption-relayer'),
@@ -39,7 +37,7 @@ export async function createTradingExecutor(credentialFile, journal) {
           relayerApiKey({ key, address }),
         );
       }
-      await redeemWinningEntries(redemptionClient, journal, entries, resolutions);
+      await redeemWinningEntries(redemptionClient, journal, entries);
     },
     check: async () => {
       const { collateral, restriction } = await checkTradingWallet(client);
@@ -95,7 +93,7 @@ export async function copyPositions({
   const real = state.real ?? { requestedAt: null, entries: [] };
   const entries = real.entries.map((entry) => ({ ...entry }));
   try {
-    await executor.redeem?.(entries, resolutions);
+    await executor.redeem?.(entries);
   } catch {
     console.warn('ERRO_NO_RESGATE_POLYMARKET');
   }

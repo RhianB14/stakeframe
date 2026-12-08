@@ -39,8 +39,11 @@ type AliasResolution =
   | { state: 'ambiguous' };
 type BookmakerContext =
   | { state: 'resolved'; bookmakerId: string; bookmakerName: string; tipsterId: string }
-  | { state: 'review'; reason: 'CAPTION_UNRESOLVED' | 'BOOKMAKER_UNRESOLVED' }
-  | { state: 'refused'; reason: 'BOOKMAKER_REFUSED' };
+  | ({
+      state: 'review';
+      reason: 'CAPTION_UNRESOLVED' | 'BOOKMAKER_UNRESOLVED';
+    } & { bookmakerId?: string; tipsterId?: string })
+  | { state: 'refused'; reason: 'BOOKMAKER_REFUSED'; tipsterId?: string };
 const normalized = (value: string) =>
   value
     .normalize('NFD')
@@ -65,7 +68,6 @@ async function createIncompleteTicket(
   await client.query(
     'update finance.settings set next_ticket_number=next_ticket_number+1 where organization_id=current_setting($$app.organization_id$$, true)::uuid',
   );
-  const resolved = bookmakerContext.state === 'resolved' ? bookmakerContext : null;
   const stake = extraction?.stake && extraction.stake !== '0' ? extraction.stake : null;
   const reference = extraction?.reference?.trim() || null;
   await client.query(
@@ -73,8 +75,8 @@ async function createIncompleteTicket(
     [
       id,
       ticketNumber,
-      resolved?.bookmakerId ?? null,
-      resolved?.tipsterId ?? null,
+      (bookmakerContext.state !== 'refused' ? bookmakerContext.bookmakerId : null) ?? null,
+      bookmakerContext.tipsterId ?? null,
       stake,
       extraction?.odds ?? null,
       now,
@@ -126,11 +128,7 @@ async function resolveBookmakerContext(
     )
   ).rows;
   const tipster = resolveAlias(aliases, 'tipster', labels.tipster);
-  if (tipster.state !== 'resolved') return { state: 'review', reason: 'CAPTION_UNRESOLVED' };
-
-  // A selected catalog id is authoritative, but it is revalidated in this
-  // transaction so an inactive, wrong-kind, or cross-tenant id cannot select a
-  // layout or reach the financial writer.
+  let bookmaker = resolveAlias(aliases, 'bookmaker', labels.bookmaker);
   if (bookmakerOverrideId) {
     const selected = (
       await client.query<{ id: string; name: string }>(
@@ -138,18 +136,21 @@ async function resolveBookmakerContext(
         [bookmakerOverrideId, 'bookmaker'],
       )
     ).rows[0];
-    if (!selected) return { state: 'refused', reason: 'BOOKMAKER_REFUSED' };
-    return {
-      state: 'resolved',
-      bookmakerId: selected.id,
-      bookmakerName: selected.name,
-      tipsterId: tipster.catalogId,
-    };
+    bookmaker = selected
+      ? { state: 'resolved', catalogId: selected.id, name: selected.name }
+      : { state: 'missing' };
   }
 
-  if (!labels.bookmaker) return { state: 'review', reason: 'BOOKMAKER_UNRESOLVED' };
-  const bookmaker = resolveAlias(aliases, 'bookmaker', labels.bookmaker);
-  if (bookmaker.state !== 'resolved') return { state: 'refused', reason: 'BOOKMAKER_REFUSED' };
+  if (tipster.state !== 'resolved')
+    return {
+      state: 'review',
+      reason: 'CAPTION_UNRESOLVED',
+      ...(bookmaker.state === 'resolved' ? { bookmakerId: bookmaker.catalogId } : {}),
+    };
+  if (!labels.bookmaker && !bookmakerOverrideId)
+    return { state: 'review', reason: 'BOOKMAKER_UNRESOLVED', tipsterId: tipster.catalogId };
+  if (bookmaker.state !== 'resolved')
+    return { state: 'refused', reason: 'BOOKMAKER_REFUSED', tipsterId: tipster.catalogId };
   return {
     state: 'resolved',
     bookmakerId: bookmaker.catalogId,

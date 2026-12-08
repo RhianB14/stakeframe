@@ -28,6 +28,7 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   betPageSchema,
+  importPageSchema,
   accountWebSettingsSchema,
   accountWebSettingsResponseSchema,
   type AccountWebSettings,
@@ -2761,16 +2762,37 @@ function BetHistoryActions({
   open: OpenModal;
 }) {
   const title = betAccessibleTitle(bet);
-  const canEdit = bet.completionState === 'complete' && bet.state !== 'cancelled';
-  const canCancel = canEdit && bet.state === 'open' && bet.latestOutcome === null;
+  const incomplete = bet.completionState === 'incomplete';
+  const [actionError, setActionError] = useState('');
+  const [opening, setOpening] = useState(false);
+  const canEdit = bet.state !== 'cancelled';
+  const canCancel = bet.state === 'open' && bet.latestOutcome === null;
+  const edit = async () => {
+    if (!incomplete) {
+      openBetEditor(bet, amountMode);
+      return;
+    }
+    setActionError('');
+    setOpening(true);
+    try {
+      const imports = await request(`/api/v1/imports?betId=${bet.id}&pageSize=1`, importPageSchema);
+      const linked = imports.items[0];
+      if (!linked) throw new Error('Comprovante indisponível.');
+      open({ kind: 'import', id: linked.id });
+    } catch {
+      setActionError('Não foi possível abrir o comprovante. Tente novamente.');
+    } finally {
+      setOpening(false);
+    }
+  };
   return (
     <div className="bets-history-row-actions">
       <button
         type="button"
         aria-label={`Editar aposta ${title}`}
         title={canEdit ? 'Editar aposta' : 'Edição indisponível para este registro'}
-        disabled={!canEdit}
-        onClick={() => openBetEditor(bet, amountMode)}
+        disabled={!canEdit || opening}
+        onClick={() => void edit()}
       >
         <BetTrackActionIcon name="edit" />
       </button>
@@ -2786,6 +2808,7 @@ function BetHistoryActions({
       >
         <BetTrackActionIcon name="delete" />
       </button>
+      {actionError && <small role="alert">{actionError}</small>}
     </div>
   );
 }
