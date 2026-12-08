@@ -957,10 +957,9 @@ function ProductShell({
       ) : null}
       {variant === 'web' ? (
         <BetTrackSidebar
-          pinned={sidebarMode === 'expanded'}
-          onTogglePinned={toggleSidebar}
+          mode={sidebarMode}
+          onChangeMode={setSidebarMode}
           page={page}
-          workspace={workspace}
           disabled={!workspace.initialized || !!actions.pending}
           mobileOpen={mobileNavOpen}
           onNavigate={() => setMobileNavOpen(false)}

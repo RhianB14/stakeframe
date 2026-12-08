@@ -234,6 +234,72 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     expect((await service.paperState(otherContext)).state).toBeNull();
   });
 
+  it('mantém o arquivamento da conta quando o executor atualiza a posição', async () => {
+    const owner = await organizationFor('archived-bet');
+    const entry = {
+      id: 'entry',
+      orderId: 'order',
+      token: 'token',
+      wallet: wallet(13),
+      market: 'A x B',
+      trader: 'Trader',
+      side: 'A',
+      at: 1000,
+      odd: 2,
+      stake: 5,
+      shares: 10,
+    };
+    const annotations = { order: { label: '', sport: '', note: 'Revisada', archived: true } };
+    const state = { settings: {}, startedAt: null, entries: [] };
+    const saved = await service.paperState(owner, {
+      revision: 0,
+      state: { ...state, real: { requestedAt: 1000, entries: [entry], annotations } },
+    });
+    expect(saved.saved).toBe(true);
+
+    const updated = await service.paperState(
+      owner,
+      {
+        revision: saved.revision,
+        state: { ...state, real: { requestedAt: 1000, entries: [{ ...entry, pnl: 5 }] } },
+      },
+      true,
+    );
+    expect(updated).toMatchObject({
+      saved: true,
+      state: { real: { entries: [{ orderId: 'order', pnl: 5 }], annotations } },
+    });
+  });
+
+  it('preserva os saldos autenticados quando o usuário salva regras pelo navegador', async () => {
+    const owner = await organizationFor('wallet-balances');
+    const balances = { checkedAt: 1234, available: 41.5, portfolio: 70 };
+    const state = {
+      settings: { stake: 5 },
+      startedAt: null,
+      entries: [],
+      real: { requestedAt: null, entries: [], balances },
+    };
+    const submitted = await service.paperState(owner, { revision: 0, state });
+    expect(submitted.saved).toBe(true);
+    expect(submitted.state).not.toHaveProperty('real.balances');
+    const fromExecutor = await service.paperState(owner, { revision: 1, state }, true);
+    expect(fromExecutor.state).toMatchObject({ real: { balances } });
+    const edited = await service.paperState(owner, {
+      revision: 2,
+      state: {
+        ...state,
+        settings: { stake: 8 },
+        real: { ...state.real, balances: { ...balances, portfolio: 400 } },
+      },
+    });
+    expect(edited).toMatchObject({
+      saved: true,
+      state: { settings: { stake: 8 }, real: { balances } },
+    });
+    expect(await service.paperState(owner)).toMatchObject({ state: { real: { balances } } });
+  });
+
   it('apenas o executor pode gravar o histórico financeiro sincronizado', async () => {
     const owner = await organizationFor('bankroll-sync');
     const movement = {

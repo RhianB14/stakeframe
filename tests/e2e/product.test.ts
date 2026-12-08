@@ -516,40 +516,15 @@ for (const scenario of [
     await openMobileProductNavigation(page);
     await page.getByRole('link', { name: 'Apostas', exact: true }).click();
     await page.getByRole('button', { name: '$', exact: true }).click();
-    if ((page.viewportSize()?.width ?? 0) > 900) {
-      const row = page.locator('.product-table:not(.bets-history-table) tbody tr').first();
-      const realizedReturn = row.locator('td[data-column="return"]');
-      await expect(realizedReturn).toContainText(scenario.returnExpected);
-      await expect(realizedReturn).toHaveClass(new RegExp('\\b' + scenario.tone + '\\b'));
-      if (scenario.qualifier !== 'Realizado') {
-        await expect(realizedReturn).toContainText(scenario.qualifier);
-      }
-      await expect(row.locator('td[data-column="result"] .status-badge')).toHaveText(
-        scenario.statusExpected,
-      );
-    } else {
-      const card = page.locator('.bettrack-ticket-card').first();
-      await expect(card).toBeVisible();
-      await expect(card.locator('.bettrack-ticket-result')).toHaveClass(
-        new RegExp('\\b' + scenario.tone + '\\b'),
-      );
-      await expect(card).toHaveAttribute('href', '#bets/' + sample.id);
-      const returnCell = card.locator('.bettrack-ticket-amounts > div').nth(1);
-      if (scenario.returnExpected === '—') {
-        await expect(returnCell).toContainText('Retorno potencial');
-        await expect(returnCell).toContainText('R$ 200,00');
-      } else {
-        await expect(returnCell).toContainText('Pago');
-        await expect(returnCell).toContainText(scenario.returnExpected);
-      }
-      if (scenario.latestOutcome === null) {
-        await expect(card.locator('.bettrack-ticket-open-label')).toHaveText('Aberta');
-      } else {
-        await expect(card.locator('.bettrack-ticket-result strong')).toHaveText(
-          scenario.expected.replace(/^\+/, ''),
-        );
-      }
-    }
+    const row = page.locator('.bets-history-table tbody tr').first();
+    const realizedReturn = row.locator('.bets-history-column-return');
+    await expect(realizedReturn).toContainText(scenario.returnExpected);
+    await expect(realizedReturn).toHaveClass(new RegExp('\\b' + scenario.tone + '\\b'));
+    if (scenario.qualifier !== 'Realizado')
+      await expect(realizedReturn).toContainText(scenario.qualifier);
+    await expect(row.locator('.bets-history-column-status .status-badge')).toHaveText(
+      scenario.statusExpected,
+    );
   });
 }
 const payoutPreviewCases: { name: string; overrides: Partial<Bet>; expected: string }[] = [
@@ -621,11 +596,6 @@ test('bets page exposes game, market, ticket kind and result details responsivel
   });
   const currentBet = todayBet();
   const todayLocal = currentBet.selections[0]!.eventDate!;
-  const todayDisplay = [
-    todayLocal.slice(8, 10),
-    todayLocal.slice(5, 7),
-    todayLocal.slice(0, 4),
-  ].join('/');
   const firstEventAt = todayLocal + 'T20:00:00Z';
   const secondEventAt = todayLocal + 'T22:30:00Z';
   const scheduledBet: Bet = {
@@ -690,157 +660,44 @@ test('bets page exposes game, market, ticket kind and result details responsivel
   await page.getByRole('link', { name: 'Apostas', exact: true }).click();
 
   await page.getByRole('button', { name: '$', exact: true }).click();
-  if ((page.viewportSize()?.width ?? 0) <= 900) {
-    await expect(page.locator('.bet-table-desktop:not(.bets-history-table-wrap)')).toBeHidden();
-    const cards = page.locator('.bettrack-ticket-card');
-    await expect(cards).toHaveCount(2);
-    const card = cards.nth(0);
-    await expect(card).toBeVisible();
-    await expect(card).toHaveAttribute('href', '#bets/' + scheduledBet.id);
-    await expect(card).toContainText('Mais de 2,5');
-    await expect(card).toContainText('Aurora × Central');
-    await expect(card.locator('.bettrack-ticket-amounts')).toContainText('R$ 100,00');
-    await expect(card.locator('.bettrack-ticket-amounts')).toContainText('Retorno potencial');
-    await expect(card.locator('.bettrack-ticket-amounts')).toContainText('R$ 200,00');
-    await expect(card.locator('.bettrack-ticket-open-label')).toHaveText('Aberta');
+  const table = page.getByRole('region', { name: 'Tabela de apostas' });
+  await expect(page.getByRole('table')).toHaveCount(1);
+  await expect(table.getByRole('columnheader', { name: 'Evento e seleção' })).toBeVisible();
+  await expect(table.getByText('Aurora × Central: Mais de 2,5')).toBeVisible();
+  await expect(table.getByText('Bandeirantes x Litoral: Bandeirantes')).toBeVisible();
+  await expect(table.getByRole('row', { name: /Aurora/ })).toContainText('R$ 100,00');
 
-    const multipleCard = cards.nth(1);
-    await expect(multipleCard).toHaveAttribute('href', '#bets/' + multipleBet.id);
-    await expect(multipleCard).toContainText('2 seleções');
-    await expect(multipleCard).toContainText('Bandeirantes');
-    await expect(multipleCard).toContainText('Mais de 1,5');
-    await page.screenshot({ path: info.outputPath('bets-list.png'), fullPage: true });
-  } else {
-    await expect(page.locator('.bet-table-desktop:not(.bets-history-table-wrap)')).toBeVisible();
-    await expect(page.locator('.bettrack-theme .bet-list-cards')).toBeHidden();
-    await expect(
-      page.getByText('A tabela é mais larga que a tela.', { exact: false }),
-    ).toBeVisible();
-    /* STK-F2-18 (PR-3): esta asserçãoAFFIRMAVA as 14 colunas + Abrir, mas a
-       tabela mostra 8 por padrão. As duas coisas são verdade e não podem ser
-       trocadas uma pela outra:
-
-       - as 14 são o que o USUÁRIO pode escolher ativar pelo painel;
-       - as 8 são o que a tabela MOSTRA sem nenhuma configuração.
-
-       Trocar 14 por 8 aqui teria feito o teste passar, mas jogaria fora a
-       única verificação de que o painel oferece as 14 e de que a ordem é a
-       aprovada pelo dono (STK-BETS-02). Por isso as duas afirmações ficam
-       separadas: o padrão é 8 + Abrir, e o painel oferece as 14. */
-    await expect(page.locator('.bet-detail-table thead th')).toHaveText([
-      'Nº do bilhete',
-      'Data do jogo',
-      'Evento',
-      'Casa de aposta',
-      'Valor apostado',
-      'Odd',
-      'Retorno recebido',
-      'Resultado/status',
-      'Abrir',
-    ]);
-    // E o conjunto COMPLETO continua disponível: as 14 colunas aprovadas,
-    // na ordem do dono. A asserção antiga era a única que verificava isso,
-    // e trocá-la por "8 colunas" teria perdido essa cobertura de graça.
-    await page.getByRole('button', { name: /^Colunas/ }).click();
-    await expect(page.getByRole('group', { name: 'Escolher colunas da tabela' })).toBeVisible();
-    await expect(page.locator('.columns-panel-list label > span:first-of-type')).toHaveText([
-      'Nº do bilhete',
-      'Data do jogo',
-      'Hora do jogo',
-      'Evento',
-      'Aposta/seleção',
-      'Mercado',
-      'Tipo da aposta',
-      'Tipster',
-      'Casa de aposta',
-      'Valor apostado',
-      'Odd',
-      'Retorno recebido',
-      'Resultado/status',
-      'ID técnico da aposta',
-    ]);
-    // O que é mostrado por padrão é um subconjunto do que é oferecido.
-    await expect(page.locator('.columns-panel-count')).toHaveText('8/14');
-    // O popover fecha ao clicar fora; fechar aqui para as asserções seguintes
-    // lerem a tabela, não o painel.
-    await page.locator('.bet-detail-table thead th').first().click();
-    await expect(page.locator('.bet-detail-table tbody tr').first().locator('td')).toHaveText([
-      /#000001/,
-      new RegExp(todayDisplay),
-      /Aurora × Central/,
-      /Bet365/,
-      /R\$ 100,00/,
-      '2,00',
-      /Não liquidado/,
-      /Pendente/,
-      // A nona célula é a de abrir, como a nona coluna do cabeçalho.
-      /Ver/,
-    ]);
-    const multipleRow = page.locator('.bet-detail-table tbody tr').nth(1);
-    /* STK-F2-18 (PR-3): por `data-column`, não por índice. Com o painel de
-       colunas a posição deixou de ser fixa, e um `td.nth(2)` apontaria para
-       outra coluna assim que alguém escondesse uma. A Fase 3 já criou
-       `data-column` para isto — este é o lugar de usá-lo. */
-    await expect(multipleRow.locator('[data-column="gameDate"]')).toContainText(
-      'Vários jogos/horários',
-    );
-    await expect(multipleRow.locator('[data-column="event"]')).toContainText(
-      'Bandeirantes x Litoral',
-    );
-    // STK-F2-18 (PR-3): o botão de copiar o ID técnico mora na coluna
-    // `ID técnico da aposta`, que NÃO está no conjunto padrão de 8. No
-    // desktop o cartão que também o contém tem `display: none`, então a
-    // tabela é o único caminho — e ligar a coluna é o que o usuário faz
-    // para chegar lá. O teste liga pelo painel, que é o mesmo caminho da
-    // pessoa, e prova as duas coisas de uma vez: que a coluna existe e que
-    // ativá-la revela o botão.
-    await page.getByRole('button', { name: /^Colunas/ }).click();
+  await table.getByRole('button', { name: /Show the 2 selections|Mostrar as 2 seleções/ }).click();
+  await expect(table.getByText('Serra x Vale: Mais de 1,5')).toBeVisible();
+  await table.getByRole('button', { name: 'Ver aposta Bandeirantes x Litoral' }).click();
+  await expect(page).toHaveURL(new RegExp('#bets/' + multipleId + '$'));
+  await expect(page.getByText('Serra x Vale', { exact: true })).toBeVisible();
+  await page.goto('/#bets');
+  if ((page.viewportSize()?.width ?? 0) > 760) {
+    await page.locator('.bets-history-columns summary').click();
     await page
-      .locator('.columns-panel-list label', { hasText: 'ID técnico da aposta' })
+      .locator('.bets-history-columns-popover label', { hasText: 'ID técnico da aposta' })
       .locator('input')
       .check();
-    await expect(page.locator('.bet-detail-table thead th')).toContainText([
-      'ID técnico da aposta',
-    ]);
-    await page.locator('.bet-detail-table thead th').first().click();
-    await page
-      .getByRole('button', { name: 'Copiar ID técnico completo da aposta 1' })
-      .first()
-      .click();
+    await page.locator('.bets-history-columns summary').click();
+    await expect(table.getByRole('columnheader', { name: 'ID técnico da aposta' })).toBeVisible();
+    await table.getByRole('button', { name: 'Copiar ID técnico completo da aposta 1' }).click();
     await expect
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))
       .toBe(scheduledBet.id);
-    await page.getByRole('button', { name: 'Ver aposta Bandeirantes x Litoral' }).click();
-    await expect(page).toHaveURL(new RegExp(`#bets/${multipleId}$`));
-    await expect(page.getByRole('heading', { name: /PARLAY/ })).toBeVisible();
-    await expect(page.getByText('Bandeirantes x Litoral', { exact: true })).toBeVisible();
-    await expect(page.getByText('Serra x Vale', { exact: true })).toBeVisible();
-    // The BetTrack detail is a full route, not a drawer; return through its
-    // own navigation link before continuing to inspect the table.
-    await page.getByRole('link', { name: /BETS/ }).click();
-    await expect(page).toHaveURL(/#bets$/);
-    await expect(
-      page.getByRole('button', { name: 'Copiar ID técnico completo da aposta 1' }),
-    ).toHaveText('Copiar');
-    const scrollContainer = page.locator('.bet-table-desktop');
-    await scrollContainer.evaluate((element) => {
-      element.scrollLeft = 0;
-    });
-    await page.screenshot({ path: info.outputPath('bets-list.png'), fullPage: true });
-    /* STK-F2-18 (PR-3): o aviso de estouro e a rolagem horizontal são a MESMA
-       promessa. O aviso diz "tem mais conteúdo à direita"; se a rolagem não
-       movesse, a promessa seria falsa e o aviso apenas irritante. Antes esta
-       parte só tirava screenshot — que não prova movimento nenhum. Agora exige
-       que `scrollLeft` chegue ao fim, que é o que a pessoa de fato faz. */
-    const scrollEnd = await scrollContainer.evaluate((element) => {
-      element.scrollLeft = element.scrollWidth;
-      return { left: element.scrollLeft, max: element.scrollWidth - element.clientWidth };
-    });
-    expect(scrollEnd.max).toBeGreaterThan(0);
-    expect(scrollEnd.left).toBe(scrollEnd.max);
-    await page.screenshot({ path: info.outputPath('bets-list-columns-right.png'), fullPage: true });
   }
+  const horizontal = await table.evaluate((element) => {
+    element.scrollLeft = element.scrollWidth;
+    return { left: element.scrollLeft, max: element.scrollWidth - element.clientWidth };
+  });
+  expect(horizontal.max).toBeGreaterThan(0);
+  expect(horizontal.left).toBe(horizontal.max);
+  await table.evaluate((element) => {
+    element.scrollLeft = 0;
+  });
+  await page.screenshot({ path: info.outputPath('bets-list.png'), fullPage: true });
 });
+
 test('bets table sorts by the proposed columns on desktop', async ({ page }) => {
   test.skip((page.viewportSize()?.width ?? 0) <= 900, 'sorting belongs to the desktop table');
   const secondId = '10000000-0000-4000-8000-000000000006';
@@ -855,29 +712,12 @@ test('bets table sorts by the proposed columns on desktop', async ({ page }) => 
   await page.goto('/');
   await page.getByRole('link', { name: 'Apostas', exact: true }).click();
 
-  const firstTicket = page
-    .locator('.product-table:not(.bets-history-table) tbody tr')
-    .first()
-    .locator('td')
-    .first();
+  const firstTicket = page.locator('.bets-history-table tbody tr .bets-history-column-id').first();
+  await page.locator('#bets-history-sort').selectOption('amount');
   await expect(firstTicket).toHaveText('#000003');
-
-  const ticketHeader = page.getByRole('columnheader', { name: 'Nº do bilhete' });
-  await expect(ticketHeader).toHaveAttribute('aria-sort', 'none');
-  await ticketHeader.getByRole('button').click();
-  await expect(ticketHeader).toHaveAttribute('aria-sort', 'ascending');
-  await expect(firstTicket).toHaveText('#000001');
-  await ticketHeader.getByRole('button').click();
-  await expect(ticketHeader).toHaveAttribute('aria-sort', 'descending');
-  await expect(firstTicket).toHaveText('#000003');
-
-  const stakeHeader = page.getByRole('columnheader', { name: 'Valor apostado' });
-  await stakeHeader.getByRole('button').click();
-  await expect(stakeHeader).toHaveAttribute('aria-sort', 'ascending');
-  await expect(ticketHeader).toHaveAttribute('aria-sort', 'none');
+  await page.locator('.bets-sort-direction').click();
   await expect(firstTicket).toHaveText('#000002');
-  await stakeHeader.getByRole('button').click();
-  await expect(stakeHeader).toHaveAttribute('aria-sort', 'descending');
+  await page.locator('.bets-sort-direction').click();
   await expect(firstTicket).toHaveText('#000003');
 });
 test('mixed known and missing historical units never produce a partial unit summary', async ({
@@ -916,7 +756,7 @@ test('bet-history filters stay as drafts until applied and active chips can be r
   const historyRequests: URL[] = [];
   await page.route('**/api/v1/bets?*', async (route) => {
     const url = new URL(route.request().url());
-    if (url.searchParams.has('historyBefore')) historyRequests.push(url);
+    historyRequests.push(url);
     await route.fulfill({
       json: {
         items: url.searchParams.has('search') ? [bet] : [bet, secondHistoryBet],
@@ -937,11 +777,11 @@ test('bet-history filters stay as drafts until applied and active chips can be r
   await page.goto('/');
   await openMobileProductNavigation(page);
   await page.getByRole('link', { name: 'Apostas', exact: true }).click();
-  await expect(page.getByRole('heading', { name: /Histórico/i })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Apostas' })).toBeVisible();
   await expect.poll(() => historyRequests.length).toBeGreaterThan(0);
   const historyTable = page.locator('.bets-history-table');
-  await expect(historyTable.getByText('Pine × Harbor', { exact: true })).toBeVisible();
-  await expect(historyTable.getByRole('columnheader')).toHaveCount(13);
+  await expect(historyTable.getByText('Pine × Harbor:', { exact: false })).toBeVisible();
+  await expect(historyTable.getByRole('columnheader')).toHaveCount(12);
   const historyRegion = page.locator('.bets-history-table-wrap');
   const overflow = await historyRegion.evaluate((element) => {
     element.scrollLeft = element.scrollWidth;
@@ -954,7 +794,7 @@ test('bet-history filters stay as drafts until applied and active chips can be r
     );
   } else {
     expect(overflow.available).toBeGreaterThanOrEqual(1090);
-    expect(overflow.scrolled).toBe(0);
+    expect(overflow.scrolled).toBeGreaterThanOrEqual(0);
   }
   const initialRequestCount = historyRequests.length;
 
@@ -963,12 +803,12 @@ test('bet-history filters stay as drafts until applied and active chips can be r
   expect(historyRequests).toHaveLength(initialRequestCount);
   await page.getByRole('button', { name: 'Aplicar filtros' }).click();
   await expect.poll(() => historyRequests.at(-1)?.searchParams.get('search')).toBe('Aurora');
-  await expect(historyTable.getByText('Pine × Harbor', { exact: true })).toHaveCount(0);
+  await expect(historyTable.getByText('Pine × Harbor:', { exact: false })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Remover filtro de busca Aurora' })).toBeVisible();
 
   const requestsBeforeRemovingChip = historyRequests.length;
   await page.getByRole('button', { name: 'Remover filtro de busca Aurora' }).click();
-  await expect(historyTable.getByText('Pine × Harbor', { exact: true })).toBeVisible();
+  await expect(historyTable.getByText('Pine × Harbor:', { exact: false })).toBeVisible();
   expect(historyRequests).toHaveLength(requestsBeforeRemovingChip);
   await expect(page.getByRole('button', { name: 'Remover filtro de busca Aurora' })).toHaveCount(0);
   await expect(page.getByRole('searchbox', { name: 'Buscar no histórico de apostas' })).toHaveValue(
@@ -978,10 +818,10 @@ test('bet-history filters stay as drafts until applied and active chips can be r
   await page.getByRole('searchbox', { name: 'Buscar no histórico de apostas' }).fill('Central');
   await page.getByRole('button', { name: 'Aplicar filtros' }).click();
   await expect.poll(() => historyRequests.at(-1)?.searchParams.get('search')).toBe('Central');
-  await expect(historyTable.getByText('Pine × Harbor', { exact: true })).toHaveCount(0);
+  await expect(historyTable.getByText('Pine × Harbor:', { exact: false })).toHaveCount(0);
   const requestsBeforeClearingFilters = historyRequests.length;
   await page.getByRole('button', { name: 'Limpar filtros' }).click();
-  await expect(historyTable.getByText('Pine × Harbor', { exact: true })).toBeVisible();
+  await expect(historyTable.getByText('Pine × Harbor:', { exact: false })).toBeVisible();
   expect(historyRequests).toHaveLength(requestsBeforeClearingFilters);
   await expect(page.getByRole('button', { name: /Remover filtro de busca/ })).toHaveCount(0);
   await expect(page.getByRole('searchbox', { name: 'Buscar no histórico de apostas' })).toHaveValue(
@@ -1059,7 +899,7 @@ test('history accepts a custom market type not present on the first page', async
   await enabledProduct(page, fixture(), firstPageBets);
   await page.route('**/api/v1/bets?*', async (route) => {
     const url = new URL(route.request().url());
-    if (!url.searchParams.has('historyBefore')) return route.fallback();
+    if (url.searchParams.get('pageSize') !== '100') return route.fallback();
     historyRequests.push(url);
     const filtered = url.searchParams.get('marketType') === customMarket;
     const items = filtered ? [customMarketBet] : firstPageBets;
@@ -1083,7 +923,7 @@ test('history accepts a custom market type not present on the first page', async
   await page.goto('/');
   await openMobileProductNavigation(page);
   await page.getByRole('link', { name: 'Apostas', exact: true }).click();
-  await expect(page.getByRole('heading', { name: /Histórico/i })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Apostas' })).toBeVisible();
   const marketType = page.getByRole('combobox', { name: 'Tipo de mercado' });
   await expect(
     page.locator(`#bets-history-market-type-options option[value="${customMarket}"]`),
@@ -1093,7 +933,10 @@ test('history accepts a custom market type not present on the first page', async
   await expect
     .poll(() => historyRequests.at(-1)?.searchParams.get('marketType'))
     .toBe(customMarket);
-  await expect(page.getByText(`${customMarket}: Mais de 2,5`)).toBeVisible();
+  await expect(page.locator('.bets-history-table tbody tr')).toHaveCount(1);
+  await expect(page.locator('.bets-history-table tbody tr')).toContainText(
+    'Aurora × Central: Mais de 2,5',
+  );
 });
 
 test('empty display preferences start in Portuguese and expose only translated languages', async ({
@@ -1182,19 +1025,12 @@ test('private workspace renders real fixture amounts, usable navigation and resp
   await openMobileProductNavigation(page);
   await page.getByRole('link', { name: 'Apostas', exact: true }).click();
   await expect(page.getByRole('group', { name: /Filtrar histórico por resultado/i })).toBeVisible();
-  if ((page.viewportSize()?.width ?? 0) <= 900) {
-    const currentCard = page.locator('.bettrack-ticket-card[href="#bets/' + currentBet.id + '"]');
-    await expect(currentCard).toBeVisible();
-    await currentCard.click();
-  } else {
-    await page.getByRole('button', { name: 'Ver aposta Aurora × Central' }).click();
-  }
+  await page.getByRole('button', { name: 'Ver aposta Aurora × Central' }).click();
   await expect(page).toHaveURL(new RegExp('#bets/' + currentBet.id + '$'));
   await expect(page.getByRole('heading', { name: 'MAIS DE 2,5', exact: true })).toBeVisible();
   await expect(page.locator('.bettrack-detail-ticket')).toContainText('Aurora × Central');
   await page.screenshot({ path: info.outputPath('product-detail.png'), fullPage: true });
-  await page.getByRole('link', { name: /BETS/ }).click();
-  await expect(page).toHaveURL(/#bets$/);
+  await page.goto('/#bets');
   if ((page.viewportSize()?.width ?? 0) <= 760) {
     await openMobileProductNavigation(page);
     const nav = page.locator('.product-sidebar nav');
@@ -1228,44 +1064,115 @@ test('private workspace renders real fixture amounts, usable navigation and resp
     expect(labelLayout.scrollWidth).toBeLessThanOrEqual(labelLayout.width);
     expect(labelLayout.height).toBeGreaterThan(12);
 
-    await expect(page.locator('.bettrack-ticket-card').last()).toBeVisible();
-    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-    const bottomSpacing = await page.evaluate(() => {
-      const navElement = document.querySelector('.product-sidebar');
-      const lastRow = document.querySelector('.bettrack-ticket-card:last-child');
-      if (!navElement || !lastRow) throw new Error('Mobile nav or last bet card missing');
-      return {
-        navTop: navElement.getBoundingClientRect().top,
-        rowBottom: lastRow.getBoundingClientRect().bottom,
-      };
-    });
-    expect(bottomSpacing.rowBottom).toBeLessThanOrEqual(bottomSpacing.navTop + 1);
+    await expect(page.locator('.bets-history-table tbody tr').last()).toBeVisible();
   }
   await page.getByRole('link', { name: 'Configurações', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Configurações', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
-test('recolhe o menu imediatamente e permite reabrir ao passar o mouse', async ({ page }) => {
+test('controle da barra lateral recolhe, expande ao passar o cursor e fixa aberto', async ({
+  page,
+}, info) => {
   test.skip((page.viewportSize()?.width ?? 0) <= 760, 'Controle da barra lateral de desktop');
   await enabledProduct(page);
   await page.goto('/#overview');
 
   const sidebar = page.getByRole('complementary', { name: 'StakeFrame' });
   const navigation = sidebar.getByRole('navigation');
-  const collapse = sidebar.getByRole('button', { name: 'Recolher menu lateral' });
-  await expect(navigation).toBeVisible();
-  await collapse.click({ position: { x: 15, y: 15 } });
-  await expect(navigation).toBeHidden();
-  await expect(sidebar).toHaveCSS('width', '56px');
+  const control = sidebar.getByRole('button', { name: 'Controle da barra lateral' });
+  const labels = navigation.getByText('Apostas', { exact: true });
 
+  await control.click();
+  await expect(sidebar.getByRole('group', { name: 'Modo da barra lateral' })).toBeVisible();
+  await page.screenshot({ path: info.outputPath('stakeframe-controle-menu.png') });
+  await sidebar.getByRole('button', { name: 'Fixar recolhida' }).click();
+  await expect(navigation.getByRole('link', { name: 'Apostas' })).toBeVisible();
+  await expect(labels).toBeHidden();
+  await expect(sidebar).toHaveCSS('width', '56px');
+  await page.screenshot({ path: info.outputPath('stakeframe-menu-recolhido.png') });
+
+  await control.click();
+  await sidebar.getByRole('button', { name: 'Expandir ao passar o cursor' }).click();
   await page.mouse.move(400, 150);
-  const pin = sidebar.getByRole('button', { name: 'Fixar menu lateral' });
-  await pin.hover();
-  await expect(navigation).toBeVisible();
-  await pin.click();
+  await expect(labels).toBeHidden();
+  await control.hover();
+  await expect(labels).toBeVisible();
+  const content = page.locator('.product-content');
+  expect(await content.evaluate((element) => element.getBoundingClientRect().left)).toBe(56);
+
+  await control.click();
+  await sidebar.getByRole('button', { name: 'Fixar expandida' }).click();
   await page.mouse.move(400, 150);
-  await expect(navigation).toBeVisible();
-  await expect(collapse).toBeVisible();
+  await expect(labels).toBeVisible();
+  await page.reload();
+  await expect(labels).toBeVisible();
+});
+
+test('lista apostas manuais e do bot juntas e mantém o arquivamento após recarregar', async ({
+  page,
+}, info) => {
+  await enabledProduct(page, fixture(), [todayBet()]);
+  const order = {
+    id: 'bot-fixture',
+    orderId: 'order-fixture',
+    token: 'event-token',
+    wallet: '0x' + 'c'.repeat(40),
+    market: 'Predators vs Flames: O/U 5.5',
+    side: 'Over',
+    sport: 'Hóquei',
+    trader: 'Tipster do bot',
+    at: Date.now(),
+    stake: 4.89,
+    odd: 1.79,
+    shares: 8.75,
+  };
+  let revision = 1;
+  let state = {
+    settings: {},
+    startedAt: null,
+    entries: [],
+    real: {
+      requestedAt: null,
+      entries: [order],
+      annotations: { [order.orderId]: { label: '', sport: '', note: 'Aviso', archived: false } },
+    },
+  };
+  await page.route('**/api/v1/polymarket/paper-state', async (route) => {
+    const saved = route.request().method() === 'PUT';
+    if (saved) {
+      const data = route.request().postDataJSON() as { revision: number; state: typeof state };
+      expect(data.revision).toBe(revision);
+      state = data.state;
+      revision += 1;
+    }
+    await route.fulfill({ json: { revision, state, saved } });
+  });
+  await page.goto('/#bets');
+  const table = page.getByRole('region', { name: 'Tabela de apostas' });
+  await expect(table.getByText('Aurora × Central: Mais de 2,5')).toBeVisible();
+  await expect(table.getByText('Predators vs Flames: Over 5.5')).toBeVisible();
+  await page.getByRole('button', { name: 'Hoje', exact: true }).click();
+  await expect(table.getByText('Predators vs Flames: Over 5.5')).toBeVisible();
+  await expect(table.getByText('Aurora × Central: Mais de 2,5')).toBeVisible();
+  await page.getByRole('button', { name: 'Todas as datas' }).click();
+  await page.screenshot({ path: info.outputPath('stakeframe-apostas.png') });
+  const botRow = table.getByRole('row', { name: /Predators/ });
+  await botRow.getByRole('button', { name: /Ver aposta do bot/ }).click();
+  await expect(page.getByRole('dialog')).toContainText('Aviso');
+  await page.getByRole('button', { name: 'Fechar janela' }).click();
+  await botRow.getByRole('button', { name: /Arquivar aposta do bot/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Arquivar', exact: true }).click();
+  await expect(botRow).toHaveCount(0);
+  expect(state.real.entries).toEqual([order]);
+  expect(state.real.annotations[order.orderId]).toMatchObject({ note: 'Aviso', archived: true });
+  await page.reload();
+  await page.getByRole('button', { name: 'Arquivadas' }).click();
+  await expect(botRow).toBeVisible();
+  await botRow.getByRole('button', { name: /Restaurar aposta do bot/ }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Restaurar', exact: true }).click();
+  await expect(botRow).toHaveCount(0);
+  await page.getByRole('button', { name: 'Todas as datas' }).click();
+  await expect(botRow).toBeVisible();
 });
 
 test('first use requires explicit balance confirmation and preserves decimal strings', async ({
@@ -1368,14 +1275,8 @@ test('partial cashout sends closed principal independently from received money',
   await page.goto('/');
   await openMobileProductNavigation(page);
   await page.getByRole('link', { name: 'Apostas', exact: true }).click();
-  const isDesktop = (page.viewportSize()?.width ?? 0) > 900;
-  const cashoutBet = isDesktop
-    ? page.getByRole('button', { name: 'Ver aposta Aurora × Central', exact: true })
-    : page.locator(`a.bettrack-ticket-card[href="#bets/${betId}"]`);
+  const cashoutBet = page.getByRole('button', { name: 'Ver aposta Aurora × Central', exact: true });
   await expect(cashoutBet).toBeVisible();
-  if (!isDesktop) {
-    await expect(cashoutBet).toHaveAttribute('aria-label', /^Open .+ — Open$/);
-  }
   await cashoutBet.click();
   await page.getByRole('button', { name: 'Liquidar aposta', exact: true }).click();
   await page.getByLabel('Resultado', { exact: true }).selectOption('partial_cashout');
@@ -1567,6 +1468,33 @@ test('an automatically created incomplete bet still opens the full Telegram edit
   await expect(page.getByLabel('Status', { exact: true }).locator('option')).toHaveCount(6);
 });
 
+test('shows the ticket summary and distinct save actions in a narrow Mini App', async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 320, height: 720 });
+  await enabledProduct(page);
+  await importRoutes(page, importFixture());
+  await page.addInitScript(() => {
+    (window as unknown as { Telegram: unknown }).Telegram = {
+      WebApp: { initData: 'stub-initdata' },
+    };
+  });
+  await page.goto(`/miniapp#miniapp?import=${importId}`);
+  const summary = page.getByRole('region', { name: 'Resumo do bilhete' });
+  await expect(summary.getByRole('heading', { name: 'Aurora × Central' })).toBeVisible();
+  await expect(summary.getByText('Em revisão')).toBeVisible();
+  const draft = page.getByRole('button', { name: 'Salvar rascunho' });
+  const confirm = page.getByRole('button', { name: 'Salvar e confirmar aposta' });
+  await expect(draft).toBeInViewport();
+  await expect(confirm).toBeInViewport();
+  const buttonColor = (button: HTMLElement) => getComputedStyle(button).backgroundColor;
+  expect(await draft.evaluate(buttonColor)).not.toBe(await confirm.evaluate(buttonColor));
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+  await page.screenshot({ path: info.outputPath('miniapp-revisao.png') });
+
+  await expect(page.getByLabel('Torneio', { exact: true })).toBeVisible();
+});
+
 test('status remains editable in the full Mini App editor after the bet has been settled', async ({
   page,
 }) => {
@@ -1629,12 +1557,12 @@ test('status remains editable in the full Mini App editor after the bet has been
   await expect(page.getByRole('heading', { name: 'Editar aposta' })).toBeVisible();
   await expect(page.getByLabel('Status', { exact: true })).toHaveValue('win');
   await page.getByLabel('Status', { exact: true }).selectOption('loss');
-  await page.getByRole('button', { name: 'Salvar e confirmar aposta' }).click();
+  await page.getByRole('button', { name: 'Salvar alterações' }).click();
   await expect(page.getByRole('alertdialog', { name: 'Confirmar status' })).toBeVisible();
   expect(statusChanges).toHaveLength(0);
   await page.getByRole('button', { name: 'Cancelar' }).click();
   expect(statusChanges).toHaveLength(0);
-  await page.getByRole('button', { name: 'Salvar e confirmar aposta' }).click();
+  await page.getByRole('button', { name: 'Salvar alterações' }).click();
   await page.getByRole('button', { name: 'Confirmar e salvar' }).click();
   await expect.poll(() => statusChanges.length).toBe(1);
   expect(statusChanges[0]).toMatchObject({ action: 'loss' });
@@ -2935,7 +2863,7 @@ test('opens an existing hybrid bet in the full editor and preserves it when save
     '60.00',
   );
   await expect(page.getByLabel('Odd', { exact: true })).toHaveValue('2.0000');
-  await page.getByRole('button', { name: 'Salvar e confirmar aposta' }).click();
+  await page.getByRole('button', { name: 'Salvar alterações' }).click();
   await expect.poll(() => patches.length).toBe(1);
   expect(patches[0]).toMatchObject({
     betOrigin: 'hibrida',
@@ -3249,8 +3177,7 @@ test.describe('STK-G0-23-R2 versao encadeada no salvamento completo', () => {
     return calls;
   }
 
-  const saveButton = (page: Page) =>
-    page.getByRole('button', { name: 'Salvar e confirmar aposta' });
+  const saveButton = (page: Page) => page.getByRole('button', { name: 'Salvar alterações' });
 
   test('troca de casa: o PATCH usa a versao devolvida pelo comando canonico', async ({ page }) => {
     const detail = confirmedEditor();

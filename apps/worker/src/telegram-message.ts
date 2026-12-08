@@ -132,9 +132,8 @@ export function buildImportMessage(row: ImportMessageRow): string {
   const parsed = ticketExtractionSchema.safeParse(evidence);
   const extraction = parsed.success ? parsed.data : null;
   if (row.canonical) {
-    // R8 — pós-importação: os dados vêm integralmente das tabelas
-    // financeiras canônicas (aposta, casa, tipster, origem, seleções e datas);
-    // legenda e leitura visual não são fonte prioritária.
+    // Torneio e país continuam na inbox após o registro, pois não fazem
+    // parte da aposta financeira. Os demais dados vêm do registro canônico.
     const canonical = row.canonical;
     const statusLabel = canonicalStatusLabel(canonical.state);
     const datePending = canonical.selections.every(
@@ -148,9 +147,9 @@ export function buildImportMessage(row: ImportMessageRow): string {
       success: canonical.state === 'open' && canonical.completionState === 'complete',
       bonus: canonical.origin,
       sport: distinctValues(canonical.selections.map((item) => item.sport)),
-      tournament: null,
+      tournament: row.override_tournament ?? null,
       event: distinctValues(canonical.selections.map((item) => normalizeEventLabel(item.event))),
-      country: null,
+      country: row.override_country ?? null,
       selection: selectionText(canonical.selections, kind),
       market: kind === 'simple' ? (canonical.selections[0]?.market ?? null) : ticketKindLabel[kind],
       stake: canonical.stake,

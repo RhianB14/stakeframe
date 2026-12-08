@@ -157,11 +157,33 @@ export function createPolymarketAlertsService(database: Database) {
             movements: movements.map(({ id, kind, amount, at }) => ({ id, kind, amount, at })),
           };
         }
+        if (!fromExecutor && state.real) {
+          const snapshot = await client.query<{
+            balances: NonNullable<PolymarketPaperStateUpdate['state']['real']>['balances'] | null;
+          }>(
+            `select polymarket_paper_state#>'{state,real,balances}' as balances
+               from core.onboarding_state
+              where user_id=$1 and organization_id=$2
+                and coalesce((polymarket_paper_state->>'revision')::integer, 0)=$3`,
+            [context.userId, context.organizationId, update.revision],
+          );
+          state.real = { ...state.real };
+          delete state.real.balances;
+          const balances = snapshot.rows[0]?.balances;
+          if (balances) state.real.balances = balances;
+        }
         const written = await client.query(
           `insert into core.onboarding_state (user_id, organization_id, polymarket_paper_state)
            values ($1, $2, $4::jsonb)
            on conflict (user_id) do update set polymarket_paper_state =
-             case when not $5::boolean
+             case when $5::boolean
+               and excluded.polymarket_paper_state#>'{state,real}' is not null
+               and core.onboarding_state.polymarket_paper_state#>'{state,real,annotations}' is not null
+             then jsonb_set(
+               excluded.polymarket_paper_state, '{state,real,annotations}',
+               core.onboarding_state.polymarket_paper_state#>'{state,real,annotations}'
+             )
+             when not $5::boolean
                and (
                  core.onboarding_state.polymarket_paper_state#>'{state,bankroll,sync}' is not null
                  or (

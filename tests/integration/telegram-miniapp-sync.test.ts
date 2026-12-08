@@ -609,7 +609,35 @@ describe('troca de casa pós-importação (R8)', () => {
   });
 });
 
-describe('data canônica e renderização (R8)', () => {
+describe('dados da aposta e renderização no Telegram', () => {
+  it('atualiza e limpa torneio e país na mensagem da aposta registrada', async () => {
+    const { importId, version } = await imported();
+    const patch = (currentVersion: number, tournament: string | null, country: string | null) =>
+      app.inject({
+        method: 'PATCH',
+        url: `/api/v1/imports/${importId}`,
+        headers: { ...tg, 'content-type': 'application/json' },
+        payload: { version: currentVersion, tournament, country },
+      });
+
+    const saved = await patch(version, 'Liga ACB', 'Espanha');
+    expect(saved.statusCode).toBe(200);
+    await drain();
+    const edit = calls.findLast((call) => call.method === 'editMessageText');
+    expect(edit?.body.message_id).toBe(902);
+    expect(edit?.body.text).toContain('🏆 Torneio: Liga ACB');
+    expect(edit?.body.text).toContain('🌎 País: Espanha');
+
+    calls.length = 0;
+    const cleared = await patch(saved.json<{ version: number }>().version, null, null);
+    expect(cleared.statusCode).toBe(200);
+    await drain();
+    const clearedEdit = calls.findLast((call) => call.method === 'editMessageText');
+    expect(clearedEdit?.body.message_id).toBe(902);
+    expect(clearedEdit?.body.text).toContain('🏆 Torneio: Definir Manualmente');
+    expect(clearedEdit?.body.text).toContain('🌎 País: pendente');
+  });
+
   it('edição web aparece no texto executado no Telegram (15–17)', async () => {
     const { importId, version } = await imported();
     // Edição pela SESSÃO web (mesma rota canônica).

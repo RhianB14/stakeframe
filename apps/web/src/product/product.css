@@ -454,20 +454,6 @@
   gap: 3px;
   margin-top: 12px;
 }
-.mini-sync-card h2 {
-  margin: 0 0 8px;
-  font-size: var(--text-h3);
-}
-.mini-sync-card p {
-  margin: 4px 0;
-}
-.mini-sync-card p span {
-  color: var(--pos);
-  font-weight: 900;
-}
-.mini-sync-card small {
-  color: var(--mini-muted);
-}
 .mini-error {
   margin: 10px 0 0;
   padding: 11px;
@@ -476,8 +462,7 @@
   color: var(--neg);
   background: var(--neg-soft);
 }
-.mini-sync-row,
-.mini-sync-card p {
+.mini-sync-row {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -498,7 +483,8 @@
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 10px max(14px, env(safe-area-inset-left)) calc(10px + env(safe-area-inset-bottom));
+  padding: 10px max(14px, env(safe-area-inset-right)) calc(10px + env(safe-area-inset-bottom))
+    max(14px, env(safe-area-inset-left));
   background: color-mix(in oklab, var(--bg) 92%, transparent);
   border-top: 1px solid var(--border);
   backdrop-filter: blur(14px);
@@ -521,6 +507,217 @@
 .mini-sticky-action button:disabled {
   opacity: 0.6;
   cursor: wait;
+}
+.miniapp-heading {
+  margin-block: 8px 18px;
+}
+.miniapp-brand {
+  display: block;
+  margin-bottom: 8px;
+  color: var(--accent-ink);
+  font-family: var(--font-display);
+  font-size: 14px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}
+.mini-edit-form {
+  display: grid;
+  gap: 12px;
+}
+.mini-ticket-summary {
+  padding: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background: linear-gradient(155deg, var(--accent-soft), var(--surface-1) 64%);
+}
+.mini-ticket-summary-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px 10px;
+  margin-bottom: 10px;
+}
+.mini-ticket-state {
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+.mini-ticket-state[data-registered='true'] {
+  background: var(--pos-soft);
+  color: var(--pos);
+}
+.mini-ticket-summary-top time,
+.mini-ticket-meta dt {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+.mini-ticket-summary h2 {
+  margin: 0;
+  font-size: clamp(18px, 5vw, 23px);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.mini-ticket-summary > p {
+  margin: 5px 0 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.mini-ticket-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 12px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.mini-ticket-meta dd {
+  margin: 2px 0 0;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.miniapp-page .mini-caption-evidence {
+  margin: 8px 0 0;
+}
+.miniapp-page .mini-caption-evidence summary {
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 650;
+  list-style: none;
+}
+.miniapp-page .mini-caption-evidence summary::-webkit-details-marker {
+  display: none;
+}
+.miniapp-page .mini-caption-evidence summary::after {
+  content: '+';
+  color: var(--accent-ink);
+  font-size: var(--text-h3);
+}
+.miniapp-page .mini-caption-evidence[open] summary::after {
+  content: '−';
+}
+.mini-caption-evidence p {
+  margin: 0;
+  white-space: pre-wrap;
+  color: var(--text-secondary);
+}
+.mini-edit-form .mini-card {
+  min-width: 0;
+  box-shadow: none;
+}
+.mini-edit-form .mini-card-heading {
+  display: block;
+  margin: 0 0 13px;
+  font-size: var(--text-h3);
+}
+.mini-edit-form .form-field {
+  min-width: 0;
+}
+.mini-edit-form :is(.mini-card-finance, .mini-card-event) {
+  display: grid;
+  gap: 12px;
+}
+.mini-edit-form :is(.mini-card-finance, .mini-card-event) .mini-card-heading {
+  margin: 0;
+}
+.mini-edit-form :is(input:not([type='radio']), select, textarea, .mini-picker-trigger) {
+  min-width: 0;
+  min-height: 44px;
+  background: var(--surface-sunken);
+  font-size: 16px;
+}
+.mini-edit-form input[readonly] {
+  color: var(--text-secondary);
+}
+.mini-edit-form .mini-segmented {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 0;
+  background: var(--surface-sunken);
+}
+.mini-edit-form .mini-segmented label {
+  padding-inline: 4px;
+  font-size: var(--text-sm);
+}
+.mini-edit-form .mini-segmented label:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.mini-edit-form .mini-origin-block .mini-helper {
+  margin-top: 7px;
+}
+.mini-edit-form .mini-return-preview {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 0;
+  padding: 8px 10px;
+  font-size: var(--text-sm);
+}
+.mini-edit-form .mini-return-preview strong {
+  font-size: var(--text-md);
+  text-align: right;
+}
+.mini-edit-form .mini-selections {
+  min-width: 0;
+}
+.mini-edit-form .mini-selections .draft-selection {
+  padding: 10px;
+  background: var(--surface-2);
+}
+.mini-edit-form .mini-selection-heading:empty {
+  display: none;
+}
+.mini-edit-form .mini-event-time {
+  padding: 7px 9px 9px;
+}
+.mini-edit-actions .mini-action-buttons,
+.mini-edit-actions .mini-action-error {
+  width: min(620px, 100%);
+  margin-inline: auto;
+}
+.mini-edit-actions .mini-action-buttons {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.mini-edit-actions .mini-action-buttons:has(.mini-edit-draft) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr);
+}
+.mini-edit-actions button {
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 10px;
+  font-size: var(--text-md);
+  line-height: 1.25;
+  white-space: normal;
+}
+.mini-edit-actions .mini-edit-draft {
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text-primary);
+}
+.mini-edit-actions .mini-edit-confirm {
+  background: var(--accent);
+  color: var(--bg);
+}
+.mini-edit-actions .mini-action-error {
+  max-height: 100px;
+  margin-block: 0 8px;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--neg);
+  border-radius: 8px;
+  background: var(--neg-soft);
+  color: var(--neg);
+  font-size: var(--text-sm);
+}
+.miniapp-page:has(.mini-action-error) {
+  padding-bottom: calc(210px + env(safe-area-inset-bottom));
 }
 .mini-sheet-layer {
   position: fixed;
@@ -6189,23 +6386,6 @@
     background: transparent;
     color: color-mix(in srgb, var(--web-accent) 82%, white);
   }
-  .product-web-theme .product-sidebar[data-mode='collapsed'] .product-new-bet,
-  .product-web-theme
-    .product-sidebar[data-mode='hover']:not(:hover):not(:focus-within)
-    .product-new-bet {
-    width: 36px;
-    min-height: 36px;
-    justify-content: center;
-    padding: 0;
-    font-size: 0;
-  }
-  .product-web-theme .product-sidebar[data-mode='collapsed'] .product-new-bet::before,
-  .product-web-theme
-    .product-sidebar[data-mode='hover']:not(:hover):not(:focus-within)
-    .product-new-bet::before {
-    content: '+';
-    font-size: 18px;
-  }
   .product-web-theme .product-content {
     margin-left: var(--sidebar-w-active, 202px);
     width: calc(100% - var(--sidebar-w-active, 202px));
@@ -7016,145 +7196,118 @@
 .bettrack-theme .product-topbar-signout {
   color: var(--web-text-secondary);
 }
-.bettrack-theme .product-sidebar,
-.bettrack-theme .product-sidebar[data-mode='collapsed'],
-.bettrack-theme .product-sidebar[data-mode='hover'] {
+.bettrack-theme .product-sidebar.bettrack-sidebar {
   top: 55px;
-  width: 220px;
-  padding: 18px 10px 20px;
+  width: var(--sidebar-w);
+  padding: 8px;
+  gap: 8px;
   border-right: 1px solid var(--web-border);
   background: var(--web-sidebar);
-  overflow-y: auto;
-  transition: none;
+  overflow: hidden;
 }
 .bettrack-theme .bettrack-sidebar nav {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
+  display: block;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--web-border) transparent;
 }
-.bettrack-theme .product-sidebar .bettrack-nav-item > a {
-  min-height: 28px;
-  justify-content: flex-end;
-  padding: 4px 13px 4px 8px;
-  border-radius: 0;
-  color: var(--web-nav);
-  font-family: var(--font-display);
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: 0.045em;
-  text-align: right;
-  text-decoration: none;
-}
-/* The desktop BetTrack override above is intentionally compact. Match its
-   specificity here so the later 28px rule cannot shrink mobile touch targets. */
-@media (max-width: 760px) {
-  .bettrack-theme .product-sidebar .bettrack-nav-item > a {
-    min-height: 44px;
-  }
-}
-.bettrack-theme .product-sidebar .bettrack-nav-item > a:hover {
-  background: var(--web-panel);
-  color: var(--web-text);
-}
-.bettrack-theme .product-sidebar .bettrack-nav-item > a[aria-current='page'] {
-  background: transparent;
-  color: var(--web-accent);
-}
-.bettrack-theme .product-sidebar .bettrack-nav-item > a[aria-current='page']::before {
-  display: none;
-}
-.bettrack-theme .bettrack-subnav {
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-  padding: 0 0 4px 14px;
-}
-.bettrack-theme .bettrack-nav-group {
-  margin-top: 11px;
-  padding-top: 9px;
+.bettrack-theme .bettrack-nav-group + .bettrack-nav-group {
+  margin-top: 7px;
+  padding-top: 6px;
   border-top: 1px solid var(--web-border);
 }
 .bettrack-theme .bettrack-nav-group h2 {
-  margin: 0;
-  padding: 0 13px 3px 8px;
+  margin: 4px 10px 3px;
   color: var(--web-text-tertiary);
   font-family: var(--font-mono);
   font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0.12em;
-  line-height: 18px;
-  text-align: right;
+  font-weight: 550;
+  letter-spacing: 0.09em;
+  line-height: 16px;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
-.bettrack-theme .bettrack-subnav a {
-  display: flex;
-  min-height: 44px;
+.bettrack-theme .bettrack-sidebar :is(nav a, .bettrack-sidebar-new, .sidebar-control) {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
   align-items: center;
-  justify-content: flex-end;
-  padding: 0 13px 0 8px;
-  color: var(--web-text-tertiary);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  letter-spacing: 0.06em;
-  text-align: right;
+  justify-items: start;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--web-nav);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  text-align: left;
   text-decoration: none;
+  cursor: pointer;
 }
-.bettrack-theme .bettrack-subnav a:hover,
-.bettrack-theme .bettrack-subnav a[aria-current='page'] {
-  color: var(--web-accent);
+.bettrack-theme .bettrack-sidebar :is(nav a, button) .nav-glyph {
+  justify-self: center;
+  color: var(--web-text-tertiary);
 }
-.bettrack-theme .bettrack-subnav a:focus-visible {
+.bettrack-theme .bettrack-sidebar nav a::before {
+  display: none;
+}
+.bettrack-theme .bettrack-sidebar :is(nav a, button):hover {
+  background: var(--web-panel);
+  color: var(--web-text);
+}
+.bettrack-theme .bettrack-sidebar :is(nav a, button):focus-visible {
   outline: 1px solid var(--web-accent);
   outline-offset: -1px;
 }
-.bettrack-theme .bettrack-subnav .bettrack-nav-disabled {
-  display: flex;
-  min-height: 22px;
-  align-items: center;
-  justify-content: flex-end;
-  padding: 0 13px 0 8px;
-  color: var(--web-text-tertiary);
+.bettrack-theme .bettrack-sidebar nav a[aria-current='page'] {
+  border-color: color-mix(in srgb, var(--web-accent) 22%, var(--web-border));
+  background: color-mix(in srgb, var(--web-accent) 9%, var(--web-sidebar));
+  color: var(--web-accent);
+}
+.bettrack-theme .bettrack-sidebar nav a[aria-current='page'] .nav-glyph,
+.bettrack-theme .bettrack-sidebar .bettrack-sidebar-new:not(:disabled),
+.bettrack-theme .bettrack-sidebar .bettrack-sidebar-new:not(:disabled) .nav-glyph {
+  color: var(--web-accent);
+}
+.bettrack-theme .bettrack-sidebar-actions {
+  display: grid;
+  flex: none;
+  gap: 3px;
+  border-top: 1px solid var(--web-border);
+  padding-top: 7px;
+}
+.bettrack-theme .bettrack-sidebar .sidebar-bottom {
+  display: block;
+  position: relative;
+  margin: 0;
+  padding: 0;
+}
+.bettrack-theme .bettrack-sidebar .sidebar-control-popover {
+  bottom: calc(100% + 6px);
+  width: 100%;
+  border-radius: 6px;
+}
+.bettrack-theme .bettrack-sidebar .sidebar-control-option {
+  min-block-size: 44px;
+}
+.bettrack-theme .bettrack-nav-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bettrack-theme .bettrack-sidebar button:disabled {
   cursor: not-allowed;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  letter-spacing: 0.06em;
-  opacity: 0.55;
-  text-align: right;
+  opacity: 0.5;
 }
-.bettrack-theme .bettrack-subnav button {
-  display: flex;
-  min-height: 44px;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 11px;
-  border: 0;
-  background: transparent;
-  color: var(--web-text-tertiary);
-  font-family: var(--font-mono);
-  font-size: 12px;
-  letter-spacing: 0.06em;
-  text-align: left;
-  cursor: pointer;
-}
-.bettrack-theme .bettrack-subnav button:hover {
-  color: var(--web-accent);
-}
-.bettrack-theme .bettrack-sidebar .product-new-bet {
-  min-height: 32px;
-  justify-content: flex-end;
-  margin: 57px 0 0;
-  padding: 0 13px 0 8px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--web-accent);
-  font-family: var(--font-display);
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-}
-.bettrack-theme .bettrack-sidebar .product-new-bet:hover {
-  background: transparent;
-  color: color-mix(in srgb, var(--web-accent) 88%, white);
+@media (max-width: 760px) {
+  .bettrack-theme .bettrack-sidebar .sidebar-bottom {
+    display: none;
+  }
 }
 .bettrack-theme .product-content {
   width: calc(100% - 220px);
@@ -13638,8 +13791,77 @@
   height: 16px;
 }
 
-.bettrack-sidebar-control {
-  display: none;
+.bettrack-theme .bets-list-scope {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0 0 20px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--web-border);
+}
+.bettrack-theme .bets-list-scope button {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--web-text-secondary);
+  font: inherit;
+  cursor: pointer;
+}
+.bettrack-theme .bets-list-scope button[aria-pressed='true'] {
+  border-color: var(--web-border);
+  background: var(--web-panel);
+  color: var(--web-accent);
+}
+.bettrack-theme .bets-list-scope button:hover {
+  color: var(--web-text);
+}
+.bettrack-theme .bets-history-table .bets-history-column-selection {
+  overflow-wrap: anywhere;
+}
+.bettrack-theme .bets-history-table td.bets-history-column-selection {
+  color: var(--web-text);
+}
+.bettrack-theme .bets-history-table :is(.bets-history-column-id, .bets-history-column-result) {
+  white-space: nowrap;
+}
+.bettrack-theme .bets-history-table tr:not(.bets-history-selections-row) > :is(th, td):last-child {
+  position: sticky;
+  right: 0;
+  border-left: 1px solid var(--web-border);
+  background: var(--web-panel);
+}
+.bettrack-theme .bets-history-table .bets-history-row-actions {
+  justify-content: flex-start;
+  gap: 4px;
+}
+.bettrack-theme .bets-history-table .bets-history-row-actions button {
+  flex: none;
+  width: 26px;
+  height: 28px;
+  border-radius: 5px;
+}
+.bets-bot-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 20px;
+}
+.bets-bot-details dt {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+.bets-bot-details dd {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .bettrack-theme .bets-reference-page {
+    overflow-x: clip;
+  }
+  .bettrack-theme .bets-history-table .bets-history-row-actions button {
+    height: 44px;
+  }
 }
 
 @media (min-width: 761px) {
@@ -13659,42 +13881,28 @@
     width: calc(100% - var(--sidebar-w-active));
   }
 
-  .bettrack-theme:is(.sidebar-mode-hover, .sidebar-mode-collapsed) .bettrack-sidebar {
-    overflow-x: hidden;
-  }
-
-  .bettrack-theme:is(.sidebar-mode-hover, .sidebar-mode-collapsed)
-    .bettrack-sidebar:is(.is-preview-suppressed, :not(:hover):not(:has(:focus-visible))) {
+  .bettrack-theme.sidebar-mode-hover
+    .bettrack-sidebar:is(.is-preview-suppressed, :not(:hover):not(:has(:focus-visible))):not(
+      :has(.sidebar-control[aria-expanded='true'])
+    ),
+  .bettrack-theme.sidebar-mode-collapsed
+    .bettrack-sidebar:not(:has(.sidebar-control[aria-expanded='true'])) {
     width: var(--sidebar-w-collapsed);
   }
 
-  .bettrack-theme:is(.sidebar-mode-hover, .sidebar-mode-collapsed)
-    .bettrack-sidebar:is(.is-preview-suppressed, :not(:hover):not(:has(:focus-visible)))
-    :is(nav, .product-new-bet, .bettrack-sidebar-control-label) {
+  .bettrack-theme.sidebar-mode-collapsed
+    .bettrack-sidebar:not(:has(.sidebar-control[aria-expanded='true']))
+    :is(.bettrack-nav-label, h2),
+  .bettrack-theme.sidebar-mode-hover
+    .bettrack-sidebar:is(.is-preview-suppressed, :not(:hover):not(:has(:focus-visible))):not(
+      :has(.sidebar-control[aria-expanded='true'])
+    )
+    :is(.bettrack-nav-label, h2) {
     visibility: hidden;
   }
 
-  .bettrack-sidebar-control {
-    position: sticky;
-    bottom: 0;
-    order: 1;
-    display: flex;
-    flex: none;
-    align-items: center;
-    gap: 8px;
-    min-height: 36px;
-    margin-top: auto;
-    padding: 4px 8px;
-    border: 1px solid var(--web-border);
-    background: var(--web-sidebar);
-    color: var(--web-text);
-    font: inherit;
-    text-align: left;
-    white-space: nowrap;
-    cursor: pointer;
-  }
-
-  .bettrack-sidebar-control:hover {
-    background: var(--web-panel);
+  .bettrack-theme.sidebar-mode-hover
+    .bettrack-sidebar:not(.is-preview-suppressed):is(:hover, :has(:focus-visible)) {
+    box-shadow: 16px 0 32px rgb(0 0 0 / 0.35);
   }
 }
