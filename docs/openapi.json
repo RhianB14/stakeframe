@@ -21845,7 +21845,11 @@
                                   "confirmedAt": { "type": "number", "minimum": 0 },
                                   "received": { "type": "number", "minimum": 0 },
                                   "marketResolvedAt": { "type": "number" },
-                                  "closeOrderId": { "type": "string" }
+                                  "closeOrderId": { "type": "string" },
+                                  "redemptionTx": {
+                                    "type": "string",
+                                    "pattern": "^0x[\\da-f]{64}$"
+                                  }
                                 },
                                 "required": [
                                   "id",
@@ -22221,7 +22225,8 @@
                                 "confirmedAt": { "type": "number", "minimum": 0 },
                                 "received": { "type": "number", "minimum": 0 },
                                 "marketResolvedAt": { "type": "number" },
-                                "closeOrderId": { "type": "string" }
+                                "closeOrderId": { "type": "string" },
+                                "redemptionTx": { "type": "string", "pattern": "^0x[\\da-f]{64}$" }
                               },
                               "required": [
                                 "id",
@@ -22571,7 +22576,11 @@
                                   "confirmedAt": { "type": "number", "minimum": 0 },
                                   "received": { "type": "number", "minimum": 0 },
                                   "marketResolvedAt": { "type": "number" },
-                                  "closeOrderId": { "type": "string" }
+                                  "closeOrderId": { "type": "string" },
+                                  "redemptionTx": {
+                                    "type": "string",
+                                    "pattern": "^0x[\\da-f]{64}$"
+                                  }
                                 },
                                 "required": [
                                   "id",

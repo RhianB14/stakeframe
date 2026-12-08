@@ -1833,7 +1833,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               <h2>{mode === 'real' ? 'Desempenho real' : 'Desempenho simulado'}</h2>
               <p>
                 {mode === 'real'
-                  ? 'Posições encerradas com venda confirmada'
+                  ? 'Posições encerradas com venda ou resgate confirmado'
                   : 'Posições encerradas · Taxas estimadas quando informadas pelo mercado'}
               </p>
             </div>

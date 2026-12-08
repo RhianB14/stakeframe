@@ -72,6 +72,7 @@ export type State = {
       received?: number;
       marketResolvedAt?: number;
       closeOrderId?: string;
+      redemptionTx?: string;
     })[];
   };
   log?: LogEvent[];

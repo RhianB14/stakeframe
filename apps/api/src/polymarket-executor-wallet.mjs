@@ -3,7 +3,7 @@ import { AssetType, createSecureClient } from '@polymarket/client';
 import { fetchBalanceAllowance, fetchClosedOnlyMode } from '@polymarket/client/actions';
 import { privateKey } from '@polymarket/client/viem';
 
-export async function connectTradingWallet(credentialFile) {
+export async function connectTradingWallet(credentialFile, apiKey) {
   const { wallet, key } = JSON.parse(await readFile(credentialFile, 'utf8'));
   if (
     typeof wallet !== 'string' ||
@@ -13,7 +13,7 @@ export async function connectTradingWallet(credentialFile) {
   ) {
     throw new Error('Credencial inválida');
   }
-  const client = await createSecureClient({ wallet, signer: privateKey(key) });
+  const client = await createSecureClient({ wallet, signer: privateKey(key), apiKey });
   if (client.account.wallet.toLowerCase() !== wallet.toLowerCase()) {
     throw new Error('Carteira divergente');
   }

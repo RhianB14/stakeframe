@@ -1,10 +1,46 @@
+import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { relayerApiKey } from '@polymarket/client';
+import { redeemWinningEntries } from './polymarket-executor-redemption.mjs';
 import { listMarketOrderAttempts } from './polymarket-executor-orders.mjs';
 import { executeCopyIntent, reconcileCopyIntent } from './polymarket-executor-copy.mjs';
 import { checkTradingWallet, connectTradingWallet } from './polymarket-executor-wallet.mjs';
 
 export async function createTradingExecutor(credentialFile, journal) {
   const client = await connectTradingWallet(credentialFile);
+  let redemptionClient;
   return {
+    async redeem(entries, resolutions) {
+      if (
+        !entries.some(
+          (entry) => entry.pnl === undefined && resolutions.get(entry.token)?.payout === 1,
+        )
+      )
+        return;
+      if (!redemptionClient) {
+        const config = await readFile(
+          join(dirname(credentialFile), 'redemption-relayer'),
+          'utf8',
+        ).catch((error) => {
+          if (error.code === 'ENOENT') return null;
+          throw error;
+        });
+        if (!config) return;
+        const { key, address } = JSON.parse(config);
+        if (
+          typeof key !== 'string' ||
+          !key.trim() ||
+          typeof address !== 'string' ||
+          client.account.signer.toLowerCase() !== address.toLowerCase()
+        )
+          throw new Error('Credencial de resgate inválida ou de outro assinante');
+        redemptionClient = await connectTradingWallet(
+          credentialFile,
+          relayerApiKey({ key, address }),
+        );
+      }
+      await redeemWinningEntries(redemptionClient, journal, entries, resolutions);
+    },
     check: async () => {
       const { collateral, restriction } = await checkTradingWallet(client);
       return {
@@ -58,6 +94,11 @@ export async function copyPositions({
 }) {
   const real = state.real ?? { requestedAt: null, entries: [] };
   const entries = real.entries.map((entry) => ({ ...entry }));
+  try {
+    await executor.redeem?.(entries, resolutions);
+  } catch {
+    console.warn('ERRO_NO_RESGATE_POLYMARKET');
+  }
   const pendingAssets = new Set();
   for await (const { intent, result } of executor.recover?.(entries) ?? []) {
     if (result.status === 'pending-reconciliation') {

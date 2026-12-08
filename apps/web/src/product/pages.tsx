@@ -851,7 +851,9 @@ function PolymarketBotBets({ hideAmounts }: { hideAmounts: boolean }) {
                 <td>{showMoney(row.stake)}</td>
                 <td>
                   {row.pnl !== undefined
-                    ? 'Cashout'
+                    ? row.redemptionTx
+                      ? 'Prêmio resgatado'
+                      : 'Cashout'
                     : row.marketResolvedAt !== undefined
                       ? 'Mercado resolvido · Aguardando liquidação'
                       : row.exit?.filled
