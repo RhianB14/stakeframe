@@ -9,7 +9,9 @@ import { fromNodeHeaders } from 'better-auth/node';
 import { z } from 'zod';
 import {
   PolymarketAlertsError,
+  createPolymarketMarketTags,
   type PolymarketAlertsService,
+  type PolymarketRecommendationStore,
   type PolymarketTradeStore,
 } from '@stakeframe/db';
 import type { FreebetService, OrganizationContext } from '@stakeframe/db';
@@ -36,10 +38,17 @@ import {
   polymarketPaperStateUpdateSchema,
   polymarketTradeAlertSchema,
   polymarketTipCategorySettingSchema,
+  recommendationCompareQuerySchema,
+  recommendationComparisonSchema,
+  recommendationCopySchema,
+  recommendationListQuerySchema,
+  recommendationListSchema,
+  recommendationLookupResultSchema,
+  recommendationLookupSchema,
+  summarizeRecommendationBot,
 } from '@stakeframe/shared';
 import type { OwnerAuth } from './auth.js';
 import { ownerSessionSecurity } from './openapi.js';
-import { createPolymarketMarketTags } from './polymarket-market-tags.js';
 import { sendApiError } from './api-errors.js';
 
 const collateralAddress = '0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB';
@@ -91,6 +100,7 @@ export function registerPolymarketAlertsRoutes(
    */
   traderName: (proxyWallet: string) => Promise<string> = async () => '',
   trades?: PolymarketTradeStore,
+  recommendations?: PolymarketRecommendationStore,
 ) {
   const marketTags = createPolymarketMarketTags();
   const contexts = new WeakMap<FastifyRequest, OrganizationContext>();
@@ -159,6 +169,140 @@ export function registerPolymarketAlertsRoutes(
   };
   const common = { tags: ['Integrações'], security: ownerSessionSecurity };
   const walletParams = z.object({ proxyWallet: polymarketWalletSchema });
+
+  app.get(
+    '/api/v1/polymarket/recommendations',
+    {
+      onRequest: authorize,
+      schema: {
+        ...common,
+        operationId: 'listPolymarketRecommendations',
+        summary: 'Listar históricos calculados de tipsters da Polymarket',
+        querystring: recommendationListQuerySchema,
+        response: { 200: recommendationListSchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      if (!recommendations) return sendApiError(request, reply, 503, 'AUTH_UNAVAILABLE');
+      reply.header('Cache-Control', 'no-store');
+      const context = contexts.get(request)!;
+      const filters = recommendationListQuerySchema.parse(request.query);
+      const { favorites } = await service!.listFavorites(context, context.userId);
+      return recommendations.list(filters, favorites);
+    },
+  );
+
+  app.post(
+    '/api/v1/polymarket/recommendations/lookup',
+    {
+      onRequest: authorize,
+      bodyLimit: 1024,
+      schema: {
+        ...common,
+        operationId: 'queuePolymarketRecommendationLookup',
+        summary: 'Solicitar análise de uma carteira pública',
+        body: recommendationLookupSchema,
+        response: { 200: recommendationLookupResultSchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      if (!recommendations) return sendApiError(request, reply, 503, 'AUTH_UNAVAILABLE');
+      const { wallet } = recommendationLookupSchema.parse(request.body);
+      return { queued: await recommendations.requestWallet(wallet, await traderName(wallet)) };
+    },
+  );
+
+  app.put(
+    '/api/v1/polymarket/recommendations/:proxyWallet/copy',
+    {
+      onRequest: authorize,
+      bodyLimit: 1024,
+      schema: {
+        ...common,
+        operationId: 'setPolymarketRecommendationCopy',
+        summary: 'Ativar ou pausar a cópia de um tipster acompanhado',
+        params: walletParams,
+        body: recommendationCopySchema,
+        response: { 200: recommendationCopySchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      const context = contexts.get(request)!;
+      const { proxyWallet } = walletParams.parse(request.params);
+      const setting = recommendationCopySchema.parse(request.body);
+      if (setting.active) {
+        await service!.addFavorite(context, context.userId, {
+          proxyWallet,
+          userName: await traderName(proxyWallet),
+          tipsPaused: true,
+        });
+      }
+      if (
+        !(await service!.setFavoriteTipCategory(
+          context,
+          context.userId,
+          proxyWallet,
+          null,
+          !setting.active,
+        ))
+      ) {
+        return sendApiError(request, reply, 404, 'FAVORITE_NOT_FOUND');
+      }
+      return setting;
+    },
+  );
+
+  app.get(
+    '/api/v1/polymarket/recommendations/compare',
+    {
+      onRequest: authorize,
+      schema: {
+        ...common,
+        operationId: 'comparePolymarketRecommendations',
+        summary: 'Comparar o histórico público e as execuções reais em até três carteiras',
+        querystring: recommendationCompareQuerySchema,
+        response: { 200: recommendationComparisonSchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      if (!recommendations) return sendApiError(request, reply, 503, 'AUTH_UNAVAILABLE');
+      reply.header('Cache-Control', 'no-store');
+      const context = contexts.get(request)!;
+      const { wallets: selected, ...filters } = recommendationCompareQuerySchema.parse(
+        request.query,
+      );
+      const wallets = [...new Set(selected.toLowerCase().split(','))];
+      const now = Date.now();
+      const [{ favorites }, snapshot] = await Promise.all([
+        service!.listFavorites(context, context.userId),
+        service!.paperState(context),
+      ]);
+      const real = polymarketPaperStateSchema.parse(snapshot).state?.real;
+      const tokens = [
+        ...new Set(
+          [...(real?.entries ?? []), ...(real?.rejected ?? [])]
+            .filter((row) => wallets.includes(row.wallet.toLowerCase()))
+            .map((row) => row.token),
+        ),
+      ];
+      const [items, markets] = await Promise.all([
+        recommendations.compare(filters, favorites, wallets, now),
+        recommendations.classifyMarkets(tokens),
+      ]);
+      return {
+        items: items.map((item) => ({
+          ...item,
+          bot: summarizeRecommendationBot(
+            real,
+            item.wallet,
+            filters,
+            (token) => markets.get(token),
+            now,
+          ),
+        })),
+      };
+    },
+  );
 
   app.post(
     '/api/v1/polymarket/verify-wallet',
@@ -604,6 +748,7 @@ export function registerPolymarketAlertsRoutes(
         const added = await service!.addFavorite(context, context.userId, {
           proxyWallet: input.proxyWallet,
           userName: known,
+          tipsPaused: input.tipsPaused,
         });
         const [favorites, config] = await Promise.all([
           service!.listFavorites(context, context.userId),

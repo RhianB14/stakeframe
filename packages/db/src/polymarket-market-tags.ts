@@ -1,32 +1,13 @@
-import { z } from 'zod';
+import {
+  polymarketEventSourceSchema,
+  type PolymarketSourceEvent,
+  type PolymarketSourceEventTag as Tag,
+} from '@stakeframe/shared';
 
-const tag = z.object({ slug: z.string().min(1).max(100), label: z.string().min(1).max(100) });
-const eventSchema = z.object({
-  slug: z.string(),
-  tags: z.array(tag).nullish(),
-  startTime: z.string().nullish(),
-  finishedTimestamp: z.string().nullish(),
-  live: z.boolean().nullish(),
-  markets: z
-    .array(
-      z.object({
-        clobTokenIds: z.string().nullish(),
-        gameStartTime: z.string().nullish(),
-        feesEnabled: z.boolean().nullish(),
-        feeSchedule: z
-          .object({ rate: z.number().min(0).max(1), exponent: z.number().min(0).max(10) })
-          .nullish(),
-      }),
-    )
-    .nullish(),
-});
-const eventsSchema = z.array(eventSchema).max(25);
-type Tag = z.infer<typeof tag>;
-
-export function createPolymarketMarketTags() {
+export function createPolymarketMarketTags({ ttlMs = 60_000, cacheLimit = 1_000 } = {}) {
   const cache = new Map<
     string,
-    { tags: Tag[]; event?: z.infer<typeof eventSchema> | undefined; expires: number }
+    { tags: Tag[]; event?: PolymarketSourceEvent | undefined; expires: number }
   >();
   let warming: Promise<void> | undefined;
 
@@ -41,13 +22,15 @@ export function createPolymarketMarketTags() {
         throw new Error('POLYMARKET_TAGS_UNAVAILABLE');
       }
       const result = new Map(
-        eventsSchema.parse(await response.json()).map((event) => [event.slug, event]),
+        polymarketEventSourceSchema
+          .parse(await response.json())
+          .map((event) => [event.slug, event]),
       );
       for (const slug of slugs) {
         const event = result.get(slug);
         const tags = event?.tags ?? [];
         cache.delete(slug);
-        cache.set(slug, { tags, event, expires: Date.now() + 60_000 });
+        cache.set(slug, { tags, event, expires: Date.now() + ttlMs });
       }
     } catch {
       for (const slug of slugs)
@@ -58,13 +41,14 @@ export function createPolymarketMarketTags() {
         });
     } finally {
       for (const slug of cache.keys()) {
-        if (cache.size <= 1_000) break;
+        if (cache.size <= cacheLimit) break;
         cache.delete(slug);
       }
     }
   }
 
   return async function tagsOf(slugs: string[]) {
+    await warming;
     const missing = [...new Set(slugs)]
       .filter(
         (slug) => /^[a-z\d-]{1,160}$/i.test(slug) && (cache.get(slug)?.expires ?? 0) <= Date.now(),
@@ -106,7 +90,15 @@ export function createPolymarketMarketTags() {
         market?.feesEnabled === false
           ? { rate: 0, exponent: 1 }
           : (market?.feeSchedule ?? undefined);
-      return { tags: cached?.tags ?? [], timing, fee };
+      const series = cached?.event?.series?.[0];
+      return {
+        tags: cached?.tags ?? [],
+        league: series?.slug ?? cached?.event?.seriesSlug,
+        leagueLabel: series?.title,
+        marketType: market?.sportsMarketType,
+        timing,
+        fee,
+      };
     };
   };
 }

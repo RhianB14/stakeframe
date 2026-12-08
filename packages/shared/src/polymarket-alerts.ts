@@ -117,14 +117,15 @@ export const polymarketFavoriteSchema = z
     userName: z.string().max(200),
     tipCategory: polymarketTipCategorySchema.optional(),
     tipsPaused: z.boolean().optional(),
+    copyEnabledAt: z.number().int().nonnegative().optional(),
     createdAt: z.iso.datetime({ offset: true }),
   })
   .meta({ id: 'PolymarketFavorite' });
 export type PolymarketFavorite = z.infer<typeof polymarketFavoriteSchema>;
 
-/** O pedido de favoritar: só a carteira. A ativação de alerta NÃO vem aqui. */
+/** Uma nova carteira pode começar pausada para acompanhamento. */
 export const polymarketFavoriteInputSchema = z
-  .strictObject({ proxyWallet: polymarketWalletSchema })
+  .strictObject({ proxyWallet: polymarketWalletSchema, tipsPaused: z.boolean().optional() })
   .meta({ id: 'PolymarketFavoriteRequest' });
 export type PolymarketFavoriteInput = z.infer<typeof polymarketFavoriteInputSchema>;
 

@@ -1,0 +1,203 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  createDatabase,
+  createFreebetService,
+  createPolymarketAlertsService,
+  createPolymarketRecommendationStore,
+  createTenantContext,
+  requireDatabaseUrl,
+  type Database,
+} from '../../packages/db/src/index.js';
+import { migrateLocalDatabase } from '../../packages/db/src/migrate.js';
+import {
+  calculateRecommendationHistory,
+  classifyRecommendationMarket,
+  recommendationListQuerySchema,
+} from '../../packages/shared/src/index.js';
+import { createApp } from '../../apps/api/src/app.js';
+import type { OwnerAuth } from '../../apps/api/src/auth.js';
+
+const source = requireDatabaseUrl(process.env.TEST_DATABASE_URL);
+const admin = createDatabase(source, { statementTimeoutMs: 30_000 });
+const name = 'stk_recommendations_' + randomUUID().replaceAll('-', '');
+const wallet = '0x' + 'a'.repeat(40);
+const pendingWallet = '0x' + 'b'.repeat(40);
+const now = Date.parse('2026-12-08T18:00:00Z');
+
+describe('catálogo de recomendações no Postgres', () => {
+  let database: Database;
+  let store: ReturnType<typeof createPolymarketRecommendationStore>;
+
+  beforeAll(async () => {
+    await admin.pool.query('CREATE DATABASE "' + name + '"');
+    const url = new URL(source);
+    url.pathname = '/' + name;
+    database = createDatabase(url.toString(), { statementTimeoutMs: 30_000 });
+    await migrateLocalDatabase(database);
+    store = createPolymarketRecommendationStore(database);
+  });
+
+  afterAll(async () => {
+    await database?.close();
+    await admin.pool.query('DROP DATABASE IF EXISTS "' + name + '" WITH (FORCE)');
+    await admin.close();
+  });
+
+  it('preserva cobertura e cache, filtra e pagina dados coletados', async () => {
+    expect(await store.requestWallet(wallet, 'Carteira Alpha')).toBe(true);
+    expect(await store.requestWallet(wallet, 'Carteira Alpha')).toBe(false);
+    const task = (await store.claim(1))[0]!;
+    expect(task.wallet).toBe(wallet);
+    const classification = classifyRecommendationMarket(
+      { title: 'Final', eventSlug: 'cs2-final' },
+      {
+        tags: [],
+        league: 'pgl',
+        leagueLabel: 'PGL',
+        marketType: 'moneyline',
+      },
+    );
+    const at = now / 1000 - 3600;
+    const summaries = calculateRecommendationHistory(
+      Array.from({ length: 21 }, (_, index) => ({
+        ...classification,
+        title: 'Final',
+        eventSlug: 'cs2-final',
+        tokenId: String(index),
+        outcome: 'A',
+        entryPrice: 0.5,
+        currentPrice: null,
+        entryCost: 10,
+        pnl: 1,
+        activityAt: at - index,
+      })),
+      { now, exhausted: true, ordered: true, coveredFrom: at - 20 },
+    );
+    await store.save(task, {
+      name: 'Carteira Alpha',
+      now,
+      coveredFrom: at - 20,
+      markets: new Map([['1', classification]]),
+      metrics: summaries,
+    });
+    expect(await store.requestWallet(pendingWallet, 'Carteira Beta')).toBe(true);
+
+    const filters = recommendationListQuerySchema.parse({
+      days: 14,
+      category: 'ESPORTS',
+      sport: 'cs2',
+      league: 'pgl',
+      market: 'moneyline',
+      view: 'eligible',
+      sort: 'consistency',
+    });
+    const first = await store.list(filters, [], now);
+    expect(first).toMatchObject({
+      total: 1,
+      coverage: { candidates: 2, complete: 1, pending: 1 },
+      items: [
+        {
+          wallet,
+          following: false,
+          copying: false,
+          coverage: 'complete',
+          metrics: { positions: 21 },
+        },
+      ],
+    });
+    expect(first.items[0]?.metrics?.curve).toBeUndefined();
+    expect(
+      (await store.compare(filters, [], [wallet], now))[0]?.metrics?.curve?.length,
+    ).toBeGreaterThan(0);
+    expect(await store.classifyMarkets(['1'])).toEqual(new Map([['1', classification]]));
+    expect(await store.list({ ...filters, page: 2 }, [], now)).toMatchObject({
+      total: 1,
+      items: [],
+    });
+    expect(
+      await store.list({ ...filters, view: 'all', q: pendingWallet, minPositions: 0 }, [], now),
+    ).toMatchObject({ total: 1, items: [{ wallet: pendingWallet, coverage: 'pending' }] });
+
+    await store.seed();
+    await store.fail(task);
+    expect(await store.list(filters, [], now)).toMatchObject({ total: 1 });
+    await database.pool.query(
+      'update integration.polymarket_recommendation_profile set next_check_at=now() where wallet=$1',
+      [wallet],
+    );
+    const retry = (await store.claim(2)).find((item) => item.wallet === wallet)!;
+    await store.fail(retry);
+    expect(await store.list({ ...filters, view: 'all' }, [], now)).toMatchObject({
+      items: [{ wallet, coverage: 'failed', metrics: { positions: 21 } }],
+    });
+  });
+
+  it('acompanha sem habilitar cópia e só ativa novos sinais após o pedido explícito', async () => {
+    const userId = 'recommendation-owner';
+    await database.pool.query('insert into auth."user"(id,name,email) values($1,$2,$3)', [
+      userId,
+      'Titular',
+      'recommendation-owner@example.test',
+    ]);
+    const context = await createTenantContext(database).ensureOrganizationMembership(userId);
+    const alerts = createPolymarketAlertsService(database);
+    const origin = 'https://app.test';
+    const app = createApp({
+      checkDatabase: async () => {},
+      ownerAuth: {
+        origin,
+        getOwner: async () => ({ status: 'ok', user: { id: userId } }),
+      } as unknown as OwnerAuth,
+      polymarketAlerts: alerts,
+      polymarketRecommendations: store,
+      freebets: createFreebetService(database),
+    });
+    try {
+      const endpoint = '/api/v1/polymarket';
+      const headers = { origin, 'content-type': 'application/json' };
+      const followed = await app.inject({
+        method: 'POST',
+        url: endpoint + '/favorites',
+        headers,
+        payload: { proxyWallet: wallet, tipsPaused: true },
+      });
+      expect(followed.statusCode, followed.body).toBe(200);
+      expect(followed.json().favorites[0]).toMatchObject({ tipsPaused: true });
+      const listing = await app.inject(endpoint + '/recommendations?view=following&minPositions=0');
+      expect(listing.statusCode, listing.body).toBe(200);
+      expect(listing.json().items[0]).toMatchObject({ wallet, following: true, copying: false });
+      const copy = endpoint + '/recommendations/' + wallet + '/copy';
+      const disallowed = await app.inject({
+        method: 'PUT',
+        url: copy,
+        headers: { ...headers, origin: 'https://other.test' },
+        payload: { active: true },
+      });
+      expect(disallowed.statusCode).toBe(403);
+      expect((await alerts.listFavorites(context, userId)).favorites[0]?.tipsPaused).toBe(true);
+      const activated = await app.inject({
+        method: 'PUT',
+        url: copy,
+        headers,
+        payload: { active: true },
+      });
+      expect(activated.statusCode, activated.body).toBe(200);
+      const favorite = (await alerts.listFavorites(context, userId)).favorites[0];
+      expect(favorite).toMatchObject({ tipsPaused: false, copyEnabledAt: expect.any(Number) });
+      await app.inject({ method: 'PUT', url: copy, headers, payload: { active: true } });
+      expect((await alerts.listFavorites(context, userId)).favorites[0]?.copyEnabledAt).toBe(
+        favorite?.copyEnabledAt,
+      );
+      const comparison = await app.inject(endpoint + '/recommendations/compare?wallets=' + wallet);
+      expect(comparison.statusCode, comparison.body).toBe(200);
+      expect(comparison.json().items[0]).toMatchObject({
+        wallet,
+        copying: true,
+        bot: { signals: 0 },
+      });
+    } finally {
+      await app.close();
+    }
+  });
+});

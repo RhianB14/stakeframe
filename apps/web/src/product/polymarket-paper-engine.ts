@@ -4,7 +4,7 @@ import { recommendationSportOf } from './polymarket-sports.js';
 
 type Trade = ReturnType<typeof polymarketTradeFeedSchema.parse>['trades'][number];
 type Book = ReturnType<typeof polymarketPaperBooksSchema.parse>[number];
-type Trader = { userName: string };
+type Trader = { userName: string; copyEnabledAt?: number | undefined };
 
 export const defaults = {
   stake: 5,
@@ -106,11 +106,12 @@ export function eligiblePaperTrades(
   return [...trades]
     .sort((a, b) => a.timestamp - b.timestamp)
     .filter((trade) => {
+      const trader = traders.get(trade.wallet.toLowerCase());
       if (
-        !traders.has(trade.wallet.toLowerCase()) ||
+        !trader ||
         trade.side !== 'BUY' ||
         trade.price <= 0 ||
-        trade.timestamp * 1000 < startedAt ||
+        trade.timestamp * 1000 < Math.max(startedAt, trader.copyEnabledAt ?? startedAt) ||
         snapshotSeen.has(trade.id)
       )
         return false;

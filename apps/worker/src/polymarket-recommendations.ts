@@ -1,0 +1,150 @@
+import { setTimeout as delay } from 'node:timers/promises';
+import {
+  createPolymarketMarketTags,
+  createPolymarketRecommendationStore,
+  readPolymarketProfile,
+  type Database,
+} from '@stakeframe/db';
+import {
+  calculateRecommendationHistory,
+  classifyRecommendationMarket,
+  recommendationStart,
+  type PolymarketProfile,
+  type RecommendationPosition,
+} from '@stakeframe/shared';
+
+const maxHistoryPages = 24;
+const profilesPerCycle = 2;
+const pollMs = 8_000;
+const rescanMs = 15 * 60_000;
+
+export function startPolymarketRecommendations(database: Database) {
+  const controller = new AbortController();
+  const { signal } = controller;
+  const store = createPolymarketRecommendationStore(database);
+  const marketTags = createPolymarketMarketTags({ ttlMs: 6 * 60 * 60_000, cacheLimit: 10_000 });
+  const read: typeof fetch = (input, options) =>
+    fetch(input, {
+      ...options,
+      signal: AbortSignal.any([signal, ...(options?.signal ? [options.signal] : [])]),
+    });
+
+  async function collect(claim: Awaited<ReturnType<typeof store.claim>>[number]) {
+    const now = Date.now();
+    const start = recommendationStart(now, 60);
+    const openPage = readPolymarketProfile(claim.wallet, 'OPEN', undefined, read).catch(
+      () => undefined,
+    );
+    const rows: PolymarketProfile['positions'] = [];
+    const visited = new Set<string>();
+    let cursor: string | null = null;
+    let ordered = true;
+    let coveredFrom: number | null = null;
+    let name = '';
+    for (let page = 0; page < maxHistoryPages; page++) {
+      signal.throwIfAborted();
+      if (cursor && visited.has(cursor)) break;
+      if (cursor) visited.add(cursor);
+      const profile = await readPolymarketProfile(
+        claim.wallet,
+        'CLOSED',
+        cursor ?? undefined,
+        read,
+        start,
+      );
+      name ||= profile.name;
+      for (const row of profile.positions) {
+        if (row.activityAt !== null) {
+          if (coveredFrom !== null && row.activityAt > coveredFrom) ordered = false;
+          coveredFrom = Math.min(coveredFrom ?? row.activityAt, row.activityAt);
+        }
+        rows.push(row);
+      }
+      cursor = profile.nextCursor;
+      if (!cursor) break;
+    }
+
+    const current = await openPage;
+    name ||= current?.name ?? '';
+    const open = [...(current?.positions ?? []), ...(current?.resolvedPositions ?? [])];
+    const observed = [...rows, ...open];
+    const classified = await store.classifyMarkets([
+      ...new Set(observed.map(({ tokenId }) => tokenId)),
+    ]);
+    const pending = observed.filter(({ tokenId }) => {
+      const existing = classified.get(tokenId);
+      return !existing?.sport || !existing.league || !existing.market;
+    });
+    const slugs = [...new Set(pending.map(({ eventSlug }) => eventSlug).filter(Boolean))];
+    for (let offset = 0; offset < slugs.length; offset += 75) {
+      signal.throwIfAborted();
+      const chunk = slugs.slice(offset, offset + 75);
+      const group = new Set(chunk);
+      const marketOf = await marketTags(chunk);
+      for (const row of pending) {
+        if (!group.has(row.eventSlug)) continue;
+        classified.set(
+          row.tokenId,
+          classifyRecommendationMarket(
+            row,
+            marketOf(row.eventSlug, row.activityAt ?? 0, row.tokenId),
+          ),
+        );
+      }
+    }
+    const classify = (row: PolymarketProfile['positions'][number]): RecommendationPosition => ({
+      ...row,
+      ...(classified.get(row.tokenId) ?? classifyRecommendationMarket(row)),
+    });
+    signal.throwIfAborted();
+    await store.save(claim, {
+      name,
+      now,
+      coveredFrom,
+      markets: classified,
+      metrics: calculateRecommendationHistory(rows.map(classify), {
+        now,
+        coveredFrom,
+        ordered,
+        exhausted: !cursor,
+        openPositions: open.map(classify),
+      }),
+    });
+  }
+
+  const running = (async () => {
+    let seedAt = 0;
+    while (!signal.aborted) {
+      try {
+        if (Date.now() >= seedAt) {
+          await store.seed();
+          seedAt = Date.now() + rescanMs;
+        }
+        const claims = await store.claim(profilesPerCycle);
+        await Promise.allSettled(
+          claims.map(async (claim) => {
+            try {
+              await collect(claim);
+            } catch {
+              if (signal.aborted) return;
+              await store
+                .fail(claim)
+                .catch(() => console.warn('POLYMARKET_RECOMMENDATION_RETRY_NOT_SCHEDULED'));
+              console.warn('POLYMARKET_RECOMMENDATION_HISTORY_UNAVAILABLE');
+            }
+          }),
+        );
+      } catch {
+        if (!signal.aborted) console.warn('POLYMARKET_RECOMMENDATION_WORKER_UNAVAILABLE');
+      }
+      await delay(pollMs, undefined, { signal }).catch(() => undefined);
+    }
+  })();
+
+  return {
+    async stop() {
+      controller.abort();
+      await running;
+    },
+  };
+}

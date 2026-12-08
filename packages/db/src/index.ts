@@ -3,6 +3,11 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import { sql } from 'drizzle-orm';
 import { authSchema } from './auth-schema.js';
 import { coreSchema } from './core-schema.js';
+export { createPolymarketMarketTags } from './polymarket-market-tags.js';
+export {
+  createPolymarketRecommendationStore,
+  type PolymarketRecommendationStore,
+} from './polymarket-recommendations.js';
 export { authSchema } from './auth-schema.js';
 export {
   coreSchema,

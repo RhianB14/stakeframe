@@ -32,6 +32,7 @@ import type {
   ImportBatchService,
   ReportSnapshotService,
   PolymarketRankingStore,
+  PolymarketRecommendationStore,
   PolymarketSimulationStore,
   PolymarketAlertsService,
 } from '@stakeframe/db';
@@ -113,6 +114,7 @@ export function createApp(options: {
    * completude é exatamente a cobertura parcial apresentada como total.
    */
   polymarketRanking?: PolymarketRankingStore;
+  polymarketRecommendations?: PolymarketRecommendationStore;
   /**
    * STK-F2-17: a APURAÇÃO da simulação indicativa. Ausente = 503 (fail-closed),
    * pela mesma razão da F2-15 e com uma a mais: sem o serviço não há como
@@ -360,6 +362,7 @@ export function createApp(options: {
         ? (proxyWallet: string) => options.polymarketRanking!.traderNameOf(proxyWallet)
         : undefined,
       options.polymarketTrades,
+      options.polymarketRecommendations,
     );
     app.get('/api/openapi.json', { schema: { hide: true } }, async () => app.swagger());
   });
