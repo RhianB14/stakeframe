@@ -16,8 +16,10 @@ import {
   recommendationComparisonSchema,
   recommendationCopySchema,
   recommendationDays,
+  recommendationLevel,
   recommendationListSchema,
   recommendationLookupResultSchema,
+  recommendationMinimumPositions,
   type RecommendationFilters,
   type RecommendationItem,
   type RecommendationListQuery,
@@ -57,6 +59,12 @@ const coverageLabels = {
   failed: 'Atualização falhou',
   pending: 'Aguardando coleta',
 };
+const levelLabels = {
+  high: 'Alta',
+  moderate: 'Moderada',
+  low: 'Baixa',
+  insufficient: 'Dados insuficientes',
+};
 const initial = {
   category: 'OVERALL',
   days: 30,
@@ -65,7 +73,7 @@ const initial = {
   market: '',
   view: 'eligible',
   sort: 'consistency',
-  minPositions: 20,
+  minPositions: recommendationMinimumPositions,
   activeDays: 0,
   limit: 30,
 } satisfies Omit<RecommendationListQuery, 'q' | 'page'>;
@@ -473,7 +481,12 @@ export default function PolymarketRecommendationsPage() {
               type="button"
               className={'global-chip' + (settings.view === value ? ' is-active' : '')}
               aria-pressed={settings.view === value}
-              onClick={() => apply({ view: value, minPositions: value === 'eligible' ? 20 : 0 })}
+              onClick={() =>
+                apply({
+                  view: value,
+                  minPositions: value === 'eligible' ? recommendationMinimumPositions : 0,
+                })
+              }
             >
               {label}
             </button>
@@ -551,7 +564,7 @@ export default function PolymarketRecommendationsPage() {
             value={settings.minPositions}
             onChange={(event) => apply({ minPositions: Number(event.target.value) })}
           >
-            {[0, 20, 50, 100, 250].map((value) => (
+            {[0, recommendationMinimumPositions, 50, 100, 250].map((value) => (
               <option key={value} value={value}>
                 {value || 'Qualquer'}
               </option>
@@ -606,6 +619,14 @@ export default function PolymarketRecommendationsPage() {
               O resultado em unidades soma o retorno líquido por 1 U de cada posição. A ordem de
               consistência usa a proporção de semanas positivas ajustada pelo tamanho da amostra,
               seguida da pior queda e das unidades.
+            </p>
+            <p>
+              O nível de indicação usa o recorte selecionado e exige histórico completo com pelo
+              menos {recommendationMinimumPositions} posições. A indicação é alta quando o lucro e
+              as unidades são positivos e a consistência ajustada chega a 2/3 em pelo menos duas
+              semanas ativas. Resultados positivos sem esse critério de consistência recebem
+              indicação moderada. Lucro ou unidades com saldo zero ou negativo recebem indicação
+              baixa.
             </p>
           </details>
         </div>
@@ -671,6 +692,9 @@ export default function PolymarketRecommendationsPage() {
             <thead>
               <tr>
                 <th scope="col">Tipster</th>
+                <th scope="col" className="recommendation-level-heading">
+                  Nível de indicação
+                </th>
                 <th scope="col">Posições</th>
                 <th scope="col">ROI</th>
                 <th scope="col">Unidades</th>
@@ -685,6 +709,7 @@ export default function PolymarketRecommendationsPage() {
               {rows.map((row) => {
                 const selected = selection.some((item) => item.wallet === row.wallet);
                 const metrics = row.metrics;
+                const level = recommendationLevel(row);
                 return (
                   <tr key={row.wallet}>
                     <td>
@@ -698,6 +723,11 @@ export default function PolymarketRecommendationsPage() {
                         />
                         <ProfileIdentity row={row} />
                       </div>
+                    </td>
+                    <td>
+                      <span className={'recommendation-level is-' + level}>
+                        {levelLabels[level]}
+                      </span>
                     </td>
                     <td>{metrics?.positions ?? '—'}</td>
                     <td>{ratio(metrics?.roi)}</td>
