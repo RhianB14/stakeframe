@@ -46,6 +46,7 @@ import {
   recommendationLookupResultSchema,
   recommendationLookupSchema,
   summarizeRecommendationBot,
+  type PolymarketFavorite,
 } from '@stakeframe/shared';
 import type { OwnerAuth } from './auth.js';
 import { ownerSessionSecurity } from './openapi.js';
@@ -57,6 +58,13 @@ const polygonClient = createPublicClient({
   chain: polygon,
   transport: http(undefined, { timeout: 5000, retryCount: 0 }),
 });
+
+function favoriteForBrowser({
+  copyEnabledAt: _executorTimestamp,
+  ...favorite
+}: PolymarketFavorite) {
+  return favorite;
+}
 
 /**
  * STK-F2-16 — favoritos e configuração de alertas de atividade Polymarket.
@@ -708,6 +716,9 @@ export function registerPolymarketAlertsRoutes(
         ]);
         return {
           ...favorites,
+          favorites: executorRequests.has(request)
+            ? favorites.favorites
+            : favorites.favorites.map(favoriteForBrowser),
           alertEnabled: config.enabled,
           alertThreshold: config.threshold,
           alertDailyLimit: config.dailyLimit,
@@ -756,6 +767,7 @@ export function registerPolymarketAlertsRoutes(
         ]);
         return {
           ...favorites,
+          favorites: favorites.favorites.map(favoriteForBrowser),
           created: added.created,
           alertEnabled: config.enabled,
           alertThreshold: config.threshold,

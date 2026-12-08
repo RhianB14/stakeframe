@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   createDatabase,
@@ -185,6 +185,21 @@ describe('catálogo de recomendações no Postgres', () => {
       expect(activated.statusCode, activated.body).toBe(200);
       const favorite = (await alerts.listFavorites(context, userId)).favorites[0];
       expect(favorite).toMatchObject({ tipsPaused: false, copyEnabledAt: expect.any(Number) });
+      const browserFavorites = await app.inject(endpoint + '/favorites');
+      expect(browserFavorites.json().favorites[0]).not.toHaveProperty('copyEnabledAt');
+      const token = 'a'.repeat(64);
+      await database.pool.query(
+        'insert into integration.polymarket_paper_executor (user_id,token_hash) values ($1,$2)',
+        [userId, createHash('sha256').update(token).digest('hex')],
+      );
+      const executorFavorites = await app.inject({
+        url: endpoint + '/favorites',
+        headers: { authorization: 'Bearer ' + token },
+      });
+      expect(executorFavorites.statusCode, executorFavorites.body).toBe(200);
+      expect(executorFavorites.json().favorites[0]).toMatchObject({
+        copyEnabledAt: favorite?.copyEnabledAt,
+      });
       await app.inject({ method: 'PUT', url: copy, headers, payload: { active: true } });
       expect((await alerts.listFavorites(context, userId)).favorites[0]?.copyEnabledAt).toBe(
         favorite?.copyEnabledAt,
