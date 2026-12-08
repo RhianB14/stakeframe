@@ -44,7 +44,7 @@ desatualizadas.
 ## Execução real
 
 A unidade padrão inicia em simulação. Para instalar o modo real, copie
-`polymarket-executor-{runtime,bankroll,copy,orders,wallet,redemption}.mjs` de `apps/api/src` para o
+`polymarket-executor-{runtime,bankroll,copy,orders,wallet,redemption,manual-sales}.mjs` de `apps/api/src` para o
 bundle e inclua as dependências de runtime do SDK e do assinador.
 
 Monte o arquivo privado `trading-wallet` no diretório de credenciais do

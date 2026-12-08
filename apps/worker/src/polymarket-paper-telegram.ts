@@ -26,11 +26,7 @@ const usd = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' 
 const odd = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 2 });
 const hourMs = 3600000;
 type Snapshot = NonNullable<ReturnType<typeof polymarketPaperStateSchema.parse>['state']>;
-type Position = Snapshot['entries'][number] & {
-  executedAt?: number | undefined;
-  confirmedAt?: number | undefined;
-  redemptionTx?: string | undefined;
-};
+type Position = NonNullable<Snapshot['real']>['entries'][number];
 
 function total(rows: Position[]) {
   return rows.reduce((sum, row) => sum + (row.pnl ?? 0), 0);
@@ -77,10 +73,15 @@ function telegramMessages(
       row.settledAt !== undefined &&
       recent(row.settlementLoggedAt ?? row.settledAt)
     ) {
+      const title = row.redemptionTx
+        ? '🏁 Prêmio resgatado'
+        : row.manualSales?.length && !row.closeOrderId
+          ? '🏁 Cashout manual'
+          : '🏁 Cashout confirmado';
       messages.push({
         key: scope + 'close:' + row.id,
         text: [
-          (row.redemptionTx ? '🏁 Prêmio resgatado · ' : '🏁 Cashout confirmado · ') + mode,
+          title + ' · ' + mode,
           ...positionText(row),
           'Encerrada às ' + clock.format(row.settledAt),
           'Resultado ' + usd.format(row.pnl),

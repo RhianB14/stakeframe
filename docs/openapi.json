@@ -22722,6 +22722,25 @@
                                   "received": { "type": "number", "minimum": 0 },
                                   "marketResolvedAt": { "type": "number" },
                                   "closeOrderId": { "type": "string" },
+                                  "manualSales": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "transactionHash": {
+                                          "type": "string",
+                                          "pattern": "^0x[\\da-f]{64}$"
+                                        },
+                                        "at": {
+                                          "type": "integer",
+                                          "minimum": 0,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": ["transactionHash", "at"],
+                                      "additionalProperties": false
+                                    }
+                                  },
                                   "redemptionTx": {
                                     "type": "string",
                                     "pattern": "^0x[\\da-f]{64}$"
@@ -23141,6 +23160,24 @@
                                 "received": { "type": "number", "minimum": 0 },
                                 "marketResolvedAt": { "type": "number" },
                                 "closeOrderId": { "type": "string" },
+                                "manualSales": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "transactionHash": {
+                                        "type": "string",
+                                        "pattern": "^0x[\\da-f]{64}$"
+                                      },
+                                      "at": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 9007199254740991
+                                      }
+                                    },
+                                    "required": ["transactionHash", "at"]
+                                  }
+                                },
                                 "redemptionTx": { "type": "string", "pattern": "^0x[\\da-f]{64}$" }
                               },
                               "required": [
@@ -23533,6 +23570,25 @@
                                   "received": { "type": "number", "minimum": 0 },
                                   "marketResolvedAt": { "type": "number" },
                                   "closeOrderId": { "type": "string" },
+                                  "manualSales": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "transactionHash": {
+                                          "type": "string",
+                                          "pattern": "^0x[\\da-f]{64}$"
+                                        },
+                                        "at": {
+                                          "type": "integer",
+                                          "minimum": 0,
+                                          "maximum": 9007199254740991
+                                        }
+                                      },
+                                      "required": ["transactionHash", "at"],
+                                      "additionalProperties": false
+                                    }
+                                  },
                                   "redemptionTx": {
                                     "type": "string",
                                     "pattern": "^0x[\\da-f]{64}$"
