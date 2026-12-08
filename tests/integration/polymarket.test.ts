@@ -736,6 +736,8 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
       // simulações indicativas): é o PEDIDO, as PREMISSAS e o desfecho, e
       // nunca uma ordem — a lista EXATA continua valendo, e é ela que prova
       // que a 0030 não introduziu uma tabela de execução.
+      // A 0042 acrescenta o catálogo, a classificação dos mercados e os
+      // agregados por perfil para recomendar tipsters a partir de dados públicos.
       expect(tables).toEqual([
         'polymarket_activity_window',
         'polymarket_aggregate',
@@ -746,6 +748,9 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
         'polymarket_page',
         'polymarket_paper_executor',
         'polymarket_paper_telegram_delivery',
+        'polymarket_recommendation_market',
+        'polymarket_recommendation_metric',
+        'polymarket_recommendation_profile',
         'polymarket_retention',
         'polymarket_score_run',
         'polymarket_series',
