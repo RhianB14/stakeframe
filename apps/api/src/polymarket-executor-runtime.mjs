@@ -12,6 +12,16 @@ import {
   readTradingBalances,
 } from './polymarket-executor-wallet.mjs';
 
+const pendingOrderIssue =
+  'Há ordens aguardando confirmação. Só as seleções afetadas estão bloqueadas.';
+const previousPendingOrderIssues = new Set([
+  pendingOrderIssue,
+  'Ordem anterior aguarda confirmação.',
+  'Venda aguarda confirmação.',
+  'Compra aguarda confirmação.',
+  'Compra ainda não localizada na Polymarket. Apenas a seleção afetada está bloqueada.',
+]);
+
 export async function createTradingExecutor(credentialFile, journal) {
   const client = await connectTradingWallet(credentialFile);
   let redemptionClient;
@@ -85,7 +95,10 @@ export async function createTradingExecutor(credentialFile, journal) {
               (entry.exit?.filled ?? 0) > (intent.previouslyFilled ?? 0)
         )
           continue;
-        yield { intent, result: await reconcileCopyIntent(client, intent, attempt) };
+        const result = await reconcileCopyIntent(client, intent, attempt).catch(() => ({
+          status: 'pending-reconciliation',
+        }));
+        yield { intent, result };
       }
     },
     async execute(intent) {
@@ -122,13 +135,13 @@ export async function copyPositions({
     console.warn('ERRO_NO_RESGATE_POLYMARKET');
   }
   const pendingAssets = new Set();
+  const pendingBuys = [];
   for await (const { intent, result } of executor.recover?.(entries) ?? []) {
     if (result.status === 'pending-reconciliation') {
-      if (result.orderNotFound && intent.side === 'buy') {
-        pendingAssets.add(intent.assetId);
-        continue;
-      }
-      return { ...state, real: { ...real, entries, issue: 'Ordem anterior aguarda confirmação.' } };
+      pendingAssets.add(intent.assetId.toLowerCase());
+      if (intent.side === 'buy' && intent.entry)
+        pendingBuys.push({ ...intent.entry, stake: intent.amount });
+      continue;
     }
     if (result.status !== 'confirmed') continue;
     if (intent.side === 'buy' && intent.entry) {
@@ -146,7 +159,8 @@ export async function copyPositions({
       entry.marketResolvedAt = entry.marketResolvedAt ?? Date.now();
       continue;
     }
-    if (entry.marketResolvedAt !== undefined) continue;
+    if (entry.marketResolvedAt !== undefined || pendingAssets.has(entry.token.toLowerCase()))
+      continue;
     const profile = profiles.get(entry.wallet.toLowerCase());
     if (!profile?.complete || profile.open.some((position) => position.tokenId === entry.token))
       continue;
@@ -162,7 +176,7 @@ export async function copyPositions({
     );
     if (best <= 0 || best < minimum) continue;
     const filled = entry.exit?.filled ?? 0;
-    const result = await executor.execute({
+    const result = await executeSelection(executor, {
       id: 'sell:' + entry.id + (filled > 0 ? ':' + filled : ''),
       previouslyFilled: filled,
       entry: { id: entry.id },
@@ -174,36 +188,45 @@ export async function copyPositions({
     if (result.status === 'confirmed') {
       applySale(entry, result);
     } else if (result.status === 'pending-reconciliation') {
-      return { ...state, real: { ...real, entries, issue: 'Venda aguarda confirmação.' } };
+      pendingAssets.add(entry.token.toLowerCase());
     }
   }
 
-  const pendingIssue = pendingAssets.size
-    ? 'Compra ainda não localizada na Polymarket. Apenas a seleção afetada está bloqueada.'
-    : '';
-  if (!allowBuy || real.requestedAt === null)
-    return { ...state, real: { ...real, entries, issue: pendingIssue || real.issue } };
+  if (!allowBuy || real.requestedAt === null) {
+    const issue = previousPendingOrderIssues.has(real.issue) ? '' : real.issue;
+    return {
+      ...state,
+      real: { ...real, entries, issue: pendingAssets.size ? pendingOrderIssue : issue },
+    };
+  }
 
   const copyState = {
     ...state,
     startedAt: real.requestedAt,
     settings: { ...state.settings, reinforcementMin: 0 },
-    entries,
+    // Reserve the stake and position count even if an unconfirmed buy already filled.
+    entries: [...entries, ...pendingBuys],
     reinforcementSeen: [],
     reinforcementPending: {},
     log: [],
   };
-  const candidates = selectEntries(copyState, trades, traders, books);
+  const eligible = trades.filter((trade) => !pendingAssets.has(trade.tokenId.toLowerCase()));
+  const candidates = selectEntries(copyState, eligible, traders, books);
   const rejected = new Map((real.rejected ?? []).map((row) => [row.id, row]));
   const known = new Set(entries.map((entry) => entry.id));
-  let issue = pendingIssue;
+  let issue = '';
   for (const entry of candidates.entries) {
-    if (known.has(entry.id) || rejected.has(entry.id) || pendingAssets.has(entry.token)) continue;
+    if (
+      known.has(entry.id) ||
+      rejected.has(entry.id) ||
+      pendingAssets.has(entry.token.toLowerCase())
+    )
+      continue;
     if (entry.reason) {
       rejected.set(entry.id, entry);
       continue;
     }
-    const signal = trades.find((trade) => trade.id === entry.id);
+    const signal = eligible.find((trade) => trade.id === entry.id);
     if (!signal) continue;
     const price =
       1 /
@@ -216,7 +239,7 @@ export async function copyPositions({
       signalOdd: 1 / signal.price,
       signalAt: signal.timestamp * 1000,
     };
-    const result = await executor.execute({
+    const result = await executeSelection(executor, {
       id: 'buy:' + entry.id,
       entry: signalEntry,
       side: 'buy',
@@ -227,15 +250,7 @@ export async function copyPositions({
     if (result.status === 'confirmed') {
       entries.push(confirmedBuy(signalEntry, result));
     } else if (result.status === 'pending-reconciliation') {
-      return {
-        ...state,
-        real: {
-          ...real,
-          entries,
-          issue: 'Compra aguarda confirmação.',
-          rejected: [...rejected.values()].slice(-500),
-        },
-      };
+      pendingAssets.add(entry.token.toLowerCase());
     } else {
       issue = 'Compra recusada pela Polymarket: ' + result.code;
       rejected.set(entry.id, { ...entry, reason: issue });
@@ -243,8 +258,22 @@ export async function copyPositions({
   }
   return {
     ...state,
-    real: { ...real, entries, issue, rejected: [...rejected.values()].slice(-500) },
+    real: {
+      ...real,
+      entries,
+      issue: pendingAssets.size ? pendingOrderIssue : issue,
+      rejected: [...rejected.values()].slice(-500),
+    },
   };
+}
+
+async function executeSelection(executor, intent) {
+  try {
+    return await executor.execute(intent);
+  } catch {
+    console.warn('POLYMARKET_ORDEM_SEM_CONFIRMACAO');
+    return { status: 'pending-reconciliation' };
+  }
 }
 
 function confirmedBuy(entry, result) {
