@@ -16,6 +16,7 @@ import { startEventSearch } from './event-providers.js';
 import { startFreebetAlerts } from './freebet-alerts.js';
 import { startPolymarketTradeFeed } from './polymarket-trade-feed.js';
 import { startPolymarketRankingIngest } from './polymarket-ingest.js';
+import { startPolymarketRecommendations } from './polymarket-recommendations.js';
 import { startPolymarketAlerts } from './polymarket-alerts.js';
 import { startReportCadence } from './report-cadence.js';
 import { readPolymarketTelegramConfig } from './polymarket-telegram.js';
@@ -46,6 +47,7 @@ async function main() {
   // existe — o mesmo fail-closed do job de freebet (F2-10), e o mesmo motivo:
   // nada se perde na fila, e nada é entregue sem canal.
   let rankingIngest: ReturnType<typeof startPolymarketRankingIngest> | undefined;
+  let recommendations: ReturnType<typeof startPolymarketRecommendations> | undefined;
   let tradeFeed: ReturnType<typeof startPolymarketTradeFeed> | undefined;
   let polymarketAlerts = { stop: async () => {}, check: () => {} };
   // STK-F2-08: a cadência do relatório só existe quando o Telegram existe — o
@@ -76,8 +78,10 @@ async function main() {
     freebets = startFreebetAlerts(database, process.env);
     polymarketAlerts = startPolymarketAlerts(database, process.env);
     tradeFeed = startPolymarketTradeFeed(database, null);
-    if (process.env.STAKEFRAME_RUNTIME === 'production')
+    if (process.env.STAKEFRAME_RUNTIME === 'production') {
       rankingIngest = startPolymarketRankingIngest(database);
+      recommendations = startPolymarketRecommendations(database);
+    }
   } catch (error) {
     await integrations.stop();
     await monthlyUnits.stop();
@@ -87,6 +91,7 @@ async function main() {
     await freebets.stop();
     await tradeFeed?.stop();
     await rankingIngest?.stop();
+    await recommendations?.stop();
     await polymarketAlerts.stop();
     await reports?.stop();
     await paperTelegram?.stop();
@@ -154,6 +159,7 @@ async function main() {
       .then(() => freebets.stop())
       .then(() => tradeFeed?.stop())
       .then(() => rankingIngest?.stop())
+      .then(() => recommendations?.stop())
       .then(() => polymarketAlerts.stop())
       .then(() => reports?.stop())
       .then(() => paperTelegram?.stop())

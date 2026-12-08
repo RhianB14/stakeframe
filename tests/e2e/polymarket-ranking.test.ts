@@ -138,100 +138,165 @@ test('o perfil abre posições reais do contrato e troca para o histórico', asy
   await expect(page.getByText('-0,25 U', { exact: true }).first()).toBeVisible();
 });
 
-test('recomendações aplica categoria e período e distingue falha de amostra vazia', async ({
+test('recomendações pesquisa, filtra, compara e pede confirmação para ativar a cópia', async ({
   page,
 }) => {
   await openLegacyRanking(page);
-  await page.route('**/api/v1/polymarket/favorites', (route) =>
-    route.fulfill({
+  const wallet = '0x' + 'a'.repeat(40);
+  const otherWallet = '0x' + 'b'.repeat(40);
+  const metrics = {
+    positions: 20,
+    profit: 20,
+    invested: 200,
+    roi: 0.1,
+    units: 2,
+    drawdown: 0.3,
+    positiveWeeks: 3,
+    activeWeeks: 4,
+    bestShare: 0.2,
+    lastActivity: Math.floor(Date.now() / 1000),
+    curve: [
+      { at: Math.floor(Date.now() / 1000) - 86400, units: 0 },
+      { at: Math.floor(Date.now() / 1000), units: 2 },
+    ],
+  };
+  const first = {
+    wallet,
+    name: 'Perfil Alpha',
+    coverage: 'complete',
+    updatedAt: new Date().toISOString(),
+    coveredFrom: metrics.lastActivity - 86400,
+    following: false,
+    copying: false,
+    metrics,
+  };
+  const second = { ...first, wallet: otherWallet, name: 'Perfil Beta' };
+  const coverage = {
+    candidates: 2,
+    complete: 2,
+    partial: 0,
+    failed: 0,
+    pending: 0,
+    lastUpdate: first.updatedAt,
+  };
+  const options = {
+    sports: [{ value: 'cs2', label: 'Counter-Strike 2' }],
+    leagues: [{ value: 'pgl', label: 'PGL' }],
+    markets: [{ value: 'moneyline', label: 'Vencedor' }],
+  };
+  const lookups: unknown[] = [];
+  const updates: unknown[] = [];
+  let failed = true;
+  await page.route('**/api/v1/polymarket/recommendations?*', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('category') === 'SPORTS' && failed)
+      return route.fulfill({ status: 503, json: {} });
+    const items =
+      params.get('category') === 'SPORTS' || params.get('q')?.startsWith('0x')
+        ? []
+        : [first, second];
+    return route.fulfill({ json: { items, total: items.length, page: 1, coverage, options } });
+  });
+  await page.route('**/api/v1/polymarket/recommendations/lookup', async (route) => {
+    lookups.push(route.request().postDataJSON());
+    await route.fulfill({ json: { queued: true } });
+  });
+  await page.route('**/api/v1/polymarket/recommendations/compare?*', (route) => {
+    const url = new URL(route.request().url());
+    expect(url.searchParams.get('wallets')).toBe(wallet + ',' + otherWallet);
+    expect(url.searchParams.get('league')).toBe('pgl');
+    expect(url.searchParams.get('days')).toBe('14');
+    const bot = {
+      signals: 4,
+      confirmed: 3,
+      rejected: 1,
+      reasons: [{ reason: 'Liquidez insuficiente', count: 1 }],
+      oddsSamples: 3,
+      meanSignalOdd: 2.1,
+      meanExecutedOdd: 2,
+      meanOddChange: -0.1,
+      latencySamples: 3,
+      meanLatencySeconds: 10,
+      realizedCount: 2,
+      realizedPnl: 3.15,
+      knownEntryFees: 0.15,
+      feeSamples: 3,
+    };
+    return route.fulfill({
+      json: {
+        items: [
+          { ...first, bot },
+          { ...second, bot },
+        ],
+      },
+    });
+  });
+  await page.route('**/api/v1/polymarket/favorites', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    updates.push(route.request().postDataJSON());
+    first.following = true;
+    await route.fulfill({
       json: {
         favorites: [],
-        count: 0,
-        limit: 10,
-        canAdd: true,
+        limit: null,
+        used: 1,
         alertEnabled: false,
         alertThreshold: '1000',
         alertDailyLimit: 10,
+        alertWindowMinutes: 5,
+        created: true,
       },
-    }),
-  );
-  await page.route('**/api/v1/polymarket/traders/*/recent-volume?*', (route) =>
-    route.fulfill({ json: { volume: 0, complete: true } }),
-  );
-  const utcDay = Math.floor(Date.now() / 86_400_000);
-  const esportsPosition = {
-    title: 'Counter-Strike: Time A vs Time B',
-    outcome: 'Time A',
-    eventSlug: 'cs2-timea-timeb',
-    activityAt: utcDay * 86_400,
-    entryPrice: 0.5,
-    currentPrice: null,
-    entryCost: 10,
-    pnl: 1,
-  };
-  await page.route('**/api/v1/polymarket/traders/*/positions?*', (route) =>
-    route.fulfill({
-      json: {
-        name: '',
-        positions: [
-          ...Array.from({ length: 20 }, (_, index) => ({
-            ...esportsPosition,
-            tokenId: String(index),
-          })),
-          { ...esportsPosition, tokenId: '0' },
-          {
-            ...esportsPosition,
-            title: 'Dota 2: Time A vs Time B',
-            eventSlug: 'dota2-timea-timeb',
-            tokenId: 'dota',
-            pnl: 700,
-          },
-          {
-            ...esportsPosition,
-            title: 'NBA',
-            eventSlug: 'nba-timea-timeb',
-            tokenId: 'nba',
-            pnl: 500,
-          },
-        ],
-        nextCursor: null,
-      },
-    }),
-  );
-  await page.route('**/api/v1/polymarket/ranking?*', (route) =>
-    new URL(route.request().url()).searchParams.get('category') === 'SPORTS'
-      ? route.fulfill({ status: 503, json: {} })
-      : route.fallback(),
-  );
+    });
+  });
+  await page.route('**/api/v1/polymarket/recommendations/*/copy', async (route) => {
+    updates.push(route.request().postDataJSON());
+    first.copying = true;
+    await route.fulfill({ json: { active: true } });
+  });
+
   await page.goto('/#pm-recommendations');
   const section = page.getByRole('region', { name: 'Tipsters para acompanhar' });
   await section.getByRole('button', { name: 'Esportes', exact: true }).click();
-  await expect(
-    section.getByText('Carregamento parcial dos rankings e favoritos desta categoria.'),
-  ).toBeVisible();
-  await expect(section.getByText('Nenhum perfil da amostra', { exact: false })).toHaveCount(0);
-  const esports = page.waitForRequest(
-    (request) => new URL(request.url()).searchParams.get('category') === 'ESPORTS',
-  );
+  await expect(section.getByRole('alert')).toContainText('Não foi possível carregar');
+  failed = false;
+  await section.getByRole('button', { name: 'Tentar novamente' }).click();
+  await expect(section.getByText('Nenhum tipster atende aos filtros selecionados.')).toBeVisible();
   await section.getByRole('button', { name: 'E-sports', exact: true }).click();
-  await esports;
-  const history = page.waitForRequest((request) => {
-    const url = new URL(request.url());
-    return (
-      url.pathname.endsWith('/positions') &&
-      url.searchParams.get('start') === String((utcDay - 13) * 86_400)
-    );
-  });
-  await section.getByLabel('Modalidade').selectOption('cs2');
+  await section.getByRole('combobox', { name: 'Modalidade' }).selectOption('cs2');
+  await section.getByRole('combobox', { name: 'Liga', exact: true }).selectOption('pgl');
+  await section.getByRole('combobox', { name: 'Tipo de mercado' }).selectOption('moneyline');
   await section.getByRole('button', { name: '14 dias', exact: true }).click();
-  await history;
-  const first = section
-    .getByRole('list', { name: 'Tipsters recomendados' })
-    .getByRole('article')
-    .first();
-  await expect(first.getByText(/20 posições encerradas/)).toBeVisible();
-  await expect(first.getByText('Investido em 14 dias', { exact: true })).toBeVisible();
-  await expect(first.getByText('+2,00 U', { exact: true })).toBeVisible();
-  await expect(section.getByRole('button', { name: 'E-sports', pressed: true })).toBeVisible();
-  await expect(section.getByRole('button', { name: '14 dias', pressed: true })).toBeVisible();
+  await section.getByLabel('Comparar Perfil Alpha').check();
+  await section.getByLabel('Comparar Perfil Beta').check();
+  await section.getByRole('button', { name: 'Comparar 2/3' }).click();
+  const compare = page.getByRole('dialog', { name: 'Comparar tipsters' });
+  await expect(compare.getByRole('heading', { name: 'Histórico dos tipsters' })).toBeVisible();
+  await expect(compare.getByLabel('Evolução do resultado em unidades')).toBeVisible();
+  await expect(compare.getByText('Sinais com decisão', { exact: true })).toHaveCount(2);
+  await compare.getByText('Motivos das recusas').first().click();
+  await expect(compare.getByText('Liquidez insuficiente · 1').first()).toBeVisible();
+  await compare.getByRole('button', { name: 'Fechar janela' }).click();
+
+  const row = section.getByRole('row', { name: /Perfil Alpha/ });
+  await expect(row.getByRole('link', { name: 'Simular' })).toHaveAttribute(
+    'href',
+    '#pm-simulation?wallet=' + wallet,
+  );
+  await row.getByRole('button', { name: 'Acompanhar', exact: true }).click();
+  await expect(row.getByRole('button', { name: 'Deixar de acompanhar' })).toBeVisible();
+  expect(updates).toEqual([{ proxyWallet: wallet, tipsPaused: true }]);
+  await row.getByRole('button', { name: 'Ativar cópia' }).click();
+  expect(updates).toHaveLength(1);
+  await page.getByRole('dialog').getByRole('button', { name: 'Confirmar ativação' }).click();
+  await expect(row.getByRole('button', { name: 'Pausar cópia' })).toBeVisible();
+  expect(updates.at(-1)).toEqual({ active: true });
+
+  const newWallet = '0x' + 'c'.repeat(40);
+  await section
+    .getByRole('searchbox', { name: 'Nome ou carteira do tipster' })
+    .fill(newWallet.toUpperCase());
+  await section.getByRole('button', { name: 'Buscar', exact: true }).click();
+  await section.getByRole('button', { name: 'Solicitar análise da carteira' }).click();
+  await expect(section.getByRole('status')).toContainText('Análise solicitada');
+  expect(lookups).toEqual([{ wallet: newWallet }]);
 });

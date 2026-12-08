@@ -1,0 +1,859 @@
+import { useState, type FormEvent } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import {
+  polymarketFavoriteCreatedSchema,
+  polymarketFavoriteRemovedSchema,
+  recommendationComparisonSchema,
+  recommendationCopySchema,
+  recommendationDays,
+  recommendationListSchema,
+  recommendationLookupResultSchema,
+  type RecommendationFilters,
+  type RecommendationItem,
+  type RecommendationListQuery,
+} from '@stakeframe/shared';
+import { Button } from '../components/ui/button.js';
+import { Dialog } from '../components/ui/dialog.js';
+import { LoadingStatus } from '../components/ui/loading-status.js';
+import { request } from './api.js';
+import { useSavedFilter } from './saved-filter.js';
+import './polymarket-recommendations.css';
+
+const url = '/api/v1/polymarket/recommendations';
+const favoritesUrl = '/api/v1/polymarket/favorites';
+const categories = [
+  ['OVERALL', 'Todos'],
+  ['SPORTS', 'Esportes'],
+  ['ESPORTS', 'E-sports'],
+] as const;
+const views = [
+  ['eligible', 'Recomendados'],
+  ['all', 'Explorar perfis'],
+  ['following', 'Acompanhados'],
+] as const;
+const sorts = [
+  ['consistency', 'Consistência'],
+  ['units', 'Saldo em unidades'],
+  ['roi', 'ROI'],
+  ['profit', 'Lucro'],
+  ['drawdown', 'Menor queda'],
+  ['concentration', 'Menor concentração'],
+  ['positions', 'Posições encerradas'],
+  ['activity', 'Atividade recente'],
+] as const;
+const coverageLabels = {
+  complete: 'Histórico completo',
+  partial: 'Histórico parcial',
+  failed: 'Atualização falhou',
+  pending: 'Aguardando coleta',
+};
+const initial = {
+  category: 'OVERALL',
+  days: 30,
+  sport: '',
+  league: '',
+  market: '',
+  view: 'eligible',
+  sort: 'consistency',
+  minPositions: 20,
+  activeDays: 0,
+  limit: 30,
+} satisfies Omit<RecommendationListQuery, 'q' | 'page'>;
+const units = new Intl.NumberFormat('pt-BR', {
+  maximumFractionDigits: 2,
+  signDisplay: 'exceptZero',
+});
+const decimal = new Intl.NumberFormat('pt-BR', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+const integer = new Intl.NumberFormat('pt-BR');
+const usd = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' });
+const percent = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFractionDigits: 1 });
+const date = new Intl.DateTimeFormat('pt-BR', {
+  dateStyle: 'short',
+  timeZone: 'America/Sao_Paulo',
+});
+const dateTime = new Intl.DateTimeFormat('pt-BR', {
+  dateStyle: 'short',
+  timeStyle: 'short',
+  timeZone: 'America/Sao_Paulo',
+});
+const chartDay = new Intl.DateTimeFormat('pt-BR', {
+  day: '2-digit',
+  month: '2-digit',
+  timeZone: 'UTC',
+});
+const lineColors = ['#bdf52d', '#64bbff', '#ffbd66'];
+const unit = (value: number | undefined) =>
+  value === undefined ? '—' : units.format(value) + ' U';
+const ratio = (value: number | null | undefined) => (value == null ? '—' : percent.format(value));
+const money = (value: number | null | undefined) => (value == null ? '—' : usd.format(value));
+const odd = (value: number | null) => (value === null ? '—' : decimal.format(value));
+
+function profileName(row: RecommendationItem) {
+  return row.name.trim().replace(/^@+/, '') || row.wallet.slice(0, 8) + '…' + row.wallet.slice(-4);
+}
+
+function searchParams(filters: object) {
+  return new URLSearchParams(Object.entries(filters).map(([key, value]) => [key, String(value)]));
+}
+
+function Choice({
+  label,
+  value,
+  choices,
+  change,
+}: {
+  label: string;
+  value: string;
+  choices: { value: string; label: string }[];
+  change: (value: string) => void;
+}) {
+  return (
+    <label>
+      {label}
+      <select value={value} onChange={(event) => change(event.target.value)}>
+        <option value="">Todas</option>
+        {choices.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function ProfileIdentity({ row }: { row: RecommendationItem }) {
+  return (
+    <div className="recommendation-identity">
+      <a href={'#/polymarket/tipster/' + row.wallet} title={row.wallet}>
+        {profileName(row)}
+      </a>
+      <small className={'recommendation-coverage is-' + row.coverage}>
+        {coverageLabels[row.coverage]}
+      </small>
+      {row.updatedAt && (
+        <time dateTime={row.updatedAt}>Atualizado {dateTime.format(new Date(row.updatedAt))}</time>
+      )}
+      {row.coverage === 'partial' && row.coveredFrom !== null && (
+        <small>Posição mais antiga coletada {date.format(row.coveredFrom * 1000)}</small>
+      )}
+    </div>
+  );
+}
+
+function CompareProfiles({
+  selection,
+  filters,
+}: {
+  selection: RecommendationItem[];
+  filters: RecommendationFilters;
+}) {
+  const wallets = selection.map((row) => row.wallet).join(',');
+  const query = useQuery({
+    queryKey: ['polymarket', 'recommendation-compare', filters, wallets],
+    queryFn: ({ signal }) =>
+      request(
+        url + '/compare?' + searchParams({ ...filters, wallets }),
+        recommendationComparisonSchema,
+        { signal },
+      ),
+  });
+  if (query.isPending) return <LoadingStatus>Carregando comparação…</LoadingStatus>;
+  if (query.isError)
+    return (
+      <div className="notice warning" role="alert">
+        <span>Não foi possível carregar a comparação.</span>
+        <Button variant="secondary" onClick={() => void query.refetch()}>
+          Tentar novamente
+        </Button>
+      </div>
+    );
+  const rows = query.data.items;
+  const curves = rows.map((row) => row.metrics?.curve ?? []);
+  const dates = [...new Set(curves.flatMap((curve) => curve.map(({ at }) => at)))].sort(
+    (a, b) => a - b,
+  );
+  const points = dates.map((at) => ({
+    at,
+    ...Object.fromEntries(
+      curves.map((curve, i) => [
+        rows[i]!.wallet,
+        curve.findLast((point) => point.at <= at)?.units ?? null,
+      ]),
+    ),
+  }));
+  return (
+    <div className="recommendation-comparison">
+      <h3>Histórico dos tipsters</h3>
+      {points.length > 1 && (
+        <div className="recommendation-chart" aria-label="Evolução do resultado em unidades">
+          <ResponsiveContainer width="100%" height={230}>
+            <LineChart data={points} margin={{ top: 10, right: 12, left: 4, bottom: 4 }}>
+              <CartesianGrid vertical={false} stroke="#373a3f" />
+              <XAxis
+                dataKey="at"
+                tickFormatter={(value: number) => chartDay.format(value * 1000)}
+              />
+              <YAxis tickFormatter={(value: number) => unit(value)} width={70} />
+              <Tooltip
+                labelFormatter={(value) =>
+                  typeof value === 'number' ? chartDay.format(value * 1000) : ''
+                }
+                formatter={(value) => (typeof value === 'number' ? unit(value) : '—')}
+                contentStyle={{ background: '#15171b', borderColor: '#393d45', color: '#f5f5f5' }}
+              />
+              <Legend />
+              {rows.map((row, index) => (
+                <Line
+                  key={row.wallet}
+                  dataKey={row.wallet}
+                  name={profileName(row)}
+                  stroke={lineColors[index % lineColors.length]!}
+                  strokeWidth={2}
+                  dot={false}
+                  type="linear"
+                />
+              ))}
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
+      )}
+      <div className="recommendation-comparison-grid">
+        {rows.map((row) => (
+          <article className="recommendation-detail" key={row.wallet}>
+            <ProfileIdentity row={row} />
+            <dl>
+              <div>
+                <dt>Posições encerradas</dt>
+                <dd>{row.metrics?.positions ?? '—'}</dd>
+              </div>
+              <div>
+                <dt>ROI realizado</dt>
+                <dd>{ratio(row.metrics?.roi)}</dd>
+              </div>
+              <div>
+                <dt>Resultado em unidades</dt>
+                <dd>{unit(row.metrics?.units)}</dd>
+              </div>
+              <div>
+                <dt>Lucro realizado</dt>
+                <dd>{money(row.metrics?.profit)}</dd>
+              </div>
+              <div>
+                <dt>Investido nas posições</dt>
+                <dd>{money(row.metrics?.invested)}</dd>
+              </div>
+              <div>
+                <dt>Pior queda</dt>
+                <dd>{unit(row.metrics?.drawdown)}</dd>
+              </div>
+              <div>
+                <dt>Semanas positivas</dt>
+                <dd>
+                  {row.metrics ? row.metrics.positiveWeeks + '/' + row.metrics.activeWeeks : '—'}
+                </dd>
+              </div>
+              <div>
+                <dt>Maior ganho / ganhos brutos</dt>
+                <dd>{ratio(row.metrics?.bestShare)}</dd>
+              </div>
+            </dl>
+            <h4>Cópia do seu bot</h4>
+            <dl>
+              <div>
+                <dt>Sinais com decisão</dt>
+                <dd>{row.bot.signals}</dd>
+              </div>
+              <div>
+                <dt>Confirmadas</dt>
+                <dd>
+                  {row.bot.confirmed} ·{' '}
+                  {ratio(row.bot.signals ? row.bot.confirmed / row.bot.signals : null)}
+                </dd>
+              </div>
+              <div>
+                <dt>Recusadas</dt>
+                <dd>{row.bot.rejected}</dd>
+              </div>
+              <div>
+                <dt>Odd média do tipster</dt>
+                <dd>{odd(row.bot.meanSignalOdd)}</dd>
+              </div>
+              <div>
+                <dt>Odd média executada</dt>
+                <dd>{odd(row.bot.meanExecutedOdd)}</dd>
+              </div>
+              <div>
+                <dt>Diferença média de odd</dt>
+                <dd>
+                  {odd(row.bot.meanOddChange)} · {row.bot.oddsSamples} pares
+                </dd>
+              </div>
+              <div>
+                <dt>Atraso médio</dt>
+                <dd>
+                  {row.bot.meanLatencySeconds === null
+                    ? '—'
+                    : decimal.format(row.bot.meanLatencySeconds) + ' s · ' + row.bot.latencySamples}
+                </dd>
+              </div>
+              <div>
+                <dt>Taxas de entrada conhecidas</dt>
+                <dd>
+                  {money(row.bot.knownEntryFees)} · {row.bot.feeSamples} entradas
+                </dd>
+              </div>
+              <div>
+                <dt>Resultado líquido</dt>
+                <dd>
+                  {money(row.bot.realizedPnl)} · {row.bot.realizedCount} encerradas
+                </dd>
+              </div>
+            </dl>
+            {row.bot.reasons.length > 0 && (
+              <details>
+                <summary>Motivos das recusas</summary>
+                <ul>
+                  {row.bot.reasons.map(({ reason, count }) => (
+                    <li key={reason}>
+                      {reason} · {count}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </article>
+        ))}
+      </div>
+      <p className="panel-footnote">
+        A taxa de execução usa os sinais com decisão registrada pelo bot. Os recortes usam os
+        mercados identificados. O resultado usa as posições encerradas no período e as taxas
+        conhecidas.
+      </p>
+    </div>
+  );
+}
+
+type Change = { row: RecommendationItem; action: 'follow' | 'remove' | 'activate' | 'pause' };
+
+export default function PolymarketRecommendationsPage() {
+  const client = useQueryClient();
+  const [settings, setSettings] = useSavedFilter<Omit<RecommendationListQuery, 'q' | 'page'>>(
+    'pm-recommendations.workspace',
+    initial,
+  );
+  const [draft, setDraft] = useState('');
+  const [q, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [selection, setSelection] = useState<RecommendationItem[]>([]);
+  const [compareOpen, setCompareOpen] = useState(false);
+  const [confirm, setConfirm] = useState<RecommendationItem | null>(null);
+  const [feedback, setFeedback] = useState('');
+  const { category, days, sport, league, market } = settings;
+  const filters = { category, days, sport, league, market };
+  const params = searchParams({ ...settings, q, page }).toString();
+  const query = useQuery({
+    queryKey: ['polymarket', 'recommendations', params],
+    queryFn: ({ signal }) => request(url + '?' + params, recommendationListSchema, { signal }),
+    refetchInterval: (result) => (result.state.data?.coverage.pending ? 20_000 : 60_000),
+    staleTime: 15_000,
+  });
+  const favorites = useMutation({
+    mutationFn: async ({ row, action }: Change) => {
+      if (action === 'follow') {
+        await request(favoritesUrl, polymarketFavoriteCreatedSchema, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ proxyWallet: row.wallet, tipsPaused: true }),
+        });
+      } else if (action === 'remove') {
+        await request(favoritesUrl + '/' + row.wallet, polymarketFavoriteRemovedSchema, {
+          method: 'DELETE',
+        });
+      } else {
+        await request(url + '/' + row.wallet + '/copy', recommendationCopySchema, {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ active: action === 'activate' }),
+        });
+      }
+    },
+    onMutate: () => setFeedback(''),
+    onSuccess: async (_result, { action }) => {
+      const labels = {
+        follow: 'Perfil salvo para acompanhar.',
+        remove: 'Acompanhamento removido.',
+        activate: 'Cópia ativada para novos sinais.',
+        pause: 'Cópia pausada.',
+      };
+      setFeedback(labels[action]);
+      setConfirm(null);
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['polymarket', 'recommendations'] }),
+        client.invalidateQueries({ queryKey: ['polymarket', 'recommendation-compare'] }),
+        client.invalidateQueries({ queryKey: ['polymarket', 'favorites'] }),
+      ]);
+    },
+  });
+  const lookup = useMutation({
+    mutationFn: (wallet: string) =>
+      request(url + '/lookup', recommendationLookupResultSchema, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ wallet }),
+      }),
+    onSuccess: async (data) => {
+      setFeedback(
+        data.queued
+          ? 'Análise solicitada. A coleta será exibida nesta lista.'
+          : 'A análise já está na fila ou foi consultada recentemente.',
+      );
+      await client.invalidateQueries({ queryKey: ['polymarket', 'recommendations'] });
+    },
+  });
+
+  function apply(next: Partial<typeof settings>) {
+    setPage(1);
+    setSettings((current) => ({ ...current, ...next }));
+  }
+
+  function search(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const term = draft.trim().replace(/^@+/, '').toLowerCase();
+    setQuery(term);
+    if (term) apply({ view: 'all', minPositions: 0, activeDays: 0 });
+    else setPage(1);
+    setFeedback('');
+  }
+
+  function select(row: RecommendationItem) {
+    setSelection((previous) =>
+      previous.some((item) => item.wallet === row.wallet)
+        ? previous.filter((item) => item.wallet !== row.wallet)
+        : previous.length < 3
+          ? [...previous, row]
+          : previous,
+    );
+  }
+
+  const data = query.data;
+  const rows = data?.items ?? [];
+  const opts = data?.options;
+  const pageCount = Math.max(1, Math.ceil((data?.total ?? 0) / settings.limit));
+  const exact = /^0x[0-9a-f]{40}$/.test(q);
+  const showLookup =
+    exact && query.isSuccess && (!rows.length || rows.some((row) => row.coverage !== 'complete'));
+  return (
+    <section className="panel recommendations-workspace" aria-labelledby="pm-recommendations-title">
+      <div className="section-heading">
+        <div>
+          <h2 id="pm-recommendations-title">Tipsters para acompanhar</h2>
+          <p>Encontre perfis, compare resultados e consulte o histórico de execução do seu bot.</p>
+        </div>
+      </div>
+
+      <div className="recommendation-toolbar">
+        <div className="global-filter-group" role="group" aria-label="Lista de tipsters">
+          {views.map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              className={'global-chip' + (settings.view === value ? ' is-active' : '')}
+              aria-pressed={settings.view === value}
+              onClick={() => apply({ view: value, minPositions: value === 'eligible' ? 20 : 0 })}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <form className="recommendation-search" onSubmit={search}>
+          <label htmlFor="pm-recommendation-search" className="sr-only">
+            Nome ou carteira do tipster
+          </label>
+          <input
+            id="pm-recommendation-search"
+            type="search"
+            maxLength={100}
+            value={draft}
+            placeholder="Nome ou carteira"
+            onChange={(event) => setDraft(event.target.value)}
+          />
+          <Button variant="secondary" type="submit">
+            Buscar
+          </Button>
+        </form>
+      </div>
+
+      <div className="recommendation-toolbar">
+        <div className="global-filter-group" role="group" aria-label="Categoria das recomendações">
+          {categories.map(([value, label]) => (
+            <button
+              key={value}
+              type="button"
+              className={'global-chip' + (category === value ? ' is-active' : '')}
+              aria-pressed={category === value}
+              onClick={() => apply({ category: value, sport: '', league: '', market: '' })}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="global-filter-group" role="group" aria-label="Período da comparação">
+          {recommendationDays.map((value) => (
+            <button
+              key={value}
+              type="button"
+              className={'global-chip' + (days === value ? ' is-active' : '')}
+              aria-pressed={days === value}
+              onClick={() => apply({ days: value })}
+            >
+              {value} dias
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="recommendation-filters">
+        <Choice
+          label="Modalidade"
+          value={sport}
+          choices={opts?.sports ?? []}
+          change={(value) => apply({ sport: value, league: '', market: '' })}
+        />
+        <Choice
+          label="Liga"
+          value={league}
+          choices={opts?.leagues ?? []}
+          change={(value) => apply({ league: value, market: '' })}
+        />
+        <Choice
+          label="Tipo de mercado"
+          value={market}
+          choices={opts?.markets ?? []}
+          change={(value) => apply({ market: value })}
+        />
+        <label>
+          Mínimo de posições
+          <select
+            value={settings.minPositions}
+            onChange={(event) => apply({ minPositions: Number(event.target.value) })}
+          >
+            {[0, 20, 50, 100, 250].map((value) => (
+              <option key={value} value={value}>
+                {value || 'Qualquer'}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Última atividade
+          <select
+            value={settings.activeDays}
+            onChange={(event) => apply({ activeDays: Number(event.target.value) })}
+          >
+            <option value={0}>Qualquer data</option>
+            {[3, 7, 14, 30].map((value) => (
+              <option key={value} value={value}>
+                Até {value} dias
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Ordenar por
+          <select
+            value={settings.sort}
+            onChange={(event) => apply({ sort: event.target.value as typeof settings.sort })}
+          >
+            {sorts.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      {data && (
+        <div className="recommendation-data">
+          <span>{integer.format(data.total)} perfis no recorte</span>
+          <details>
+            <summary>Cobertura da coleta</summary>
+            <p>
+              {integer.format(data.coverage.candidates)} carteiras no catálogo ·{' '}
+              {integer.format(data.coverage.complete)} completas ·{' '}
+              {integer.format(data.coverage.partial)} parciais ·{' '}
+              {integer.format(data.coverage.pending)} aguardando ·{' '}
+              {integer.format(data.coverage.failed)} com falha.
+            </p>
+            {data.coverage.lastUpdate && (
+              <p>Última coleta em {dateTime.format(new Date(data.coverage.lastUpdate))}.</p>
+            )}
+            <p>
+              O resultado em unidades soma o retorno líquido por 1 U de cada posição. A ordem de
+              consistência usa a proporção de semanas positivas ajustada pelo tamanho da amostra,
+              seguida da pior queda e das unidades.
+            </p>
+          </details>
+        </div>
+      )}
+      {feedback && (
+        <p role="status" className="recommendation-feedback">
+          {feedback}
+        </p>
+      )}
+      {query.isPending && <LoadingStatus>Carregando históricos…</LoadingStatus>}
+      {query.isError && (
+        <div className="notice warning" role="alert">
+          <span>Não foi possível carregar os históricos.</span>
+          <Button variant="secondary" onClick={() => void query.refetch()}>
+            Tentar novamente
+          </Button>
+        </div>
+      )}
+      {favorites.isError && !confirm && (
+        <p role="alert">Não foi possível atualizar o acompanhamento.</p>
+      )}
+      {lookup.isError && <p role="alert">Não foi possível solicitar a análise desta carteira.</p>}
+      {query.isSuccess && !rows.length && (
+        <p className="recommendation-empty">
+          {exact
+            ? 'Carteira sem resultados para este recorte.'
+            : 'Nenhum tipster atende aos filtros selecionados.'}
+        </p>
+      )}
+      {showLookup && (
+        <Button variant="secondary" disabled={lookup.isPending} onClick={() => lookup.mutate(q)}>
+          {lookup.isPending ? 'Solicitando…' : 'Solicitar análise da carteira'}
+        </Button>
+      )}
+
+      {selection.length > 0 && (
+        <div className="recommendation-selection">
+          <div aria-label="Tipsters selecionados">
+            {selection.map((row) => (
+              <Button
+                key={row.wallet}
+                variant="secondary"
+                size="small"
+                onClick={() => select(row)}
+                aria-label={'Remover ' + profileName(row) + ' da comparação'}
+              >
+                {profileName(row)} ×
+              </Button>
+            ))}
+          </div>
+          <Button onClick={() => setCompareOpen(true)}>Comparar {selection.length}/3</Button>
+        </div>
+      )}
+
+      {rows.length > 0 && (
+        <div
+          className="recommendation-table-scroll"
+          role="region"
+          aria-label="Resultados de recomendações"
+          tabIndex={0}
+        >
+          <table className="product-table recommendation-table">
+            <thead>
+              <tr>
+                <th scope="col">Tipster</th>
+                <th scope="col">Posições</th>
+                <th scope="col">ROI</th>
+                <th scope="col">Unidades</th>
+                <th scope="col">Lucro</th>
+                <th scope="col">Semanas +</th>
+                <th scope="col">Pior queda</th>
+                <th scope="col">Última atividade</th>
+                <th scope="col">Ações</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((row) => {
+                const selected = selection.some((item) => item.wallet === row.wallet);
+                const metrics = row.metrics;
+                return (
+                  <tr key={row.wallet}>
+                    <td>
+                      <div className="recommendation-trader">
+                        <input
+                          type="checkbox"
+                          checked={selected}
+                          disabled={!selected && selection.length >= 3}
+                          aria-label={'Comparar ' + profileName(row)}
+                          onChange={() => select(row)}
+                        />
+                        <ProfileIdentity row={row} />
+                      </div>
+                    </td>
+                    <td>{metrics?.positions ?? '—'}</td>
+                    <td>{ratio(metrics?.roi)}</td>
+                    <td
+                      className={
+                        metrics && metrics.units !== 0
+                          ? metrics.units > 0
+                            ? 'pm-gain'
+                            : 'pm-loss'
+                          : ''
+                      }
+                    >
+                      {unit(metrics?.units)}
+                    </td>
+                    <td>{money(metrics?.profit)}</td>
+                    <td>{metrics ? metrics.positiveWeeks + '/' + metrics.activeWeeks : '—'}</td>
+                    <td>{unit(metrics?.drawdown)}</td>
+                    <td>
+                      {metrics?.lastActivity ? date.format(metrics.lastActivity * 1000) : '—'}
+                    </td>
+                    <td>
+                      <div className="recommendation-actions">
+                        {!row.following && (
+                          <Button
+                            size="small"
+                            variant="secondary"
+                            disabled={favorites.isPending}
+                            onClick={() => favorites.mutate({ row, action: 'follow' })}
+                          >
+                            Acompanhar
+                          </Button>
+                        )}
+                        {row.following && !row.copying && (
+                          <Button
+                            size="small"
+                            variant="ghost"
+                            disabled={favorites.isPending}
+                            onClick={() => favorites.mutate({ row, action: 'remove' })}
+                          >
+                            Deixar de acompanhar
+                          </Button>
+                        )}
+                        <a
+                          className="ui-button ui-button-ghost ui-button-small"
+                          href={'#pm-simulation?wallet=' + row.wallet}
+                        >
+                          Simular
+                        </a>
+                        {row.copying ? (
+                          <Button
+                            size="small"
+                            variant="secondary"
+                            disabled={favorites.isPending}
+                            onClick={() => favorites.mutate({ row, action: 'pause' })}
+                          >
+                            Pausar cópia
+                          </Button>
+                        ) : (
+                          <Button
+                            size="small"
+                            variant="secondary"
+                            disabled={favorites.isPending}
+                            onClick={() => {
+                              favorites.reset();
+                              setConfirm(row);
+                            }}
+                          >
+                            Ativar cópia
+                          </Button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {data && data.total > 0 && (
+        <nav className="recommendation-pagination" aria-label="Paginação de tipsters">
+          <label>
+            Por página
+            <select
+              value={settings.limit}
+              onChange={(event) => apply({ limit: Number(event.target.value) })}
+            >
+              {[30, 50, 100].map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+            </select>
+          </label>
+          <span>
+            Página {page} de {pageCount}
+          </span>
+          <Button
+            variant="secondary"
+            size="small"
+            disabled={page <= 1}
+            onClick={() => setPage((current) => current - 1)}
+          >
+            Anterior
+          </Button>
+          <Button
+            variant="secondary"
+            size="small"
+            disabled={page >= pageCount}
+            onClick={() => setPage((current) => current + 1)}
+          >
+            Próxima
+          </Button>
+        </nav>
+      )}
+
+      {compareOpen && (
+        <Dialog
+          title="Comparar tipsters"
+          description={days + ' dias · Histórico e execução real'}
+          open
+          onClose={() => setCompareOpen(false)}
+        >
+          <CompareProfiles selection={selection} filters={filters} />
+        </Dialog>
+      )}
+      {confirm && (
+        <Dialog
+          title={'Ativar cópia de ' + profileName(confirm)}
+          description="Se o modo real estiver ativo, novos sinais desse tipster poderão gerar ordens usando as regras do bot."
+          open
+          onClose={() => {
+            if (!favorites.isPending) setConfirm(null);
+          }}
+        >
+          <p className="recommendation-confirm-wallet">{confirm.wallet}</p>
+          {favorites.isError && (
+            <p role="alert">Não foi possível ativar a cópia. Tente novamente.</p>
+          )}
+          <div className="recommendation-actions">
+            <Button
+              variant="secondary"
+              disabled={favorites.isPending}
+              onClick={() => setConfirm(null)}
+            >
+              Cancelar
+            </Button>
+            <Button
+              disabled={favorites.isPending}
+              onClick={() => favorites.mutate({ row: confirm, action: 'activate' })}
+            >
+              Confirmar ativação
+            </Button>
+          </div>
+        </Dialog>
+      )}
+    </section>
+  );
+}

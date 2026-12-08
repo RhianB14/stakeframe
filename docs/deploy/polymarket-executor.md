@@ -54,6 +54,11 @@ tentativas e aponte `POLYMARKET_ORDER_JOURNAL` para ele. Preserve esse registro
 entre reinícios. Use `polymarket-executor-preflight.mjs` para conferir a
 autenticação na VPS antes de ativar no painel.
 
+A ampliação de **Recomendações** usa a migração 0042 e grava o instante em que
+a cópia é ativada para cada tipster. Instale o motor compilado do mesmo commit
+na VPS do executor antes de publicar o botão **Ativar cópia**. O motor usa esse
+instante para selecionar os sinais que podem abrir entradas.
+
 Publique a API com o contrato de sincronização da banca antes de atualizar o
 bundle do executor. Com um saldo inicial registrado, o executor consulta os
 depósitos e saques da carteira a cada minuto, inclusive com o modo real
