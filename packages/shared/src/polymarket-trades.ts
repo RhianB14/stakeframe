@@ -104,6 +104,14 @@ const paperSnapshot = z.object({
           received: amount.optional(),
           marketResolvedAt: z.number().optional(),
           closeOrderId: z.string().optional(),
+          manualSales: z
+            .array(
+              z.object({
+                transactionHash: z.string().regex(/^0x[\da-f]{64}$/i),
+                at: z.number().int().nonnegative(),
+              }),
+            )
+            .optional(),
           redemptionTx: z
             .string()
             .regex(/^0x[\da-f]{64}$/i)

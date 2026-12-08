@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { relayerApiKey } from '@polymarket/client';
 import { syncBankrollMovements } from './polymarket-executor-bankroll.mjs';
+import { reconcileManualSales } from './polymarket-executor-manual-sales.mjs';
 import { redeemWinningEntries } from './polymarket-executor-redemption.mjs';
 import { listMarketOrderAttempts } from './polymarket-executor-orders.mjs';
 import { executeCopyIntent, reconcileCopyIntent } from './polymarket-executor-copy.mjs';
@@ -26,6 +27,8 @@ export async function createTradingExecutor(credentialFile, journal) {
   const client = await connectTradingWallet(credentialFile);
   let redemptionClient;
   let nextRedemptionCheck = 0;
+  let nextManualSalesCheck = 0;
+  let orderAttempts = [];
   const firstEligible = new Map();
   const redemptionLogAt = new Map();
   function observeRedemption(code) {
@@ -39,6 +42,12 @@ export async function createTradingExecutor(credentialFile, journal) {
   return {
     balances: (checkedAt) => readTradingBalances(client, { checkedAt }),
     syncBankroll: (bankroll, window) => syncBankrollMovements(client, bankroll, window),
+    async reconcileManualSales(entries, pendingSales) {
+      const now = Date.now();
+      if (now < nextManualSalesCheck || !entries.some((entry) => entry.pnl === undefined)) return;
+      nextManualSalesCheck = now + 20_000;
+      await reconcileManualSales(client, entries, pendingSales, orderAttempts);
+    },
     async redeem(entries) {
       const now = Date.now();
       if (now < nextRedemptionCheck || !entries.some((entry) => entry.pnl === undefined)) return;
@@ -85,7 +94,8 @@ export async function createTradingExecutor(credentialFile, journal) {
       };
     },
     async *recover(entries) {
-      for (const { intent, attempt } of await listMarketOrderAttempts(client, journal)) {
+      orderAttempts = await listMarketOrderAttempts(client, journal);
+      for (const { intent, attempt } of orderAttempts) {
         const entry = entries.find((row) => row.id === intent.entry?.id);
         if (
           intent.side === 'buy'
@@ -129,18 +139,15 @@ export async function copyPositions({
 }) {
   const real = state.real ?? { requestedAt: null, entries: [] };
   const entries = real.entries.map((entry) => ({ ...entry }));
-  try {
-    await executor.redeem?.(entries);
-  } catch {
-    console.warn('ERRO_NO_RESGATE_POLYMARKET');
-  }
   const pendingAssets = new Set();
+  const pendingSales = new Set();
   const pendingBuys = [];
   for await (const { intent, result } of executor.recover?.(entries) ?? []) {
     if (result.status === 'pending-reconciliation') {
       pendingAssets.add(intent.assetId.toLowerCase());
       if (intent.side === 'buy' && intent.entry)
         pendingBuys.push({ ...intent.entry, stake: intent.amount });
+      if (intent.side === 'sell') pendingSales.add(intent.assetId.toLowerCase());
       continue;
     }
     if (result.status !== 'confirmed') continue;
@@ -150,6 +157,17 @@ export async function copyPositions({
       const entry = entries.find((row) => row.id === intent.entry?.id);
       if (entry) applySale(entry, result);
     }
+  }
+
+  try {
+    await executor.reconcileManualSales?.(entries, pendingSales);
+  } catch {
+    console.warn('ERRO_NA_CONCILIACAO_DE_VENDAS_MANUAIS_POLYMARKET');
+  }
+  try {
+    await executor.redeem?.(entries);
+  } catch {
+    console.warn('ERRO_NO_RESGATE_POLYMARKET');
   }
 
   for (const entry of entries) {

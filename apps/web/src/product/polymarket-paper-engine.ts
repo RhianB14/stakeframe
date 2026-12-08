@@ -73,6 +73,7 @@ export type State = {
       received?: number;
       marketResolvedAt?: number;
       closeOrderId?: string;
+      manualSales?: { transactionHash: string; at: number }[];
       redemptionTx?: string;
     })[];
   };

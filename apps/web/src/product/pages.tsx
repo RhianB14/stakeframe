@@ -1239,7 +1239,9 @@ export function BetsPage({
                     status: row.redemptionTx
                       ? 'Prêmio resgatado'
                       : row.pnl !== undefined
-                        ? 'Cashout'
+                        ? row.manualSales?.length && !row.closeOrderId
+                          ? 'Cashout manual'
+                          : 'Cashout'
                         : row.marketResolvedAt !== undefined
                           ? 'Aguardando liquidação'
                           : row.exit?.filled

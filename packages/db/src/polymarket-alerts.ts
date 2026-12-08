@@ -160,10 +160,15 @@ export function createPolymarketAlertsService(database: Database) {
           };
         }
         if (!fromExecutor && state.real) {
+          type RealState = NonNullable<PolymarketPaperStateUpdate['state']['real']>;
           const snapshot = await client.query<{
-            balances: NonNullable<PolymarketPaperStateUpdate['state']['real']>['balances'] | null;
+            balances: RealState['balances'] | null;
+            executor_entries: RealState['entries'] | null;
           }>(
-            `select polymarket_paper_state#>'{state,real,balances}' as balances
+            `select polymarket_paper_state#>'{state,real,balances}' as balances,
+                    case when exists (
+                      select 1 from integration.polymarket_paper_executor where user_id=$1
+                    ) then polymarket_paper_state#>'{state,real,entries}' end as executor_entries
                from core.onboarding_state
               where user_id=$1 and organization_id=$2
                 and coalesce((polymarket_paper_state->>'revision')::integer, 0)=$3`,
@@ -171,8 +176,9 @@ export function createPolymarketAlertsService(database: Database) {
           );
           state.real = { ...state.real };
           delete state.real.balances;
-          const balances = snapshot.rows[0]?.balances;
+          const { balances, executor_entries: entries } = snapshot.rows[0] ?? {};
           if (balances) state.real.balances = balances;
+          if (entries) state.real.entries = entries;
         }
         const written = await client.query(
           `insert into core.onboarding_state (user_id, organization_id, polymarket_paper_state)
