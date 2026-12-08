@@ -149,3 +149,104 @@ it('reconciles immediately after order recovery while paused and before redempti
   expect(original.pnl).toBeUndefined();
   expect(execute).not.toHaveBeenCalled();
 });
+
+it('closes only zero-payout positions after counting an earlier partial sale, even while paused', async () => {
+  const losing = { ...entry('lost', 10), marketResolvedAt: at + 1 };
+  const otherLoss = entry('also-lost', 10, at, '43');
+  const winner = entry('winner', 10, at, '44');
+  const splitPayout = entry('split', 10, at, '45');
+  const resolvedAt = at + 4000;
+  const executor = {
+    execute: vi.fn(),
+    reconcileManualSales: (positions: Entry[], pendingSales: Set<string>) =>
+      reconcileManualSales(client, positions, pendingSales, [], {
+        listActivity: () => pages([sale('e', 4, 2, at + 2000)]),
+      }),
+  };
+  const state = {
+    settings: { telegramEntry: 0 },
+    startedAt: null,
+    entries: [],
+    real: { requestedAt: null, entries: [losing, otherLoss, winner, splitPayout] },
+  };
+  const options = {
+    executor,
+    trades: [],
+    profiles: new Map(),
+    resolutions: new Map(
+      [
+        ['42', 0],
+        ['43', 0],
+        ['44', 1],
+        ['45', 0.5],
+      ].map(([token, payout]) => [
+        token,
+        { payout, resolvedAt: new Date(resolvedAt).toISOString() },
+      ]),
+    ),
+    allowBuy: false,
+  };
+  const updated = await copyPositions({ ...options, state });
+  expect(updated.real.entries).toMatchObject([
+    { resolvedLoss: true, received: 2, pnl: -3, settledAt: resolvedAt, marketResolvedAt: at + 1 },
+    { resolvedLoss: true, received: 0, pnl: -5, settledAt: resolvedAt },
+    { orderId: 'winner', marketResolvedAt: expect.any(Number) },
+    { orderId: 'split', marketResolvedAt: expect.any(Number) },
+  ]);
+  expect(updated.real.entries.slice(2).map((row: Entry) => row.pnl)).toEqual([
+    undefined,
+    undefined,
+  ]);
+  const parsed = polymarketPaperStateSchema.parse({ revision: 1, state: updated }).state!;
+  expect(
+    paperTelegramMessages(parsed, Date.now()).filter((message) =>
+      message.text.includes('Aposta perdida'),
+    ),
+  ).toHaveLength(2);
+  const again = await copyPositions({ ...options, state: updated });
+  expect(again.real.entries).toEqual(updated.real.entries);
+  expect(executor.execute).not.toHaveBeenCalled();
+});
+
+it('waits for a wallet check and keeps a pending sale isolated from other losses', async () => {
+  const rows = [entry('pending', 10), entry('clear', 10, at, '43')];
+  const check = vi
+    .fn()
+    .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce(new Set(['43']));
+  const execute = vi.fn();
+  const confirmResolvedLosses = vi.fn(async () => new Set(['43']));
+  const executor = {
+    execute,
+    reconcileManualSales: check,
+    confirmResolvedLosses,
+    recover: async function* () {
+      yield {
+        intent: { side: 'sell', assetId: '42', entry: { id: 'pending' } },
+        result: { status: 'pending-reconciliation' },
+      };
+    },
+  };
+  const options = {
+    executor,
+    trades: [],
+    profiles: new Map(),
+    resolutions: new Map([['42', { payout: 0 }]]),
+    allowBuy: false,
+  };
+  const first = await copyPositions({
+    ...options,
+    state: {
+      settings: {},
+      startedAt: null,
+      entries: [],
+      real: { requestedAt: null, entries: rows },
+    },
+  });
+  expect(first.real.entries.map((row: Entry) => row.pnl)).toEqual([undefined, undefined]);
+  const second = await copyPositions({ ...options, state: first });
+  expect(check).toHaveBeenLastCalledWith(expect.any(Array), new Set(['42']));
+  expect(confirmResolvedLosses.mock.calls).toEqual([[['43']]]);
+  expect(second.real.entries.map((row: Entry) => row.pnl)).toEqual([undefined, -5]);
+  expect(execute).not.toHaveBeenCalled();
+});

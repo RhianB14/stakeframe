@@ -1237,7 +1237,9 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                   <td>
                     {row.reason ??
                       (row.pnl !== undefined
-                        ? 'Encerrada'
+                        ? realComparison.get(row.id)?.resolvedLoss && mode === 'real'
+                          ? 'Perdida'
+                          : 'Encerrada'
                         : row.exit
                           ? 'Saída parcial · ' +
                             odds.format(row.stake * row.odd - row.exit.filled) +
@@ -1870,7 +1872,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               <h2>{mode === 'real' ? 'Desempenho real' : 'Desempenho simulado'}</h2>
               <p>
                 {mode === 'real'
-                  ? 'Posições encerradas com venda ou resgate confirmado'
+                  ? 'Posições encerradas com resultado confirmado'
                   : 'Posições encerradas · Taxas estimadas quando informadas pelo mercado'}
               </p>
             </div>

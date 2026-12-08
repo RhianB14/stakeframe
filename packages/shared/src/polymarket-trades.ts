@@ -103,6 +103,7 @@ const paperSnapshot = z.object({
           confirmedAt: amount.optional(),
           received: amount.optional(),
           marketResolvedAt: z.number().optional(),
+          resolvedLoss: z.literal(true).optional(),
           closeOrderId: z.string().optional(),
           manualSales: z
             .array(

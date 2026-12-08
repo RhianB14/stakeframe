@@ -650,6 +650,7 @@ function BotHistoryEditor({
 
 function botHistoryOutcome(row: BotHistoryEntry) {
   if (row.pnl === undefined) return 'open';
+  if (row.resolvedLoss) return 'lost';
   if (!row.redemptionTx) return 'cashout';
   return row.pnl > 0 ? 'won' : row.pnl < 0 ? 'lost' : 'void';
 }
@@ -1236,17 +1237,19 @@ export function BetsPage({
                       </span>
                     ),
                     return: row.pnl === undefined ? '—' : usdc(row.received ?? row.stake + row.pnl),
-                    status: row.redemptionTx
-                      ? 'Prêmio resgatado'
-                      : row.pnl !== undefined
-                        ? row.manualSales?.length && !row.closeOrderId
-                          ? 'Cashout manual'
-                          : 'Cashout'
-                        : row.marketResolvedAt !== undefined
-                          ? 'Aguardando liquidação'
-                          : row.exit?.filled
-                            ? 'Cashout parcial'
-                            : 'Em aberto',
+                    status: row.resolvedLoss
+                      ? 'Perdida'
+                      : row.redemptionTx
+                        ? 'Prêmio resgatado'
+                        : row.pnl !== undefined
+                          ? row.manualSales?.length && !row.closeOrderId
+                            ? 'Cashout manual'
+                            : 'Cashout'
+                          : row.marketResolvedAt !== undefined
+                            ? 'Aguardando liquidação'
+                            : row.exit?.filled
+                              ? 'Cashout parcial'
+                              : 'Em aberto',
                     result:
                       row.pnl === undefined ? (
                         '—'

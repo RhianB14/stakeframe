@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { relayerApiKey } from '@polymarket/client';
+import { fetchTokenReferences } from '@polymarket/client/actions';
 import { syncBankrollMovements } from './polymarket-executor-bankroll.mjs';
 import { reconcileManualSales } from './polymarket-executor-manual-sales.mjs';
 import { redeemWinningEntries } from './polymarket-executor-redemption.mjs';
@@ -46,7 +47,28 @@ export async function createTradingExecutor(credentialFile, journal) {
       const now = Date.now();
       if (now < nextManualSalesCheck || !entries.some((entry) => entry.pnl === undefined)) return;
       nextManualSalesCheck = now + 20_000;
-      await reconcileManualSales(client, entries, pendingSales, orderAttempts);
+      return reconcileManualSales(client, entries, pendingSales, orderAttempts);
+    },
+    async confirmResolvedLosses(assets) {
+      const batches = Array.from({ length: Math.ceil(assets.length / 50) }, (_, index) =>
+        assets.slice(index * 50, index * 50 + 50),
+      );
+      const pages = await Promise.allSettled(
+        batches.map((assetIds) =>
+          fetchTokenReferences(client, { assetIds }, { signal: AbortSignal.timeout(5000) }),
+        ),
+      );
+      return new Set(
+        pages
+          .flatMap((page) => (page.status === 'fulfilled' ? page.value : []))
+          .filter(
+            (reference) =>
+              reference.resolved &&
+              reference.finalPrice != null &&
+              Number(reference.finalPrice) === 0,
+          )
+          .map((reference) => reference.assetId),
+      );
     },
     async redeem(entries) {
       const now = Date.now();
@@ -159,8 +181,9 @@ export async function copyPositions({
     }
   }
 
+  let verifiedSales;
   try {
-    await executor.reconcileManualSales?.(entries, pendingSales);
+    verifiedSales = await executor.reconcileManualSales?.(entries, pendingSales);
   } catch {
     console.warn('ERRO_NA_CONCILIACAO_DE_VENDAS_MANUAIS_POLYMARKET');
   }
@@ -170,11 +193,43 @@ export async function copyPositions({
     console.warn('ERRO_NO_RESGATE_POLYMARKET');
   }
 
+  const assetsWithoutResolution = [
+    ...new Set(
+      entries
+        .filter(
+          (entry) =>
+            entry.pnl === undefined &&
+            verifiedSales?.has(entry.token) &&
+            !resolutions.has(entry.token),
+        )
+        .map((entry) => entry.token),
+    ),
+  ];
+  const confirmedLosses = assetsWithoutResolution.length
+    ? await executor.confirmResolvedLosses?.(assetsWithoutResolution)
+    : undefined;
   for (const entry of entries) {
     if (entry.pnl !== undefined) continue;
-    const resolved = resolutions.get(entry.token);
+    const resolved =
+      resolutions.get(entry.token) ??
+      (confirmedLosses?.has(entry.token) ? { payout: 0 } : undefined);
     if (resolved) {
-      entry.marketResolvedAt = entry.marketResolvedAt ?? Date.now();
+      const now = Date.now();
+      entry.marketResolvedAt ??= now;
+      if (
+        resolved.payout === 0 &&
+        verifiedSales?.has(entry.token) &&
+        !pendingSales.has(entry.token.toLowerCase())
+      ) {
+        const resolvedAt = Date.parse(resolved.resolvedAt ?? '');
+        const buyAt = entry.executedAt ?? entry.at;
+        entry.settledAt =
+          resolvedAt >= buyAt && resolvedAt <= now ? resolvedAt : entry.marketResolvedAt;
+        entry.settlementLoggedAt = now;
+        entry.received = entry.exit?.proceeds ?? 0;
+        entry.pnl = entry.received - entry.stake;
+        entry.resolvedLoss = true;
+      }
       continue;
     }
     if (entry.marketResolvedAt !== undefined || pendingAssets.has(entry.token.toLowerCase()))

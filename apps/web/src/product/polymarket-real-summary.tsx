@@ -307,7 +307,11 @@ export function PolymarketRealSummary({
               {
                 key: row.orderId + ':close',
                 at: row.settledAt,
-                label: row.redemptionTx ? 'Prêmio resgatado' : 'Cashout',
+                label: row.resolvedLoss
+                  ? 'Aposta perdida'
+                  : row.redemptionTx
+                    ? 'Prêmio resgatado'
+                    : 'Cashout',
                 market: row.displayLabel,
                 result: row.pnl,
               },
