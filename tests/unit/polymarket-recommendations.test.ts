@@ -3,7 +3,10 @@ import {
   calculateRecommendationHistory,
   classifyRecommendationMarket,
   recommendationFiltersSchema,
+  recommendationLevel,
+  recommendationMinimumPositions,
   summarizeRecommendationBot,
+  type RecommendationMetrics,
   type RecommendationPosition,
 } from '../../packages/shared/src/index.js';
 import {
@@ -41,6 +44,32 @@ const entry = (tokenId: string, activityAt: number, pnl: number): Recommendation
 });
 
 describe('métricas de recomendações da Polymarket', () => {
+  it('distingue a indicação pelo tamanho da amostra, pelo resultado e pela consistência do recorte', () => {
+    const metrics: RecommendationMetrics = {
+      positions: recommendationMinimumPositions,
+      profit: 250,
+      invested: 1000,
+      roi: 0.25,
+      units: 5,
+      drawdown: 2,
+      positiveWeeks: 3,
+      activeWeeks: 4,
+      bestShare: 0.2,
+      lastActivity: ts,
+    };
+    const level = (update: Partial<RecommendationMetrics>) =>
+      recommendationLevel({ coverage: 'complete', metrics: { ...metrics, ...update } });
+
+    expect(level({})).toBe('high');
+    expect(level({ positiveWeeks: 2 })).toBe('moderate');
+    expect(level({ positiveWeeks: 1, activeWeeks: 1 })).toBe('moderate');
+    expect(level({ units: 0 })).toBe('low');
+    expect(level({ profit: -1 })).toBe('low');
+    expect(level({ positions: recommendationMinimumPositions - 1 })).toBe('insufficient');
+    expect(recommendationLevel({ coverage: 'partial', metrics })).toBe('insufficient');
+    expect(recommendationLevel({ coverage: 'complete', metrics: null })).toBe('insufficient');
+  });
+
   it('deduplica por posição e usa a liga e o mercado informados na origem', () => {
     expect(market).toMatchObject({
       category: 'ESPORTS',

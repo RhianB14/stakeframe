@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { polymarketWalletSchema } from './polymarket-alerts.js';
 
 export const recommendationDays = [14, 30, 60] as const;
+export const recommendationMinimumPositions = 20;
 export const recommendationCategorySchema = z.enum(['OVERALL', 'SPORTS', 'ESPORTS']);
 export const recommendationSortSchema = z.enum([
   'consistency',
@@ -28,7 +29,7 @@ export const recommendationListQuerySchema = recommendationFiltersSchema.extend(
   q: z.string().trim().max(100).default(''),
   view: z.enum(['eligible', 'all', 'following']).default('eligible'),
   sort: recommendationSortSchema.default('consistency'),
-  minPositions: z.coerce.number().int().min(0).max(1000).default(20),
+  minPositions: z.coerce.number().int().min(0).max(1000).default(recommendationMinimumPositions),
   activeDays: z.coerce.number().int().min(0).max(60).default(0),
   page: z.coerce.number().int().min(1).max(10000).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(30),
@@ -109,6 +110,17 @@ export type RecommendationItem = z.infer<typeof recommendationItemSchema>;
 export type RecommendationMetrics = z.infer<typeof recommendationMetricsSchema>;
 export type RecommendationBotMetrics = z.infer<typeof recommendationBotSchema>;
 export type RecommendationCoverage = z.infer<typeof recommendationCoverageSchema>;
+
+export function recommendationLevel({
+  coverage,
+  metrics,
+}: Pick<RecommendationItem, 'coverage' | 'metrics'>) {
+  if (coverage !== 'complete' || !metrics || metrics.positions < recommendationMinimumPositions)
+    return 'insufficient';
+  if (metrics.profit <= 0 || metrics.units <= 0) return 'low';
+  const consistency = (1 + metrics.positiveWeeks) / (2 + metrics.activeWeeks);
+  return metrics.activeWeeks >= 2 && consistency >= 2 / 3 ? 'high' : 'moderate';
+}
 
 export const daySeconds = 86_400;
 export function recommendationStart(atMs: number, days: number) {
