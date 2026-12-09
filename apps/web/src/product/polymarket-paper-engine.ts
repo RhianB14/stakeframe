@@ -16,6 +16,7 @@ export const defaults = {
   reinforcementMin: 0,
   maxPositionStake: 10,
   minExitPrice: 0,
+  autoSell999: 0,
   telegramChatId: 0,
   telegramTestAt: 0,
   telegramEntry: 1,
@@ -73,6 +74,7 @@ export type State = {
       received?: number;
       marketResolvedAt?: number;
       resolvedLoss?: true;
+      closeReason?: 'auto-sell-999';
       closeOrderId?: string;
       manualSales?: { transactionHash: string; at: number }[];
       redemptionTx?: string;

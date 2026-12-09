@@ -1242,9 +1242,11 @@ export function BetsPage({
                       : row.redemptionTx
                         ? 'Prêmio resgatado'
                         : row.pnl !== undefined
-                          ? row.manualSales?.length && !row.closeOrderId
-                            ? 'Cashout manual'
-                            : 'Cashout'
+                          ? row.closeReason === 'auto-sell-999'
+                            ? 'Venda automática a 99,9¢'
+                            : row.manualSales?.length && !row.closeOrderId
+                              ? 'Cashout manual'
+                              : 'Cashout'
                           : row.marketResolvedAt !== undefined
                             ? 'Aguardando liquidação'
                             : row.exit?.filled

@@ -77,15 +77,20 @@ function telegramMessages(
         ? '🔴 Aposta perdida'
         : row.redemptionTx
           ? '🏁 Prêmio resgatado'
-          : row.manualSales?.length && !row.closeOrderId
-            ? '🏁 Cashout manual'
-            : '🏁 Cashout confirmado';
+          : row.closeReason === 'auto-sell-999'
+            ? '🏁 Venda automática a 99,9¢ confirmada'
+            : row.manualSales?.length && !row.closeOrderId
+              ? '🏁 Cashout manual'
+              : '🏁 Cashout confirmado';
       messages.push({
         key: scope + 'close:' + row.id,
         text: [
           title + ' · ' + mode,
           ...positionText(row),
           'Encerrada às ' + clock.format(row.settledAt),
+          ...(row.closeReason === 'auto-sell-999' && row.received !== undefined
+            ? ['Valor recebido ' + usd.format(row.received)]
+            : []),
           'Resultado ' + usd.format(row.pnl),
         ].join('\n'),
       });

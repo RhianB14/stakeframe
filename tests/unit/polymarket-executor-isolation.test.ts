@@ -1,5 +1,7 @@
 import { expect, it, vi } from 'vitest';
 // @ts-expect-error The executor is an ESM module run directly on the VPS.
+import { confirmSaleProceeds } from '../../apps/api/src/polymarket-executor-copy.mjs';
+// @ts-expect-error The executor is an ESM module run directly on the VPS.
 import { copyPositions } from '../../apps/api/src/polymarket-executor-runtime.mjs';
 import {
   applyPaperEntries,
@@ -184,4 +186,145 @@ it('continues after a sale is pending, while blocking trades on its selection', 
     expect.objectContaining({ id: 'two', closeOrderId: 'exit' }),
     expect.objectContaining({ id: 'different', orderId: 'new' }),
   ]);
+});
+
+it('sells at 99.9 cents against sufficient bids even while the tipster still holds and buys are disabled', async () => {
+  const position = { ...entry('one', '42'), shares: 10, orderId: 'buy' };
+  const options = setup([position], { autoSell999: 1 });
+  options.books.get('42')!.bids = [
+    { price: '0.999', size: '4' },
+    { price: '0.9995', size: '6' },
+  ];
+  const execute = vi
+    .fn()
+    .mockResolvedValue({ status: 'confirmed', shares: 10, collateral: 9.988, orderId: 'sale' });
+  const result = await copyPositions({
+    ...options,
+    trades: [],
+    allowBuy: false,
+    executor: { execute },
+  });
+  expect(execute).toHaveBeenCalledWith(
+    expect.objectContaining({
+      price: 0.999,
+      side: 'sell',
+      amount: 10,
+      closeReason: 'auto-sell-999',
+    }),
+  );
+  expect(result.real.entries[0]).toMatchObject({
+    pnl: 9.988 - 5,
+    received: 9.988,
+    closeOrderId: 'sale',
+    closeReason: 'auto-sell-999',
+  });
+});
+
+it.each([
+  'ask',
+  'partial depth',
+  'disabled',
+  'paused',
+  'resolved',
+  'pending sale',
+  'pending redemption',
+  'shared depth',
+])('keeps a 99.9-cent position open when the condition is %s', async (scenario) => {
+  const first = { ...entry('one', '42'), shares: 10, orderId: 'one' };
+  const options = setup(
+    scenario === 'shared depth' ? [first, { ...first, id: 'two', orderId: 'two' }] : [first],
+    { autoSell999: scenario === 'disabled' ? 0 : 1 },
+  );
+  options.books.get('42')!.bids = [
+    {
+      price: scenario === 'ask' ? '0.998' : '0.999',
+      size: scenario === 'partial depth' ? '9.99' : '10',
+    },
+  ];
+  options.books.get('42')!.asks = [{ price: '0.999', size: '100' }];
+  if (scenario === 'paused') options.state.real!.requestedAt = null;
+  const execute = vi.fn();
+  const redeem = vi.fn();
+  await copyPositions({
+    ...options,
+    trades: [],
+    resolutions: scenario === 'resolved' ? new Map([['42', { payout: 1 }]]) : new Map(),
+    executor: {
+      execute,
+      redeem,
+      hasRedemptionAttempt: async () => scenario === 'pending redemption',
+      recover: async function* () {
+        if (scenario === 'pending sale')
+          yield { intent: { side: 'sell', assetId: '42', entry: { id: 'one' } }, result: pending };
+      },
+    },
+  });
+  expect(execute).not.toHaveBeenCalled();
+  if (scenario === 'pending sale') expect(redeem).toHaveBeenCalledWith([]);
+});
+
+it('retries a definitively rejected target sale with a fresh journal key', async () => {
+  const options = setup([{ ...entry('one', '42'), shares: 10, orderId: 'first' }], {
+    autoSell999: 1,
+  });
+  options.books.get('42')!.bids = [{ price: '0.999', size: '12' }];
+  const execute = vi.fn().mockResolvedValue(pending);
+  await copyPositions({
+    ...options,
+    trades: [],
+    executor: {
+      execute,
+      recover: async function* () {
+        yield {
+          intent: {
+            closeReason: 'auto-sell-999',
+            side: 'sell',
+            assetId: '42',
+            entry: { id: 'one' },
+            attempt: 1,
+            attemptedAt: Date.now() - 65_000,
+          },
+          result: { status: 'rejected' },
+        };
+      },
+    },
+  });
+  expect(execute).toHaveBeenCalledWith(
+    expect.objectContaining({ id: 'sell-999:one:0:2', price: 0.999 }),
+  );
+});
+
+it('records a settled target sale using only matching wallet credits and waits for incomplete data', async () => {
+  const intent = { assetId: '42', attemptedAt: Date.now() };
+  const fill = {
+    status: 'confirmed',
+    orderId: 'order',
+    collateral: 9.99,
+    shares: 10,
+    settlement: ['0xaa'],
+  };
+  const sale = {
+    type: 'TRADE',
+    side: 'SELL',
+    assetId: '42',
+    shares: '10',
+    amount: '9.988',
+    transactionHash: '0xaa',
+  };
+  const client = { account: { wallet } };
+  const read = (items: (typeof sale)[]) =>
+    async function* () {
+      yield { items };
+    };
+  expect(
+    await confirmSaleProceeds(
+      client,
+      intent,
+      fill,
+      read([sale, { ...sale, transactionHash: '0xbb' }]),
+    ),
+  ).toMatchObject({ status: 'confirmed', collateral: 9.988 });
+  expect(
+    await confirmSaleProceeds(client, intent, fill, read([{ ...sale, shares: '5' }])),
+  ).toMatchObject({ status: 'pending-reconciliation' });
 });
