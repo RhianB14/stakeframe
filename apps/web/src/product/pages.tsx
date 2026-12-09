@@ -1236,15 +1236,22 @@ export function BetsPage({
                         {formatDisplayOdds(String(row.odd))}
                       </span>
                     ),
-                    return: row.pnl === undefined ? '—' : usdc(row.received ?? row.stake + row.pnl),
+                    return:
+                      row.pnl === undefined
+                        ? row.exit?.proceeds
+                          ? usdc(row.exit.proceeds)
+                          : '—'
+                        : usdc(row.received ?? row.stake + row.pnl),
                     status: row.resolvedLoss
                       ? 'Perdida'
                       : row.redemptionTx
                         ? 'Prêmio resgatado'
                         : row.pnl !== undefined
-                          ? row.manualSales?.length && !row.closeOrderId
-                            ? 'Cashout manual'
-                            : 'Cashout'
+                          ? row.closeReason === 'auto-sell-999'
+                            ? 'Venda automática a 99,9¢'
+                            : row.manualSales?.length && !row.closeOrderId
+                              ? 'Cashout manual'
+                              : 'Cashout'
                           : row.marketResolvedAt !== undefined
                             ? 'Aguardando liquidação'
                             : row.exit?.filled

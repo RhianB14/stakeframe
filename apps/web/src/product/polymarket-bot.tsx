@@ -1079,10 +1079,35 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                   lines: [row.market, selection + ' · Stake ' + currency.format(row.stake)],
                 },
           ];
+          const targetSale = mode === 'real' ? realComparison.get(row.id)?.targetSale : undefined;
+          if (targetSale && row.pnl === undefined) {
+            events.push({
+              at: targetSale.at,
+              title: 'Saída automática a 99,9¢',
+              detail: row.trader,
+              lines: [
+                row.market + ' · ' + row.side,
+                'Valor recebido ' +
+                  currency.format(targetSale.received) +
+                  ' · Restante ' +
+                  (realComparison.get(row.id)!.shares - (row.exit?.filled ?? 0)).toLocaleString(
+                    'pt-BR',
+                    { maximumFractionDigits: 6 },
+                  ) +
+                  ' cotas',
+              ],
+            });
+          }
           if (row.settledAt !== undefined && row.pnl !== undefined) {
             events.push({
               at: row.settledAt,
-              title: 'Posição encerrada',
+              title:
+                mode === 'real' &&
+                realComparison.get(row.id)?.closeReason === 'auto-sell-999' &&
+                !realComparison.get(row.id)?.redemptionTx &&
+                !realComparison.get(row.id)?.resolvedLoss
+                  ? 'Saída automática a 99,9¢'
+                  : 'Posição encerrada',
               detail: row.trader,
               lines: [
                 row.market + ' · ' + row.side,
@@ -1432,6 +1457,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                 reinforcementMin: Number(values.get('reinforcementMin')),
                 maxPositionStake: Number(values.get('maxPositionStake')),
                 minExitPrice: Number(values.get('minExitPrice')),
+                autoSell999: values.has('autoSell999') ? 1 : 0,
               };
               if (settings.minOdd > settings.maxOdd) {
                 const input = event.currentTarget.elements.namedItem('maxOdd') as HTMLInputElement;
@@ -1562,6 +1588,20 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                 defaultValue={state.settings.minExitPrice}
               />
               <small>Usado quando o tipster zera a posição. 0 aceita o preço disponível.</small>
+            </label>
+            <label>
+              <span>
+                <input
+                  type="checkbox"
+                  name="autoSell999"
+                  defaultChecked={state.settings.autoSell999 === 1}
+                />{' '}
+                Vender automaticamente a 99,9¢
+              </span>
+              <small>
+                No modo real, vende as cotas quando há compradores para a posição inteira a US$
+                0,999 ou mais por cota, antes das taxas.
+              </small>
             </label>
             <div className="paper-config-actions">
               <Button type="submit">Salvar regras</Button>

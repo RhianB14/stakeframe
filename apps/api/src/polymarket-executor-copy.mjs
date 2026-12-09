@@ -1,4 +1,4 @@
-import { fetchOrder, listAccountTrades } from '@polymarket/client/actions';
+import { fetchOrder, listAccountTrades, listActivity } from '@polymarket/client/actions';
 import {
   confirmMarketOrderFill,
   executeMarketOrder,
@@ -15,6 +15,54 @@ export async function executeCopyIntent(client, journal, intent) {
 }
 
 export async function reconcileCopyIntent(client, intent, attempt) {
+  const fill = await readOrderFill(client, intent, attempt);
+  if (intent.closeReason !== 'auto-sell-999' || fill.status !== 'confirmed') return fill;
+  return confirmSaleProceeds(client, intent, fill);
+}
+
+export async function confirmSaleProceeds(client, intent, fill, readActivity = listActivity) {
+  const pending = { status: 'pending-reconciliation', orderId: fill.orderId };
+  const hashes = new Set((fill.settlement ?? []).map((hash) => hash.toLowerCase()));
+  if (!hashes.size || !Number.isFinite(intent.attemptedAt)) return pending;
+  const matched = new Set();
+  let shares = 0;
+  let collateral = 0;
+  const rows = readActivity(
+    client,
+    {
+      user: client.account.wallet,
+      type: ['TRADE'],
+      side: 'SELL',
+      pageSize: 100,
+      window: { start: new Date(intent.attemptedAt - 60_000) },
+    },
+    { signal: AbortSignal.timeout(5000) },
+  );
+  for await (const page of rows) {
+    for (const row of page.items) {
+      const hash = row.transactionHash?.toLowerCase();
+      if (
+        row.assetId !== intent.assetId ||
+        row.type !== 'TRADE' ||
+        row.side !== 'SELL' ||
+        !hashes.has(hash) ||
+        row.isCombo
+      )
+        continue;
+      matched.add(hash);
+      shares += Number(row.shares);
+      collateral += Number(row.amount);
+    }
+  }
+  return matched.size === hashes.size &&
+    Math.abs(shares - fill.shares) <= 1e-6 &&
+    Number.isFinite(collateral) &&
+    collateral > 0
+    ? { ...fill, collateral }
+    : pending;
+}
+
+async function readOrderFill(client, intent, attempt) {
   if (attempt.status !== 'responded') return { status: 'pending-reconciliation' };
   const { response } = attempt;
   if (!response.ok) return { status: 'rejected', code: response.code };
@@ -78,6 +126,7 @@ async function reconcileDelayedFill(client, orderId, delayed) {
   if (!canceled && !/^(?:ORDER_STATUS_)?MATCHED$/i.test(order.status)) return pending;
   if (!Number.isFinite(shares) || shares <= 0 || !order.associateTrades?.length) return pending;
 
+  const settlement = new Set();
   let filled = 0;
   let collateral = 0;
   let executedAt;
@@ -93,6 +142,7 @@ async function reconcileDelayedFill(client, orderId, delayed) {
     if (!Number.isFinite(size) || size <= 0 || !Number.isFinite(price) || price <= 0 || price >= 1)
       return pending;
 
+    if (trade.transactionHash) settlement.add(trade.transactionHash);
     filled += size;
     collateral += size * price;
     const matchedAt = Date.parse(trade.matchedAt);
@@ -100,5 +150,12 @@ async function reconcileDelayedFill(client, orderId, delayed) {
   }
 
   if (Math.abs(filled - shares) > 1e-6) return pending;
-  return { status: 'confirmed', orderId, shares, collateral, executedAt };
+  return {
+    status: 'confirmed',
+    orderId,
+    shares,
+    collateral,
+    executedAt,
+    ...(settlement.size ? { settlement: [...settlement] } : {}),
+  };
 }

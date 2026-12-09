@@ -69,6 +69,26 @@ function telegramMessages(
     }
     if (
       settings.telegramClose !== 0 &&
+      row.targetSale &&
+      row.pnl === undefined &&
+      recent(row.targetSale.at)
+    ) {
+      messages.push({
+        key: scope + 'target-sale:' + row.targetSale.orderId,
+        text: [
+          '🏁 Venda automática a 99,9¢ · ' + mode,
+          ...positionText(row),
+          'Valor recebido ' + usd.format(row.targetSale.received),
+          'Restante ' +
+            Math.max(0, row.shares - (row.exit?.filled ?? 0)).toLocaleString('pt-BR', {
+              maximumFractionDigits: 6,
+            }) +
+            ' cotas',
+        ].join('\n'),
+      });
+    }
+    if (
+      settings.telegramClose !== 0 &&
       row.pnl !== undefined &&
       row.settledAt !== undefined &&
       recent(row.settlementLoggedAt ?? row.settledAt)
@@ -77,15 +97,20 @@ function telegramMessages(
         ? '🔴 Aposta perdida'
         : row.redemptionTx
           ? '🏁 Prêmio resgatado'
-          : row.manualSales?.length && !row.closeOrderId
-            ? '🏁 Cashout manual'
-            : '🏁 Cashout confirmado';
+          : row.closeReason === 'auto-sell-999'
+            ? '🏁 Venda automática a 99,9¢ confirmada'
+            : row.manualSales?.length && !row.closeOrderId
+              ? '🏁 Cashout manual'
+              : '🏁 Cashout confirmado';
       messages.push({
         key: scope + 'close:' + row.id,
         text: [
           title + ' · ' + mode,
           ...positionText(row),
           'Encerrada às ' + clock.format(row.settledAt),
+          ...(row.closeReason === 'auto-sell-999' && row.received !== undefined
+            ? ['Valor recebido ' + usd.format(row.received)]
+            : []),
           'Resultado ' + usd.format(row.pnl),
         ].join('\n'),
       });

@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { access, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { relayerApiKey } from '@polymarket/client';
 import { fetchTokenReferences } from '@polymarket/client/actions';
@@ -133,6 +134,17 @@ export async function createTradingExecutor(credentialFile, journal) {
         yield { intent, result };
       }
     },
+    async hasRedemptionAttempt(token) {
+      const id = createHash('sha256')
+        .update(JSON.stringify([client.account.wallet.toLowerCase(), token]))
+        .digest('hex');
+      return access(join(journal, id + '.redeem'))
+        .then(() => true)
+        .catch((error) => {
+          if (error.code !== 'ENOENT') throw error;
+          return false;
+        });
+    },
     async execute(intent) {
       if (intent.side === 'buy') {
         const { collateral, restriction } = await checkTradingWallet(client);
@@ -153,7 +165,7 @@ export async function copyPositions({
   state,
   trades,
   traders,
-  books,
+  books = new Map(),
   profiles,
   resolutions = new Map(),
   selectEntries,
@@ -164,6 +176,7 @@ export async function copyPositions({
   const pendingAssets = new Set();
   const pendingSales = new Set();
   const pendingBuys = [];
+  const lastRejectedSale = new Map();
   for await (const { intent, result } of executor.recover?.(entries) ?? []) {
     if (result.status === 'pending-reconciliation') {
       pendingAssets.add(intent.assetId.toLowerCase());
@@ -172,12 +185,17 @@ export async function copyPositions({
       if (intent.side === 'sell') pendingSales.add(intent.assetId.toLowerCase());
       continue;
     }
+    if (result.status === 'rejected' && intent.closeReason === 'auto-sell-999') {
+      const key = intent.entry.id;
+      if ((lastRejectedSale.get(key)?.attemptedAt ?? -1) < intent.attemptedAt)
+        lastRejectedSale.set(key, intent);
+    }
     if (result.status !== 'confirmed') continue;
     if (intent.side === 'buy' && intent.entry) {
       entries.push(confirmedBuy(intent.entry, result));
     } else if (intent.side === 'sell') {
       const entry = entries.find((row) => row.id === intent.entry?.id);
-      if (entry) applySale(entry, result);
+      if (entry) applySale(entry, result, intent.closeReason);
     }
   }
 
@@ -188,7 +206,9 @@ export async function copyPositions({
     console.warn('ERRO_NA_CONCILIACAO_DE_VENDAS_MANUAIS_POLYMARKET');
   }
   try {
-    await executor.redeem?.(entries);
+    await executor.redeem?.(
+      entries.filter((entry) => !pendingSales.has(entry.token.toLowerCase())),
+    );
   } catch {
     console.warn('ERRO_NO_RESGATE_POLYMARKET');
   }
@@ -208,6 +228,19 @@ export async function copyPositions({
   const confirmedLosses = assetsWithoutResolution.length
     ? await executor.confirmResolvedLosses?.(assetsWithoutResolution)
     : undefined;
+  const autoSell =
+    state.settings.autoSell999 === 1 && real.requestedAt != null && state.startedAt === null;
+  const remainingByToken = new Map();
+  if (autoSell) {
+    for (const entry of entries) {
+      if (entry.pnl === undefined)
+        remainingByToken.set(
+          entry.token,
+          (remainingByToken.get(entry.token) ?? 0) +
+            Math.max(0, entry.shares - (entry.exit?.filled ?? 0)),
+        );
+    }
+  }
   for (const entry of entries) {
     if (entry.pnl !== undefined) continue;
     const resolved =
@@ -234,32 +267,62 @@ export async function copyPositions({
     }
     if (entry.marketResolvedAt !== undefined || pendingAssets.has(entry.token.toLowerCase()))
       continue;
-    const profile = profiles.get(entry.wallet.toLowerCase());
-    if (!profile?.complete || profile.open.some((position) => position.tokenId === entry.token))
-      continue;
-    const closed = profile.closed.some(
-      (position) => position.tokenId === entry.token && position.activityAt * 1000 >= entry.at,
-    );
-    if (!closed) continue;
-    const minimum = state.settings.minExitPrice;
-    const bids = books.get(entry.token)?.bids ?? [];
-    const best = Math.max(
-      0,
-      ...bids.filter((bid) => Number(bid.size) > 0).map((bid) => Number(bid.price)),
-    );
-    if (best <= 0 || best < minimum) continue;
     const filled = entry.exit?.filled ?? 0;
+    const remaining = entry.shares - filled;
+    if (remaining < 0.01 - 1e-9) continue;
+    const bids = books.get(entry.token)?.bids ?? [];
+    const depth = bids.reduce((sum, bid) => {
+      const price = Number(bid.price);
+      const size = Number(bid.size);
+      return price >= 0.999 && price < 1 && Number.isFinite(size) && size > 0 ? sum + size : sum;
+    }, 0);
+    const atTarget = autoSell && depth > 0 && depth + 1e-9 >= remainingByToken.get(entry.token);
+    let price;
+    let sale;
+    if (atTarget) {
+      const previous = lastRejectedSale.get(entry.id);
+      const now = Date.now();
+      if (previous && now - previous.attemptedAt < Math.min(previous.attempt, 15) * 60_000)
+        continue;
+      if (await executor.hasRedemptionAttempt?.(entry.token)) continue;
+      price = 0.999;
+      const attempt = (previous?.attempt ?? 0) + 1;
+      sale = {
+        closeReason: 'auto-sell-999',
+        attempt,
+        attemptedAt: now,
+        id: 'sell-999:' + entry.id + ':' + filled + ':' + attempt,
+      };
+    } else {
+      const profile = profiles.get(entry.wallet.toLowerCase());
+      if (!profile?.complete || profile.open.some((position) => position.tokenId === entry.token))
+        continue;
+      if (
+        !profile.closed.some(
+          (position) => position.tokenId === entry.token && position.activityAt * 1000 >= entry.at,
+        )
+      )
+        continue;
+      const minimum = state.settings.minExitPrice;
+      const best = Math.max(
+        0,
+        ...bids.filter((bid) => Number(bid.size) > 0).map((bid) => Number(bid.price)),
+      );
+      if (best <= 0 || best < minimum) continue;
+      price = Math.max(minimum, Math.min(best, 0.99));
+      sale = { id: 'sell:' + entry.id + (filled > 0 ? ':' + filled : '') };
+    }
     const result = await executeSelection(executor, {
-      id: 'sell:' + entry.id + (filled > 0 ? ':' + filled : ''),
+      ...sale,
       previouslyFilled: filled,
       entry: { id: entry.id },
       side: 'sell',
       assetId: entry.token,
-      amount: entry.shares - filled,
-      price: Math.max(minimum, Math.min(best, 0.99)),
+      amount: remaining,
+      price,
     });
     if (result.status === 'confirmed') {
-      applySale(entry, result);
+      applySale(entry, result, sale.closeReason);
     } else if (result.status === 'pending-reconciliation') {
       pendingAssets.add(entry.token.toLowerCase());
     }
@@ -362,12 +425,21 @@ function confirmedBuy(entry, result) {
   };
 }
 
-function applySale(entry, result) {
+function applySale(entry, result, reason) {
   const filled = (entry.exit?.filled ?? 0) + result.shares;
   const proceeds = (entry.exit?.proceeds ?? 0) + result.collateral;
   entry.exit = { filled, proceeds, fingerprint: result.orderId };
+  if (reason === 'auto-sell-999') {
+    entry.closeReason = reason;
+    entry.targetSale = {
+      at: result.executedAt ?? Date.now(),
+      orderId: result.orderId,
+      shares: result.shares,
+      received: result.collateral,
+    };
+  }
   if (entry.shares - filled > 1e-6) return;
-  entry.pnl = proceeds - entry.stake;
+  entry.pnl = proceeds - entry.stake - (entry.entryFees ?? 0);
   entry.settledAt = Date.now();
   entry.received = proceeds;
   entry.closeOrderId = result.orderId;

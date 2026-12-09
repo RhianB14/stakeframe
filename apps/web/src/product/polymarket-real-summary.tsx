@@ -311,7 +311,9 @@ export function PolymarketRealSummary({
                   ? 'Aposta perdida'
                   : row.redemptionTx
                     ? 'Prêmio resgatado'
-                    : 'Cashout',
+                    : row.closeReason === 'auto-sell-999'
+                      ? 'Venda automática a 99,9¢'
+                      : 'Cashout',
                 market: row.displayLabel,
                 result: row.pnl,
               },
