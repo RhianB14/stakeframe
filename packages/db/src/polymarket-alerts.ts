@@ -16,6 +16,7 @@ import {
   reachesThreshold,
   resolveAlertConfig,
   windowStartOf,
+  type TelegramReceipt,
   type AlertDecision,
   type CompositeScoreRun,
   type PolymarketAlertConfig,
@@ -143,6 +144,48 @@ export function createPolymarketAlertsService(database: Database) {
     return rows.length ? { lastSeenAt: rows[0]?.last_seen_at?.toISOString() ?? null } : null;
   }
 
+  async function telegramReceipts(context: OrganizationContext, page: number, orderId?: string) {
+    const size = 30;
+    return read(context, async (client) => {
+      const values: (string | number)[] = [context.userId, (page - 1) * size, size + 1];
+      if (orderId) values.push(orderId);
+      const { rows } = await client.query<TelegramReceipt>(
+        `select event_key as key,event_kind as kind,position_order_id as "orderId",
+           delivery_state as state,attempts,claimed_at as "createdAt",updated_at as "updatedAt",
+           case when delivery_state='pending' then next_attempt_at end as "nextAttemptAt",
+           telegram_message_id::float8 as "messageId",issue_code as issue,
+           case when chat_id is not null then '•••' || right(chat_id::text,3) end as destination,
+           (delivery_state='failed' and message_text is not null and event_kind is not null) as "canRetry"
+         from integration.polymarket_paper_telegram_delivery
+         where user_id=$1 ${orderId ? 'and position_order_id=$4' : ''}
+         order by claimed_at desc,event_key desc limit $3 offset $2`,
+        values,
+      );
+      return {
+        items: rows.slice(0, size).map((row) => ({
+          ...row,
+          createdAt: new Date(row.createdAt).toISOString(),
+          updatedAt: row.updatedAt && new Date(row.updatedAt).toISOString(),
+          nextAttemptAt: row.nextAttemptAt && new Date(row.nextAttemptAt).toISOString(),
+        })),
+        more: rows.length > size,
+      };
+    });
+  }
+
+  async function retryTelegramReceipt(context: OrganizationContext, key: string) {
+    return write(context, async (client) => {
+      const result = await client.query(
+        `update integration.polymarket_paper_telegram_delivery
+         set delivery_state='pending', next_attempt_at=now(),updated_at=now(),issue_code=null
+         where user_id=$1 and event_key=$2 and delivery_state='failed'
+           and message_text is not null and event_kind is not null`,
+        [context.userId, key],
+      );
+      return { queued: result.rowCount === 1 };
+    });
+  }
+
   async function paperState(
     context: OrganizationContext,
     update?: PolymarketPaperStateUpdate,
@@ -164,21 +207,30 @@ export function createPolymarketAlertsService(database: Database) {
           const snapshot = await client.query<{
             balances: RealState['balances'] | null;
             executor_entries: RealState['entries'] | null;
+            rejected: RealState['rejected'] | null;
+            blocked: RealState['blockedSignals'] | null;
           }>(
             `select polymarket_paper_state#>'{state,real,balances}' as balances,
-                    case when exists (
-                      select 1 from integration.polymarket_paper_executor where user_id=$1
-                    ) then polymarket_paper_state#>'{state,real,entries}' end as executor_entries
-               from core.onboarding_state
-              where user_id=$1 and organization_id=$2
+                    case when executor.user_id is not null then polymarket_paper_state#>'{state,real,entries}' end as executor_entries,
+                    polymarket_paper_state#>'{state,real,rejected}' as rejected,
+                    polymarket_paper_state#>'{state,real,blockedSignals}' as blocked
+               from core.onboarding_state as account
+               left join integration.polymarket_paper_executor as executor on executor.user_id=account.user_id
+              where account.user_id=$1 and account.organization_id=$2
                 and coalesce((polymarket_paper_state->>'revision')::integer, 0)=$3`,
             [context.userId, context.organizationId, update.revision],
           );
           state.real = { ...state.real };
           delete state.real.balances;
-          const { balances, executor_entries: entries } = snapshot.rows[0] ?? {};
+          const { balances, executor_entries: entries, rejected, blocked } = snapshot.rows[0] ?? {};
           if (balances) state.real.balances = balances;
-          if (entries) state.real.entries = entries;
+          if (entries) {
+            state.real.entries = entries;
+            delete state.real.rejected;
+            delete state.real.blockedSignals;
+            if (rejected) state.real.rejected = rejected;
+            if (blocked) state.real.blockedSignals = blocked;
+          }
         }
         const written = await client.query(
           `insert into core.onboarding_state (user_id, organization_id, polymarket_paper_state)
@@ -746,6 +798,8 @@ export function createPolymarketAlertsService(database: Database) {
   }
 
   return {
+    telegramReceipts,
+    retryTelegramReceipt,
     paperState,
     authenticatePaperExecutor,
     paperExecutorStatus,

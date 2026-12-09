@@ -6,8 +6,12 @@ import { fetchTokenReferences } from '@polymarket/client/actions';
 import { syncBankrollMovements } from './polymarket-executor-bankroll.mjs';
 import { reconcileManualSales } from './polymarket-executor-manual-sales.mjs';
 import { redeemWinningEntries } from './polymarket-executor-redemption.mjs';
-import { listMarketOrderAttempts } from './polymarket-executor-orders.mjs';
-import { executeCopyIntent, reconcileCopyIntent } from './polymarket-executor-copy.mjs';
+import { listMarketOrderAttempts, recordSaleRecovery } from './polymarket-executor-orders.mjs';
+import {
+  executeCopyIntent,
+  reconcileCopyIntent,
+  recoverMissingSale,
+} from './polymarket-executor-copy.mjs';
 import {
   checkTradingWallet,
   collateralValues,
@@ -31,6 +35,7 @@ export async function createTradingExecutor(credentialFile, journal) {
   let nextRedemptionCheck = 0;
   let nextManualSalesCheck = 0;
   let orderAttempts = [];
+  const saleChecks = new Map();
   const firstEligible = new Map();
   const redemptionLogAt = new Map();
   function observeRedemption(code) {
@@ -71,7 +76,7 @@ export async function createTradingExecutor(credentialFile, journal) {
           .map((reference) => reference.assetId),
       );
     },
-    async redeem(entries) {
+    async redeem(entries, pendingSales) {
       const now = Date.now();
       if (now < nextRedemptionCheck || !entries.some((entry) => entry.pnl === undefined)) return;
       nextRedemptionCheck = now + 20_000;
@@ -104,6 +109,7 @@ export async function createTradingExecutor(credentialFile, journal) {
       }
       await redeemWinningEntries(redemptionClient ?? client, journal, entries, undefined, {
         submit: Boolean(redemptionClient),
+        pendingSales,
         firstEligible,
         now,
         observe: observeRedemption,
@@ -116,7 +122,7 @@ export async function createTradingExecutor(credentialFile, journal) {
         ...collateralValues(collateral),
       };
     },
-    async *recover(entries) {
+    async *recover(entries, resolutions = new Map()) {
       orderAttempts = await listMarketOrderAttempts(client, journal);
       for (const { intent, attempt } of orderAttempts) {
         const entry = entries.find((row) => row.id === intent.entry?.id);
@@ -128,9 +134,39 @@ export async function createTradingExecutor(credentialFile, journal) {
               (entry.exit?.filled ?? 0) > (intent.previouslyFilled ?? 0)
         )
           continue;
-        const result = await reconcileCopyIntent(client, intent, attempt).catch(() => ({
-          status: 'pending-reconciliation',
-        }));
+        let result =
+          attempt.recovery ??
+          (await reconcileCopyIntent(client, intent, attempt).catch(() => ({
+            status: 'pending-reconciliation',
+          })));
+        if (
+          (result.orderNotFound ||
+            (attempt.retired && result.status === 'pending-reconciliation')) &&
+          intent.side === 'sell'
+        ) {
+          const prior = saleChecks.get(intent.id);
+          if (!prior || Date.now() - prior.checkedAt >= 60_000) {
+            const expected = entries
+              .filter((row) => row.token === intent.assetId && row.pnl === undefined)
+              .reduce((sum, row) => sum + row.shares - (row.exit?.filled ?? 0), 0);
+            const checkedAt = Date.now();
+            result = await recoverMissingSale(
+              client,
+              intent,
+              result.orderId ?? attempt.response?.orderId,
+              expected,
+              undefined,
+              attempt.retired === true,
+              () => recordSaleRecovery(client, journal, intent, attempt, { retired: true }),
+              resolutions.has(intent.assetId) || entry.marketResolvedAt !== undefined,
+            ).catch(() => result);
+            result = { ...result, checkedAt };
+            if (result.status !== 'pending-reconciliation') {
+              await recordSaleRecovery(client, journal, intent, attempt, { recovery: result });
+              saleChecks.delete(intent.id);
+            } else saleChecks.set(intent.id, result);
+          } else result = prior;
+        }
         yield { intent, result };
       }
     },
@@ -177,7 +213,14 @@ export async function copyPositions({
   const pendingSales = new Set();
   const pendingBuys = [];
   const lastRejectedSale = new Map();
-  for await (const { intent, result } of executor.recover?.(entries) ?? []) {
+  const lastRejectedCopySale = new Map();
+  for await (const { intent, result } of executor.recover?.(entries, resolutions) ?? []) {
+    if (intent.side === 'sell')
+      recordSaleCheck(
+        entries.find((row) => row.id === intent.entry?.id),
+        intent,
+        result,
+      );
     if (result.status === 'pending-reconciliation') {
       pendingAssets.add(intent.assetId.toLowerCase());
       if (intent.side === 'buy' && intent.entry)
@@ -185,10 +228,11 @@ export async function copyPositions({
       if (intent.side === 'sell') pendingSales.add(intent.assetId.toLowerCase());
       continue;
     }
-    if (result.status === 'rejected' && intent.closeReason === 'auto-sell-999') {
+    if (result.status === 'rejected' && intent.side === 'sell') {
+      const attempts =
+        intent.closeReason === 'auto-sell-999' ? lastRejectedSale : lastRejectedCopySale;
       const key = intent.entry.id;
-      if ((lastRejectedSale.get(key)?.attemptedAt ?? -1) < intent.attemptedAt)
-        lastRejectedSale.set(key, intent);
+      if ((attempts.get(key)?.attemptedAt ?? -1) < intent.attemptedAt) attempts.set(key, intent);
     }
     if (result.status !== 'confirmed') continue;
     if (intent.side === 'buy' && intent.entry) {
@@ -206,9 +250,7 @@ export async function copyPositions({
     console.warn('ERRO_NA_CONCILIACAO_DE_VENDAS_MANUAIS_POLYMARKET');
   }
   try {
-    await executor.redeem?.(
-      entries.filter((entry) => !pendingSales.has(entry.token.toLowerCase())),
-    );
+    await executor.redeem?.(entries, pendingSales);
   } catch {
     console.warn('ERRO_NO_RESGATE_POLYMARKET');
   }
@@ -310,8 +352,20 @@ export async function copyPositions({
       );
       if (best <= 0 || best < minimum) continue;
       price = Math.max(minimum, Math.min(best, 0.99));
-      sale = { id: 'sell:' + entry.id + (filled > 0 ? ':' + filled : '') };
+      const previous = lastRejectedCopySale.get(entry.id);
+      const attempt = (previous?.attempt ?? (previous ? 1 : 0)) + 1;
+      if (previous && Date.now() - previous.attemptedAt < Math.min(attempt - 1, 15) * 60_000)
+        continue;
+      sale = {
+        id:
+          'sell:' +
+          entry.id +
+          (filled > 0 ? ':' + filled : '') +
+          (attempt > 1 ? ':retry:' + attempt : ''),
+        attempt,
+      };
     }
+    sale.attemptedAt ??= Date.now();
     const result = await executeSelection(executor, {
       ...sale,
       previouslyFilled: filled,
@@ -321,6 +375,7 @@ export async function copyPositions({
       amount: remaining,
       price,
     });
+    recordSaleCheck(entry, sale, result);
     if (result.status === 'confirmed') {
       applySale(entry, result, sale.closeReason);
     } else if (result.status === 'pending-reconciliation') {
@@ -350,6 +405,7 @@ export async function copyPositions({
   const candidates = selectEntries(copyState, eligible, traders, books);
   const rejected = new Map((real.rejected ?? []).map((row) => [row.id, row]));
   const known = new Set(entries.map((entry) => entry.id));
+  const ruleAtDecision = decisionRules(state.settings);
   let issue = '';
   for (const entry of candidates.entries) {
     if (
@@ -359,7 +415,12 @@ export async function copyPositions({
     )
       continue;
     if (entry.reason) {
-      rejected.set(entry.id, entry);
+      rejected.set(entry.id, {
+        ...entry,
+        decisionAt: Date.now(),
+        executionAttempts: 0,
+        ruleAtDecision,
+      });
       continue;
     }
     const signal = eligible.find((trade) => trade.id === entry.id);
@@ -389,7 +450,13 @@ export async function copyPositions({
       pendingAssets.add(entry.token.toLowerCase());
     } else {
       issue = 'Compra recusada pela Polymarket: ' + result.code;
-      rejected.set(entry.id, { ...entry, reason: issue });
+      rejected.set(entry.id, {
+        ...entry,
+        reason: issue,
+        decisionAt: Date.now(),
+        executionAttempts: 1,
+        ruleAtDecision,
+      });
     }
   }
   return {
@@ -401,6 +468,46 @@ export async function copyPositions({
       rejected: [...rejected.values()].slice(-500),
     },
   };
+}
+
+function decisionRules(settings) {
+  const { stake, minOdd, maxOdd, maxOpen, maxExposure, maxOddDrop } = settings;
+  const rule = { stake, minOdd, maxOdd, maxOpen, maxExposure, maxOddDrop };
+  return Object.values(rule).every((value) => Number.isFinite(value) && value >= 0)
+    ? rule
+    : undefined;
+}
+
+// A wallet-level pause is observational. These IDs must never enter the terminal rejection set.
+export function observeBlockedSignals(real, trades, traders, settings, reason, now) {
+  const seen = new Set(
+    [...real.entries, ...(real.rejected ?? []), ...(real.blockedSignals ?? [])].map(
+      (row) => row.id,
+    ),
+  );
+  const added = [];
+  for (const t of trades) {
+    if (seen.has(t.id)) continue;
+    seen.add(t.id);
+    added.push({
+      id: t.id,
+      wallet: t.wallet,
+      token: t.tokenId,
+      market: t.market,
+      side: t.outcome,
+      trader: traders.get(t.wallet.toLowerCase())?.userName || t.wallet,
+      at: t.timestamp * 1000,
+      stake: settings.stake,
+      odd: 1 / t.price,
+      reason,
+      decisionAt: now,
+      executionAttempts: 0,
+      ruleAtDecision: decisionRules(settings),
+    });
+  }
+  return added.length
+    ? [...(real.blockedSignals ?? []), ...added].slice(-500)
+    : real.blockedSignals;
 }
 
 async function executeSelection(executor, intent) {
@@ -425,7 +532,47 @@ function confirmedBuy(entry, result) {
   };
 }
 
+function recordSaleCheck(entry, intent, result) {
+  if (!entry || !intent.id) return;
+  const previous = entry.saleChecks ?? [];
+  const existing = previous.find((row) => row.intentId === intent.id);
+  const sentAt = intent.attemptedAt ?? existing?.sentAt;
+  const checkedAt = result.checkedAt ?? Date.now();
+  const status =
+    result.status === 'confirmed'
+      ? 'confirmed'
+      : result.status === 'rejected'
+        ? 'rejected'
+        : result.orderNotFound
+          ? 'missing'
+          : 'pending';
+  if (
+    existing?.status === status &&
+    (status === 'rejected' || status === 'confirmed' || checkedAt - existing.checkedAt < 60_000)
+  )
+    return;
+  const next = {
+    intentId: intent.id,
+    orderId: result.orderId ?? existing?.orderId,
+    sentAt,
+    checkedAt,
+    status,
+  };
+  entry.saleChecks = [...previous.filter((row) => row.intentId !== intent.id), next];
+}
+
 function applySale(entry, result, reason) {
+  if (entry.sales?.some((sale) => sale.orderId === result.orderId)) return;
+  entry.sales = [
+    ...(entry.sales ?? []),
+    {
+      orderId: result.orderId,
+      at: result.executedAt ?? Date.now(),
+      shares: result.shares,
+      received: result.collateral,
+      target: reason === 'auto-sell-999',
+    },
+  ];
   const filled = (entry.exit?.filled ?? 0) + result.shares;
   const proceeds = (entry.exit?.proceeds ?? 0) + result.collateral;
   entry.exit = { filled, proceeds, fingerprint: result.orderId };

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, open, readFile, readdir } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { OrderSide, OrderType } from '@polymarket/client';
 import { fetchTickSize, postOrder, waitForOrderFillSettlement } from '@polymarket/client/actions';
@@ -85,6 +85,18 @@ export async function executeMarketOrder(client, journal, intent) {
   }
 }
 
+export async function recordSaleRecovery(client, journal, intent, attempt, recovery) {
+  const id = createHash('sha256')
+    .update(JSON.stringify([client.account.wallet.toLowerCase(), intent.id]))
+    .digest('hex');
+  const file = await open(join(journal, id + '.jsonl'), 'a');
+  try {
+    await append(file, { ...attempt, ...recovery });
+  } finally {
+    await file.close();
+  }
+}
+
 export async function readMarketOrderAttempt(client, journal, intentId) {
   const id = createHash('sha256')
     .update(JSON.stringify([client.account.wallet.toLowerCase(), intentId]))
@@ -112,8 +124,12 @@ export async function listMarketOrderAttempts(client, journal) {
     const expected = createHash('sha256')
       .update(JSON.stringify([wallet, first.intent.id]))
       .digest('hex');
-    if (file === expected + '.jsonl')
-      attempts.push({ intent: first.intent, attempt: records.at(-1) });
+    if (file !== expected + '.jsonl') continue;
+    if (first.intent.side === 'sell' && !Number.isFinite(first.intent.attemptedAt)) {
+      const info = await stat(join(journal, file));
+      first.intent.attemptedAt = Math.floor(info.birthtimeMs || info.mtimeMs);
+    }
+    attempts.push({ intent: first.intent, attempt: records.at(-1) });
   }
   return attempts;
 }

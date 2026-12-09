@@ -1,5 +1,16 @@
 import { z } from 'zod';
 
+const eventDateTime = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo',
+  dateStyle: 'short',
+  timeStyle: 'short',
+});
+export function formatPolymarketEventTime(startsAt?: string, eventDate?: string) {
+  if (startsAt) return eventDateTime.format(new Date(startsAt));
+  if (eventDate) return eventDate.split('-').reverse().join('/') + ' · Hora a definir';
+  return 'Horário do jogo indisponível';
+}
+
 const amount = z.number().finite().nonnegative();
 export const polymarketTradeSchema = z.object({
   id: z.string(),
@@ -26,6 +37,18 @@ const paperEntry = z.object({
   odd: z.number(),
   stake: z.number(),
   reason: z.string().optional(),
+  executionAttempts: z.number().int().nonnegative().optional(),
+  decisionAt: amount.optional(),
+  ruleAtDecision: z
+    .object({
+      stake: amount,
+      minOdd: amount,
+      maxOdd: amount,
+      maxOpen: amount,
+      maxExposure: amount,
+      maxOddDrop: amount,
+    })
+    .optional(),
   pnl: z.number().optional(),
   settledAt: z.number().optional(),
   settlementLoggedAt: z.number().optional(),
@@ -34,6 +57,7 @@ const paperEntry = z.object({
   lastEntryAt: z.number().optional(),
   entryFees: z.number().optional(),
   feeSchedule: z.object({ rate: amount.max(1), exponent: amount.max(10) }).optional(),
+  eventDate: z.iso.date().optional(),
   timing: z
     .object({ startsAt: z.iso.datetime(), phase: z.enum(['pregame', 'live', 'unknown']) })
     .optional(),
@@ -79,6 +103,7 @@ const paperSnapshot = z.object({
         })
         .optional(),
       rejected: z.array(paperEntry).optional(),
+      blockedSignals: z.array(paperEntry).optional(),
       annotations: z
         .record(
           z.string().min(1).max(160),
@@ -105,6 +130,28 @@ const paperSnapshot = z.object({
           marketResolvedAt: z.number().optional(),
           resolvedLoss: z.literal(true).optional(),
           closeReason: z.literal('auto-sell-999').optional(),
+          sales: z
+            .array(
+              z.object({
+                orderId: z.string(),
+                at: amount,
+                shares: amount.positive(),
+                received: amount,
+                target: z.boolean(),
+              }),
+            )
+            .optional(),
+          saleChecks: z
+            .array(
+              z.object({
+                intentId: z.string(),
+                orderId: z.string().optional(),
+                sentAt: amount.optional(),
+                checkedAt: amount,
+                status: z.enum(['pending', 'missing', 'rejected', 'confirmed']),
+              }),
+            )
+            .optional(),
           targetSale: z
             .object({
               at: z.number(),
@@ -117,6 +164,8 @@ const paperSnapshot = z.object({
           manualSales: z
             .array(
               z.object({
+                shares: amount.optional(),
+                received: amount.optional(),
                 transactionHash: z.string().regex(/^0x[\da-f]{64}$/i),
                 at: z.number().int().nonnegative(),
               }),
@@ -143,6 +192,33 @@ const paperSnapshot = z.object({
   reinforcementSeen: z.array(z.string()).optional(),
   reinforcementPending: z.record(z.string(), z.number()).optional(),
 });
+export type RealPosition = NonNullable<z.infer<typeof paperSnapshot>['real']>['entries'][number];
+
+export function botPositionHref(orderId: string) {
+  return '#bets?position=' + encodeURIComponent(orderId);
+}
+
+export const telegramReceiptSchema = z.object({
+  key: z.string(),
+  kind: z.enum(['entry', 'close', 'sale', 'hourly', 'daily', 'test']).nullable(),
+  orderId: z.string().nullable(),
+  state: z.enum(['pending', 'sending', 'sent', 'failed', 'unconfirmed']),
+  attempts: z.number().int().nonnegative(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime().nullable(),
+  nextAttemptAt: z.iso.datetime().nullable(),
+  messageId: z.number().int().positive().nullable(),
+  issue: z.string().nullable(),
+  destination: z.string().nullable(),
+  canRetry: z.boolean(),
+});
+export const telegramReceiptRetrySchema = z.object({ queued: z.boolean() });
+export const telegramReceiptPageSchema = z.object({
+  items: z.array(telegramReceiptSchema),
+  more: z.boolean(),
+});
+export type TelegramReceipt = z.infer<typeof telegramReceiptSchema>;
+
 export const polymarketPaperStateSchema = z.object({
   revision: z.number().int().nonnegative(),
   saved: z.boolean().optional(),
@@ -184,6 +260,7 @@ export const polymarketTradeFeedSchema = z.object({
     .array(
       polymarketTradeSchema.extend({
         fee: z.object({ rate: amount.max(1), exponent: amount.max(10) }).optional(),
+        eventDate: z.iso.date().optional(),
         timing: z
           .object({ startsAt: z.iso.datetime(), phase: z.enum(['pregame', 'live', 'unknown']) })
           .optional(),

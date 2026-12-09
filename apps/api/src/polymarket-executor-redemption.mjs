@@ -71,6 +71,7 @@ function settlePayment(group, payment) {
     !Number.isFinite(amount) ||
     amount <= 0 ||
     amount + positionPrecision < shares ||
+    (group.some((row) => row.pendingSale) && Math.abs(amount - shares) > positionPrecision) ||
     !Number.isSafeInteger(payment.timestamp) ||
     !hashPattern.test(payment.transactionHash) ||
     group.some(({ entry }) => payment.timestamp < (entry.executedAt ?? entry.at ?? 0))
@@ -218,7 +219,13 @@ export async function redeemWinningEntries(
   journal,
   entries,
   actions = redemptionActions,
-  { submit = true, firstEligible, now = Date.now(), observe = () => {} } = {},
+  {
+    submit = true,
+    firstEligible,
+    pendingSales = new Set(),
+    now = Date.now(),
+    observe = () => {},
+  } = {},
 ) {
   const groups = new Map();
   for (const entry of entries) {
@@ -226,7 +233,7 @@ export async function redeemWinningEntries(
     const shares = entry.shares - (entry.exit?.filled ?? 0);
     if (shares <= 0) continue;
     const group = groups.get(entry.token) ?? [];
-    group.push({ entry, shares });
+    group.push({ entry, shares, pendingSale: pendingSales.has(entry.token.toLowerCase()) });
     groups.set(entry.token, group);
   }
   for (const token of firstEligible?.keys() ?? []) {
@@ -296,6 +303,8 @@ export async function redeemWinningEntries(
       !position ||
       !/^0x[\da-f]{64}$/i.test(position.conditionId) ||
       !(Number(position.currentSize) + positionPrecision >= shares) ||
+      (pendingSales.has(token.toLowerCase()) &&
+        Math.abs(Number(position.currentSize) - shares) > positionPrecision) ||
       !(Number(position.currentValue) > 0)
     ) {
       firstEligible?.delete(token);

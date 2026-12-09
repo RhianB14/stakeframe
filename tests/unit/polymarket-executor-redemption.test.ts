@@ -265,3 +265,26 @@ it('conciles a Polymarket wallet redemption without resubmitting it', async () =
     await rm(journal, { recursive: true, force: true });
   }
 });
+
+it('reconciles an exact winner credit while a sale is pending and records it only once', async () => {
+  await scenario(async ({ actions, check, entries }) => {
+    const pendingSales = new Set(['42']);
+    actions.listActivity.mockImplementation(() => ({
+      firstPage: async () => ({ items: [payment] }),
+    }));
+    await check({ pendingSales });
+    await check({ pendingSales });
+    expect(entries[0]).toMatchObject({ redemptionTx: transactionHash, received: 5, pnl: 1.5 });
+    expect(actions.redeemPositions).not.toHaveBeenCalled();
+  });
+});
+it('keeps a pending sale unresolved when its payout exceeds the remaining tracked shares', async () => {
+  await scenario(async ({ actions, check, entries }) => {
+    actions.listActivity.mockImplementation(() => ({
+      firstPage: async () => ({ items: [{ ...payment, amount: '6' }] }),
+    }));
+    await check({ pendingSales: new Set(['42']) });
+    expect(entries[0]).not.toHaveProperty('pnl');
+    expect(actions.redeemPositions).not.toHaveBeenCalled();
+  });
+});

@@ -317,10 +317,17 @@ export function summarizeRecommendationBot(
   const confirmed = new Map(
     entries.filter((row) => inRange(row.executedAt ?? row.at)).map((row) => [row.id, row]),
   );
+  const filledIds = new Set(entries.map((row) => row.id));
   const declined = new Map(
     (real?.rejected ?? [])
-      .filter((row) => matches(row) && inRange(row.at) && !confirmed.has(row.id))
+      .filter((row) => matches(row) && inRange(row.decisionAt ?? row.at) && !filledIds.has(row.id))
       .map((row) => [row.id, row]),
+  );
+  const decided = new Set([...entries, ...(real?.rejected ?? [])].map((row) => row.id));
+  const blocked = new Set(
+    (real?.blockedSignals ?? [])
+      .filter((row) => matches(row) && inRange(row.decisionAt ?? row.at) && !decided.has(row.id))
+      .map((row) => row.id),
   );
   const reasons = new Map<string, number>();
   for (const { reason } of declined.values()) {
@@ -330,6 +337,8 @@ export function summarizeRecommendationBot(
   const settled = entries.filter(
     (row) => row.pnl !== undefined && row.settledAt !== undefined && inRange(row.settledAt),
   );
+  const realizedCost = settled.reduce((sum, row) => sum + row.stake + (row.entryFees ?? 0), 0);
+  const realizedPnl = settled.length ? settled.reduce((sum, row) => sum + row.pnl!, 0) : null;
   const opened = [...confirmed.values()];
   const odds = opened.filter(
     (row) => row.signalOdd !== undefined && row.signalOdd > 0 && row.odd > 0,
@@ -360,7 +369,9 @@ export function summarizeRecommendationBot(
       ? delays.reduce((sum, n) => sum + n, 0) / delays.length
       : null,
     realizedCount: settled.length,
-    realizedPnl: settled.length ? settled.reduce((sum, row) => sum + row.pnl!, 0) : null,
+    realizedPnl,
+    realizedRoi: realizedPnl !== null && realizedCost > 0 ? realizedPnl / realizedCost : null,
+    blocked: blocked.size,
     knownEntryFees: fees.length ? fees.reduce((sum, n) => sum + n, 0) : null,
     feeSamples: fees.length,
   };

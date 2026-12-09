@@ -109,7 +109,9 @@ it('preserves an open remainder, ignores bot sales and only reconciles another c
   expect(entries[0]?.exit?.filled).toBe(5);
   expect(entries[0]?.exit?.proceeds).toBeCloseTo(3.3);
   expect(entries[0]?.pnl).toBeUndefined();
-  expect(entries[0]?.manualSales).toEqual([{ transactionHash: transaction('b'), at: at + 1000 }]);
+  expect(entries[0]?.manualSales).toEqual([
+    { transactionHash: transaction('b'), at: at + 1000, shares: 3, received: 2.1 },
+  ]);
   expect(entries[1]?.exit).toBeUndefined();
   expect(api.listPositions).not.toHaveBeenCalled();
 });
