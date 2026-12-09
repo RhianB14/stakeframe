@@ -2,13 +2,15 @@ import { expect, it, vi } from 'vitest';
 // @ts-expect-error The executor is an ESM module run directly on the VPS.
 import { confirmSaleProceeds } from '../../apps/api/src/polymarket-executor-copy.mjs';
 // @ts-expect-error The executor is an ESM module run directly on the VPS.
-import { copyPositions } from '../../apps/api/src/polymarket-executor-runtime.mjs';
+import * as runtime from '../../apps/api/src/polymarket-executor-runtime.mjs';
 import {
   applyPaperEntries,
   defaults,
   type Entry,
   type State,
 } from '../../apps/web/src/product/polymarket-paper-engine.js';
+
+const { copyPositions, observeBlockedSignals } = runtime;
 
 type Trade = Parameters<typeof applyPaperEntries>[1][number];
 type Book = NonNullable<ReturnType<Parameters<typeof applyPaperEntries>[3]['get']>>;
@@ -72,6 +74,56 @@ function setup(entries: Position[] = [], settings: Partial<State['settings']> = 
     selectEntries: applyPaperEntries,
   };
 }
+
+it('records a wallet block once and still copies the signal once funding is restored', async () => {
+  const options = setup();
+  const real = options.state.real!;
+  const trades = [trade('recoverable', '42')];
+  const blocked = observeBlockedSignals(
+    real,
+    trades,
+    options.traders,
+    options.state.settings,
+    'Saldo insuficiente',
+    timestamp * 1000,
+  );
+  real.blockedSignals = blocked;
+  expect(
+    observeBlockedSignals(
+      real,
+      trades,
+      options.traders,
+      options.state.settings,
+      'Saldo insuficiente',
+      timestamp * 1000 + 5000,
+    ),
+  ).toBe(blocked);
+  expect(blocked).toEqual([
+    expect.objectContaining({
+      id: 'recoverable',
+      executionAttempts: 0,
+      ruleAtDecision: expect.objectContaining({ stake: options.state.settings.stake }),
+    }),
+  ]);
+  expect(real.rejected).toBeUndefined();
+  const execute = vi
+    .fn()
+    .mockResolvedValue({
+      status: 'confirmed',
+      orderId: 'after-funding',
+      shares: 10,
+      collateral: 5,
+    });
+  const result = await copyPositions({
+    ...options,
+    trades,
+    executor: { execute, recover: () => [] },
+  });
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(result.real.entries).toEqual([
+    expect.objectContaining({ id: 'recoverable', orderId: 'after-funding' }),
+  ]);
+});
 
 const recoveredOrder = {
   intent: { side: 'buy', assetId: '42', amount: 5, entry: entry('older', '42') },

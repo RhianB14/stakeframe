@@ -1,6 +1,7 @@
+import { startPaperTelegram } from '../../apps/worker/src/polymarket-paper-telegram.js';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   createDatabase,
   createPolymarketAlertsService,
@@ -208,6 +209,105 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
   // -------------------------------------------------------------------------
   // 1) O limite de dez é do BANCO
   // -------------------------------------------------------------------------
+  it('persists Telegram API acceptance and a position link after a real-mode entry notification', async () => {
+    const owner = await organizationFor('receipt-worker');
+    const now = Date.now();
+    await service.paperState(
+      owner,
+      {
+        revision: 0,
+        state: {
+          startedAt: null,
+          entries: [],
+          settings: { telegramHourly: 0, telegramMidnight: 0 },
+          real: {
+            requestedAt: now,
+            entries: [
+              {
+                id: 'sample',
+                wallet: '0x' + '1'.repeat(40),
+                token: '1',
+                market: 'Teste',
+                side: 'Azul',
+                trader: 'Perfil A',
+                at: now,
+                stake: 5,
+                odd: 2,
+                shares: 10,
+                orderId: 'fixture-order',
+              },
+            ],
+          },
+        },
+      },
+      true,
+    );
+    const send = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(Response.json({ ok: true, result: { message_id: 77 } }));
+    const worker = startPaperTelegram(database, {
+      recipientUserId: owner.userId,
+      chatId: 123456,
+      siteUrl: 'https://example.test',
+      token: 'fixture-token',
+    });
+    try {
+      await vi.waitFor(
+        async () => {
+          const { items } = await service.telegramReceipts(owner, 1, 'fixture-order');
+          expect(items[0]).toMatchObject({
+            state: 'sent',
+            attempts: 1,
+            messageId: 77,
+            kind: 'entry',
+            orderId: 'fixture-order',
+            canRetry: false,
+          });
+        },
+        { timeout: 8000, interval: 100 },
+      );
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(String(send.mock.calls[0]?.[1]?.body)).toContain(
+        'https://example.test/#bets?position=fixture-order',
+      );
+    } finally {
+      await worker.stop();
+      send.mockRestore();
+    }
+  });
+
+  it('isolates Telegram receipts and requeues only a definitive failure once', async () => {
+    const key = 'd'.repeat(64);
+    await database.pool.query(
+      `insert into integration.polymarket_paper_telegram_delivery
+      (user_id,event_key,event_kind,position_order_id,delivery_state,attempts,chat_id,message_text)
+      values($1,$2,'close','audit-order','failed',2,123456,'sample')`,
+      [context.userId, key],
+    );
+    const list = await service.telegramReceipts(context, 1, 'audit-order');
+    expect(list.items).toHaveLength(1);
+    expect(list.items[0]).toMatchObject({
+      key,
+      kind: 'close',
+      canRetry: true,
+      destination: '•••456',
+      orderId: 'audit-order',
+    });
+    expect(list.items[0]).not.toHaveProperty('message_text');
+    expect((await service.telegramReceipts(otherContext, 1, 'audit-order')).items).toEqual([]);
+    expect(await service.retryTelegramReceipt(otherContext, key)).toEqual({ queued: false });
+    const retry = await Promise.all([
+      service.retryTelegramReceipt(context, key),
+      service.retryTelegramReceipt(context, key),
+    ]);
+    expect(retry.filter((x) => x.queued)).toHaveLength(1);
+    await database.pool.query(
+      "update integration.polymarket_paper_telegram_delivery set delivery_state='unconfirmed' where user_id=$1 and event_key=$2",
+      [context.userId, key],
+    );
+    expect(await service.retryTelegramReceipt(context, key)).toEqual({ queued: false });
+  });
+
   it('permite salvar mais de dez favoritos por usuário', async () => {
     for (let index = 0; index < 12; index += 1)
       await service.addFavorite(context, context.userId, {
@@ -298,6 +398,49 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       state: { settings: { stake: 8 }, real: { balances } },
     });
     expect(await service.paperState(owner)).toMatchObject({ state: { real: { balances } } });
+  });
+
+  it('keeps executor decisions on a settings save from an earlier browser version', async () => {
+    const owner = await organizationFor('browser-compatible-decisions');
+    await database.pool.query(
+      'insert into integration.polymarket_paper_executor (user_id,token_hash) values ($1,$2)',
+      [owner.userId, '8'.repeat(64)],
+    );
+    const signal = {
+      id: 's1',
+      token: '42',
+      wallet: wallet(12),
+      market: 'A vs B',
+      side: 'A',
+      trader: 'Tipster',
+      at: 12345,
+      stake: 5,
+      odd: 2,
+      reason: 'Saldo insuficiente',
+    };
+    const state = {
+      startedAt: null,
+      settings: { stake: 5 },
+      entries: [],
+      real: { requestedAt: 12300, entries: [] },
+    };
+    const recorded = {
+      blockedSignals: [signal],
+      rejected: [{ ...signal, id: 's2', reason: 'Odd fora da faixa' }],
+    };
+    await service.paperState(
+      owner,
+      { revision: 0, state: { ...state, real: { ...state.real, ...recorded } } },
+      true,
+    );
+    const edited = await service.paperState(owner, {
+      revision: 1,
+      state: { ...state, settings: { stake: 8 } },
+    });
+    expect(edited).toMatchObject({
+      saved: true,
+      state: { settings: { stake: 8 }, real: recorded },
+    });
   });
 
   it('apenas o executor pode gravar o histórico financeiro sincronizado', async () => {

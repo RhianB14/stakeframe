@@ -94,7 +94,15 @@ function allocateSale(entries, sale) {
       proceeds: (entry.exit?.proceeds ?? 0) + sale.proceeds * (sold / sale.shares),
       fingerprint: entry.exit?.fingerprint ?? sale.hash,
     };
-    entry.manualSales = [...(entry.manualSales ?? []), { transactionHash: sale.hash, at: sale.at }];
+    entry.manualSales = [
+      ...(entry.manualSales ?? []),
+      {
+        transactionHash: sale.hash,
+        at: sale.at,
+        shares: sold,
+        received: sale.proceeds * (sold / sale.shares),
+      },
+    ];
     unallocated -= sold;
     if (remaining(entry) <= sharePrecision) settle(entry, sale.at);
   }

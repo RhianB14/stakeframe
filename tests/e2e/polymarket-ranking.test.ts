@@ -203,7 +203,8 @@ test('recomendações pesquisa, filtra, compara e pede confirmação para ativar
   });
   await page.route('**/api/v1/polymarket/recommendations/compare?*', (route) => {
     const url = new URL(route.request().url());
-    expect(url.searchParams.get('wallets')).toBe(wallet + ',' + otherWallet);
+    const wallets = url.searchParams.get('wallets');
+    expect([wallet, wallet + ',' + otherWallet]).toContain(wallets);
     expect(url.searchParams.get('league')).toBe('pgl');
     expect(url.searchParams.get('days')).toBe('14');
     const bot = {
@@ -224,10 +225,7 @@ test('recomendações pesquisa, filtra, compara e pede confirmação para ativar
     };
     return route.fulfill({
       json: {
-        items: [
-          { ...first, bot },
-          { ...second, bot },
-        ],
+        items: [{ ...first, bot }, ...(wallets === wallet ? [] : [{ ...second, bot }])],
       },
     });
   });
@@ -278,6 +276,10 @@ test('recomendações pesquisa, filtra, compara e pede confirmação para ativar
   await compare.getByRole('button', { name: 'Fechar janela' }).click();
 
   const row = section.getByRole('row', { name: /Perfil Alpha/ });
+  await row.getByRole('button', { name: 'Histórico × minha cópia' }).click();
+  const mine = page.getByRole('dialog', { name: /Perfil Alpha · Histórico/ });
+  await expect(mine.getByText('ROI realizado da cópia')).toBeVisible();
+  await mine.getByRole('button', { name: 'Fechar janela' }).click();
   await expect(row.getByRole('link', { name: 'Simular' })).toHaveAttribute(
     'href',
     '#pm-simulation?wallet=' + wallet,

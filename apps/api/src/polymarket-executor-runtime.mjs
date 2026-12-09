@@ -350,6 +350,7 @@ export async function copyPositions({
   const candidates = selectEntries(copyState, eligible, traders, books);
   const rejected = new Map((real.rejected ?? []).map((row) => [row.id, row]));
   const known = new Set(entries.map((entry) => entry.id));
+  const ruleAtDecision = decisionRules(state.settings);
   let issue = '';
   for (const entry of candidates.entries) {
     if (
@@ -359,7 +360,12 @@ export async function copyPositions({
     )
       continue;
     if (entry.reason) {
-      rejected.set(entry.id, entry);
+      rejected.set(entry.id, {
+        ...entry,
+        decisionAt: Date.now(),
+        executionAttempts: 0,
+        ruleAtDecision,
+      });
       continue;
     }
     const signal = eligible.find((trade) => trade.id === entry.id);
@@ -389,7 +395,13 @@ export async function copyPositions({
       pendingAssets.add(entry.token.toLowerCase());
     } else {
       issue = 'Compra recusada pela Polymarket: ' + result.code;
-      rejected.set(entry.id, { ...entry, reason: issue });
+      rejected.set(entry.id, {
+        ...entry,
+        reason: issue,
+        decisionAt: Date.now(),
+        executionAttempts: 1,
+        ruleAtDecision,
+      });
     }
   }
   return {
@@ -401,6 +413,46 @@ export async function copyPositions({
       rejected: [...rejected.values()].slice(-500),
     },
   };
+}
+
+function decisionRules(settings) {
+  const { stake, minOdd, maxOdd, maxOpen, maxExposure, maxOddDrop } = settings;
+  const rule = { stake, minOdd, maxOdd, maxOpen, maxExposure, maxOddDrop };
+  return Object.values(rule).every((value) => Number.isFinite(value) && value >= 0)
+    ? rule
+    : undefined;
+}
+
+// A wallet-level pause is observational. These IDs must never enter the terminal rejection set.
+export function observeBlockedSignals(real, trades, traders, settings, reason, now) {
+  const seen = new Set(
+    [...real.entries, ...(real.rejected ?? []), ...(real.blockedSignals ?? [])].map(
+      (row) => row.id,
+    ),
+  );
+  const added = [];
+  for (const t of trades) {
+    if (seen.has(t.id)) continue;
+    seen.add(t.id);
+    added.push({
+      id: t.id,
+      wallet: t.wallet,
+      token: t.tokenId,
+      market: t.market,
+      side: t.outcome,
+      trader: traders.get(t.wallet.toLowerCase())?.userName || t.wallet,
+      at: t.timestamp * 1000,
+      stake: settings.stake,
+      odd: 1 / t.price,
+      reason,
+      decisionAt: now,
+      executionAttempts: 0,
+      ruleAtDecision: decisionRules(settings),
+    });
+  }
+  return added.length
+    ? [...(real.blockedSignals ?? []), ...added].slice(-500)
+    : real.blockedSignals;
 }
 
 async function executeSelection(executor, intent) {
@@ -426,6 +478,17 @@ function confirmedBuy(entry, result) {
 }
 
 function applySale(entry, result, reason) {
+  if (entry.sales?.some((sale) => sale.orderId === result.orderId)) return;
+  entry.sales = [
+    ...(entry.sales ?? []),
+    {
+      orderId: result.orderId,
+      at: result.executedAt ?? Date.now(),
+      shares: result.shares,
+      received: result.collateral,
+      target: reason === 'auto-sell-999',
+    },
+  ];
   const filled = (entry.exit?.filled ?? 0) + result.shares;
   const proceeds = (entry.exit?.proceeds ?? 0) + result.collateral;
   entry.exit = { filled, proceeds, fingerprint: result.orderId };

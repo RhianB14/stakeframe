@@ -34,6 +34,8 @@ import {
   polymarketPaperBooksInputSchema,
   polymarketPaperBooksSchema,
   polymarketPaperResolutionsSchema,
+  telegramReceiptPageSchema,
+  telegramReceiptRetrySchema,
   polymarketPaperStateSchema,
   polymarketPaperStateUpdateSchema,
   polymarketTradeAlertSchema,
@@ -288,7 +290,7 @@ export function registerPolymarketAlertsRoutes(
       const real = polymarketPaperStateSchema.parse(snapshot).state?.real;
       const tokens = [
         ...new Set(
-          [...(real?.entries ?? []), ...(real?.rejected ?? [])]
+          [...(real?.entries ?? []), ...(real?.rejected ?? []), ...(real?.blockedSignals ?? [])]
             .filter((row) => wallets.includes(row.wallet.toLowerCase()))
             .map((row) => row.token),
         ),
@@ -438,6 +440,42 @@ export function registerPolymarketAlertsRoutes(
     },
   );
 
+  const receiptsQuery = z.object({
+    page: z.coerce.number().int().min(1).max(100000).default(1),
+    orderId: z.string().min(1).max(256).optional(),
+  });
+  app.get(
+    '/api/v1/polymarket/telegram-receipts',
+    {
+      onRequest: authorize,
+      schema: {
+        ...common,
+        operationId: 'listPolymarketTelegramReceipts',
+        querystring: receiptsQuery,
+        response: { 200: telegramReceiptPageSchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      const { page, orderId } = receiptsQuery.parse(request.query);
+      return service!.telegramReceipts(contexts.get(request)!, page, orderId);
+    },
+  );
+  const receiptKey = z.object({ key: z.string().regex(/^[a-f0-9]{64}$/) });
+  app.post(
+    '/api/v1/polymarket/telegram-receipts/:key/retry',
+    {
+      onRequest: authorize,
+      schema: {
+        ...common,
+        operationId: 'retryPolymarketTelegramReceipt',
+        params: receiptKey,
+        response: { 200: telegramReceiptRetrySchema, ...errors },
+      },
+    },
+    async (request) =>
+      service!.retryTelegramReceipt(contexts.get(request)!, receiptKey.parse(request.params).key),
+  );
   app.get(
     '/api/v1/polymarket/paper-state',
     {

@@ -1,3 +1,6 @@
+import { DeclinedSignals } from './polymarket-decisions.js';
+import { DeliveryReceipts } from './polymarket-delivery.js';
+import { botPositionHref } from '@stakeframe/shared';
 import { executionDelay, formatExecutionDelay } from './polymarket-real-summary.js';
 import {
   applyPaperEntries,
@@ -1184,7 +1187,11 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                     'Não identificado'}
                 </td>
                 <td>
-                  {row.market}
+                  {mode === 'real' && 'orderId' in row && typeof row.orderId === 'string' ? (
+                    <a href={botPositionHref(row.orderId)}>{row.market}</a>
+                  ) : (
+                    row.market
+                  )}
                   <span className="paper-selection"> · {row.side}</span>
                   {activity && (
                     <small className="paper-game-time">
@@ -1427,6 +1434,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
             ))}
           </div>
           <small>O token do bot Polymarket fica no servidor.</small>
+          <DeliveryReceipts />
         </section>
       ) : page === 'pm-bot-settings' ? (
         <section className="panel paper-panel">
@@ -1748,6 +1756,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               Livro de ofertas indisponível. Novas entradas serão reavaliadas na próxima consulta.
             </p>
           )}
+          {mode === 'real' && <DeclinedSignals real={state.real} syncStatus={syncStatus} />}
           {showLog ? (
             <section aria-labelledby="paper-log-title">
               <h2 id="paper-log-title">

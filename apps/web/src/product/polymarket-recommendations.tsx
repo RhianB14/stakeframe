@@ -280,6 +280,21 @@ function CompareProfiles({
               </div>
             </dl>
             <h4>Cópia do seu bot</h4>
+            {row.bot.signals === 0 && row.bot.realizedCount === 0 && (
+              <p>Sem amostra de execução neste recorte.</p>
+            )}
+            <dl>
+              <div>
+                <dt>ROI realizado da cópia</dt>
+                <dd>
+                  {ratio(row.bot.realizedRoi ?? null)} · {row.bot.realizedCount} encerradas
+                </dd>
+              </div>
+              <div>
+                <dt>Sinais bloqueados antes da decisão</dt>
+                <dd>{row.bot.blocked ?? '—'}</dd>
+              </div>
+            </dl>
             <dl>
               <div>
                 <dt>Sinais com decisão</dt>
@@ -349,7 +364,8 @@ function CompareProfiles({
       <p className="panel-footnote">
         A taxa de execução usa os sinais com decisão registrada pelo bot. Os recortes usam os
         mercados identificados. O resultado usa as posições encerradas no período e as taxas
-        conhecidas.
+        conhecidas. Sinais bloqueados antes da decisão aparecem em separado. O histórico recente de
+        recusas e bloqueios conserva até 500 sinais de cada tipo.
       </p>
     </div>
   );
@@ -368,6 +384,7 @@ export default function PolymarketRecommendationsPage() {
   const [page, setPage] = useState(1);
   const [selection, setSelection] = useState<RecommendationItem[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
+  const [copyDetail, setCopyDetail] = useState<RecommendationItem | null>(null);
   const [confirm, setConfirm] = useState<RecommendationItem | null>(null);
   const [feedback, setFeedback] = useState('');
   const { category, days, sport, league, market } = settings;
@@ -750,6 +767,9 @@ export default function PolymarketRecommendationsPage() {
                     </td>
                     <td>
                       <div className="recommendation-actions">
+                        <Button size="small" variant="ghost" onClick={() => setCopyDetail(row)}>
+                          Histórico × minha cópia
+                        </Button>
                         {!row.following && (
                           <Button
                             size="small"
@@ -844,6 +864,16 @@ export default function PolymarketRecommendationsPage() {
         </nav>
       )}
 
+      {copyDetail && (
+        <Dialog
+          title={profileName(copyDetail) + ' · Histórico × minha cópia'}
+          description={days + ' dias · Filtros da lista aplicados aos dois lados'}
+          open
+          onClose={() => setCopyDetail(null)}
+        >
+          <CompareProfiles selection={[copyDetail]} filters={filters} />
+        </Dialog>
+      )}
       {compareOpen && (
         <Dialog
           title="Comparar tipsters"

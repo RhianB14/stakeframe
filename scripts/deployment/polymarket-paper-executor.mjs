@@ -177,7 +177,7 @@ async function tick(token) {
       });
     }
     if (tradingExecutor && state.real) {
-      const realState = state.real;
+      const realState = { ...state.real };
       try {
         const allowBuy =
           current.startedAt === null &&
@@ -201,7 +201,25 @@ async function tick(token) {
           settings: { ...state.settings, reinforcementMin: 0 },
           reinforcementSeen: [],
         };
-        const eligible = allowBuy ? eligiblePaperTrades(copyState, feedTrades, traders) : [];
+        const monitoring = current.startedAt === null && realState.requestedAt !== null;
+        const watched = monitoring ? eligiblePaperTrades(copyState, feedTrades, traders) : [];
+        const eligible = allowBuy ? watched : [];
+        if (monitoring && !allowBuy && watched.length) {
+          const reason = realState.closedOnly
+            ? 'Conta em modo somente encerramento.'
+            : realState.issue === 'Carteira indisponível.' || realState.buyingPower == null
+              ? 'Saldo não verificado pela VPS.'
+              : 'Saldo autorizado abaixo da stake.';
+          realState.blockedSignals = trading.observeBlockedSignals(
+            realState,
+            watched,
+            traders,
+            state.settings,
+            reason,
+            now,
+          );
+          state = { ...state, real: realState };
+        }
         const open = state.real.entries.filter((entry) => entry.pnl === undefined);
         const [books, profiles, resolutions] = await Promise.all([
           getBooks(

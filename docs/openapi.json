@@ -22008,6 +22008,12 @@
                                 "maximum": 9007199254740991
                               },
                               "realizedPnl": { "nullable": true, "type": "number" },
+                              "realizedRoi": { "nullable": true, "type": "number" },
+                              "blocked": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
                               "knownEntryFees": {
                                 "nullable": true,
                                 "type": "number",
@@ -22373,6 +22379,236 @@
         }
       }
     },
+    "/api/v1/polymarket/telegram-receipts": {
+      "get": {
+        "operationId": "listPolymarketTelegramReceipts",
+        "tags": ["Integrações"],
+        "parameters": [
+          {
+            "schema": { "default": 1, "type": "integer", "minimum": 1, "maximum": 100000 },
+            "in": "query",
+            "name": "page",
+            "required": false
+          },
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 256 },
+            "in": "query",
+            "name": "orderId",
+            "required": false
+          }
+        ],
+        "security": [{ "localOwnerSession": [] }, { "secureOwnerSession": [] }],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "key": { "type": "string" },
+                          "kind": {
+                            "nullable": true,
+                            "type": "string",
+                            "enum": ["entry", "close", "sale", "hourly", "daily", "test"]
+                          },
+                          "orderId": { "nullable": true, "type": "string" },
+                          "state": {
+                            "type": "string",
+                            "enum": ["pending", "sending", "sent", "failed", "unconfirmed"]
+                          },
+                          "attempts": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          "updatedAt": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          "nextAttemptAt": {
+                            "nullable": true,
+                            "type": "string",
+                            "format": "date-time",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                          },
+                          "messageId": {
+                            "nullable": true,
+                            "type": "integer",
+                            "minimum": 0,
+                            "exclusiveMinimum": true,
+                            "maximum": 9007199254740991
+                          },
+                          "issue": { "nullable": true, "type": "string" },
+                          "destination": { "nullable": true, "type": "string" },
+                          "canRetry": { "type": "boolean" }
+                        },
+                        "required": [
+                          "key",
+                          "kind",
+                          "orderId",
+                          "state",
+                          "attempts",
+                          "createdAt",
+                          "updatedAt",
+                          "nextAttemptAt",
+                          "messageId",
+                          "issue",
+                          "destination",
+                          "canRetry"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "more": { "type": "boolean" }
+                  },
+                  "required": ["items", "more"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/polymarket/telegram-receipts/{key}/retry": {
+      "post": {
+        "operationId": "retryPolymarketTelegramReceipt",
+        "tags": ["Integrações"],
+        "parameters": [
+          {
+            "schema": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+            "in": "path",
+            "name": "key",
+            "required": true
+          }
+        ],
+        "security": [{ "localOwnerSession": [] }, { "secureOwnerSession": [] }],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "queued": { "type": "boolean" } },
+                  "required": ["queued"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/polymarket/paper-state": {
       "get": {
         "operationId": "getPolymarketPaperState",
@@ -22432,6 +22668,32 @@
                               "odd": { "type": "number" },
                               "stake": { "type": "number" },
                               "reason": { "type": "string" },
+                              "executionAttempts": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "decisionAt": { "type": "number", "minimum": 0 },
+                              "ruleAtDecision": {
+                                "type": "object",
+                                "properties": {
+                                  "stake": { "type": "number", "minimum": 0 },
+                                  "minOdd": { "type": "number", "minimum": 0 },
+                                  "maxOdd": { "type": "number", "minimum": 0 },
+                                  "maxOpen": { "type": "number", "minimum": 0 },
+                                  "maxExposure": { "type": "number", "minimum": 0 },
+                                  "maxOddDrop": { "type": "number", "minimum": 0 }
+                                },
+                                "required": [
+                                  "stake",
+                                  "minOdd",
+                                  "maxOdd",
+                                  "maxOpen",
+                                  "maxExposure",
+                                  "maxOddDrop"
+                                ],
+                                "additionalProperties": false
+                              },
                               "pnl": { "type": "number" },
                               "settledAt": { "type": "number" },
                               "settlementLoggedAt": { "type": "number" },
@@ -22583,6 +22845,130 @@
                                   "odd": { "type": "number" },
                                   "stake": { "type": "number" },
                                   "reason": { "type": "string" },
+                                  "executionAttempts": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "decisionAt": { "type": "number", "minimum": 0 },
+                                  "ruleAtDecision": {
+                                    "type": "object",
+                                    "properties": {
+                                      "stake": { "type": "number", "minimum": 0 },
+                                      "minOdd": { "type": "number", "minimum": 0 },
+                                      "maxOdd": { "type": "number", "minimum": 0 },
+                                      "maxOpen": { "type": "number", "minimum": 0 },
+                                      "maxExposure": { "type": "number", "minimum": 0 },
+                                      "maxOddDrop": { "type": "number", "minimum": 0 }
+                                    },
+                                    "required": [
+                                      "stake",
+                                      "minOdd",
+                                      "maxOdd",
+                                      "maxOpen",
+                                      "maxExposure",
+                                      "maxOddDrop"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "pnl": { "type": "number" },
+                                  "settledAt": { "type": "number" },
+                                  "settlementLoggedAt": { "type": "number" },
+                                  "exitPending": { "type": "boolean" },
+                                  "exit": {
+                                    "type": "object",
+                                    "properties": {
+                                      "filled": { "type": "number" },
+                                      "proceeds": { "type": "number" },
+                                      "fingerprint": { "type": "string" }
+                                    },
+                                    "required": ["filled", "proceeds", "fingerprint"],
+                                    "additionalProperties": false
+                                  },
+                                  "lastEntryAt": { "type": "number" },
+                                  "entryFees": { "type": "number" },
+                                  "feeSchedule": {
+                                    "type": "object",
+                                    "properties": {
+                                      "rate": { "type": "number", "minimum": 0, "maximum": 1 },
+                                      "exponent": { "type": "number", "minimum": 0, "maximum": 10 }
+                                    },
+                                    "required": ["rate", "exponent"],
+                                    "additionalProperties": false
+                                  },
+                                  "timing": {
+                                    "type": "object",
+                                    "properties": {
+                                      "startsAt": {
+                                        "type": "string",
+                                        "format": "date-time",
+                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                      },
+                                      "phase": {
+                                        "type": "string",
+                                        "enum": ["pregame", "live", "unknown"]
+                                      }
+                                    },
+                                    "required": ["startsAt", "phase"],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "token",
+                                  "wallet",
+                                  "market",
+                                  "side",
+                                  "trader",
+                                  "at",
+                                  "odd",
+                                  "stake"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "blockedSignals": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": { "type": "string" },
+                                  "token": { "type": "string" },
+                                  "wallet": { "type": "string" },
+                                  "market": { "type": "string" },
+                                  "sport": { "type": "string" },
+                                  "side": { "type": "string" },
+                                  "trader": { "type": "string" },
+                                  "at": { "type": "number" },
+                                  "odd": { "type": "number" },
+                                  "stake": { "type": "number" },
+                                  "reason": { "type": "string" },
+                                  "executionAttempts": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "decisionAt": { "type": "number", "minimum": 0 },
+                                  "ruleAtDecision": {
+                                    "type": "object",
+                                    "properties": {
+                                      "stake": { "type": "number", "minimum": 0 },
+                                      "minOdd": { "type": "number", "minimum": 0 },
+                                      "maxOdd": { "type": "number", "minimum": 0 },
+                                      "maxOpen": { "type": "number", "minimum": 0 },
+                                      "maxExposure": { "type": "number", "minimum": 0 },
+                                      "maxOddDrop": { "type": "number", "minimum": 0 }
+                                    },
+                                    "required": [
+                                      "stake",
+                                      "minOdd",
+                                      "maxOdd",
+                                      "maxOpen",
+                                      "maxExposure",
+                                      "maxOddDrop"
+                                    ],
+                                    "additionalProperties": false
+                                  },
                                   "pnl": { "type": "number" },
                                   "settledAt": { "type": "number" },
                                   "settlementLoggedAt": { "type": "number" },
@@ -22672,6 +23058,32 @@
                                   "odd": { "type": "number" },
                                   "stake": { "type": "number" },
                                   "reason": { "type": "string" },
+                                  "executionAttempts": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "decisionAt": { "type": "number", "minimum": 0 },
+                                  "ruleAtDecision": {
+                                    "type": "object",
+                                    "properties": {
+                                      "stake": { "type": "number", "minimum": 0 },
+                                      "minOdd": { "type": "number", "minimum": 0 },
+                                      "maxOdd": { "type": "number", "minimum": 0 },
+                                      "maxOpen": { "type": "number", "minimum": 0 },
+                                      "maxExposure": { "type": "number", "minimum": 0 },
+                                      "maxOddDrop": { "type": "number", "minimum": 0 }
+                                    },
+                                    "required": [
+                                      "stake",
+                                      "minOdd",
+                                      "maxOdd",
+                                      "maxOpen",
+                                      "maxExposure",
+                                      "maxOddDrop"
+                                    ],
+                                    "additionalProperties": false
+                                  },
                                   "pnl": { "type": "number" },
                                   "settledAt": { "type": "number" },
                                   "settlementLoggedAt": { "type": "number" },
@@ -22723,6 +23135,25 @@
                                   "marketResolvedAt": { "type": "number" },
                                   "resolvedLoss": { "type": "boolean", "enum": [true] },
                                   "closeReason": { "type": "string", "enum": ["auto-sell-999"] },
+                                  "sales": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "orderId": { "type": "string" },
+                                        "at": { "type": "number", "minimum": 0 },
+                                        "shares": {
+                                          "type": "number",
+                                          "minimum": 0,
+                                          "exclusiveMinimum": true
+                                        },
+                                        "received": { "type": "number", "minimum": 0 },
+                                        "target": { "type": "boolean" }
+                                      },
+                                      "required": ["orderId", "at", "shares", "received", "target"],
+                                      "additionalProperties": false
+                                    }
+                                  },
                                   "targetSale": {
                                     "type": "object",
                                     "properties": {
@@ -22748,6 +23179,8 @@
                                     "items": {
                                       "type": "object",
                                       "properties": {
+                                        "shares": { "type": "number", "minimum": 0 },
+                                        "received": { "type": "number", "minimum": 0 },
                                         "transactionHash": {
                                           "type": "string",
                                           "pattern": "^0x[\\da-f]{64}$"
@@ -22907,6 +23340,31 @@
                             "odd": { "type": "number" },
                             "stake": { "type": "number" },
                             "reason": { "type": "string" },
+                            "executionAttempts": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "decisionAt": { "type": "number", "minimum": 0 },
+                            "ruleAtDecision": {
+                              "type": "object",
+                              "properties": {
+                                "stake": { "type": "number", "minimum": 0 },
+                                "minOdd": { "type": "number", "minimum": 0 },
+                                "maxOdd": { "type": "number", "minimum": 0 },
+                                "maxOpen": { "type": "number", "minimum": 0 },
+                                "maxExposure": { "type": "number", "minimum": 0 },
+                                "maxOddDrop": { "type": "number", "minimum": 0 }
+                              },
+                              "required": [
+                                "stake",
+                                "minOdd",
+                                "maxOdd",
+                                "maxOpen",
+                                "maxExposure",
+                                "maxOddDrop"
+                              ]
+                            },
                             "pnl": { "type": "number" },
                             "settledAt": { "type": "number" },
                             "settlementLoggedAt": { "type": "number" },
@@ -23050,6 +23508,124 @@
                                 "odd": { "type": "number" },
                                 "stake": { "type": "number" },
                                 "reason": { "type": "string" },
+                                "executionAttempts": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "decisionAt": { "type": "number", "minimum": 0 },
+                                "ruleAtDecision": {
+                                  "type": "object",
+                                  "properties": {
+                                    "stake": { "type": "number", "minimum": 0 },
+                                    "minOdd": { "type": "number", "minimum": 0 },
+                                    "maxOdd": { "type": "number", "minimum": 0 },
+                                    "maxOpen": { "type": "number", "minimum": 0 },
+                                    "maxExposure": { "type": "number", "minimum": 0 },
+                                    "maxOddDrop": { "type": "number", "minimum": 0 }
+                                  },
+                                  "required": [
+                                    "stake",
+                                    "minOdd",
+                                    "maxOdd",
+                                    "maxOpen",
+                                    "maxExposure",
+                                    "maxOddDrop"
+                                  ]
+                                },
+                                "pnl": { "type": "number" },
+                                "settledAt": { "type": "number" },
+                                "settlementLoggedAt": { "type": "number" },
+                                "exitPending": { "type": "boolean" },
+                                "exit": {
+                                  "type": "object",
+                                  "properties": {
+                                    "filled": { "type": "number" },
+                                    "proceeds": { "type": "number" },
+                                    "fingerprint": { "type": "string" }
+                                  },
+                                  "required": ["filled", "proceeds", "fingerprint"]
+                                },
+                                "lastEntryAt": { "type": "number" },
+                                "entryFees": { "type": "number" },
+                                "feeSchedule": {
+                                  "type": "object",
+                                  "properties": {
+                                    "rate": { "type": "number", "minimum": 0, "maximum": 1 },
+                                    "exponent": { "type": "number", "minimum": 0, "maximum": 10 }
+                                  },
+                                  "required": ["rate", "exponent"]
+                                },
+                                "timing": {
+                                  "type": "object",
+                                  "properties": {
+                                    "startsAt": {
+                                      "type": "string",
+                                      "format": "date-time",
+                                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                    },
+                                    "phase": {
+                                      "type": "string",
+                                      "enum": ["pregame", "live", "unknown"]
+                                    }
+                                  },
+                                  "required": ["startsAt", "phase"]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "token",
+                                "wallet",
+                                "market",
+                                "side",
+                                "trader",
+                                "at",
+                                "odd",
+                                "stake"
+                              ]
+                            }
+                          },
+                          "blockedSignals": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": { "type": "string" },
+                                "token": { "type": "string" },
+                                "wallet": { "type": "string" },
+                                "market": { "type": "string" },
+                                "sport": { "type": "string" },
+                                "side": { "type": "string" },
+                                "trader": { "type": "string" },
+                                "at": { "type": "number" },
+                                "odd": { "type": "number" },
+                                "stake": { "type": "number" },
+                                "reason": { "type": "string" },
+                                "executionAttempts": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "decisionAt": { "type": "number", "minimum": 0 },
+                                "ruleAtDecision": {
+                                  "type": "object",
+                                  "properties": {
+                                    "stake": { "type": "number", "minimum": 0 },
+                                    "minOdd": { "type": "number", "minimum": 0 },
+                                    "maxOdd": { "type": "number", "minimum": 0 },
+                                    "maxOpen": { "type": "number", "minimum": 0 },
+                                    "maxExposure": { "type": "number", "minimum": 0 },
+                                    "maxOddDrop": { "type": "number", "minimum": 0 }
+                                  },
+                                  "required": [
+                                    "stake",
+                                    "minOdd",
+                                    "maxOdd",
+                                    "maxOpen",
+                                    "maxExposure",
+                                    "maxOddDrop"
+                                  ]
+                                },
                                 "pnl": { "type": "number" },
                                 "settledAt": { "type": "number" },
                                 "settlementLoggedAt": { "type": "number" },
@@ -23134,6 +23710,31 @@
                                 "odd": { "type": "number" },
                                 "stake": { "type": "number" },
                                 "reason": { "type": "string" },
+                                "executionAttempts": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "maximum": 9007199254740991
+                                },
+                                "decisionAt": { "type": "number", "minimum": 0 },
+                                "ruleAtDecision": {
+                                  "type": "object",
+                                  "properties": {
+                                    "stake": { "type": "number", "minimum": 0 },
+                                    "minOdd": { "type": "number", "minimum": 0 },
+                                    "maxOdd": { "type": "number", "minimum": 0 },
+                                    "maxOpen": { "type": "number", "minimum": 0 },
+                                    "maxExposure": { "type": "number", "minimum": 0 },
+                                    "maxOddDrop": { "type": "number", "minimum": 0 }
+                                  },
+                                  "required": [
+                                    "stake",
+                                    "minOdd",
+                                    "maxOdd",
+                                    "maxOpen",
+                                    "maxExposure",
+                                    "maxOddDrop"
+                                  ]
+                                },
                                 "pnl": { "type": "number" },
                                 "settledAt": { "type": "number" },
                                 "settlementLoggedAt": { "type": "number" },
@@ -23182,6 +23783,24 @@
                                 "marketResolvedAt": { "type": "number" },
                                 "resolvedLoss": { "type": "boolean", "enum": [true] },
                                 "closeReason": { "type": "string", "enum": ["auto-sell-999"] },
+                                "sales": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "orderId": { "type": "string" },
+                                      "at": { "type": "number", "minimum": 0 },
+                                      "shares": {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "exclusiveMinimum": true
+                                      },
+                                      "received": { "type": "number", "minimum": 0 },
+                                      "target": { "type": "boolean" }
+                                    },
+                                    "required": ["orderId", "at", "shares", "received", "target"]
+                                  }
+                                },
                                 "targetSale": {
                                   "type": "object",
                                   "properties": {
@@ -23206,6 +23825,8 @@
                                   "items": {
                                     "type": "object",
                                     "properties": {
+                                      "shares": { "type": "number", "minimum": 0 },
+                                      "received": { "type": "number", "minimum": 0 },
                                       "transactionHash": {
                                         "type": "string",
                                         "pattern": "^0x[\\da-f]{64}$"
@@ -23321,6 +23942,32 @@
                               "odd": { "type": "number" },
                               "stake": { "type": "number" },
                               "reason": { "type": "string" },
+                              "executionAttempts": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "decisionAt": { "type": "number", "minimum": 0 },
+                              "ruleAtDecision": {
+                                "type": "object",
+                                "properties": {
+                                  "stake": { "type": "number", "minimum": 0 },
+                                  "minOdd": { "type": "number", "minimum": 0 },
+                                  "maxOdd": { "type": "number", "minimum": 0 },
+                                  "maxOpen": { "type": "number", "minimum": 0 },
+                                  "maxExposure": { "type": "number", "minimum": 0 },
+                                  "maxOddDrop": { "type": "number", "minimum": 0 }
+                                },
+                                "required": [
+                                  "stake",
+                                  "minOdd",
+                                  "maxOdd",
+                                  "maxOpen",
+                                  "maxExposure",
+                                  "maxOddDrop"
+                                ],
+                                "additionalProperties": false
+                              },
                               "pnl": { "type": "number" },
                               "settledAt": { "type": "number" },
                               "settlementLoggedAt": { "type": "number" },
@@ -23472,6 +24119,130 @@
                                   "odd": { "type": "number" },
                                   "stake": { "type": "number" },
                                   "reason": { "type": "string" },
+                                  "executionAttempts": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "decisionAt": { "type": "number", "minimum": 0 },
+                                  "ruleAtDecision": {
+                                    "type": "object",
+                                    "properties": {
+                                      "stake": { "type": "number", "minimum": 0 },
+                                      "minOdd": { "type": "number", "minimum": 0 },
+                                      "maxOdd": { "type": "number", "minimum": 0 },
+                                      "maxOpen": { "type": "number", "minimum": 0 },
+                                      "maxExposure": { "type": "number", "minimum": 0 },
+                                      "maxOddDrop": { "type": "number", "minimum": 0 }
+                                    },
+                                    "required": [
+                                      "stake",
+                                      "minOdd",
+                                      "maxOdd",
+                                      "maxOpen",
+                                      "maxExposure",
+                                      "maxOddDrop"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "pnl": { "type": "number" },
+                                  "settledAt": { "type": "number" },
+                                  "settlementLoggedAt": { "type": "number" },
+                                  "exitPending": { "type": "boolean" },
+                                  "exit": {
+                                    "type": "object",
+                                    "properties": {
+                                      "filled": { "type": "number" },
+                                      "proceeds": { "type": "number" },
+                                      "fingerprint": { "type": "string" }
+                                    },
+                                    "required": ["filled", "proceeds", "fingerprint"],
+                                    "additionalProperties": false
+                                  },
+                                  "lastEntryAt": { "type": "number" },
+                                  "entryFees": { "type": "number" },
+                                  "feeSchedule": {
+                                    "type": "object",
+                                    "properties": {
+                                      "rate": { "type": "number", "minimum": 0, "maximum": 1 },
+                                      "exponent": { "type": "number", "minimum": 0, "maximum": 10 }
+                                    },
+                                    "required": ["rate", "exponent"],
+                                    "additionalProperties": false
+                                  },
+                                  "timing": {
+                                    "type": "object",
+                                    "properties": {
+                                      "startsAt": {
+                                        "type": "string",
+                                        "format": "date-time",
+                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                                      },
+                                      "phase": {
+                                        "type": "string",
+                                        "enum": ["pregame", "live", "unknown"]
+                                      }
+                                    },
+                                    "required": ["startsAt", "phase"],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "token",
+                                  "wallet",
+                                  "market",
+                                  "side",
+                                  "trader",
+                                  "at",
+                                  "odd",
+                                  "stake"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "blockedSignals": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": { "type": "string" },
+                                  "token": { "type": "string" },
+                                  "wallet": { "type": "string" },
+                                  "market": { "type": "string" },
+                                  "sport": { "type": "string" },
+                                  "side": { "type": "string" },
+                                  "trader": { "type": "string" },
+                                  "at": { "type": "number" },
+                                  "odd": { "type": "number" },
+                                  "stake": { "type": "number" },
+                                  "reason": { "type": "string" },
+                                  "executionAttempts": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "decisionAt": { "type": "number", "minimum": 0 },
+                                  "ruleAtDecision": {
+                                    "type": "object",
+                                    "properties": {
+                                      "stake": { "type": "number", "minimum": 0 },
+                                      "minOdd": { "type": "number", "minimum": 0 },
+                                      "maxOdd": { "type": "number", "minimum": 0 },
+                                      "maxOpen": { "type": "number", "minimum": 0 },
+                                      "maxExposure": { "type": "number", "minimum": 0 },
+                                      "maxOddDrop": { "type": "number", "minimum": 0 }
+                                    },
+                                    "required": [
+                                      "stake",
+                                      "minOdd",
+                                      "maxOdd",
+                                      "maxOpen",
+                                      "maxExposure",
+                                      "maxOddDrop"
+                                    ],
+                                    "additionalProperties": false
+                                  },
                                   "pnl": { "type": "number" },
                                   "settledAt": { "type": "number" },
                                   "settlementLoggedAt": { "type": "number" },
@@ -23561,6 +24332,32 @@
                                   "odd": { "type": "number" },
                                   "stake": { "type": "number" },
                                   "reason": { "type": "string" },
+                                  "executionAttempts": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "decisionAt": { "type": "number", "minimum": 0 },
+                                  "ruleAtDecision": {
+                                    "type": "object",
+                                    "properties": {
+                                      "stake": { "type": "number", "minimum": 0 },
+                                      "minOdd": { "type": "number", "minimum": 0 },
+                                      "maxOdd": { "type": "number", "minimum": 0 },
+                                      "maxOpen": { "type": "number", "minimum": 0 },
+                                      "maxExposure": { "type": "number", "minimum": 0 },
+                                      "maxOddDrop": { "type": "number", "minimum": 0 }
+                                    },
+                                    "required": [
+                                      "stake",
+                                      "minOdd",
+                                      "maxOdd",
+                                      "maxOpen",
+                                      "maxExposure",
+                                      "maxOddDrop"
+                                    ],
+                                    "additionalProperties": false
+                                  },
                                   "pnl": { "type": "number" },
                                   "settledAt": { "type": "number" },
                                   "settlementLoggedAt": { "type": "number" },
@@ -23612,6 +24409,25 @@
                                   "marketResolvedAt": { "type": "number" },
                                   "resolvedLoss": { "type": "boolean", "enum": [true] },
                                   "closeReason": { "type": "string", "enum": ["auto-sell-999"] },
+                                  "sales": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "orderId": { "type": "string" },
+                                        "at": { "type": "number", "minimum": 0 },
+                                        "shares": {
+                                          "type": "number",
+                                          "minimum": 0,
+                                          "exclusiveMinimum": true
+                                        },
+                                        "received": { "type": "number", "minimum": 0 },
+                                        "target": { "type": "boolean" }
+                                      },
+                                      "required": ["orderId", "at", "shares", "received", "target"],
+                                      "additionalProperties": false
+                                    }
+                                  },
                                   "targetSale": {
                                     "type": "object",
                                     "properties": {
@@ -23637,6 +24453,8 @@
                                     "items": {
                                       "type": "object",
                                       "properties": {
+                                        "shares": { "type": "number", "minimum": 0 },
+                                        "received": { "type": "number", "minimum": 0 },
                                         "transactionHash": {
                                           "type": "string",
                                           "pattern": "^0x[\\da-f]{64}$"

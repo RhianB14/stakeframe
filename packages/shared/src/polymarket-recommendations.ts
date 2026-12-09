@@ -97,6 +97,8 @@ export const recommendationBotSchema = z.object({
   meanLatencySeconds: z.number().nullable(),
   realizedCount: z.number().int().nonnegative(),
   realizedPnl: z.number().nullable(),
+  realizedRoi: z.number().nullable().optional(),
+  blocked: z.number().int().nonnegative().optional(),
   knownEntryFees: z.number().nonnegative().nullable(),
   feeSamples: z.number().int().nonnegative(),
 });

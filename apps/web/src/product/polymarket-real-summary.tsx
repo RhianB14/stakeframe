@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Button } from '../components/ui/button.js';
 import { useQuery } from '@tanstack/react-query';
-import { polymarketPaperStateSchema, saoPauloDate } from '@stakeframe/shared';
+import { botPositionHref, polymarketPaperStateSchema, saoPauloDate } from '@stakeframe/shared';
 import { request } from './api.js';
 import { recommendationSportOf } from './polymarket-sports.js';
 
@@ -297,15 +297,42 @@ export function PolymarketRealSummary({
       .flatMap((row) => [
         {
           key: row.orderId + ':entry',
-          at: row.at,
+          orderId: row.orderId,
+          at: row.executedAt ?? row.at,
           label: 'Entrada',
           market: row.displayLabel,
           result: undefined,
         },
+        ...[
+          ...(row.sales ?? []),
+          ...(row.targetSale && !row.sales?.some((s) => s.orderId === row.targetSale?.orderId)
+            ? [{ ...row.targetSale, target: true }]
+            : []),
+        ]
+          .filter((sale) => sale.orderId !== row.closeOrderId)
+          .map((sale) => ({
+            key: row.orderId + ':sale:' + sale.orderId,
+            orderId: row.orderId,
+            at: sale.at,
+            label: sale.target ? 'Venda parcial a 99,9¢' : 'Venda parcial',
+            market: row.displayLabel,
+            result: sale.received,
+          })),
+        ...(row.manualSales ?? [])
+          .filter((sale) => sale.at !== row.settledAt)
+          .map((sale) => ({
+            key: row.orderId + ':manual:' + sale.transactionHash,
+            orderId: row.orderId,
+            at: sale.at,
+            label: 'Venda manual',
+            market: row.displayLabel,
+            result: sale.received,
+          })),
         ...(row.settledAt !== undefined
           ? [
               {
                 key: row.orderId + ':close',
+                orderId: row.orderId,
                 at: row.settledAt,
                 label: row.resolvedLoss
                   ? 'Aposta perdida'
@@ -332,7 +359,8 @@ export function PolymarketRealSummary({
           <ul>
             {events.map((event) => (
               <li key={event.key}>
-                {when.format(event.at)} · {event.label} · {event.market}
+                {when.format(event.at)} · {event.label} ·{' '}
+                <a href={botPositionHref(event.orderId)}>{event.market}</a>
                 {event.result === undefined ? '' : ' · ' + display(event.result)}
               </li>
             ))}

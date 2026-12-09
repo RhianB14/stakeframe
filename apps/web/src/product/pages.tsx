@@ -1,3 +1,5 @@
+import { PositionTimeline } from './polymarket-position-timeline.js';
+import { botPositionHref } from '@stakeframe/shared';
 import { shortTipster } from './polymarket-paper-engine.js';
 import {
   updatePolymarketBetAnnotation,
@@ -769,7 +771,14 @@ export function BetsPage({
   const botBets = usePolymarketRealEntries(!compact);
   const [editingBotOrder, setEditingBotOrder] = useState('');
   const editingBotBet = botBets.data?.find((row) => row.orderId === editingBotOrder);
-  const [viewingBotOrder, setViewingBotOrder] = useState('');
+  const readOrder = () =>
+    new URLSearchParams(window.location.hash.split('?')[1]).get('position') ?? '';
+  const [viewingBotOrder, setViewingBotOrder] = useState(readOrder);
+  useEffect(() => {
+    const changed = () => setViewingBotOrder(readOrder());
+    window.addEventListener('hashchange', changed);
+    return () => window.removeEventListener('hashchange', changed);
+  }, []);
   const viewingBotBet = botBets.data?.find((row) => row.orderId === viewingBotOrder);
   const [archivingBotOrder, setArchivingBotOrder] = useState('');
   const archivingBotBet = botBets.data?.find((row) => row.orderId === archivingBotOrder);
@@ -1284,7 +1293,9 @@ export function BetsPage({
                             type="button"
                             title="Ver aposta"
                             aria-label={`Ver aposta do bot ${row.displayLabel}`}
-                            onClick={() => setViewingBotOrder(row.orderId)}
+                            onClick={() => {
+                              window.location.hash = botPositionHref(row.orderId);
+                            }}
                           >
                             <BetTrackActionIcon name="eye" />
                           </button>
@@ -1907,12 +1918,21 @@ export function BetsPage({
           <p className="bet-table-scroll-hint">Deslize na tabela para ver as demais colunas.</p>
         ) : null}
         {botBets.isError && <p role="status">Não foi possível consultar as apostas Polymarket.</p>}
+        {viewingBotOrder && !viewingBotBet && !botBets.isPending && (
+          <p role="status">
+            {botBets.isError
+              ? 'Não foi possível carregar esta aposta.'
+              : 'Esta posição não foi encontrada na conta.'}
+          </p>
+        )}
         {viewingBotBet && (
           <Dialog
             title="Aposta do bot Polymarket"
             description={eventAndSelection(viewingBotBet.displayLabel, viewingBotBet.side)}
             open
-            onClose={() => setViewingBotOrder('')}
+            onClose={() => {
+              window.location.hash = '#bets';
+            }}
           >
             <dl className="bets-bot-details">
               <div>
@@ -1946,6 +1966,7 @@ export function BetsPage({
                 </div>
               )}
             </dl>
+            <PositionTimeline key={viewingBotBet.orderId} row={viewingBotBet} />
           </Dialog>
         )}
         {archivingBotBet && (

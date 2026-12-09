@@ -1,7 +1,11 @@
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Database } from '@stakeframe/db';
-import { polymarketPaperStateSchema } from '@stakeframe/shared';
+import {
+  botPositionHref,
+  polymarketPaperStateSchema,
+  type TelegramReceipt,
+} from '@stakeframe/shared';
 import type { PolymarketTelegramConfig } from './polymarket-telegram.js';
 import { createTelegramClient, TelegramOperationError } from './telegram.js';
 
@@ -59,10 +63,17 @@ function telegramMessages(
   const closed = positions.filter((row) => row.pnl !== undefined && row.settledAt !== undefined);
   const eventWindow = 24 * hourMs;
   const recent = (at: number) => at <= now && at > now - eventWindow;
-  const messages: { key: string; text: string }[] = [];
+  const messages: {
+    key: string;
+    text: string;
+    kind: NonNullable<TelegramReceipt['kind']>;
+    orderId?: string;
+  }[] = [];
   for (const row of positions) {
     if (settings.telegramEntry !== 0 && recent(row.confirmedAt ?? row.executedAt ?? row.at)) {
       messages.push({
+        kind: 'entry',
+        orderId: row.orderId,
         key: scope + 'entry:' + row.id,
         text: ['🎯 Aposta aberta · ' + mode, ...positionText(row)].join('\n'),
       });
@@ -74,6 +85,8 @@ function telegramMessages(
       recent(row.targetSale.at)
     ) {
       messages.push({
+        kind: 'sale',
+        orderId: row.orderId,
         key: scope + 'target-sale:' + row.targetSale.orderId,
         text: [
           '🏁 Venda automática a 99,9¢ · ' + mode,
@@ -103,6 +116,8 @@ function telegramMessages(
               ? '🏁 Cashout manual'
               : '🏁 Cashout confirmado';
       messages.push({
+        kind: 'close',
+        orderId: row.orderId,
         key: scope + 'close:' + row.id,
         text: [
           title + ' · ' + mode,
@@ -162,7 +177,11 @@ function telegramMessages(
     }
     if (now - boundary < 5 * 60000) {
       for (const [index, text] of parts.entries())
-        messages.push({ key: scope + 'report:' + boundary + ':' + index, text });
+        messages.push({
+          kind: midnight ? 'daily' : 'hourly',
+          key: scope + 'report:' + boundary + ':' + index,
+          text,
+        });
     }
   }
   return messages;
@@ -193,6 +212,7 @@ export function startPaperTelegram(database: Database, config: PolymarketTelegra
             now - requested < 60000
           ) {
             messages.unshift({
+              kind: 'test',
               key: 'test:' + requested,
               text: 'Teste de entrega do bot Polymarket · StakeFrame',
             });
@@ -202,15 +222,28 @@ export function startPaperTelegram(database: Database, config: PolymarketTelegra
             const key = createHash('sha256').update(message.key).digest('hex');
             await database.pool.query(
               `insert into integration.polymarket_paper_telegram_delivery
-                (user_id,event_key,delivery_state,chat_id,message_text)
-                values ($1,$2,'pending',$3,$4) on conflict do nothing`,
-              [config.recipientUserId, key, chatId, message.text],
+                (user_id,event_key,delivery_state,chat_id,message_text,event_kind,position_order_id)
+                values ($1,$2,'pending',$3,$4,$5,$6) on conflict (user_id,event_key) do update
+                  set event_kind=excluded.event_kind,position_order_id=excluded.position_order_id
+                  where integration.polymarket_paper_telegram_delivery.event_kind is null`,
+              [
+                config.recipientUserId,
+                key,
+                chatId,
+                message.orderId
+                  ? message.text +
+                    '\n' +
+                    new URL('/' + botPositionHref(message.orderId), config.siteUrl).href
+                  : message.text,
+                message.kind,
+                message.orderId ?? null,
+              ],
             );
           }
         }
         await database.pool.query(
           `update integration.polymarket_paper_telegram_delivery
-            set delivery_state='unconfirmed',message_text=null
+            set delivery_state='unconfirmed',message_text=null,updated_at=now(),issue_code='confirmation-timeout'
             where user_id=$1 and delivery_state='sending' and next_attempt_at<now()`,
           [config.recipientUserId],
         );
@@ -232,20 +265,28 @@ export function startPaperTelegram(database: Database, config: PolymarketTelegra
           const key = [config.recipientUserId, row.event_key];
           const claim = await database.pool.query(
             `update integration.polymarket_paper_telegram_delivery
-              set delivery_state='sending',attempts=attempts+1,next_attempt_at=now()+interval '5 minutes'
+              set delivery_state='sending',attempts=attempts+1,updated_at=now(),issue_code=null,next_attempt_at=now()+interval '5 minutes'
               where user_id=$1 and event_key=$2 and delivery_state='pending' and next_attempt_at<=now()`,
             key,
           );
           if (claim.rowCount !== 1) continue;
           let delivery = 'sent';
           let retry = 0;
+          let messageId: number | null = null;
+          let issue: string | null = null;
           try {
-            await client.sendMessage(Number(row.chat_id), row.message_text, {
+            const accepted = await client.sendMessage(Number(row.chat_id), row.message_text, {
               stop: controller.signal,
             });
+            messageId = accepted.messageId;
           } catch (error) {
             const info = error instanceof TelegramOperationError ? error.info : {};
             retry = info.retryAfterSeconds ?? 0;
+            issue = retry
+              ? 'rate-limit'
+              : info.permanent
+                ? 'destination-rejected'
+                : 'response-unknown';
             delivery =
               retry && row.attempts < 2
                 ? 'pending'
@@ -257,9 +298,10 @@ export function startPaperTelegram(database: Database, config: PolymarketTelegra
           await database.pool.query(
             `update integration.polymarket_paper_telegram_delivery
               set delivery_state=$3,next_attempt_at=now()+($4::integer*interval '1 second'),
-                  message_text=case when $3='pending' then message_text else null end
+                  updated_at=now(), telegram_message_id=$5,issue_code=$6,
+                  message_text=case when $3 in ('pending','failed') then message_text else null end
               where user_id=$1 and event_key=$2 and delivery_state='sending'`,
-            [...key, delivery, Math.ceil(retry)],
+            [...key, delivery, Math.ceil(retry), messageId, issue],
           );
         }
       } catch {

@@ -45,6 +45,12 @@ export type Entry = {
   odd: number;
   stake: number;
   reason?: string;
+  executionAttempts?: number;
+  decisionAt?: number;
+  ruleAtDecision?: Pick<
+    typeof defaults,
+    'stake' | 'minOdd' | 'maxOdd' | 'maxOpen' | 'maxExposure' | 'maxOddDrop'
+  >;
   pnl?: number;
   settledAt?: number;
   settlementLoggedAt?: number;
@@ -61,6 +67,7 @@ export type State = {
     buyingPower?: number;
     balances?: { checkedAt: number; available: number | null; portfolio: number | null };
     rejected?: Entry[];
+    blockedSignals?: Entry[];
     annotations?: Record<string, { label: string; sport: string; note: string }>;
     closedOnly?: boolean;
     requestedAt: number | null;

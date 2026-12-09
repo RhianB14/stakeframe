@@ -302,6 +302,13 @@
       "when": 1790900000042,
       "tag": "0042_polymarket_recommendations",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1790900000043,
+      "tag": "0043_polymarket_delivery_receipts",
+      "breakpoints": true
     }
   ]
 }
