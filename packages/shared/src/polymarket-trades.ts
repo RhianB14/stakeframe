@@ -105,6 +105,14 @@ const paperSnapshot = z.object({
           marketResolvedAt: z.number().optional(),
           resolvedLoss: z.literal(true).optional(),
           closeReason: z.literal('auto-sell-999').optional(),
+          targetSale: z
+            .object({
+              at: z.number(),
+              orderId: z.string(),
+              shares: amount.positive(),
+              received: amount.positive(),
+            })
+            .optional(),
           closeOrderId: z.string().optional(),
           manualSales: z
             .array(

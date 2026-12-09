@@ -69,6 +69,26 @@ function telegramMessages(
     }
     if (
       settings.telegramClose !== 0 &&
+      row.targetSale &&
+      row.pnl === undefined &&
+      recent(row.targetSale.at)
+    ) {
+      messages.push({
+        key: scope + 'target-sale:' + row.targetSale.orderId,
+        text: [
+          '🏁 Venda automática a 99,9¢ · ' + mode,
+          ...positionText(row),
+          'Valor recebido ' + usd.format(row.targetSale.received),
+          'Restante ' +
+            Math.max(0, row.shares - (row.exit?.filled ?? 0)).toLocaleString('pt-BR', {
+              maximumFractionDigits: 6,
+            }) +
+            ' cotas',
+        ].join('\n'),
+      });
+    }
+    if (
+      settings.telegramClose !== 0 &&
       row.pnl !== undefined &&
       row.settledAt !== undefined &&
       recent(row.settlementLoggedAt ?? row.settledAt)

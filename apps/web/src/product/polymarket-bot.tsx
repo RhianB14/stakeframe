@@ -1079,6 +1079,25 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                   lines: [row.market, selection + ' · Stake ' + currency.format(row.stake)],
                 },
           ];
+          const targetSale = mode === 'real' ? realComparison.get(row.id)?.targetSale : undefined;
+          if (targetSale && row.pnl === undefined) {
+            events.push({
+              at: targetSale.at,
+              title: 'Saída automática a 99,9¢',
+              detail: row.trader,
+              lines: [
+                row.market + ' · ' + row.side,
+                'Valor recebido ' +
+                  currency.format(targetSale.received) +
+                  ' · Restante ' +
+                  (realComparison.get(row.id)!.shares - (row.exit?.filled ?? 0)).toLocaleString(
+                    'pt-BR',
+                    { maximumFractionDigits: 6 },
+                  ) +
+                  ' cotas',
+              ],
+            });
+          }
           if (row.settledAt !== undefined && row.pnl !== undefined) {
             events.push({
               at: row.settledAt,

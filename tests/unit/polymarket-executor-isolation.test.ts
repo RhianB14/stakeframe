@@ -328,3 +328,25 @@ it('records a settled target sale using only matching wallet credits and waits f
     await confirmSaleProceeds(client, intent, fill, read([{ ...sale, shares: '5' }])),
   ).toMatchObject({ status: 'pending-reconciliation' });
 });
+
+it('records the verified proceeds immediately while a fractional remainder awaits settlement', async () => {
+  const options = setup([{ ...entry('fraction', '42'), shares: 10.0042, orderId: 'buy' }], {
+    autoSell999: 1,
+  });
+  options.books.get('42')!.bids = [{ price: '0.999', size: '12' }];
+  const execute = vi
+    .fn()
+    .mockResolvedValue({
+      status: 'confirmed',
+      shares: 10,
+      collateral: 9.989,
+      orderId: 'filled',
+      executedAt: 12345,
+    });
+  const result = await copyPositions({ ...options, trades: [], executor: { execute } });
+  const row = result.real.entries[0];
+  expect(row.targetSale).toEqual({ at: 12345, orderId: 'filled', received: 9.989, shares: 10 });
+  expect(row.pnl).toBeUndefined();
+  await copyPositions({ ...options, state: result, trades: [], executor: { execute } });
+  expect(execute).toHaveBeenCalledTimes(1);
+});

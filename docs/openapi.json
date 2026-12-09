@@ -22723,6 +22723,25 @@
                                   "marketResolvedAt": { "type": "number" },
                                   "resolvedLoss": { "type": "boolean", "enum": [true] },
                                   "closeReason": { "type": "string", "enum": ["auto-sell-999"] },
+                                  "targetSale": {
+                                    "type": "object",
+                                    "properties": {
+                                      "at": { "type": "number" },
+                                      "orderId": { "type": "string" },
+                                      "shares": {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "exclusiveMinimum": true
+                                      },
+                                      "received": {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "exclusiveMinimum": true
+                                      }
+                                    },
+                                    "required": ["at", "orderId", "shares", "received"],
+                                    "additionalProperties": false
+                                  },
                                   "closeOrderId": { "type": "string" },
                                   "manualSales": {
                                     "type": "array",
@@ -23163,6 +23182,24 @@
                                 "marketResolvedAt": { "type": "number" },
                                 "resolvedLoss": { "type": "boolean", "enum": [true] },
                                 "closeReason": { "type": "string", "enum": ["auto-sell-999"] },
+                                "targetSale": {
+                                  "type": "object",
+                                  "properties": {
+                                    "at": { "type": "number" },
+                                    "orderId": { "type": "string" },
+                                    "shares": {
+                                      "type": "number",
+                                      "minimum": 0,
+                                      "exclusiveMinimum": true
+                                    },
+                                    "received": {
+                                      "type": "number",
+                                      "minimum": 0,
+                                      "exclusiveMinimum": true
+                                    }
+                                  },
+                                  "required": ["at", "orderId", "shares", "received"]
+                                },
                                 "closeOrderId": { "type": "string" },
                                 "manualSales": {
                                   "type": "array",
@@ -23575,6 +23612,25 @@
                                   "marketResolvedAt": { "type": "number" },
                                   "resolvedLoss": { "type": "boolean", "enum": [true] },
                                   "closeReason": { "type": "string", "enum": ["auto-sell-999"] },
+                                  "targetSale": {
+                                    "type": "object",
+                                    "properties": {
+                                      "at": { "type": "number" },
+                                      "orderId": { "type": "string" },
+                                      "shares": {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "exclusiveMinimum": true
+                                      },
+                                      "received": {
+                                        "type": "number",
+                                        "minimum": 0,
+                                        "exclusiveMinimum": true
+                                      }
+                                    },
+                                    "required": ["at", "orderId", "shares", "received"],
+                                    "additionalProperties": false
+                                  },
                                   "closeOrderId": { "type": "string" },
                                   "manualSales": {
                                     "type": "array",

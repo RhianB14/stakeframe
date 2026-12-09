@@ -1236,7 +1236,12 @@ export function BetsPage({
                         {formatDisplayOdds(String(row.odd))}
                       </span>
                     ),
-                    return: row.pnl === undefined ? '—' : usdc(row.received ?? row.stake + row.pnl),
+                    return:
+                      row.pnl === undefined
+                        ? row.exit?.proceeds
+                          ? usdc(row.exit.proceeds)
+                          : '—'
+                        : usdc(row.received ?? row.stake + row.pnl),
                     status: row.resolvedLoss
                       ? 'Perdida'
                       : row.redemptionTx

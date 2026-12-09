@@ -429,7 +429,15 @@ function applySale(entry, result, reason) {
   const filled = (entry.exit?.filled ?? 0) + result.shares;
   const proceeds = (entry.exit?.proceeds ?? 0) + result.collateral;
   entry.exit = { filled, proceeds, fingerprint: result.orderId };
-  if (reason === 'auto-sell-999') entry.closeReason = reason;
+  if (reason === 'auto-sell-999') {
+    entry.closeReason = reason;
+    entry.targetSale = {
+      at: result.executedAt ?? Date.now(),
+      orderId: result.orderId,
+      shares: result.shares,
+      received: result.collateral,
+    };
+  }
   if (entry.shares - filled > 1e-6) return;
   entry.pnl = proceeds - entry.stake - (entry.entryFees ?? 0);
   entry.settledAt = Date.now();

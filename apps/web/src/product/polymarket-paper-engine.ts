@@ -75,6 +75,7 @@ export type State = {
       marketResolvedAt?: number;
       resolvedLoss?: true;
       closeReason?: 'auto-sell-999';
+      targetSale?: { at: number; orderId: string; shares: number; received: number };
       closeOrderId?: string;
       manualSales?: { transactionHash: string; at: number }[];
       redemptionTx?: string;
