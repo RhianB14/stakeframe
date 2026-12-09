@@ -4,6 +4,12 @@ import {
   type PolymarketSourceEventTag as Tag,
 } from '@stakeframe/shared';
 
+function startInstant(value: string | null | undefined) {
+  if (!value || !/[T ]\d{2}:\d{2}/.test(value)) return undefined;
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? time : undefined;
+}
+
 export function createPolymarketMarketTags({
   ttlMs = 60_000,
   cacheLimit = 1_000,
@@ -81,21 +87,22 @@ export function createPolymarketMarketTags({
       const market = cached?.event?.markets?.find((item) =>
         item.clobTokenIds?.match(/"([0-9]+)"/g)?.includes('"' + token + '"'),
       );
-      const starts = Date.parse(cached?.event?.startTime ?? market?.gameStartTime ?? '');
+      const starts = startInstant(cached?.event?.startTime) ?? startInstant(market?.gameStartTime);
       const ends = Date.parse(cached?.event?.finishedTimestamp ?? '');
       const at = timestamp * 1000;
-      const timing = !Number.isFinite(starts)
-        ? undefined
-        : {
-            startsAt: new Date(starts).toISOString(),
-            phase:
-              at < starts
-                ? ('pregame' as const)
-                : (Number.isFinite(ends) && at < ends) ||
-                    (cached?.event?.live && Date.now() - at < 120_000)
-                  ? ('live' as const)
-                  : ('unknown' as const),
-          };
+      const timing =
+        starts === undefined
+          ? undefined
+          : {
+              startsAt: new Date(starts).toISOString(),
+              phase:
+                at < starts
+                  ? ('pregame' as const)
+                  : (Number.isFinite(ends) && at < ends) ||
+                      (cached?.event?.live && Date.now() - at < 120_000)
+                    ? ('live' as const)
+                    : ('unknown' as const),
+            };
       const fee =
         market?.feesEnabled === false
           ? { rate: 0, exponent: 1 }
@@ -106,6 +113,7 @@ export function createPolymarketMarketTags({
         league: series?.slug ?? cached?.event?.seriesSlug,
         leagueLabel: series?.title,
         marketType: market?.sportsMarketType,
+        eventDate: cached?.event?.eventDate ?? undefined,
         timing,
         fee,
       };

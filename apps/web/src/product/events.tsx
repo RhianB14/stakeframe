@@ -1,4 +1,4 @@
-import { PolymarketRealSummary } from './polymarket-real-summary.js';
+import { PolymarketRealSummary, usePolymarketRealEntries } from './polymarket-real-summary.js';
 import { LoadingStatus } from '../components/ui/loading-status.js';
 import { useSavedFilter } from './saved-filter.js';
 import { formatDisplayMoney } from './preferences.js';
@@ -6,6 +6,7 @@ import { useId, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   calendarPageSchema,
+  botPositionHref,
   calendarItemSchema,
   eventSearchSchema,
   eventSearchStatusSchema,
@@ -71,6 +72,58 @@ function timeValue(instant: string | null) {
       }).format(new Date(instant))
     : '';
 }
+type AgendaItem = Pick<
+  CalendarItem,
+  'betId' | 'betState' | 'bookmaker' | 'betReference' | 'scheduleStatus'
+> & {
+  orderId?: string;
+  selection: Pick<
+    CalendarItem['selection'],
+    'id' | 'eventDate' | 'eventAt' | 'dateStatus' | 'event' | 'market' | 'selection'
+  >;
+};
+
+async function calendarRows(
+  from: string,
+  to: string,
+  view: string,
+  state: string,
+  needed: number,
+  signal: AbortSignal,
+) {
+  const size = Math.min(100, needed);
+  const load = (page: number) =>
+    request(
+      `/api/v1/calendar?from=${from}&to=${to}&view=${view}&page=${page}&pageSize=${size}${state ? `&betState=${state}` : ''}`,
+      calendarPageSchema,
+      { signal },
+    );
+  const first = await load(1);
+  const items = [...first.items];
+  // Manual rows already come ordered by event date and time. Only the prefix needed for the
+  // merged page is required. The month grid requests every day represented in the month.
+  for (let page = 2; items.length < Math.min(first.total, needed); page++) {
+    const next = await load(page);
+    if (!next.items.length) break;
+    items.push(...next.items);
+  }
+  return { ...first, items };
+}
+
+function agendaOrder(a: AgendaItem, b: AgendaItem) {
+  const date = (a.selection.eventDate ?? '9999-12-31').localeCompare(
+    b.selection.eventDate ?? '9999-12-31',
+  );
+  if (date) return date;
+  const timeA = a.selection.eventAt ? Date.parse(a.selection.eventAt) : Infinity;
+  const timeB = b.selection.eventAt ? Date.parse(b.selection.eventAt) : Infinity;
+  // Keep the existing order of manual selections sharing the same start time.
+  return (
+    (timeA < timeB ? -1 : timeA > timeB ? 1 : 0) ||
+    Number(Boolean(a.orderId)) - Number(Boolean(b.orderId))
+  );
+}
+
 export function CalendarPage({ workspace, open }: { workspace: Workspace; open: OpenModal }) {
   const monthInputId = useId();
   const today = saoPauloDate(new Date());
@@ -87,11 +140,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
   const to = day || `${month}-${days}`;
   const query = useQuery({
     queryKey: ['product', 'calendar', from, to, view, state, page, workspace.version],
-    queryFn: () =>
-      request(
-        `/api/v1/calendar?from=${from}&to=${to}&view=${view}&page=${page}&pageSize=25${state ? `&betState=${state}` : ''}`,
-        calendarPageSchema,
-      ),
+    queryFn: ({ signal }) => calendarRows(from, to, view, state, page * 25, signal),
   });
   function changeView(value: 'scheduled' | 'pending') {
     setView(value);
@@ -115,16 +164,49 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
   // leitura do calendário.
   const monthQuery = useQuery({
     queryKey: ['product', 'calendar-month', month, workspace.version],
-    queryFn: () =>
-      request(
-        `/api/v1/calendar?from=${month}-01&to=${month}-${days}&view=scheduled&page=1&pageSize=100`,
-        calendarPageSchema,
-      ),
+    queryFn: ({ signal }) =>
+      calendarRows(`${month}-01`, `${month}-${days}`, 'scheduled', '', Infinity, signal),
     enabled: month !== '',
   });
+  const botQuery = usePolymarketRealEntries();
+  const botItems = useMemo<AgendaItem[]>(
+    () =>
+      (botQuery.data ?? [])
+        .filter((row) => !row.archived && !row.reason)
+        .map((row) => ({
+          orderId: row.orderId,
+          betId: row.orderId,
+          betState: row.pnl === undefined ? 'open' : 'settled',
+          bookmaker: 'Polymarket · Feita pelo bot',
+          betReference: row.trader,
+          scheduleStatus: 'scheduled',
+          selection: {
+            id: 'polymarket:' + row.orderId,
+            event: row.displayLabel,
+            eventDate: row.timing
+              ? saoPauloDate(new Date(row.timing.startsAt))
+              : (row.eventDate ?? null),
+            eventAt: row.timing?.startsAt ?? null,
+            dateStatus: row.timing || row.eventDate ? 'confirmed' : 'pending',
+            market: '',
+            selection: row.side,
+          },
+        })),
+    [botQuery.data],
+  );
+  const matchingBot = botItems.filter((item) => !state || state === item.betState);
+  const pendingBotCount = matchingBot.filter((item) => !item.selection.eventDate).length;
+  const botInView = matchingBot.filter(({ selection: { eventDate } }) =>
+    view === 'pending' ? !eventDate : eventDate && eventDate >= from && eventDate <= to,
+  );
+  const agenda: AgendaItem[] = [...(query.data?.items ?? []), ...botInView]
+    .sort(agendaOrder)
+    .slice((page - 1) * 25, page * 25);
+  const total = (query.data?.total ?? 0) + botInView.length;
+  const distinctBets = (query.data?.distinctBets ?? 0) + botInView.length;
   const byDay = useMemo(() => {
-    const grouped = new Map<string, CalendarItem[]>();
-    for (const item of monthQuery.data?.items ?? []) {
+    const grouped = new Map<string, AgendaItem[]>();
+    for (const item of [...(monthQuery.data?.items ?? []), ...botItems]) {
       const date = item.selection.eventDate;
       if (!date) continue;
       const list = grouped.get(date) ?? [];
@@ -132,7 +214,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
       grouped.set(date, list);
     }
     return grouped;
-  }, [monthQuery.data]);
+  }, [monthQuery.data, botItems]);
   const resultsByDay = useMemo(
     () => new Map((monthQuery.data?.dailyResults ?? []).map((result) => [result.date, result])),
     [monthQuery.data],
@@ -198,7 +280,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
               </select>
             </Field>
             <div className="calendar-month-summary">
-              <span>Resultado líquido do mês</span>
+              <span title="Liquidações da banca geral">Resultado líquido do mês · Banca geral</span>
               <output
                 aria-label="Resultado líquido do mês"
                 className={`calendar-month-total${monthlyTone}`}
@@ -219,6 +301,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
             {Array.from({ length: days }, (_, index) => {
               const value = `${month}-${String(index + 1).padStart(2, '0')}`;
               const items = byDay.get(value) ?? [];
+              const botCount = items.filter((item) => item.orderId).length;
               const dailyResult = resultsByDay.get(value);
               const displayedResult = dailyResult
                 ? resultMode === 'money'
@@ -244,6 +327,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
                     items.length > 0
                       ? `${items.length} ${items.length === 1 ? 'seleção' : 'seleções'}`
                       : '',
+                    botCount ? `${botCount} da Polymarket` : '',
                     displayedResult ? `resultado ${displayedResult}` : '',
                   ]
                     .filter(Boolean)
@@ -310,8 +394,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
             Ver o mês inteiro
           </Button>
           <p className="muted">
-            Resultados pela data da liquidação, no horário de São Paulo. Datas sem horário de evento
-            permanecem sem hora definida.
+            Jogos pelo horário de Brasília. O resultado da banca geral usa a data da liquidação.
           </p>
         </section>
         <section className="panel calendar-agenda" aria-label="Agenda de eventos">
@@ -344,7 +427,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
               className={view === 'pending' ? 'segment-selected' : undefined}
               onClick={() => changeView('pending')}
             >
-              Pendências{query.data ? ` (${query.data.pendingSelections})` : ''}
+              Pendências{query.data ? ` (${query.data.pendingSelections + pendingBotCount})` : ''}
             </Button>
           </div>
           <Field label="Situação das apostas no calendário">
@@ -363,11 +446,24 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
           </Field>
           {view === 'pending' ? (
             <p className="notice warning">
-              Eventos sem data ou adiados, de todos os meses. A aposta pode ser liquidada
-              manualmente enquanto a data é conferida.
+              Eventos sem data informada ou adiados, de todos os meses.
             </p>
           ) : null}
-          {query.isError ? (
+          {((query.isPending && !botQuery.isPending) ||
+            (botQuery.isPending && !query.isPending)) && (
+            <LoadingStatus>
+              {botQuery.isPending ? 'Carregando apostas da Polymarket…' : 'Carregando bilhetes…'}
+            </LoadingStatus>
+          )}
+          {botQuery.isError && (
+            <p role="status">
+              Não foi possível atualizar as apostas da Polymarket.{' '}
+              <button type="button" onClick={() => void botQuery.refetch()}>
+                Tentar novamente
+              </button>
+            </p>
+          )}
+          {query.isError && (
             <div className="notice warning product-error-alert" role="alert">
               <ProductErrorIcon />
               <div>
@@ -377,23 +473,23 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
                 </Button>
               </div>
             </div>
-          ) : !query.data ? (
+          )}
+          {query.isPending && botQuery.isPending ? (
             <LoadingStatus>Carregando agenda…</LoadingStatus>
           ) : (
             <>
               <p className="calendar-summary">
-                {query.data.total} {query.data.total === 1 ? 'seleção' : 'seleções'} ·{' '}
-                {query.data.distinctBets}{' '}
-                {query.data.distinctBets === 1 ? 'aposta distinta' : 'apostas distintas'}
+                {total} {total === 1 ? 'seleção' : 'seleções'} · {distinctBets}{' '}
+                {distinctBets === 1 ? 'aposta distinta' : 'apostas distintas'}
               </p>
-              {query.data.items.length === 0 ? (
+              {!total && query.isSuccess && botQuery.isSuccess ? (
                 <div className="empty-state">
                   <h3>Nenhum evento nesta lista</h3>
                   <p>Confira as pendências ou selecione outro período.</p>
                 </div>
               ) : (
                 <div className="event-list">
-                  {query.data.items.map((item) => (
+                  {agenda.map((item) => (
                     <article className="event-card" key={item.selection.id}>
                       <div className="event-timing">
                         <strong>
@@ -410,7 +506,9 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
                       <div className="event-description">
                         <h3>{item.selection.event}</h3>
                         <p>
-                          {item.selection.market} · {item.selection.selection}
+                          {[item.selection.market, item.selection.selection]
+                            .filter(Boolean)
+                            .join(' · ')}
                         </p>
                         <small>
                           {item.bookmaker}
@@ -430,13 +528,22 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
                         </div>
                       </div>
                       <div className="event-actions">
-                        <Button
-                          size="small"
-                          variant="ghost"
-                          onClick={() => open({ kind: 'detail', id: item.betId })}
-                        >
-                          Ver aposta
-                        </Button>
+                        {item.orderId ? (
+                          <a
+                            href={botPositionHref(item.orderId)}
+                            aria-label={`Ver aposta do bot · ${item.selection.event}`}
+                          >
+                            Ver aposta
+                          </a>
+                        ) : (
+                          <Button
+                            size="small"
+                            variant="ghost"
+                            onClick={() => open({ kind: 'detail', id: item.betId })}
+                          >
+                            Ver aposta
+                          </Button>
+                        )}
                       </div>
                     </article>
                   ))}
@@ -456,7 +563,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
                   <Button
                     size="small"
                     variant="secondary"
-                    disabled={page * 25 >= query.data.total}
+                    disabled={page * 25 >= total}
                     onClick={() => setPage(page + 1)}
                   >
                     Próxima

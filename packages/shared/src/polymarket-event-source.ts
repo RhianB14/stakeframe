@@ -5,6 +5,7 @@ const event = z.object({
   slug: z.string(),
   tags: z.array(tag).nullish(),
   startTime: z.string().nullish(),
+  eventDate: z.iso.date().nullish().catch(undefined),
   finishedTimestamp: z.string().nullish(),
   live: z.boolean().nullish(),
   seriesSlug: z.string().nullish().catch(undefined),

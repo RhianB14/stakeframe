@@ -80,3 +80,26 @@ it('falls back on a single oversized event and can still classify the next event
   const next = await tagsOf(['normal']);
   expect(next('normal', 0, '42').tags).toEqual([{ slug: 'basketball', label: 'Basquete' }]);
 });
+
+it('uses a matching market start when the event has only a date and keeps date-only fixtures without an invented time', async () => {
+  const event = marketEvent('cup');
+  vi.stubGlobal('fetch', async () =>
+    Response.json([
+      {
+        ...event,
+        startTime: '2026-12-08',
+        eventDate: '2026-12-08',
+        markets: [{ ...event.markets[0], gameStartTime: '2026-12-09T01:30:00Z' }],
+      },
+    ]),
+  );
+  const lookup = await createPolymarketMarketTags()(['cup']);
+  expect(lookup('cup', 0, '42')).toMatchObject({
+    eventDate: '2026-12-08',
+    timing: { startsAt: '2026-12-09T01:30:00.000Z', phase: 'pregame' },
+  });
+  expect(lookup('cup', 0, 'unmatched')).toMatchObject({
+    eventDate: '2026-12-08',
+    timing: undefined,
+  });
+});

@@ -33,6 +33,7 @@ export type LogEvent = { at: number; title: string; detail?: string; lines?: str
 export type Entry = {
   feeSchedule?: PaperFee | undefined;
   entryFees?: number | undefined;
+  eventDate?: string | undefined;
   timing?: { startsAt: string; phase: 'pregame' | 'live' | 'unknown' } | undefined;
   id: string;
   token: string;
@@ -241,6 +242,7 @@ export function applyPaperEntries(
         wallet: trade.wallet,
         market: trade.market,
         timing: trade.timing,
+        eventDate: trade.eventDate,
         feeSchedule: trade.fee,
         entryFees: fill.fees,
         sport: recommendationSportOf({ eventSlug: trade.eventSlug, title: trade.market })?.label,

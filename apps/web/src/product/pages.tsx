@@ -1,5 +1,5 @@
 import { PositionTimeline } from './polymarket-position-timeline.js';
-import { botPositionHref } from '@stakeframe/shared';
+import { botPositionHref, formatPolymarketEventTime } from '@stakeframe/shared';
 import { shortTipster } from './polymarket-paper-engine.js';
 import {
   updatePolymarketBetAnnotation,
@@ -82,7 +82,8 @@ const outcomeLabels: Record<string, string> = {
 };
 const BET_HISTORY_COLUMNS = [
   { key: 'selection', label: 'Evento e seleção', width: 226 },
-  { key: 'dateTime', label: 'DATE / TIME', width: 108 },
+  { key: 'dateTime', label: 'Data da entrada', width: 108 },
+  { key: 'eventTime', label: 'Data e hora do evento', width: 132 },
   { key: 'id', label: 'ID', width: 78 },
   { key: 'bookmaker', label: 'BOOKMAKER', width: 79 },
   { key: 'sport', label: 'SPORT / LEAGUE', width: 88 },
@@ -102,7 +103,7 @@ const BET_HISTORY_COLUMN_KEY_SET = new Set<string>(BET_HISTORY_COLUMN_KEYS);
 const DEFAULT_BET_HISTORY_COLUMNS = BET_HISTORY_COLUMN_KEYS.filter(
   (key) => key !== 'technicalId' && key !== 'betType',
 );
-const betHistoryColumnsStorageKey = (owner: string) => `stakeframe.bet-history-columns.v1.${owner}`;
+const betHistoryColumnsStorageKey = (owner: string) => `stakeframe.bet-history-columns.v2.${owner}`;
 const BET_HISTORY_OUTCOMES = [
   ['all', 'ALL'],
   ['open', 'OPEN'],
@@ -115,7 +116,9 @@ const BET_HISTORY_OUTCOMES = [
 function readBetHistoryColumns(owner: string): BetHistoryColumnKey[] {
   const fallback = [...DEFAULT_BET_HISTORY_COLUMNS];
   try {
-    const raw = window.localStorage.getItem(betHistoryColumnsStorageKey(owner));
+    const current = window.localStorage.getItem(betHistoryColumnsStorageKey(owner));
+    const raw =
+      current ?? window.localStorage.getItem(`stakeframe.bet-history-columns.v1.${owner}`);
     if (!raw) return fallback;
     const parsed: unknown = JSON.parse(raw);
     if (
@@ -128,6 +131,7 @@ function readBetHistoryColumns(owner: string): BetHistoryColumnKey[] {
       return fallback;
     const selected = new Set(parsed.map((key) => (key === 'event' ? 'selection' : key)));
     if (parsed.includes('event')) selected.add('return');
+    if (current === null) selected.add('eventTime');
     return BET_HISTORY_COLUMNS.filter((column) => selected.has(column.key)).map(
       (column) => column.key,
     );
@@ -1023,7 +1027,9 @@ export function BetsPage({
     const botRows = (botBets.data ?? []).filter((row) => {
       const filters = activeHistoryFilters;
       const date = saoPauloDate(new Date(row.executedAt ?? row.at));
-      const eventDate = row.timing ? saoPauloDate(new Date(row.timing.startsAt)) : date;
+      const eventDate = row.timing
+        ? saoPauloDate(new Date(row.timing.startsAt))
+        : (row.eventDate ?? date);
       const outcome = botHistoryOutcome(row);
       return (
         row.archived === archiveView &&
@@ -1223,6 +1229,13 @@ export function BetsPage({
                   const cells: Record<BetHistoryColumnKey, ReactNode> = {
                     id: <small title={row.orderId}>BOT</small>,
                     dateTime: formatDisplayDate(at) + ' · ' + placedTime(at),
+                    eventTime: row.timing ? (
+                      <time dateTime={row.timing.startsAt} title="Horário de Brasília">
+                        {formatPolymarketEventTime(row.timing.startsAt)}
+                      </time>
+                    ) : (
+                      formatPolymarketEventTime(undefined, row.eventDate)
+                    ),
                     selection: (
                       <>
                         <span>{eventAndSelection(row.displayLabel, row.side)}</span>
@@ -1339,6 +1352,14 @@ export function BetsPage({
                       {historyColumns.map((column) => {
                         const historyColumnClass = `bets-history-column-${column.key}`;
                         switch (column.key) {
+                          case 'eventTime':
+                            return (
+                              <td key={column.key} className={historyColumnClass}>
+                                {[...new Set(row.bet.selections.map(selectionScheduleText))].join(
+                                  ' · ',
+                                ) || 'Data do evento pendente'}
+                              </td>
+                            );
                           case 'dateTime':
                             return (
                               <td
@@ -1382,11 +1403,13 @@ export function BetsPage({
                                     {expandable && (
                                       <small>{row.bet.selections.length} seleções</small>
                                     )}
-                                    {!expandable && betScheduledDate(row.bet) && (
-                                      <small>
-                                        {row.details.gameDate} · {row.details.gameTime}
-                                      </small>
-                                    )}
+                                    {!visibleHistoryColumns.includes('eventTime') &&
+                                      !expandable &&
+                                      betScheduledDate(row.bet) && (
+                                        <small>
+                                          {row.details.gameDate} · {row.details.gameTime}
+                                        </small>
+                                      )}
                                   </span>
                                 </div>
                               </td>

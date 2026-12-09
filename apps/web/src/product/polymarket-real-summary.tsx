@@ -354,7 +354,7 @@ export function PolymarketRealSummary({
       .sort((a, b) => b.at - a.at);
     return (
       <section className="panel">
-        <h2>Agenda do bot Polymarket</h2>
+        <h2>Movimentações do bot Polymarket</h2>
         {events.length ? (
           <ul>
             {events.map((event) => (

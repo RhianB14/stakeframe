@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { enabledProduct } from './product-fixtures.js';
+import { bet, enabledProduct } from './product-fixtures.js';
 test('connects a partial sale, its receipt and independent blocked signals across bot pages', async ({
   page,
 }) => {
@@ -85,4 +85,126 @@ test('connects a partial sale, its receipt and independent blocked signals acros
   ).toBeVisible();
   await page.getByText('Saldo e autorização · 1', { exact: true }).click();
   await expect(page.getByText(blocked.reason, { exact: true })).toBeVisible();
+});
+
+test('uses the game day in the calendar, keeps unscheduled bot bets pending and shows the start on the web', async ({
+  page,
+}) => {
+  await enabledProduct(page);
+  const at = Date.parse('2026-12-07T10:00:00Z');
+  const entry = {
+    id: 'signal1',
+    token: '1',
+    wallet: '0x' + '1'.repeat(40),
+    market: 'Aurora × Central',
+    side: 'Central',
+    trader: 'A',
+    at,
+    stake: 5,
+    odd: 2,
+    orderId: 'scheduled',
+    shares: 10,
+  };
+  await page.route('**/api/v1/calendar?*', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const date = '2026-12-08';
+    const include =
+      params.get('view') === 'scheduled' &&
+      params.get('betState') !== 'settled' &&
+      params.get('from')! <= date &&
+      params.get('to')! >= date;
+    const items = include
+      ? [
+          {
+            betId: bet.id,
+            betReference: 'manual',
+            bookmaker: 'Bet365',
+            betState: 'open',
+            selection: {
+              ...bet.selections[0],
+              id: '00000000-0000-4000-8000-000000000009',
+              dateStatus: 'confirmed',
+              event: 'Jogo manual',
+              eventDate: date,
+              eventAt: date + 'T21:00:00Z',
+            },
+            scheduleStatus: 'scheduled',
+            dateSource: 'manual',
+            dateEvidence: null,
+          },
+        ]
+      : [];
+    return route.fulfill({
+      json: {
+        items,
+        total: items.length,
+        distinctBets: items.length,
+        pendingSelections: 0,
+        page: 1,
+        pageSize: 25,
+        dailyResults: [],
+      },
+    });
+  });
+  await page.route('**/api/v1/polymarket/paper-state', (route) =>
+    route.fulfill({
+      json: {
+        revision: 1,
+        state: {
+          settings: {},
+          entries: [],
+          startedAt: null,
+          real: {
+            requestedAt: at,
+            entries: [
+              { ...entry, timing: { startsAt: '2026-12-09T01:30:00Z', phase: 'pregame' } },
+              { ...entry, id: 'signal2', orderId: 'without-time', market: 'Jogo sem horário' },
+              {
+                ...entry,
+                id: 'date-only',
+                orderId: 'date-only',
+                market: 'Jogo com data',
+                eventDate: '2026-12-10',
+              },
+              {
+                ...entry,
+                id: 'signal3',
+                orderId: 'settled',
+                market: 'Jogo encerrado',
+                pnl: 2,
+                settledAt: at + 2000,
+                timing: { startsAt: '2026-12-09T01:30:00Z', phase: 'pregame' },
+              },
+            ],
+          },
+        },
+      },
+    }),
+  );
+  await page.goto('/#calendar');
+  await page.getByLabel('Mês do calendário').fill('2026-12');
+  const picker = page.getByRole('region', { name: 'Escolher período' });
+  const agenda = page.getByRole('region', { name: 'Agenda de eventos' });
+  await picker.getByRole('button', { name: /10 de dezembro.*1 da Polymarket/ }).click();
+  await expect(agenda.getByRole('heading', { name: 'Jogo com data' })).toBeVisible();
+  await expect(agenda.getByText('Hora a definir', { exact: true })).toBeVisible();
+  await picker.getByRole('button', { name: /8 de dezembro.*2 da Polymarket/ }).click();
+  await expect(agenda.getByRole('heading', { name: 'Aurora × Central' })).toBeVisible();
+  await expect(agenda.getByText('22:30', { exact: true })).toBeVisible();
+  await expect(agenda.getByRole('heading', { name: 'Jogo manual' })).toBeVisible();
+  await expect(agenda.getByText('2 seleções · 2 apostas distintas')).toBeVisible();
+  await expect(agenda.getByRole('heading', { name: 'Jogo encerrado' })).toHaveCount(0);
+  await page.getByLabel('Situação das apostas no calendário').selectOption('settled');
+  await expect(agenda.getByRole('heading', { name: 'Jogo encerrado' })).toBeVisible();
+  await page.getByLabel('Situação das apostas no calendário').selectOption('open');
+  await agenda.getByRole('button', { name: 'Pendências (1)' }).click();
+  await expect(agenda.getByRole('heading', { name: 'Jogo sem horário' })).toBeVisible();
+  await agenda.getByRole('link', { name: /Ver aposta do bot/ }).click();
+  await expect(page.getByRole('dialog')).toContainText('Jogo sem horário');
+  await page.goto('/#bets');
+  const history = page.getByRole('region', { name: 'Tabela de apostas' });
+  await expect(history.getByRole('columnheader', { name: 'Data e hora do evento' })).toBeVisible();
+  await expect(history.getByRole('row', { name: /Aurora × Central/ })).toContainText(
+    '08/12/2026, 22:30',
+  );
 });

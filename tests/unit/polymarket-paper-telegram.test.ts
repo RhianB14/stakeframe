@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import type { RealPosition } from '../../packages/shared/src/polymarket-trades.js';
 import { paperTelegramMessages } from '../../apps/worker/src/polymarket-paper-telegram.js';
 
 it('reports the preceding São Paulo day at midnight and groups settled P&L by wallet', () => {
@@ -42,6 +43,48 @@ it('reports the preceding São Paulo day at midnight and groups settled P&L by w
   expect(
     paperTelegramMessages({ settings: {}, startedAt: 1, entries: [entry] }, midnight + 300000),
   ).toEqual([]);
+});
+
+it('keeps Brasília game time separate from entry, sale and settlement times across midnight UTC', () => {
+  const now = Date.parse('2026-12-09T04:30:00Z');
+  const row = {
+    id: 'game',
+    token: '42',
+    wallet: '0x' + '1'.repeat(40),
+    market: 'A × B',
+    side: 'A',
+    trader: 'Tipster',
+    at: now - 3600000,
+    executedAt: now - 3600000,
+    odd: 2,
+    stake: 5,
+    shares: 10,
+    orderId: 'o1',
+    timing: { startsAt: '2026-12-09T01:30:00Z', phase: 'live' as const },
+    targetSale: { at: now - 60000, received: 1.998, shares: 2, orderId: 'partial' },
+  };
+  const messages = (entry: RealPosition) =>
+    paperTelegramMessages(
+      {
+        settings: {},
+        startedAt: null,
+        entries: [],
+        real: { requestedAt: 1, entries: [entry] },
+      },
+      now,
+    );
+  const openingAndSale = messages(row);
+  expect(openingAndSale.map((message) => message.kind)).toEqual(['entry', 'sale']);
+  for (const message of [...openingAndSale, ...messages({ ...row, pnl: 2, settledAt: now })])
+    expect(message.text).toContain('Data e hora do evento · 08/12/2026, 22:30 (Brasília)');
+  const legacy = { ...row, timing: undefined };
+  expect(messages({ ...legacy, eventDate: '2026-12-09' })[0]?.text).toContain(
+    '09/12/2026 · Hora a definir',
+  );
+  expect(
+    messages({ ...legacy, pnl: 2, settledAt: now }).find((message) => message.kind === 'close')
+      ?.text,
+  ).toContain('Data e hora do evento · Horário do jogo indisponível');
 });
 
 it('queues a real opening recovered well after the signal and uses execution time in the message', () => {

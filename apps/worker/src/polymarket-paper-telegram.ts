@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { Database } from '@stakeframe/db';
 import {
   botPositionHref,
+  formatPolymarketEventTime,
   polymarketPaperStateSchema,
   type TelegramReceipt,
 } from '@stakeframe/shared';
@@ -40,6 +41,9 @@ function positionText(row: Position) {
   return [
     row.market.slice(0, 400) + ' · ' + row.side.slice(0, 120),
     'Tipster ' + row.trader.slice(0, 100),
+    row.timing
+      ? 'Data e hora do evento · ' + formatPolymarketEventTime(row.timing.startsAt) + ' (Brasília)'
+      : 'Data e hora do evento · ' + formatPolymarketEventTime(undefined, row.eventDate),
     'Entrada às ' + clock.format(row.executedAt ?? row.at) + ' · Odd ' + odd.format(row.odd),
     'Valor apostado ' + usd.format(row.stake + (row.entryFees ?? 0)),
   ];

@@ -1,6 +1,6 @@
 import { DeclinedSignals } from './polymarket-decisions.js';
 import { DeliveryReceipts } from './polymarket-delivery.js';
-import { botPositionHref } from '@stakeframe/shared';
+import { botPositionHref, formatPolymarketEventTime } from '@stakeframe/shared';
 import { executionDelay, formatExecutionDelay } from './polymarket-real-summary.js';
 import {
   applyPaperEntries,
@@ -1155,7 +1155,10 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
         >
           <thead>
             <tr>
-              <th scope="col">Horário</th>
+              <th scope="col">Entrada</th>
+              <th scope="col" title="Horário de Brasília">
+                Data e hora do evento
+              </th>
               <th scope="col">Esporte</th>
               <th scope="col">Jogo</th>
               <th scope="col">Tipster</th>
@@ -1182,6 +1185,26 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                   </time>
                 </td>
                 <td>
+                  {row.timing ? (
+                    <>
+                      <time dateTime={row.timing.startsAt}>
+                        {formatPolymarketEventTime(row.timing.startsAt)}
+                      </time>
+                      {activity && (
+                        <small className="paper-game-time">
+                          {row.timing.phase === 'live'
+                            ? 'Entrada ao vivo'
+                            : row.timing.phase === 'pregame'
+                              ? 'Entrada pré-jogo'
+                              : 'Momento não confirmado'}
+                        </small>
+                      )}
+                    </>
+                  ) : (
+                    formatPolymarketEventTime(undefined, row.eventDate)
+                  )}
+                </td>
+                <td>
                   {row.sport ??
                     recommendationSportOf({ eventSlug: '', title: row.market })?.label ??
                     'Não identificado'}
@@ -1193,30 +1216,6 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                     row.market
                   )}
                   <span className="paper-selection"> · {row.side}</span>
-                  {activity && (
-                    <small className="paper-game-time">
-                      {row.timing ? (
-                        <>
-                          <time dateTime={row.timing.startsAt}>
-                            {day
-                              .format(new Date(row.timing.startsAt))
-                              .split('-')
-                              .reverse()
-                              .join('/')}{' '}
-                            {time.format(new Date(row.timing.startsAt))}
-                          </time>
-                          {' · '}
-                          {row.timing.phase === 'live'
-                            ? 'Ao vivo'
-                            : row.timing.phase === 'pregame'
-                              ? 'Pré-jogo'
-                              : 'Momento não confirmado'}
-                        </>
-                      ) : (
-                        'Horário do jogo indisponível'
-                      )}
-                    </small>
-                  )}
                 </td>
                 <td>
                   <a href={`#/polymarket/tipster/${row.wallet}`} title={row.trader}>

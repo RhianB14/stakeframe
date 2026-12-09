@@ -1,5 +1,16 @@
 import { z } from 'zod';
 
+const eventDateTime = new Intl.DateTimeFormat('pt-BR', {
+  timeZone: 'America/Sao_Paulo',
+  dateStyle: 'short',
+  timeStyle: 'short',
+});
+export function formatPolymarketEventTime(startsAt?: string, eventDate?: string) {
+  if (startsAt) return eventDateTime.format(new Date(startsAt));
+  if (eventDate) return eventDate.split('-').reverse().join('/') + ' · Hora a definir';
+  return 'Horário do jogo indisponível';
+}
+
 const amount = z.number().finite().nonnegative();
 export const polymarketTradeSchema = z.object({
   id: z.string(),
@@ -46,6 +57,7 @@ const paperEntry = z.object({
   lastEntryAt: z.number().optional(),
   entryFees: z.number().optional(),
   feeSchedule: z.object({ rate: amount.max(1), exponent: amount.max(10) }).optional(),
+  eventDate: z.iso.date().optional(),
   timing: z
     .object({ startsAt: z.iso.datetime(), phase: z.enum(['pregame', 'live', 'unknown']) })
     .optional(),
@@ -237,6 +249,7 @@ export const polymarketTradeFeedSchema = z.object({
     .array(
       polymarketTradeSchema.extend({
         fee: z.object({ rate: amount.max(1), exponent: amount.max(10) }).optional(),
+        eventDate: z.iso.date().optional(),
         timing: z
           .object({ startsAt: z.iso.datetime(), phase: z.enum(['pregame', 'live', 'unknown']) })
           .optional(),

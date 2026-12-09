@@ -458,7 +458,9 @@ test('shows confirmed real purchases in Apostas and updates the same row after c
   await expect(page.getByRole('heading', { name: 'Bot Polymarket · Dinheiro real' })).toBeVisible();
 
   await page.goto('/#calendar');
-  await expect(page.getByRole('heading', { name: 'Agenda do bot Polymarket' })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Movimentações do bot Polymarket' }),
+  ).toBeVisible();
 
   await page.goto('/#analytics');
   await expect(page.getByRole('heading', { name: 'Desempenho real por tipster' })).toBeVisible();
