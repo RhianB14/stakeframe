@@ -106,14 +106,12 @@ it('records a wallet block once and still copies the signal once funding is rest
     }),
   ]);
   expect(real.rejected).toBeUndefined();
-  const execute = vi
-    .fn()
-    .mockResolvedValue({
-      status: 'confirmed',
-      orderId: 'after-funding',
-      shares: 10,
-      collateral: 5,
-    });
+  const execute = vi.fn().mockResolvedValue({
+    status: 'confirmed',
+    orderId: 'after-funding',
+    shares: 10,
+    collateral: 5,
+  });
   const result = await copyPositions({
     ...options,
     trades,
