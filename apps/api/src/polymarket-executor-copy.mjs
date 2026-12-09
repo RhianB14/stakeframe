@@ -1,4 +1,12 @@
-import { fetchOrder, listAccountTrades, listActivity } from '@polymarket/client/actions';
+import { AssetType } from '@polymarket/client';
+import {
+  cancelOrder,
+  fetchBalanceAllowance,
+  fetchOrder,
+  listOpenOrders,
+  listAccountTrades,
+  listActivity,
+} from '@polymarket/client/actions';
 import {
   confirmMarketOrderFill,
   executeMarketOrder,
@@ -60,6 +68,134 @@ export async function confirmSaleProceeds(client, intent, fill, readActivity = l
     collateral > 0
     ? { ...fill, collateral }
     : pending;
+}
+
+// A delayed FOK can disappear from the order lookup. A 404 alone is never a retry signal.
+export async function recoverMissingSale(
+  client,
+  intent,
+  orderId,
+  expectedShares,
+  api = {
+    cancelOrder,
+    fetchBalanceAllowance,
+    listOpenOrders,
+    listAccountTrades,
+    listActivity,
+  },
+  retired = false,
+  saveRetirement = async () => {},
+  resolved = false,
+) {
+  const pending = { status: 'pending-reconciliation', orderId, orderNotFound: true };
+  const options = () => ({ signal: AbortSignal.timeout(5000) });
+  if (!orderId || !Number.isFinite(intent.attemptedAt) || Date.now() - intent.attemptedAt < 120_000)
+    return pending;
+  const orders = api.listOpenOrders(client, { assetId: intent.assetId }, options());
+  for await (const { items } of orders) {
+    if (items.some((order) => order.id === orderId)) return pending;
+  }
+  const trades = api.listAccountTrades(
+    client,
+    {
+      assetId: intent.assetId,
+      after: String(Math.floor(intent.attemptedAt / 1000) - 60),
+    },
+    options(),
+  );
+  const hashes = new Set();
+  const seen = new Set();
+  let shares = 0;
+  let executedAt = 0;
+  for await (const { items } of trades) {
+    for (const trade of items) {
+      if (trade.takerOrderId !== orderId || seen.has(trade.id)) continue;
+      if (trade.assetId !== intent.assetId || trade.side !== 'SELL') return pending;
+      if (!/^(?:TRADE_STATUS_)?CONFIRMED$/i.test(trade.status) || !trade.transactionHash)
+        return pending;
+      const size = Number(trade.size);
+      const at = Date.parse(trade.matchedAt);
+      if (!trade.id || !Number.isFinite(size) || size <= 0 || !Number.isFinite(at)) return pending;
+      seen.add(trade.id);
+      shares += size;
+      executedAt = Math.max(executedAt, at);
+      hashes.add(trade.transactionHash);
+    }
+  }
+  if (shares > intent.amount + 1e-6) return pending;
+  if (shares > 0 && (resolved || Math.abs(shares - intent.amount) <= 1e-6)) {
+    // Full execution and its cash credit remain verifiable even after another wallet movement.
+    return confirmSaleProceeds(
+      client,
+      intent,
+      { status: 'confirmed', orderId, shares, executedAt, settlement: [...hashes] },
+      api.listActivity,
+    );
+  }
+  const balance = await api.fetchBalanceAllowance(
+    client,
+    { assetType: AssetType.CONDITIONAL, assetId: intent.assetId },
+    options(),
+  );
+  const held = Number(balance.balance) / 1e6;
+  if (
+    !Number.isFinite(held) ||
+    !Number.isFinite(expectedShares) ||
+    Math.abs(held + shares - expectedShares) > 0.0001
+  )
+    return pending;
+  let fill;
+  if (shares > 0) {
+    fill = await confirmSaleProceeds(
+      client,
+      intent,
+      {
+        status: 'confirmed',
+        orderId,
+        shares,
+        executedAt,
+        settlement: [...hashes],
+      },
+      api.listActivity,
+    );
+    if (fill.status !== 'confirmed') return pending;
+  } else {
+    const activity = api.listActivity(
+      client,
+      {
+        user: client.account.wallet,
+        type: ['TRADE'],
+        side: 'SELL',
+        pageSize: 100,
+        window: { start: new Date(intent.attemptedAt - 1000) },
+      },
+      options(),
+    );
+    for await (const { items } of activity) {
+      if (items.some((row) => row.assetId === intent.assetId && row.side === 'SELL'))
+        return pending;
+    }
+  }
+  if (!retired && !resolved) {
+    const cancellation = await api.cancelOrder(client, { orderId });
+    const reason = cancellation.notCanceled?.[orderId] ?? '';
+    const canceled =
+      cancellation.canceled?.includes(orderId) ||
+      /^(?:order (?:is |was )?)?already cancel(?:led|ed)[.!]?$/i.test(reason);
+    // The exchange can also report an exhaustive set of terminal states. Check the wallet again before accounting.
+    const terminalAlternatives =
+      /^(?:order (?:not found|can(?:not|'t) be found)\s*[-:.]\s*)?(?:order (?:is |was )?)?(?:already )?cancell?ed or (?:already )?(?:filled|matched)[.!]?$/i.test(
+        reason,
+      ) ||
+      /^order (?:not found|can(?:not|'t) be found)\s*[-:.]\s*(?:either )?it (?:never existed|does not exist), (?:was )?cancell?ed[,]? or (?:was )?(?:filled|matched)[.!]?$/i.test(
+        reason,
+      );
+    if (!canceled && !terminalAlternatives) return pending;
+    // Persist the exchange acknowledgment before verifying post-cancellation fills on a later tick.
+    await saveRetirement();
+    return pending;
+  }
+  return fill ?? { status: 'rejected', code: 'ORDEM_CANCELADA_SEM_EXECUCAO', orderId };
 }
 
 async function readOrderFill(client, intent, attempt) {

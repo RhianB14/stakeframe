@@ -141,6 +141,17 @@ const paperSnapshot = z.object({
               }),
             )
             .optional(),
+          saleChecks: z
+            .array(
+              z.object({
+                intentId: z.string(),
+                orderId: z.string().optional(),
+                sentAt: amount.optional(),
+                checkedAt: amount,
+                status: z.enum(['pending', 'missing', 'rejected', 'confirmed']),
+              }),
+            )
+            .optional(),
           targetSale: z
             .object({
               at: z.number(),

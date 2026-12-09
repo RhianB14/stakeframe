@@ -781,7 +781,10 @@ test('bet-history filters stay as drafts until applied and active chips can be r
   await expect.poll(() => historyRequests.length).toBeGreaterThan(0);
   const historyTable = page.locator('.bets-history-table');
   await expect(historyTable.getByText('Pine × Harbor:', { exact: false })).toBeVisible();
-  await expect(historyTable.getByRole('columnheader')).toHaveCount(12);
+  await expect(
+    historyTable.getByRole('columnheader', { name: 'Data e hora do evento' }),
+  ).toHaveCount(1);
+  await expect(historyTable.getByRole('columnheader')).toHaveCount(13);
   const historyRegion = page.locator('.bets-history-table-wrap');
   const overflow = await historyRegion.evaluate((element) => {
     element.scrollLeft = element.scrollWidth;

@@ -23174,6 +23174,24 @@
                                       "additionalProperties": false
                                     }
                                   },
+                                  "saleChecks": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "intentId": { "type": "string" },
+                                        "orderId": { "type": "string" },
+                                        "sentAt": { "type": "number", "minimum": 0 },
+                                        "checkedAt": { "type": "number", "minimum": 0 },
+                                        "status": {
+                                          "type": "string",
+                                          "enum": ["pending", "missing", "rejected", "confirmed"]
+                                        }
+                                      },
+                                      "required": ["intentId", "checkedAt", "status"],
+                                      "additionalProperties": false
+                                    }
+                                  },
                                   "targetSale": {
                                     "type": "object",
                                     "properties": {
@@ -23841,6 +23859,23 @@
                                     "required": ["orderId", "at", "shares", "received", "target"]
                                   }
                                 },
+                                "saleChecks": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "intentId": { "type": "string" },
+                                      "orderId": { "type": "string" },
+                                      "sentAt": { "type": "number", "minimum": 0 },
+                                      "checkedAt": { "type": "number", "minimum": 0 },
+                                      "status": {
+                                        "type": "string",
+                                        "enum": ["pending", "missing", "rejected", "confirmed"]
+                                      }
+                                    },
+                                    "required": ["intentId", "checkedAt", "status"]
+                                  }
+                                },
                                 "targetSale": {
                                   "type": "object",
                                   "properties": {
@@ -24485,6 +24520,24 @@
                                         "target": { "type": "boolean" }
                                       },
                                       "required": ["orderId", "at", "shares", "received", "target"],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "saleChecks": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "intentId": { "type": "string" },
+                                        "orderId": { "type": "string" },
+                                        "sentAt": { "type": "number", "minimum": 0 },
+                                        "checkedAt": { "type": "number", "minimum": 0 },
+                                        "status": {
+                                          "type": "string",
+                                          "enum": ["pending", "missing", "rejected", "confirmed"]
+                                        }
+                                      },
+                                      "required": ["intentId", "checkedAt", "status"],
                                       "additionalProperties": false
                                     }
                                   },

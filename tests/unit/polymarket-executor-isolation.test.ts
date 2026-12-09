@@ -1,6 +1,6 @@
-import { expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 // @ts-expect-error The executor is an ESM module run directly on the VPS.
-import { confirmSaleProceeds } from '../../apps/api/src/polymarket-executor-copy.mjs';
+import * as copy from '../../apps/api/src/polymarket-executor-copy.mjs';
 // @ts-expect-error The executor is an ESM module run directly on the VPS.
 import * as runtime from '../../apps/api/src/polymarket-executor-runtime.mjs';
 import {
@@ -11,6 +11,7 @@ import {
 } from '../../apps/web/src/product/polymarket-paper-engine.js';
 
 const { copyPositions, observeBlockedSignals } = runtime;
+const { confirmSaleProceeds, recoverMissingSale } = copy;
 
 type Trade = Parameters<typeof applyPaperEntries>[1][number];
 type Book = NonNullable<ReturnType<Parameters<typeof applyPaperEntries>[3]['get']>>;
@@ -232,7 +233,10 @@ it('continues after a sale is pending, while blocking trades on its selection', 
     [expect.objectContaining({ id: 'buy:different' })],
   ]);
   expect(result.real.entries).toEqual([
-    first,
+    expect.objectContaining({
+      ...first,
+      saleChecks: [expect.objectContaining({ status: 'pending', intentId: 'sell:one' })],
+    }),
     expect.objectContaining({ id: 'two', closeOrderId: 'exit' }),
     expect.objectContaining({ id: 'different', orderId: 'new' }),
   ]);
@@ -310,7 +314,11 @@ it.each([
     },
   });
   expect(execute).not.toHaveBeenCalled();
-  if (scenario === 'pending sale') expect(redeem).toHaveBeenCalledWith([]);
+  if (scenario === 'pending sale')
+    expect(redeem).toHaveBeenCalledWith(
+      [expect.objectContaining({ token: '42' })],
+      new Set(['42']),
+    );
 });
 
 it('retries a definitively rejected target sale with a fresh journal key', async () => {
@@ -397,4 +405,75 @@ it('records the verified proceeds immediately while a fractional remainder await
   expect(row.pnl).toBeUndefined();
   await copyPositions({ ...options, state: result, trades: [], executor: { execute } });
   expect(execute).toHaveBeenCalledTimes(1);
+});
+
+describe('recovery of a missing target sale', () => {
+  const intent = { assetId: '42', amount: 7.34, attemptedAt: 1000000 };
+  const order = 'order-yandex';
+  const client = { account: { wallet } };
+  const pages = (items: object[]) =>
+    async function* () {
+      yield { items };
+    };
+  const services = () => ({
+    listOpenOrders: pages([]),
+    listAccountTrades: pages([]),
+    listActivity: pages([]),
+    fetchBalanceAllowance: vi.fn().mockResolvedValue({ balance: 7340000n }),
+    cancelOrder: vi.fn().mockResolvedValue({ canceled: [order] }),
+  });
+  it('requires a durable cancellation acknowledgment and a subsequent wallet check before retrying a missing FOK', async () => {
+    const api = services();
+    const save = vi.fn();
+    expect(await recoverMissingSale(client, intent, order, 7.34, api, false, save)).toMatchObject({
+      status: 'pending-reconciliation',
+    });
+    expect(save).toHaveBeenCalledOnce();
+    expect(await recoverMissingSale(client, intent, order, 7.34, api, true)).toMatchObject({
+      status: 'rejected',
+    });
+    expect(api.cancelOrder).toHaveBeenCalledOnce();
+    api.cancelOrder.mockResolvedValue({
+      canceled: [],
+      notCanceled: { [order]: 'order already matched' },
+    });
+    expect(await recoverMissingSale(client, intent, order, 7.34, api)).toMatchObject({
+      status: 'pending-reconciliation',
+    });
+  });
+  it('accounts only for a partial fill with matching wallet proceeds after cancellation', async () => {
+    const api = services();
+    api.listAccountTrades = pages([
+      {
+        id: 'trade',
+        takerOrderId: order,
+        assetId: '42',
+        side: 'SELL',
+        status: 'CONFIRMED',
+        transactionHash: '0xaa',
+        size: '2',
+        matchedAt: new Date(intent.attemptedAt).toISOString(),
+      },
+    ]);
+    api.listActivity = pages([
+      {
+        type: 'TRADE',
+        assetId: '42',
+        side: 'SELL',
+        transactionHash: '0xaa',
+        shares: 2,
+        amount: 1.996,
+      },
+    ]);
+    api.fetchBalanceAllowance.mockResolvedValue({ balance: 5340000n });
+    expect(await recoverMissingSale(client, intent, order, 7.34, api, true)).toMatchObject({
+      status: 'confirmed',
+      shares: 2,
+      collateral: 1.996,
+    });
+    api.listActivity = pages([]);
+    expect(await recoverMissingSale(client, intent, order, 7.34, api, true)).toMatchObject({
+      status: 'pending-reconciliation',
+    });
+  });
 });

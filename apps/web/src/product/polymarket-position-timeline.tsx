@@ -33,6 +33,27 @@ export function positionEvents(row: RealPosition): PositionEvent[] {
   });
   if (row.lastEntryAt !== undefined && row.lastEntryAt > row.at)
     events.push({ key: 'reinforcement', at: row.lastEntryAt, title: 'Último reforço registrado' });
+  const statuses = {
+    pending: 'Aguardando confirmação da venda',
+    missing: 'Ordem de venda não localizada na Polymarket',
+    rejected: 'Venda sem execução',
+    confirmed: 'Venda confirmada pela Polymarket',
+  };
+  for (const check of row.saleChecks ?? []) {
+    if (check.sentAt !== undefined)
+      events.push({
+        key: 'sent:' + check.intentId,
+        at: check.sentAt,
+        title: 'Tentativa de venda',
+        ...(check.orderId && { detail: check.orderId }),
+      });
+    events.push({
+      key: 'checked:' + check.intentId,
+      at: check.checkedAt,
+      title: statuses[check.status],
+      detail: 'Última conferência da ordem',
+    });
+  }
   const sales = [...(row.sales ?? [])];
   if (row.targetSale && !sales.some((s) => s.orderId === row.targetSale!.orderId))
     sales.push({ ...row.targetSale, target: true });
