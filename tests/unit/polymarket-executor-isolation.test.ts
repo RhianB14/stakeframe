@@ -476,4 +476,30 @@ describe('recovery of a missing target sale', () => {
       status: 'pending-reconciliation',
     });
   });
+
+  it('retires a missing FOK after a separately confirmed wallet cashout, without crediting that sale twice', async () => {
+    const walletClient = { account: { wallet, walletType: 3 } };
+    const api = { ...services(), listWalletOpenOrders: vi.fn(pages([])) };
+    const external = {
+      assetId: intent.assetId,
+      transactionHash: '0x' + 'a'.repeat(64),
+      side: 'SELL',
+      type: 'TRADE',
+      shares: 7.34,
+      amount: 7.3323,
+    };
+    api.listActivity = pages([external]);
+    api.fetchBalanceAllowance.mockResolvedValue({ balance: 0n });
+    const check = (retired: boolean, save = vi.fn()) =>
+      recoverMissingSale(walletClient, intent, order, 7.343284, api, retired, save);
+    expect((await check(true)).status).toBe('pending-reconciliation');
+    api.listAccountTrades = pages([{ ...external, status: 'CONFIRMED', takerOrderId: 'manual' }]);
+    const save = vi.fn();
+    expect((await check(false, save)).status).toBe('pending-reconciliation');
+    expect(save).toHaveBeenCalledOnce();
+    expect(await check(true)).toMatchObject({ status: 'rejected', orderId: order });
+    expect(api.listWalletOpenOrders).toHaveBeenCalledWith(walletClient, {}, expect.anything());
+    api.listActivity = pages([{ ...external, shares: 6 }]);
+    expect((await check(true)).status).toBe('pending-reconciliation');
+  });
 });

@@ -1,9 +1,10 @@
-import { AssetType } from '@polymarket/client';
+import { AssetType, WalletType } from '@polymarket/client';
 import {
   cancelOrder,
   fetchBalanceAllowance,
   fetchOrder,
   listOpenOrders,
+  listWalletOpenOrders,
   listAccountTrades,
   listActivity,
 } from '@polymarket/client/actions';
@@ -80,6 +81,7 @@ export async function recoverMissingSale(
     cancelOrder,
     fetchBalanceAllowance,
     listOpenOrders,
+    listWalletOpenOrders,
     listAccountTrades,
     listActivity,
   },
@@ -91,7 +93,12 @@ export async function recoverMissingSale(
   const options = () => ({ signal: AbortSignal.timeout(5000) });
   if (!orderId || !Number.isFinite(intent.attemptedAt) || Date.now() - intent.attemptedAt < 120_000)
     return pending;
-  const orders = api.listOpenOrders(client, { assetId: intent.assetId }, options());
+  const readOpenOrders =
+    client.account.walletType === WalletType.DEPOSIT_WALLET
+      ? api.listWalletOpenOrders
+      : api.listOpenOrders;
+  // An asset filter on the signer endpoint requires the market. Order IDs are globally unique.
+  const orders = readOpenOrders(client, {}, options());
   for await (const { items } of orders) {
     if (items.some((order) => order.id === orderId)) return pending;
   }
@@ -104,12 +111,24 @@ export async function recoverMissingSale(
     options(),
   );
   const hashes = new Set();
+  const otherTrades = new Set();
   const seen = new Set();
   let shares = 0;
   let executedAt = 0;
   for await (const { items } of trades) {
     for (const trade of items) {
-      if (trade.takerOrderId !== orderId || seen.has(trade.id)) continue;
+      if (trade.takerOrderId !== orderId) {
+        if (
+          trade.takerOrderId &&
+          trade.assetId === intent.assetId &&
+          trade.transactionHash &&
+          /^(?:TRADE_STATUS_)?CONFIRMED$/i.test(trade.status) &&
+          !trade.makerOrders?.some((maker) => maker.orderId === orderId)
+        )
+          otherTrades.add(trade.transactionHash.toLowerCase());
+        continue;
+      }
+      if (seen.has(trade.id)) continue;
       if (trade.assetId !== intent.assetId || trade.side !== 'SELL') return pending;
       if (!/^(?:TRADE_STATUS_)?CONFIRMED$/i.test(trade.status) || !trade.transactionHash)
         return pending;
@@ -138,12 +157,7 @@ export async function recoverMissingSale(
     options(),
   );
   const held = Number(balance.balance) / 1e6;
-  if (
-    !Number.isFinite(held) ||
-    !Number.isFinite(expectedShares) ||
-    Math.abs(held + shares - expectedShares) > 0.0001
-  )
-    return pending;
+  if (!Number.isFinite(held) || held < 0 || !Number.isFinite(expectedShares)) return pending;
   let fill;
   if (shares > 0) {
     fill = await confirmSaleProceeds(
@@ -159,7 +173,9 @@ export async function recoverMissingSale(
       api.listActivity,
     );
     if (fill.status !== 'confirmed') return pending;
-  } else {
+  }
+  let soldByOtherOrders = 0;
+  if (!shares || otherTrades.size) {
     const activity = api.listActivity(
       client,
       {
@@ -172,10 +188,26 @@ export async function recoverMissingSale(
       options(),
     );
     for await (const { items } of activity) {
-      if (items.some((row) => row.assetId === intent.assetId && row.side === 'SELL'))
-        return pending;
+      for (const row of items) {
+        if (row.assetId !== intent.assetId || row.side !== 'SELL') continue;
+        const hash = row.transactionHash?.toLowerCase();
+        if (hashes.has(hash)) continue;
+        if (
+          row.type !== 'TRADE' ||
+          row.isCombo ||
+          !otherTrades.has(hash) ||
+          !(Number(row.amount) > 0) ||
+          !(Number(row.shares) > 0)
+        )
+          return pending;
+        soldByOtherOrders += Number(row.shares);
+      }
     }
   }
+  // Small unsellable residuals can be absent from the CLOB balance after an external cashout.
+  // Only the original order's own fills are credited here; the wallet reconciler books the rest.
+  const rounding = soldByOtherOrders > 0 && held < 0.01 ? 0.01 : 0.0001;
+  if (Math.abs(held + shares + soldByOtherOrders - expectedShares) > rounding) return pending;
   if (!retired && !resolved) {
     const cancellation = await api.cancelOrder(client, { orderId });
     const reason = cancellation.notCanceled?.[orderId] ?? '';
