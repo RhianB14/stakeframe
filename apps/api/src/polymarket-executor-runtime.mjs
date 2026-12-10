@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { access, readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { relayerApiKey } from '@polymarket/client';
-import { fetchTokenReferences } from '@polymarket/client/actions';
+import { fetchTokenReferences, listPositions, PositionStatus } from '@polymarket/client/actions';
 import { syncBankrollMovements } from './polymarket-executor-bankroll.mjs';
 import { reconcileManualSales } from './polymarket-executor-manual-sales.mjs';
 import { redeemWinningEntries } from './polymarket-executor-redemption.mjs';
@@ -28,6 +28,61 @@ const previousPendingOrderIssues = new Set([
   'Compra aguarda confirmação.',
   'Compra ainda não localizada na Polymarket. Apenas a seleção afetada está bloqueada.',
 ]);
+
+// The wallet lifecycle can report a resolved loser before the market reference has its final price.
+export async function confirmResolvedLosses(
+  client,
+  assets,
+  api = { fetchTokenReferences, listPositions },
+) {
+  const losses = new Set();
+  const unresolved = new Set(assets);
+  const batches = Array.from({ length: Math.ceil(assets.length / 50) }, (_, i) =>
+    assets.slice(i * 50, (i + 1) * 50),
+  );
+  const pages = await Promise.allSettled(
+    batches.map((assetIds) =>
+      api.fetchTokenReferences(client, { assetIds }, { signal: AbortSignal.timeout(5000) }),
+    ),
+  );
+  for (const page of pages) {
+    if (page.status !== 'fulfilled') continue;
+    for (const reference of page.value) {
+      const price = reference.finalPrice;
+      if (
+        !reference.resolved ||
+        price == null ||
+        String(price).trim() === '' ||
+        !Number.isFinite(Number(price))
+      )
+        continue;
+      if (unresolved.delete(reference.assetId) && Number(price) === 0)
+        losses.add(reference.assetId);
+    }
+  }
+  if (unresolved.size) {
+    try {
+      const positions = api.listPositions(
+        client,
+        {
+          user: client.account.wallet,
+          status: PositionStatus.RedeemableLost,
+          pageSize: 1000,
+        },
+        { signal: AbortSignal.timeout(5000) },
+      );
+      for await (const { items } of positions) {
+        for (const position of items) {
+          if (unresolved.delete(position.tokenId)) losses.add(position.tokenId);
+        }
+        if (!unresolved.size) break;
+      }
+    } catch {
+      // Keep confirmed references; unavailable wallet pages are checked on the next reconciliation.
+    }
+  }
+  return losses;
+}
 
 export async function createTradingExecutor(credentialFile, journal) {
   const client = await connectTradingWallet(credentialFile);
@@ -55,27 +110,7 @@ export async function createTradingExecutor(credentialFile, journal) {
       nextManualSalesCheck = now + 20_000;
       return reconcileManualSales(client, entries, pendingSales, orderAttempts);
     },
-    async confirmResolvedLosses(assets) {
-      const batches = Array.from({ length: Math.ceil(assets.length / 50) }, (_, index) =>
-        assets.slice(index * 50, index * 50 + 50),
-      );
-      const pages = await Promise.allSettled(
-        batches.map((assetIds) =>
-          fetchTokenReferences(client, { assetIds }, { signal: AbortSignal.timeout(5000) }),
-        ),
-      );
-      return new Set(
-        pages
-          .flatMap((page) => (page.status === 'fulfilled' ? page.value : []))
-          .filter(
-            (reference) =>
-              reference.resolved &&
-              reference.finalPrice != null &&
-              Number(reference.finalPrice) === 0,
-          )
-          .map((reference) => reference.assetId),
-      );
-    },
+    confirmResolvedLosses: (assets) => confirmResolvedLosses(client, assets),
     async redeem(entries, pendingSales) {
       const now = Date.now();
       if (now < nextRedemptionCheck || !entries.some((entry) => entry.pnl === undefined)) return;
@@ -302,7 +337,7 @@ export async function copyPositions({
           resolvedAt >= buyAt && resolvedAt <= now ? resolvedAt : entry.marketResolvedAt;
         entry.settlementLoggedAt = now;
         entry.received = entry.exit?.proceeds ?? 0;
-        entry.pnl = entry.received - entry.stake;
+        entry.pnl = entry.received - entry.stake - (entry.entryFees ?? 0);
         entry.resolvedLoss = true;
       }
       continue;
