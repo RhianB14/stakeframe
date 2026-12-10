@@ -185,20 +185,29 @@ test('uses the game day in the calendar, keeps unscheduled bot bets pending and 
   await page.getByLabel('Mês do calendário').fill('2026-12');
   const picker = page.getByRole('region', { name: 'Escolher período' });
   const agenda = page.getByRole('region', { name: 'Agenda de eventos' });
+  await picker.getByRole('button', { name: 'Hoje', exact: true }).click();
+  await expect(picker.getByRole('button', { name: 'Mês', exact: true })).toBeVisible();
+  await picker.getByRole('button', { name: 'Mês', exact: true }).click();
+  await page.getByLabel('Mês do calendário').fill('2026-12');
   await picker.getByRole('button', { name: /10 de dezembro.*1 da Polymarket/ }).click();
-  await expect(agenda.getByRole('heading', { name: 'Jogo com data' })).toBeVisible();
-  await expect(agenda.getByText('Hora a definir', { exact: true })).toBeVisible();
+  await expect(
+    agenda.getByRole('button', { name: /Hora a definir.*Jogo com data.*Feita pelo bot/ }),
+  ).toBeVisible();
   await picker.getByRole('button', { name: /8 de dezembro.*2 da Polymarket/ }).click();
-  await expect(agenda.getByRole('heading', { name: 'Aurora × Central' })).toBeVisible();
-  await expect(agenda.getByText('22:30', { exact: true })).toBeVisible();
-  await expect(agenda.getByRole('heading', { name: 'Jogo manual' })).toBeVisible();
-  await expect(agenda.getByText('2 seleções · 2 apostas distintas')).toBeVisible();
-  await expect(agenda.getByRole('heading', { name: 'Jogo encerrado' })).toHaveCount(0);
-  await page.getByLabel('Situação das apostas no calendário').selectOption('settled');
-  await expect(agenda.getByRole('heading', { name: 'Jogo encerrado' })).toBeVisible();
-  await page.getByLabel('Situação das apostas no calendário').selectOption('open');
-  await agenda.getByRole('button', { name: 'Pendências (1)' }).click();
-  await expect(agenda.getByRole('heading', { name: 'Jogo sem horário' })).toBeVisible();
+  await expect(
+    agenda.getByRole('button', { name: /22:30.*Aurora × Central.*Feita pelo bot/ }),
+  ).toBeVisible();
+  await expect(agenda.getByRole('button', { name: /Jogo manual/ })).not.toContainText('pelo bot');
+  await expect(agenda.getByText('3 jogos · 3 apostas')).toBeVisible();
+  await agenda.getByRole('button', { name: 'Abertas 2' }).click();
+  await expect(agenda.getByText('2 jogos · 2 apostas')).toBeVisible();
+  await expect(agenda.getByText('Jogo encerrado')).toHaveCount(0);
+  await agenda.getByRole('button', { name: 'Liquidadas 1' }).click();
+  await agenda.getByRole('button', { name: /Jogo encerrado/ }).click();
+  await expect(agenda.getByText('+0,40 U')).toBeVisible();
+  await agenda.getByRole('button', { name: 'Abertas 2' }).click();
+  await picker.getByRole('button', { name: 'Pendências (1)' }).click();
+  await agenda.getByRole('button', { name: /Jogo sem horário/ }).click();
   await agenda.getByRole('link', { name: /Ver aposta do bot/ }).click();
   await expect(page.getByRole('dialog')).toContainText('Jogo sem horário');
   await page.goto('/#bets');
