@@ -16,6 +16,7 @@ import {
   analyticsSplitsSchema,
 } from '@stakeframe/shared';
 import type { OwnerAuth } from './auth.js';
+import type { TelegramSessionGate } from './telegram-session-routes.js';
 import { ownerSessionSecurity } from './openapi.js';
 import { sendApiError } from './api-errors.js';
 
@@ -23,6 +24,7 @@ export function registerReportRoutes(
   app: FastifyInstance,
   auth: OwnerAuth | undefined,
   service: ReportService | undefined,
+  miniApp?: TelegramSessionGate,
 ) {
   const contexts = new WeakMap<FastifyRequest, OrganizationContext>();
   const authorize = async (request: FastifyRequest, reply: FastifyReply) => {
@@ -89,7 +91,10 @@ export function registerReportRoutes(
   app.get(
     '/api/v1/reports/exchange-rates',
     {
-      onRequest: authorize,
+      onRequest: (request, reply) =>
+        miniApp && typeof request.headers['x-telegram-init-data'] === 'string'
+          ? miniApp.authorizeMiniApp(request, reply)
+          : authorize(request, reply),
       schema: {
         ...base,
         operationId: 'getDisplayExchangeRates',

@@ -1,4 +1,5 @@
 import { formatBRL, formatDecimalOdds } from '@stakeframe/shared';
+import { miniAppHeaders } from './miniapp-session.js';
 
 export type DisplayPreferences = {
   language: 'en' | 'pt-BR';
@@ -62,7 +63,7 @@ export function setReferenceRates(
 
 export async function fetchReferenceRates() {
   const response = await fetch('/api/v1/reports/exchange-rates', {
-    headers: { accept: 'application/json' },
+    headers: { accept: 'application/json', ...miniAppHeaders() },
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) throw new Error(`Exchange-rate source returned ${response.status}.`);
