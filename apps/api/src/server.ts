@@ -40,6 +40,7 @@ async function main() {
   const config = readConfig(process.env);
   const telemetry = initTelemetry(config.telemetry, config.release);
   const database = createDatabase(config.databaseUrl);
+  const recommendationDatabase = createDatabase(config.databaseUrl, { statementTimeoutMs: 15_000 });
   const email = readEmailRuntimeConfig(config.runtime, process.env);
   const ownerAuth = config.auth.enabled
     ? createOwnerAuth(config.auth, database, {
@@ -123,7 +124,7 @@ async function main() {
     // aqui: ela existe para pagar por uma chamada, e esta rota não paga por
     // nenhuma. O limiar de amostra é o mesmo do dashboard analítico.
     polymarketRanking: createPolymarketRankingStore(database),
-    polymarketRecommendations: createPolymarketRecommendationStore(database),
+    polymarketRecommendations: createPolymarketRecommendationStore(recommendationDatabase),
     // STK-F2-17 — a simulação MERAMENTE INDICATIVA. Ela APURA sobre as
     // tabelas que a F2-14 gravou (nenhuma chamada externa nova, portanto
     // nenhuma consulta à porta de entitlement da F2-13) e grava o registro da
@@ -147,6 +148,7 @@ async function main() {
     ...(ownerAuth ? { ownerAuth } : {}),
   });
   app.addHook('onClose', database.close);
+  app.addHook('onClose', recommendationDatabase.close);
   app.addHook('onClose', async () => {
     await telemetry.shutdown();
   });

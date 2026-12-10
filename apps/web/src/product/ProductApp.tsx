@@ -1,3 +1,5 @@
+import { usePolymarketRealEntries } from './polymarket-real-summary.js';
+import { overviewOpenBets, openPolymarketExposure } from './overview-bankroll.js';
 import { PolymarketRealSummary } from './polymarket-real-summary.js';
 import { LoadingStatus } from '../components/ui/loading-status.js';
 import { useSavedFilter } from './saved-filter.js';
@@ -805,10 +807,10 @@ function ProductShell({
   });
   const dashboardToday = saoPauloDate(new Date());
   const dashboardMonth = dashboardToday.slice(0, 7);
-  const dashboardBetsParams = new URLSearchParams({ page: '1', pageSize: '100' }).toString();
+  const botPositions = usePolymarketRealEntries(variant === 'web' && page === 'overview');
   const dashboardBets = useQuery({
-    queryKey: ['product', 'bets', workspace.version, dashboardBetsParams],
-    queryFn: () => request(`/api/v1/bets?${dashboardBetsParams}`, betPageSchema),
+    queryKey: ['product', 'overview-open-bets', workspace.version],
+    queryFn: ({ signal }) => overviewOpenBets(signal),
     enabled: variant === 'web' && page === 'overview',
   });
   const dashboardReport = useQuery({
@@ -821,7 +823,10 @@ function ProductShell({
     new URLSearchParams(window.location.search).get('mode') === 'units' ? 'units' : 'money',
   );
   const [hideDashboardAmounts, setHideDashboardAmounts] = useState(false);
-  const dashboardOpenCount = dashboardBets.data?.items.filter((bet) => bet.state === 'open').length;
+  const dashboardOpenCount =
+    dashboardBets.data && botPositions.data
+      ? dashboardBets.data.length + openPolymarketExposure(botPositions.data).count
+      : undefined;
   const dashboardSettledToday = dashboardReport.data?.timeline.find(
     (bucket) => bucket.date === dashboardToday,
   )?.metrics.settledBets;

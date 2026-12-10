@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { fromNodeHeaders } from 'better-auth/node';
 import { FinanceError, type ReportService } from '@stakeframe/db';
@@ -61,6 +62,53 @@ export function registerReportRoutes(
     503: apiErrorSchema,
     default: apiErrorSchema,
   };
+  const rateRows = z.array(
+    z.object({
+      date: z.iso.date(),
+      base: z.literal('BRL'),
+      quote: z.enum(['USD', 'MXN', 'EUR']),
+      rate: z.number().positive(),
+    }),
+  );
+  type RateRows = z.infer<typeof rateRows>;
+  let cachedRates: { rows: RateRows; expires: number } | undefined;
+  let fetching: Promise<RateRows> | undefined;
+  async function loadRates() {
+    const response = await fetch(
+      'https://api.frankfurter.dev/v2/rates?base=BRL&quotes=USD,EUR,MXN',
+      {
+        signal: AbortSignal.timeout(8000),
+      },
+    );
+    if (!response.ok) throw new Error('FX_UNAVAILABLE');
+    const rows = rateRows.parse(await response.json());
+    if (new Set(rows.map((row) => row.quote)).size !== 3) throw new Error('FX_INCOMPLETE');
+    cachedRates = { rows, expires: Date.now() + 60 * 60_000 };
+    return rows;
+  }
+  app.get(
+    '/api/v1/reports/exchange-rates',
+    {
+      onRequest: authorize,
+      schema: {
+        ...base,
+        operationId: 'getDisplayExchangeRates',
+        summary: 'Consultar câmbio de referência da banca',
+        response: { 200: rateRows, ...errors },
+      },
+    },
+    async (request, reply) => {
+      if (cachedRates && cachedRates.expires > Date.now()) return cachedRates.rows;
+      fetching ??= loadRates().finally(() => {
+        fetching = undefined;
+      });
+      try {
+        return await fetching;
+      } catch {
+        return sendApiError(request, reply, 503, 'REPORT_SERVICE_UNAVAILABLE');
+      }
+    },
+  );
   app.get(
     '/api/v1/reports',
     {

@@ -36,7 +36,10 @@ const orderings: Record<RecommendationListQuery['sort'], string> = {
   activity: 'last_activity desc nulls last',
 };
 
-const scopedProfiles = `
+function scopedProfiles(filters: RecommendationFilters) {
+  const overall =
+    filters.category === 'OVERALL' && !filters.sport && !filters.league && !filters.market;
+  return `
   with favorites as (
     select * from jsonb_to_recordset($6::jsonb)
       as f(wallet text, name text, paused boolean)
@@ -45,7 +48,7 @@ const scopedProfiles = `
       case
         when p.coverage='failed' then 'failed'
         when p.collected_at is null then 'pending'
-        when p.window_day<>$7 or not coalesce(m.complete,b.complete,false) then 'partial'
+        when p.window_day<>$7 or not coalesce(m.complete,${overall ? '' : 'b.complete,'}false) then 'partial'
         else 'complete' end as coverage,
       p.collected_at updated_at, p.covered_from::float8, f.wallet is not null following,
       coalesce(not f.paused,false) copying, m.sample, m.last_activity, m.metrics
@@ -53,11 +56,30 @@ const scopedProfiles = `
     full join favorites f on p.wallet=f.wallet
     left join integration.polymarket_recommendation_metric m
       on m.wallet=p.wallet and m.days=$1 and m.category=$2 and m.sport=$3 and m.league=$4 and m.market=$5
-    left join integration.polymarket_recommendation_metric b
+    ${
+      overall
+        ? ''
+        : `left join integration.polymarket_recommendation_metric b
       on b.wallet=p.wallet and b.days=$1 and b.category='OVERALL'
-      and b.sport='' and b.league='' and b.market=''
+      and b.sport='' and b.league='' and b.market=''`
+    }
   )
 `;
+}
+
+// Seek to the next distinct dimension in the scope index instead of reading every trader's row.
+function choiceScope(field: 'sport' | 'league' | 'market', scope: string) {
+  const firstAfter = (cursor: string) => `
+    select ${field} value, ${field}_label label from integration.polymarket_recommendation_metric
+    where days=$1 and category=$2 and ${scope} and ${field} > ${cursor}
+    order by ${field}, wallet limit 1`;
+  return `${field}_choices(value,label) as (
+    (${firstAfter("''")})
+    union all
+    select next.* from ${field}_choices previous
+    cross join lateral (${firstAfter('previous.value')}) next
+  )`;
+}
 
 function argumentsFor(
   filters: RecommendationFilters,
@@ -248,7 +270,7 @@ export function createPolymarketRecommendationStore(database: Database) {
         pending: number;
         last_update: Date | null;
       }>(
-        scopedProfiles +
+        scopedProfiles(filters) +
           `,
         filtered as (
           select * from profiles
@@ -288,16 +310,14 @@ export function createPolymarketRecommendationStore(database: Database) {
         ],
       ),
       database.pool.query<{ kind: 'sports' | 'leagues' | 'markets'; value: string; label: string }>(
-        `select * from (
-           select 'sports' kind,sport value,min(sport_label) label
-           from integration.polymarket_recommendation_metric
-           where days=$1 and category=$2 and sport<>'' and league='' and market='' group by sport
-           union all
-           select 'leagues',league,min(league_label) from integration.polymarket_recommendation_metric
-           where days=$1 and category=$2 and sport=$3 and league<>'' and market='' group by league
-           union all
-           select 'markets',market,min(market_label) from integration.polymarket_recommendation_metric
-           where days=$1 and category=$2 and sport=$3 and league=$4 and market<>'' group by market
+        `with recursive
+           ${choiceScope('sport', "league='' and market=''")},
+           ${choiceScope('league', "sport=$3 and market=''")},
+           ${choiceScope('market', 'sport=$3 and league=$4')}
+         select * from (
+           select 'sports' kind, value,label from sport_choices
+           union all select 'leagues',value,label from league_choices
+           union all select 'markets',value,label from market_choices
          ) options order by kind,label,value`,
         args.slice(0, 4),
       ),
@@ -333,7 +353,7 @@ export function createPolymarketRecommendationStore(database: Database) {
     now: number,
   ) {
     const result = await database.pool.query<ProfileRow>(
-      scopedProfiles +
+      scopedProfiles(filters) +
         `
        select wallet,name,coverage,updated_at,covered_from,following,copying,metrics
          from profiles where wallet=any($8::text[]) order by array_position($8::text[],wallet)`,

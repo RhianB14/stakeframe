@@ -13,6 +13,7 @@ import {
   eventSearchInputSchema,
   roundedDivide,
   saoPauloDate,
+  type RealPosition,
   type Workspace,
   type CalendarItem,
   type EventCandidate,
@@ -124,6 +125,21 @@ function agendaOrder(a: AgendaItem, b: AgendaItem) {
   );
 }
 
+const calendarUsd = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' });
+
+export function calendarPolymarketResults(rows: RealPosition[], month: string) {
+  const daily = new Map<string, number>();
+  let total = 0;
+  for (const row of rows) {
+    if (row.reason || row.pnl === undefined || row.settledAt === undefined) continue;
+    const date = saoPauloDate(new Date(row.settledAt));
+    if (date.slice(0, 7) !== month) continue;
+    daily.set(date, (daily.get(date) ?? 0) + row.pnl);
+    total += row.pnl;
+  }
+  return { daily, total };
+}
+
 export function CalendarPage({ workspace, open }: { workspace: Workspace; open: OpenModal }) {
   const monthInputId = useId();
   const today = saoPauloDate(new Date());
@@ -169,6 +185,10 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
     enabled: month !== '',
   });
   const botQuery = usePolymarketRealEntries();
+  const botResults = useMemo(
+    () => calendarPolymarketResults(botQuery.data ?? [], month),
+    [botQuery.data, month],
+  );
   const botItems = useMemo<AgendaItem[]>(
     () =>
       (botQuery.data ?? [])
@@ -287,6 +307,17 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
               >
                 {monthlyResult}
               </output>
+              <span>Resultado líquido do mês · Polymarket</span>
+              <output
+                aria-label="Resultado Polymarket no mês"
+                className={`calendar-month-total${botResults.total < 0 ? ' is-negative' : botResults.total > 0 ? ' is-positive' : ''}`}
+              >
+                {botQuery.data
+                  ? calendarUsd.format(botResults.total)
+                  : botQuery.isError
+                    ? 'Indisponível'
+                    : 'Carregando…'}
+              </output>
             </div>
           </div>
           <div className="calendar-grid" aria-label="Dias do mês">
@@ -303,6 +334,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
               const items = byDay.get(value) ?? [];
               const botCount = items.filter((item) => item.orderId).length;
               const dailyResult = resultsByDay.get(value);
+              const botResult = botResults.daily.get(value);
               const displayedResult = dailyResult
                 ? resultMode === 'money'
                   ? formatDisplayMoney(dailyResult.profit)
@@ -329,6 +361,9 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
                       : '',
                     botCount ? `${botCount} da Polymarket` : '',
                     displayedResult ? `resultado ${displayedResult}` : '',
+                    botResult !== undefined
+                      ? `resultado Polymarket ${calendarUsd.format(botResult)}`
+                      : '',
                   ]
                     .filter(Boolean)
                     .join(', ')}
@@ -354,6 +389,13 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
                       {displayedResult}
                     </span>
                   ) : null}
+                  {botResult !== undefined && (
+                    <span
+                      className={`calendar-day-result ${botResult < 0 ? 'is-negative' : botResult > 0 ? 'is-positive' : ''}`}
+                    >
+                      Polymarket {calendarUsd.format(botResult)}
+                    </span>
+                  )}
                   {items.length > 0 ? (
                     <span className="calendar-chips" aria-hidden="true">
                       {items.slice(0, 3).map((item) => (
@@ -394,7 +436,8 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
             Ver o mês inteiro
           </Button>
           <p className="muted">
-            Jogos pelo horário de Brasília. O resultado da banca geral usa a data da liquidação.
+            Jogos pelo horário de Brasília. Os resultados da banca geral e da Polymarket usam a data
+            da liquidação. A Polymarket é exibida em dólares.
           </p>
         </section>
         <section className="panel calendar-agenda" aria-label="Agenda de eventos">

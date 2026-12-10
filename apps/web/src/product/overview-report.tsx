@@ -1,5 +1,6 @@
+import { overviewOpenBets, openPolymarketExposure } from './overview-bankroll.js';
 import { usePolymarketBuyingPower } from './polymarket-real-summary.js';
-import { displayLocale, formatDisplayMoney } from './preferences.js';
+import { combinedBankrollBRL, displayLocale, formatDisplayMoney } from './preferences.js';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -13,12 +14,14 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { betPageSchema, reportSchema, saoPauloDate, type Workspace } from '@stakeframe/shared';
+import { reportSchema, saoPauloDate, type Workspace } from '@stakeframe/shared';
 import { request } from './api.js';
 import { Button } from '../components/ui/button.js';
 import { ProductErrorIcon } from './product-error-icon.js';
 import { readChartTokens } from './chart-tokens.js';
 import { axisTick, chartHasSample, lowChartSampleMessage, resultDomain } from './chart-domain.js';
+
+const usdMoney = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' });
 
 export function OverviewReport({
   version,
@@ -43,10 +46,9 @@ export function OverviewReport({
     queryKey: ['product', 'overview-report', month, version],
     queryFn: () => request(`/api/v1/reports?from=${month}-01&to=${today}`, reportSchema),
   });
-  const betParams = new URLSearchParams({ page: '1', pageSize: '100' }).toString();
   const betsQuery = useQuery({
-    queryKey: ['product', 'bets', version, betParams],
-    queryFn: () => request(`/api/v1/bets?${betParams}`, betPageSchema),
+    queryKey: ['product', 'overview-open-bets', version],
+    queryFn: ({ signal }) => overviewOpenBets(signal),
   });
   const chart = readChartTokens();
   const unit = workspace.units.find((value) => value.month === month) ?? null;
@@ -54,16 +56,29 @@ export function OverviewReport({
   const buckets = query.data?.timeline ?? [];
   const bucketsByDate = new Map(buckets.map((bucket) => [bucket.date, bucket]));
   const selectedBucket = bucketsByDate.get(selectedDate);
-  const openBets = betsQuery.data?.items.filter((bet) => bet.state === 'open') ?? [];
-  const openCount = openBetCount ?? openBets.length;
-  const { data: polymarket, isError: polymarketUnavailable } = usePolymarketBuyingPower();
-  const polymarketAvailable =
-    !polymarketUnavailable &&
-    polymarket?.buyingPower !== undefined &&
-    Date.now() - (polymarket.checkedAt ?? 0) < 120_000;
-  const bankroll = Number(workspace.bankroll);
+  const openBets = betsQuery.data ?? [];
+  const { data: polymarket, isSuccess: realLoaded } = usePolymarketBuyingPower();
+  const positions = openPolymarketExposure(polymarket?.entries ?? []);
+  const balances = polymarket?.balances;
+  const portfolio = !realLoaded ? null : !polymarket ? 0 : (balances?.portfolio ?? null);
+  const available = balances ? balances.available : (polymarket?.buyingPower ?? null);
+  const combined = portfolio === null ? null : combinedBankrollBRL(workspace.bankroll, portfolio);
+  const exposure = realLoaded ? combinedBankrollBRL(workspace.exposure, positions.cost) : null;
+  const bankroll = Number(combined);
   const unitPercent = bankroll > 0 && unit ? (Number(unit.amount) / bankroll) * 100 : null;
-  const exposurePercent = bankroll > 0 ? (Number(workspace.exposure) / bankroll) * 100 : null;
+  const exposurePercent =
+    bankroll > 0 && exposure !== null ? (Number(exposure) / bankroll) * 100 : null;
+  function combinedAmount(amount: string | null, manual: string, usd: number | null) {
+    if (hideAmounts) return '••••';
+    if (amount !== null && (amountMode === 'money' || unitCents > 0n))
+      return dashboardAmount(amount, unit?.amount ?? null, amountMode, false);
+    if (amount !== null) return formatDisplayMoney(amount);
+    return (
+      formatDisplayMoney(manual, 'BRL') +
+      ' + ' +
+      (usd === null ? 'Polymarket pendente' : usdMoney.format(usd))
+    );
+  }
   const potentialProfitCents = openBets.reduce((total, bet) => {
     if (bet.stake === null || bet.odds === null) return total;
     const stake = Number(bet.stake);
@@ -180,14 +195,13 @@ export function OverviewReport({
       <div className="overview-dashboard-metrics">
         <section className="bettrack-dashboard-metric">
           <div className="bettrack-metric-heading">
-            <span>BANKROLL</span>
+            <span>Banca total</span>
             <MetricHelp label="What Bankroll means">
-              The money available across your reserve and sportsbook accounts.
+              Banca geral mais o portfólio Polymarket, que inclui o saldo livre e o valor atual das
+              posições.
             </MetricHelp>
           </div>
-          <strong>
-            {dashboardAmount(workspace.bankroll, unit?.amount ?? null, amountMode, hideAmounts)}
-          </strong>
+          <strong>{combinedAmount(combined, workspace.bankroll, portfolio)}</strong>
           <div className="bettrack-metric-divider" />
           <div className="bettrack-metric-split">
             <span>1 UNIT</span>
@@ -220,16 +234,26 @@ export function OverviewReport({
             <>
               <div className="bettrack-metric-divider" />
               <div className="bettrack-metric-unit-value">
-                <span>Polymarket · Disponível para negociar</span>
+                <span>
+                  Portfólio Polymarket
+                  {balances && Date.now() - balances.checkedAt > 120_000 ? ' · última leitura' : ''}
+                </span>
                 <b>
                   {hideAmounts
                     ? '••••'
-                    : polymarketAvailable
-                      ? new Intl.NumberFormat('pt-BR', {
-                          style: 'currency',
-                          currency: 'USD',
-                        }).format(polymarket.buyingPower!)
-                      : 'Indisponível'}
+                    : portfolio === null
+                      ? 'Pendente'
+                      : usdMoney.format(portfolio)}
+                </b>
+              </div>
+              <div className="bettrack-metric-unit-value">
+                <span>Disponível para negociar</span>
+                <b>
+                  {hideAmounts
+                    ? '••••'
+                    : available === null
+                      ? 'Pendente'
+                      : usdMoney.format(available)}
                 </b>
               </div>
             </>
@@ -244,12 +268,16 @@ export function OverviewReport({
             </MetricHelp>
           </div>
           <strong>
-            {dashboardAmount(workspace.exposure, unit?.amount ?? null, amountMode, hideAmounts)}
+            {combinedAmount(exposure, workspace.exposure, realLoaded ? positions.cost : null)}
           </strong>
           <div className="bettrack-metric-divider" />
           <div className="bettrack-metric-split">
             <span>
-              {hideAmounts ? '••••' : `${openCount} ${openCount === 1 ? 'open' : 'open bets'}`}
+              {hideAmounts
+                ? '••••'
+                : openBetCount === undefined
+                  ? 'Carregando apostas'
+                  : `${openBetCount} ${openBetCount === 1 ? 'aposta aberta' : 'apostas abertas'}`}
             </span>
             <span>
               {hideAmounts
@@ -261,7 +289,17 @@ export function OverviewReport({
           </div>
           <div className="bettrack-metric-bottom">
             <span>IF EVERYTHING LANDS</span>
-            <b>{signedAmount(potentialProfit, unit?.amount ?? null, amountMode, hideAmounts)}</b>
+            <b>
+              {betsQuery.isSuccess
+                ? combinedAmount(
+                    realLoaded
+                      ? combinedBankrollBRL(potentialProfit, positions.potentialProfit)
+                      : null,
+                    potentialProfit,
+                    realLoaded ? positions.potentialProfit : null,
+                  )
+                : '—'}
+            </b>
           </div>
         </section>
 
@@ -451,17 +489,6 @@ function dashboardAmount(
   const hundredths = ((negative ? -raw : raw) * 100n + unit / 2n) / unit;
   const value = `${hundredths / 100n}.${String(hundredths % 100n).padStart(2, '0')}U`;
   return `${negative && hundredths > 0n ? '−' : ''}${value}`;
-}
-
-function signedAmount(
-  amount: string,
-  unitAmount: string | null,
-  mode: 'money' | 'units',
-  hidden: boolean,
-) {
-  const formatted = dashboardAmount(amount, unitAmount, mode, hidden);
-  if (hidden || formatted === '—') return formatted;
-  return moneyCents(amount) > 0n ? `+${formatted}` : formatted;
 }
 
 function moneyCents(value: string): bigint {
