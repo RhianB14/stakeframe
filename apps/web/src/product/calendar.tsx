@@ -1,0 +1,828 @@
+import { useId, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import {
+  botPositionHref,
+  calendarPageSchema,
+  roundedDivide,
+  saoPauloDate,
+  type Workspace,
+} from '@stakeframe/shared';
+import { LoadingStatus } from '../components/ui/loading-status.js';
+import { PolymarketRealSummary, usePolymarketRealEntries } from './polymarket-real-summary.js';
+import { useSavedFilter } from './saved-filter.js';
+import { formatDisplayMoney } from './preferences.js';
+import { request } from './api.js';
+import type { OpenModal } from './ProductApp.js';
+import {
+  calendarDates,
+  calendarPolymarketResults,
+  distinctBets,
+  groupGames,
+  positionUnits,
+  type AgendaItem,
+} from './calendar-model.js';
+import './calendar.css';
+
+const certaintyNames = {
+  pending: 'Data pendente',
+  estimated: 'Data estimada',
+  confirmed: 'Data confirmada',
+};
+function dayLabel(value: string) {
+  return new Intl.DateTimeFormat('pt-BR', { dateStyle: 'full', timeZone: 'UTC' }).format(
+    new Date(`${value}T12:00:00Z`),
+  );
+}
+const weekdayNames = [
+  { short: 'Dom', long: 'Domingo' },
+  { short: 'Seg', long: 'Segunda' },
+  { short: 'Ter', long: 'Terça' },
+  { short: 'Qua', long: 'Quarta' },
+  { short: 'Qui', long: 'Quinta' },
+  { short: 'Sex', long: 'Sexta' },
+  { short: 'Sáb', long: 'Sábado' },
+] as const;
+const firstCalendarMonth = '2000-01';
+const lastCalendarMonth = '2100-12';
+
+function timeValue(instant: string | null) {
+  return instant
+    ? new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'America/Sao_Paulo',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hourCycle: 'h23',
+      }).format(new Date(instant))
+    : '';
+}
+async function calendarRows(from: string, to: string, view: string, signal: AbortSignal) {
+  const size = 100;
+  const load = (page: number) =>
+    request(
+      `/api/v1/calendar?from=${from}&to=${to}&view=${view}&page=${page}&pageSize=${size}`,
+      calendarPageSchema,
+      { signal },
+    );
+  const first = await load(1);
+  const items = [...first.items];
+  // Fetch whole fixtures before filtering or paginating so a game never spans two pages.
+  for (let page = 2; items.length < first.total; page++) {
+    const next = await load(page);
+    if (!next.items.length) break;
+    items.push(...next.items);
+  }
+  return { ...first, items };
+}
+
+function agendaOrder(a: AgendaItem, b: AgendaItem) {
+  const date = (a.selection.eventDate ?? '9999-12-31').localeCompare(
+    b.selection.eventDate ?? '9999-12-31',
+  );
+  if (date) return date;
+  const timeA = a.selection.eventAt ? Date.parse(a.selection.eventAt) : Infinity;
+  const timeB = b.selection.eventAt ? Date.parse(b.selection.eventAt) : Infinity;
+  // Keep the existing order of manual selections sharing the same start time.
+  return (
+    (timeA < timeB ? -1 : timeA > timeB ? 1 : 0) ||
+    Number(Boolean(a.orderId)) - Number(Boolean(b.orderId))
+  );
+}
+
+const calendarUsd = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' });
+
+const units = new Intl.NumberFormat('pt-BR', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+  signDisplay: 'exceptZero',
+});
+const calendarTime = new Intl.DateTimeFormat('pt-BR', {
+  day: 'numeric',
+  month: 'short',
+  weekday: 'long',
+  timeZone: 'UTC',
+});
+const calendarMonth = new Intl.DateTimeFormat('pt-BR', {
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+const filters = [
+  ['', 'Todas'],
+  ['open', 'Abertas'],
+  ['settled', 'Liquidadas'],
+  ['cancelled', 'Canceladas'],
+] as const;
+const pageSize = 25;
+const countLabel = (n: number, word: string) => n + ' ' + word + (n === 1 ? '' : 's');
+const tone = (n: number) => (n > 0 ? 'gain' : n < 0 ? 'loss' : '');
+function unitLabel(n: number) {
+  return units.format(n).replace('-', '−') + ' U';
+}
+function BotOrigin({ count, total }: { count: number; total: number }) {
+  if (!count) return null;
+  return (
+    <span className="sf-origin">
+      <svg
+        width="14"
+        height="14"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+        aria-hidden="true"
+      >
+        <rect x="4" y="8" width="16" height="13" rx="3" />
+        <path d="M12 8V3H8M2 13v3m20-3v3M9 13v2m6-2v2" />
+      </svg>
+      {count < total
+        ? count + ' ' + (count === 1 ? 'feita' : 'feitas') + ' pelo bot'
+        : count === 1
+          ? 'Feita pelo bot'
+          : 'Feitas pelo bot'}
+    </span>
+  );
+}
+function Game({
+  game,
+  expanded,
+  toggle,
+  open,
+  withDate,
+  showUnits,
+}: {
+  game: ReturnType<typeof groupGames>[number];
+  expanded: boolean;
+  toggle: () => void;
+  open: OpenModal;
+  withDate: boolean;
+  showUnits: boolean;
+}) {
+  const detailsId = useId();
+  const { items, title } = game;
+  const first = items[0]!.selection;
+  const total = distinctBets(items);
+  const botCount = distinctBets(items.filter((item) => item.orderId));
+  const opened = distinctBets(items.filter((item) => item.betState === 'open'));
+  const cancelled = distinctBets(items.filter((item) => item.betState === 'cancelled'));
+  const status = opened
+    ? opened === total
+      ? 'Em aberto'
+      : opened + ' em aberto'
+    : cancelled
+      ? cancelled === total
+        ? total === 1
+          ? 'Cancelada'
+          : 'Canceladas'
+        : cancelled + ' cancelada' + (cancelled > 1 ? 's' : '')
+      : total === 1
+        ? 'Liquidada'
+        : 'Liquidadas';
+  return (
+    <article className="sf-game">
+      <button
+        className="sf-match"
+        type="button"
+        aria-controls={detailsId}
+        aria-expanded={expanded}
+        onClick={toggle}
+      >
+        <span className="sf-time">
+          {first.eventAt ? (
+            <time dateTime={first.eventAt}>{timeValue(first.eventAt).slice(0, 5)}</time>
+          ) : (
+            <span className="sf-muted">{first.eventDate ? 'Hora a definir' : 'Sem data'}</span>
+          )}
+          {withDate && first.eventDate && (
+            <small>{first.eventDate.slice(5).split('-').reverse().join('/')}</small>
+          )}
+        </span>
+        <span className="sf-desc">
+          <b>{title}</b>
+          <span className="sf-meta sf-muted">
+            {first.sport && <span>{first.sport}</span>}
+            <BotOrigin count={botCount} total={total} />
+            {first.dateStatus === 'estimated' && <span>Data estimada</span>}
+            {items[0]!.scheduleStatus !== 'scheduled' && (
+              <span>
+                {items[0]!.scheduleStatus === 'postponed' ? 'Adiado' : 'Evento cancelado'}
+              </span>
+            )}
+          </span>
+        </span>
+        <span className="sf-amount">{countLabel(total, 'aposta')}</span>
+        <span className={'sf-pill ' + (opened ? '' : cancelled ? 'cancelled' : 'done')}>
+          {status}
+        </span>
+        <svg
+          className="sf-arrow"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          aria-hidden="true"
+        >
+          <path d="m6 9 6 6 6-6" />
+        </svg>
+      </button>
+      <div id={detailsId} className="sf-details" hidden={!expanded}>
+        {expanded &&
+          items.map(
+            (
+              { selection, orderId, betId, bookmaker, betReference, betState, pnl, units: result },
+              index,
+            ) => (
+              <div className="sf-leg" key={selection.id}>
+                <span className="sf-muted">{String(index + 1).padStart(2, '0')}</span>
+                <div className="sf-desc">
+                  <span>{[selection.market, selection.selection].filter(Boolean).join(' · ')}</span>
+                  <span className="sf-meta sf-muted">
+                    <span>
+                      {[bookmaker, betReference, certaintyNames[selection.dateStatus]]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                    {orderId && botCount < total && <BotOrigin count={1} total={1} />}
+                  </span>
+                </div>
+                {pnl !== undefined ? (
+                  <span className={'sf-net ' + tone(pnl)}>
+                    {showUnits && result != null ? unitLabel(result) : calendarUsd.format(pnl)}
+                  </span>
+                ) : (
+                  <span
+                    className={
+                      'sf-pill ' +
+                      (betState === 'open' ? '' : betState === 'settled' ? 'done' : 'cancelled')
+                    }
+                  >
+                    {betState === 'open'
+                      ? 'Em aberto'
+                      : betState === 'settled'
+                        ? 'Liquidada'
+                        : 'Cancelada'}
+                  </span>
+                )}
+                {orderId ? (
+                  <a
+                    href={botPositionHref(orderId)}
+                    aria-label={
+                      'Ver aposta do bot · ' + selection.event + ' · ' + selection.selection
+                    }
+                  >
+                    Ver aposta
+                  </a>
+                ) : (
+                  <button type="button" onClick={() => open({ kind: 'detail', id: betId })}>
+                    Ver aposta
+                  </button>
+                )}
+              </div>
+            ),
+          )}
+      </div>
+    </article>
+  );
+}
+
+export function CalendarPage({ workspace, open }: { workspace: Workspace; open: OpenModal }) {
+  const today = saoPauloDate(new Date());
+  const [month, setMonth] = useSavedFilter('calendar.month', today.slice(0, 7));
+  const [selected, setDay] = useSavedFilter('calendar.day', '');
+  const day = selected.startsWith(month + '-')
+    ? selected
+    : today.startsWith(month)
+      ? today
+      : month + '-01';
+  const [monthly, setMonthly] = useSavedFilter('calendar.monthly', false);
+  const [view, setView] = useSavedFilter<'scheduled' | 'pending'>('calendar.view', 'scheduled');
+  const [state, setState] = useSavedFilter('calendar.state', '');
+  const [resultMode, setResultMode] = useSavedFilter<'money' | 'units'>('calendar.units', 'units');
+  const [wholeMonth, setWholeMonth] = useState(false);
+  const [expanded, setExpanded] = useState('');
+  const [limit, setLimit] = useState(pageSize);
+  const [year, number] = month.split('-').map(Number) as [number, number];
+  const lastDay = new Date(Date.UTC(year, number, 0)).toISOString().slice(0, 10);
+  const dates = calendarDates(month, day, monthly);
+  // Include spillover days in the weekly strip without adding them to the month totals.
+  const from = dates[0] && dates[0] < month + '-01' ? dates[0] : month + '-01';
+  const lastVisible = dates.at(-1);
+  const to = lastVisible && lastVisible > lastDay ? lastVisible : lastDay;
+  const pending = view === 'pending';
+  const showUnits = resultMode === 'units';
+  const monthQuery = useQuery({
+    queryKey: ['product', 'calendar-month', from, to, workspace.version],
+    queryFn: ({ signal }) => calendarRows(from, to, 'scheduled', signal),
+  });
+  const pendingQuery = useQuery({
+    queryKey: ['product', 'calendar-pending', month, workspace.version],
+    queryFn: ({ signal }) => calendarRows(month + '-01', lastDay, 'pending', signal),
+    enabled: pending,
+  });
+  const query = pending ? pendingQuery : monthQuery;
+  const botQuery = usePolymarketRealEntries();
+  const botResults = useMemo(
+    () => calendarPolymarketResults(botQuery.data ?? [], month),
+    [botQuery.data, month],
+  );
+  const botItems = useMemo<AgendaItem[]>(
+    () =>
+      (botQuery.data ?? [])
+        .filter((row) => !row.archived && !row.reason)
+        .map((row) => ({
+          betId: row.orderId,
+          orderId: row.orderId,
+          betState: row.pnl === undefined ? 'open' : 'settled',
+          bookmaker: 'Polymarket',
+          betReference: row.trader,
+          scheduleStatus: 'scheduled',
+          ...(row.pnl !== undefined ? { pnl: row.pnl, units: positionUnits(row) } : {}),
+          selection: {
+            id: 'polymarket:' + row.orderId,
+            event: row.displayLabel,
+            sport: row.displaySport || null,
+            eventDate: row.timing
+              ? saoPauloDate(new Date(row.timing.startsAt))
+              : (row.eventDate ?? null),
+            eventAt: row.timing?.startsAt ?? null,
+            dateStatus: row.timing || row.eventDate ? 'confirmed' : 'pending',
+            market: row.market,
+            selection: row.side,
+          },
+        })),
+    [botQuery.data],
+  );
+  const byDay = useMemo(() => {
+    const grouped = new Map<string, AgendaItem[]>();
+    for (const item of [...(monthQuery.data?.items ?? []), ...botItems]) {
+      const date = item.selection.eventDate;
+      if (!date || date < from || date > to) continue;
+      const rows = grouped.get(date) ?? [];
+      rows.push(item);
+      grouped.set(date, rows);
+    }
+    return grouped;
+  }, [monthQuery.data, botItems, from, to]);
+  const unscheduled = botItems.filter((item) => !item.selection.eventDate);
+  const pendingCount = (monthQuery.data?.pendingSelections ?? 0) + unscheduled.length;
+  const all = pending
+    ? [...(pendingQuery.data?.items ?? []), ...unscheduled]
+    : wholeMonth
+      ? [...byDay.values()].flat()
+      : (byDay.get(day) ?? []);
+  const filtered = (items: AgendaItem[], filter = state) =>
+    items.filter((item) => !filter || item.betState === filter);
+  const agenda = filtered(all).sort(agendaOrder);
+  const groups = groupGames(agenda);
+  const resultsByDay = new Map(
+    (monthQuery.data?.dailyResults ?? []).map((result) => [result.date, result]),
+  );
+  const loading = query.isPending || botQuery.isPending;
+  const incomplete = monthQuery.isError || botQuery.isError || !monthQuery.data || !botQuery.data;
+  const monthlyTotal = monthQuery.data?.dailyResults.reduce<bigint | null>((total, result) => {
+    if (!result.date.startsWith(month)) return total;
+    const value = resultMode === 'money' ? result.profit : result.profitUnits;
+    return value === null || total === null ? null : total + BigInt(value.replace('.', ''));
+  }, 0n);
+  let monthlyResult = '—';
+  let monthlyTone = '';
+  if (monthlyTotal === null) {
+    monthlyResult = 'Sem base em unidades';
+  } else if (monthlyTotal !== undefined) {
+    const hundredths = resultMode === 'money' ? monthlyTotal : roundedDivide(monthlyTotal, 10_000n);
+    const absolute = hundredths < 0n ? -hundredths : hundredths;
+    const decimal = `${hundredths < 0n ? '-' : ''}${absolute / 100n}.${String(absolute % 100n).padStart(2, '0')}`;
+    monthlyResult =
+      resultMode === 'money'
+        ? formatDisplayMoney(decimal)
+        : Number(decimal).toLocaleString('pt-BR', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          }) + ' U';
+    monthlyTone = hundredths < 0n ? ' is-negative' : hundredths > 0n ? ' is-positive' : '';
+  }
+
+  function clearList() {
+    setExpanded('');
+    setLimit(pageSize);
+  }
+  function chooseDay(date: string) {
+    setMonth(date.slice(0, 7));
+    setDay(date);
+    setWholeMonth(false);
+    setView('scheduled');
+    clearList();
+  }
+  function changeMonth(value: string) {
+    if (
+      !/^\d{4}-(0[1-9]|1[0-2])$/.test(value) ||
+      value < firstCalendarMonth ||
+      value > lastCalendarMonth
+    )
+      return;
+    chooseDay(today.startsWith(value) ? today : value + '-01');
+    setMonthly(true);
+    setWholeMonth(true);
+  }
+  function step(offset: number) {
+    if (monthly) {
+      changeMonth(new Date(Date.UTC(year, number - 1 + offset, 1)).toISOString().slice(0, 7));
+    } else {
+      const date = new Date(day + 'T12:00:00Z');
+      date.setUTCDate(date.getUTCDate() + offset * 7);
+      const value = date.toISOString().slice(0, 10);
+      if (value.slice(0, 7) >= firstCalendarMonth && value.slice(0, 7) <= lastCalendarMonth)
+        chooseDay(value);
+    }
+  }
+  function dailyResult(date: string) {
+    const general = resultsByDay.get(date);
+    const bot = botResults.daily.get(date);
+    if (incomplete)
+      return { label: 'Resultado indisponível', content: <span className="sf-muted">—</span> };
+    if (!general && !bot) return null;
+    if (showUnits) {
+      if (general?.profitUnits === null || bot?.units === null)
+        return {
+          label: 'Sem base em unidades',
+          content: (
+            <span className="sf-muted" title="Sem base em unidades">
+              U indisponível
+            </span>
+          ),
+        };
+      const net = Number(general?.profitUnits ?? 0) + (bot?.units ?? 0);
+      return {
+        label: 'resultado ' + unitLabel(net),
+        content: <span className={'sf-net ' + tone(net)}>{unitLabel(net)}</span>,
+      };
+    }
+    const manualValue = general ? formatDisplayMoney(general.profit) : '';
+    const botValue = bot ? calendarUsd.format(bot.money) : '';
+    return {
+      label: [
+        general ? 'resultado ' + manualValue : '',
+        bot ? 'resultado Polymarket ' + botValue : '',
+      ]
+        .filter(Boolean)
+        .join(', '),
+      content: (
+        <>
+          {general && (
+            <span title="Banca geral" className={'sf-net ' + tone(Number(general.profit))}>
+              {manualValue}
+            </span>
+          )}
+          {bot && (
+            <span title="Polymarket" className={'sf-net ' + tone(bot.money)}>
+              {botValue}
+            </span>
+          )}
+        </>
+      ),
+    };
+  }
+  const net = dailyResult(day);
+  const total = distinctBets(agenda);
+  const botCount = distinctBets(agenda.filter((item) => item.orderId));
+  return (
+    <>
+      <div className="sf-agenda">
+        <section aria-label="Escolher período" className="sf-picker">
+          <header className="sf-flex sf-between sf-header">
+            <div className="sf-flex">
+              <button
+                type="button"
+                className="sf-control sf-step"
+                aria-label={monthly ? 'Mês anterior' : 'Semana anterior'}
+                disabled={month === firstCalendarMonth && (monthly || Number(day.slice(-2)) <= 7)}
+                onClick={() => step(-1)}
+              >
+                ‹
+              </button>
+              <label className="sf-month">
+                {calendarMonth.format(new Date(month + '-01T12:00:00Z')).replace(' de ', ' ')}
+                <input
+                  type="month"
+                  aria-label="Mês do calendário"
+                  value={month}
+                  min={firstCalendarMonth}
+                  max={lastCalendarMonth}
+                  onChange={(event) => changeMonth(event.target.value)}
+                />
+              </label>
+              <button
+                type="button"
+                className="sf-control sf-step"
+                aria-label={monthly ? 'Próximo mês' : 'Próxima semana'}
+                disabled={month === lastCalendarMonth && (monthly || Number(day.slice(-2)) > 24)}
+                onClick={() => step(1)}
+              >
+                ›
+              </button>
+            </div>
+            <div className="sf-flex sf-toolbar">
+              <select
+                className="sf-control"
+                aria-label="Exibir resultado em"
+                value={resultMode}
+                onChange={(event) => setResultMode(event.target.value as typeof resultMode)}
+              >
+                <option value="units">Unidades (U)</option>
+                <option value="money">Valor em moeda</option>
+              </select>
+              <button
+                className="sf-control"
+                type="button"
+                onClick={() => {
+                  chooseDay(today);
+                  setMonthly(false);
+                }}
+              >
+                Hoje
+              </button>
+              <button
+                type="button"
+                className="sf-control"
+                aria-pressed={monthly}
+                onClick={() => {
+                  setMonthly(!monthly);
+                  chooseDay(day);
+                }}
+              >
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                >
+                  <rect x="3" y="5" width="18" height="16" rx="2" />
+                  <path d="M7 2v6m10-6v6M3 11h18M7 15h2m3 0h2m3 0h1M7 18h2m3 0h2" />
+                </svg>
+                {monthly ? 'Semana' : 'Mês'}
+              </button>
+            </div>
+          </header>
+          <div
+            className={'sf-dates' + (monthly ? ' all' : '')}
+            role="group"
+            aria-label={monthly ? 'Dias do mês' : 'Dias da semana'}
+          >
+            {monthly &&
+              weekdayNames.map((w) => (
+                <span className="sf-weekname sf-muted" key={w.long}>
+                  {w.short}
+                </span>
+              ))}
+            {dates.map((date, index) => {
+              if (!date) return <span key={'blank' + index} />;
+              const rows = byDay.get(date) ?? [];
+              const count = distinctBets(filtered(rows));
+              const bots = distinctBets(filtered(rows).filter((item) => item.orderId));
+              const result = dailyResult(date);
+              const label = [
+                dayLabel(date),
+                countLabel(count, 'aposta'),
+                bots ? bots + ' da Polymarket' : '',
+                result?.label ?? 'sem liquidações',
+              ]
+                .filter(Boolean)
+                .join(', ');
+              return (
+                <button
+                  className={date.startsWith(month) ? 'sf-date' : 'sf-date adjacent'}
+                  type="button"
+                  aria-label={label}
+                  title={label}
+                  aria-pressed={!wholeMonth && !pending && date === day}
+                  aria-current={date === today ? 'date' : undefined}
+                  key={date}
+                  onClick={() => chooseDay(date)}
+                >
+                  {!monthly && <span className="sf-muted">{weekdayNames[index]!.short}</span>}
+                  <b>
+                    {Number(date.slice(-2))}
+                    {!date.startsWith(month) && '/' + date.slice(5, 7)}
+                  </b>
+                  <span className="sf-values">
+                    {result?.content ?? <span className="sf-muted">—</span>}
+                  </span>
+                  <span className="sf-muted sf-qty">
+                    {count ? (
+                      <>
+                        {count}
+                        <span className="sf-suffix">{count === 1 ? ' aposta' : ' apostas'}</span>
+                      </>
+                    ) : (
+                      ' '
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <div className="sf-flex sf-between sf-subbar sf-muted">
+            <div
+              className="sf-flex sf-totals"
+              role="group"
+              aria-label="Resultado líquido do mês por banca"
+            >
+              <span>
+                Banca geral · Mês{' '}
+                <output aria-label="Resultado líquido do mês" className={'sf-net' + monthlyTone}>
+                  {monthlyResult}
+                </output>
+              </span>
+              <span>
+                Polymarket · Mês{' '}
+                <output
+                  aria-label="Resultado Polymarket no mês"
+                  className={'sf-net ' + tone(botResults.total)}
+                >
+                  {botQuery.data
+                    ? calendarUsd.format(botResults.total)
+                    : botQuery.isError
+                      ? 'Indisponível'
+                      : 'Carregando…'}
+                </output>
+              </span>
+            </div>
+            <div className="sf-flex">
+              {monthly && !wholeMonth && (
+                <button
+                  className="sf-text"
+                  type="button"
+                  onClick={() => {
+                    setWholeMonth(true);
+                    setView('scheduled');
+                    clearList();
+                  }}
+                >
+                  Ver o mês inteiro
+                </button>
+              )}
+              <button
+                className="sf-text"
+                type="button"
+                aria-pressed={pending}
+                onClick={() => {
+                  setView(pending ? 'scheduled' : 'pending');
+                  clearList();
+                }}
+              >
+                {pending ? 'Voltar à programação' : 'Pendências (' + pendingCount + ')'}
+              </button>
+            </div>
+          </div>
+        </section>
+        <section className="sf-schedule" aria-label="Agenda de eventos">
+          <div className="sf-flex sf-between">
+            <div aria-live="polite">
+              <h2 className="sf-title">
+                {pending
+                  ? 'Datas a conferir'
+                  : wholeMonth
+                    ? 'Agenda do mês'
+                    : calendarTime.format(new Date(day + 'T12:00:00Z')).replace(' de ', ' ')}
+              </h2>
+              <div className="sf-muted">
+                {countLabel(groups.length, 'jogo')} · {countLabel(total, 'aposta')}
+                {agenda.length !== total ? ' · ' + agenda.length + ' seleções' : ''}
+                {botCount && botCount === total ? ' · Polymarket' : ''}
+              </div>
+              {!pending && !wholeMonth && !incomplete && (
+                <div className="sf-day-total sf-muted">
+                  {net ? <>Resultado líquido do dia {net.content}</> : 'Sem liquidações no dia'}
+                </div>
+              )}
+            </div>
+            <div
+              role="group"
+              aria-label="Situação das apostas no calendário"
+              className="sf-filters"
+            >
+              {filters.map(([key, label]) => {
+                const count = distinctBets(filtered(all, key));
+                return key === 'cancelled' && !count && state !== key ? null : (
+                  <button
+                    type="button"
+                    key={key}
+                    aria-pressed={state === key}
+                    onClick={() => {
+                      setState(key);
+                      clearList();
+                    }}
+                  >
+                    {label} {count}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          {pending && <p className="sf-muted">Eventos sem data ou adiados, de todos os meses.</p>}
+          {loading && <LoadingStatus>Carregando agenda…</LoadingStatus>}
+          {botQuery.isError && (
+            <p role="alert">
+              Não foi possível atualizar as apostas da Polymarket.{' '}
+              <button className="sf-text" type="button" onClick={() => void botQuery.refetch()}>
+                Tentar novamente
+              </button>
+            </p>
+          )}
+          {(query.isError || monthQuery.isError) && (
+            <p role="alert">
+              Não foi possível carregar o calendário.{' '}
+              <button
+                className="sf-text"
+                type="button"
+                onClick={() => {
+                  if (monthQuery.isError) void monthQuery.refetch();
+                  if (pending) void pendingQuery.refetch();
+                }}
+              >
+                Tentar novamente
+              </button>
+            </p>
+          )}
+          <div className="sf-list">
+            {!groups.length && query.isSuccess && botQuery.isSuccess && (
+              <div className="sf-none">
+                {all.length
+                  ? 'Nenhuma aposta com este filtro.'
+                  : pending
+                    ? 'Nenhuma data pendente.'
+                    : wholeMonth
+                      ? 'Nenhum jogo neste mês.'
+                      : 'Nenhum jogo neste dia.'}
+                {all.length ? (
+                  <button
+                    type="button"
+                    className="sf-control"
+                    onClick={() => {
+                      setState('');
+                      clearList();
+                    }}
+                  >
+                    Ver todas
+                  </button>
+                ) : pending || wholeMonth || day !== today ? (
+                  <button
+                    type="button"
+                    className="sf-control"
+                    onClick={() => {
+                      chooseDay(today);
+                      setMonthly(false);
+                    }}
+                  >
+                    Voltar para hoje
+                  </button>
+                ) : null}
+              </div>
+            )}
+            {groups.slice(0, limit).map((game) => (
+              <Game
+                key={game.key}
+                game={game}
+                expanded={expanded === game.key}
+                toggle={() => setExpanded(expanded === game.key ? '' : game.key)}
+                open={open}
+                withDate={wholeMonth || pending}
+                showUnits={showUnits}
+              />
+            ))}
+          </div>
+          {groups.length > limit && (
+            <button className="sf-control" type="button" onClick={() => setLimit(limit + pageSize)}>
+              Mostrar mais jogos ({groups.length - limit})
+            </button>
+          )}
+          <footer className="sf-foot sf-flex sf-between sf-muted">
+            <span>Horário de Brasília · Resultado pela data da liquidação</span>
+            <details>
+              <summary>Como calculamos</summary>
+              <p>
+                Os jogos aparecem no dia do evento. O resultado líquido inclui todas as liquidações
+                do dia, mesmo ao filtrar a agenda. Uma aposta com várias seleções conta uma vez por
+                dia.
+              </p>
+              <p>
+                Em unidades, somamos o resultado da banca geral em U e o lucro ou prejuízo de cada
+                posição da Polymarket dividido pela stake configurada na entrada. Na falta desse
+                registro, usamos o custo da posição. Em moeda, cada banca aparece separadamente.
+              </p>
+            </details>
+          </footer>
+        </section>
+      </div>
+      {!pending && (
+        <PolymarketRealSummary
+          view="calendar"
+          from={wholeMonth ? month + '-01' : day}
+          to={wholeMonth ? lastDay : day}
+        />
+      )}
+    </>
+  );
+}

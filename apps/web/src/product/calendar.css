@@ -1,0 +1,518 @@
+.sf-agenda {
+  --sf-bg: var(--bg);
+  --sf-panel: var(--surface-2);
+  --sf-text: var(--text-primary);
+  --sf-muted: var(--text-secondary);
+  --sf-stroke: var(--border);
+  --sf-accent: var(--accent-ink);
+  --sf-soft: var(--accent-soft);
+  --sf-live: var(--warn);
+  --sf-done: var(--web-avatar-teal);
+  --sf-loss: var(--web-loss);
+  --sf-space: 12px;
+  font: 500 14px/1.35 var(--font-body);
+  color: var(--sf-text);
+  font-variant-numeric: tabular-nums;
+  container-type: inline-size;
+  min-width: 0;
+  margin-bottom: 20px;
+}
+.sf-agenda * {
+  box-sizing: border-box;
+}
+.sf-agenda button {
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  min-width: 0;
+}
+.sf-agenda button:focus-visible {
+  outline: 2px solid var(--sf-accent);
+  outline-offset: 2px;
+}
+.sf-agenda button:hover {
+  background: var(--sf-stroke);
+}
+.sf-agenda .sf-flex {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sf-agenda .sf-between {
+  justify-content: space-between;
+}
+.sf-agenda .sf-muted {
+  font-size: 12px;
+  color: var(--sf-muted);
+}
+.sf-agenda .sf-month {
+  font: 700 24px/1.1 var(--font-display);
+  text-transform: uppercase;
+  margin: 0;
+  letter-spacing: 0.3px;
+}
+.sf-agenda .sf-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--sf-stroke);
+  border-radius: 6px;
+  padding: 7px 12px;
+  background: var(--sf-panel);
+  font-size: 13px;
+}
+.sf-agenda .sf-control svg {
+  height: 15px;
+  width: 15px;
+}
+.sf-agenda .sf-control[aria-pressed='true'] {
+  border-color: var(--sf-accent);
+  color: var(--sf-accent);
+}
+.sf-agenda .sf-dates {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 5px;
+  margin: 16px 0 20px;
+}
+.sf-agenda .sf-date {
+  display: grid;
+  place-items: center;
+  gap: 3px;
+  padding: 8px 2px;
+  border: 1px solid var(--sf-stroke);
+  border-radius: 7px;
+  background: var(--sf-panel);
+}
+.sf-agenda .sf-date b {
+  font-weight: 600;
+  font-size: 19px;
+}
+.sf-agenda .sf-date span {
+  font-size: 12px;
+  color: var(--sf-muted);
+}
+.sf-agenda .sf-date .sf-qty {
+  font-weight: 500;
+  color: var(--sf-muted);
+}
+.sf-agenda .sf-date[aria-pressed='true'] {
+  background: var(--sf-soft);
+  border-color: var(--sf-accent);
+}
+.sf-agenda .sf-date[aria-pressed='true'] > :is(b, .sf-muted) {
+  color: var(--sf-accent);
+}
+.sf-agenda .sf-date[aria-current='date'] b {
+  color: var(--sf-accent);
+}
+.sf-agenda .sf-date .sf-net,
+.sf-agenda .sf-net {
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.15px;
+  color: var(--sf-text);
+}
+.sf-agenda .sf-date .sf-net.gain,
+.sf-agenda .sf-net.gain {
+  color: var(--sf-done);
+}
+.sf-agenda .sf-date .sf-net.loss,
+.sf-agenda .sf-net.loss {
+  color: var(--sf-loss);
+}
+.sf-agenda .sf-date .sf-net.none {
+  color: var(--sf-muted);
+  font-weight: 400;
+}
+.sf-agenda .sf-day-total {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  margin-top: 3px;
+}
+.sf-agenda .sf-dates.all .sf-date {
+  padding: 5px 2px;
+  gap: 1px;
+}
+.sf-agenda .sf-dates.all b {
+  font-size: 15px;
+}
+.sf-agenda .sf-weekname {
+  text-align: center;
+  font-size: 12px;
+  color: var(--sf-muted);
+}
+.sf-agenda .sf-title {
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.25;
+  margin: 0 0 3px;
+}
+.sf-agenda .sf-filters {
+  display: flex;
+  gap: 3px;
+  flex-wrap: wrap;
+}
+.sf-agenda .sf-filters button {
+  padding: 7px 11px;
+  font-size: 13px;
+  border-radius: 5px;
+  color: var(--sf-muted);
+}
+.sf-agenda .sf-filters button[aria-pressed='true'] {
+  background: var(--sf-soft);
+  color: var(--sf-accent);
+  font-weight: 600;
+}
+.sf-agenda .sf-list {
+  margin-top: 14px;
+  background: var(--sf-panel);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.sf-agenda .sf-game + .sf-game {
+  border-top: 1px solid var(--sf-stroke);
+}
+.sf-agenda .sf-match {
+  display: grid;
+  width: 100%;
+  grid-template-columns: 56px minmax(0, 1fr) 90px 98px 16px;
+  gap: 14px;
+  align-items: center;
+  text-align: left;
+  padding: var(--sf-space) 16px;
+}
+.sf-agenda .sf-match time {
+  font-size: 16px;
+  font-weight: 600;
+}
+.sf-agenda .sf-desc {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.sf-agenda .sf-desc b {
+  font-weight: 600;
+  font-size: 15px;
+}
+.sf-agenda .sf-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+}
+.sf-agenda .sf-origin {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  font-weight: 600;
+  color: color-mix(in srgb, var(--sf-accent) 65%, var(--sf-muted));
+}
+.sf-agenda .sf-origin svg {
+  width: 14px;
+  height: 14px;
+}
+.sf-agenda .sf-pill {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--sf-live);
+  justify-self: end;
+}
+.sf-agenda .sf-pill::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.sf-agenda .sf-pill.done {
+  color: var(--sf-done);
+}
+.sf-agenda .sf-amount {
+  font-size: 13px;
+  justify-self: end;
+}
+.sf-agenda .sf-arrow {
+  color: var(--sf-muted);
+  width: 16px;
+  height: 16px;
+}
+.sf-agenda .sf-match[aria-expanded='true'] .sf-arrow {
+  transform: rotate(180deg);
+}
+.sf-agenda .sf-details {
+  background: var(--sf-bg);
+  padding: 3px 16px 3px 86px;
+}
+.sf-agenda .sf-leg {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 9px 0;
+  font-size: 13px;
+}
+.sf-agenda .sf-leg + .sf-leg {
+  border-top: 1px solid var(--sf-stroke);
+}
+.sf-agenda .sf-none {
+  display: grid;
+  gap: 14px;
+  padding: 32px 10px;
+  justify-items: center;
+  text-align: center;
+}
+.sf-agenda .sf-foot {
+  padding-top: 12px;
+}
+@container (max-width:610px) {
+  .sf-agenda .sf-match {
+    grid-template-columns: 43px minmax(0, 1fr) 15px;
+    gap: 5px 9px;
+    padding: var(--sf-space) 10px;
+  }
+  .sf-agenda .sf-amount {
+    grid-area: 2/2;
+    justify-self: start;
+  }
+  .sf-agenda .sf-pill {
+    grid-area: 2/2/3/4;
+    justify-self: end;
+  }
+  .sf-agenda .sf-arrow {
+    grid-area: 1/3;
+  }
+  .sf-agenda .sf-match time {
+    align-self: start;
+    font-size: 14px;
+  }
+  .sf-agenda .sf-details {
+    padding: 4px 12px;
+  }
+  .sf-agenda .sf-dates {
+    gap: 2px;
+    margin: 12px 0 16px;
+  }
+  .sf-agenda .sf-suffix {
+    display: none;
+  }
+  .sf-agenda .sf-date {
+    padding: 6px 0;
+    min-width: 0;
+  }
+  .sf-agenda .sf-date .sf-net {
+    font-size: clamp(12px, 3cqi, 13px);
+    letter-spacing: -0.3px;
+  }
+  .sf-agenda .sf-month {
+    font-size: 20px;
+  }
+  .sf-agenda .sf-filters button {
+    padding: 7px 9px;
+  }
+  .sf-agenda .sf-control {
+    padding: 7px 9px;
+  }
+  .sf-agenda .sf-filters {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .sf-agenda .sf-header > div {
+    gap: 5px;
+  }
+}
+@container (max-width:345px) {
+  .sf-agenda .sf-date .sf-values {
+    min-width: 0;
+  }
+  .sf-agenda .sf-date .sf-net {
+    line-height: 1.15;
+  }
+}
+@media (pointer: coarse) {
+  .sf-agenda button {
+    min-height: 44px;
+  }
+}
+
+.sf-agenda .sf-month {
+  position: relative;
+  cursor: pointer;
+}
+.sf-agenda .sf-month input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  height: 100%;
+  width: 100%;
+  min-width: 0;
+  cursor: pointer;
+  padding: 0;
+}
+.sf-agenda .sf-month input::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+}
+.sf-agenda .sf-month:focus-within {
+  outline: 2px solid var(--sf-accent);
+  outline-offset: 3px;
+}
+.sf-agenda button:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+.sf-agenda .sf-step {
+  width: 34px;
+  height: 34px;
+  font-size: 21px;
+  line-height: 1;
+}
+.sf-agenda select.sf-control {
+  width: auto;
+  color: var(--sf-text);
+  min-height: 34px;
+}
+.sf-agenda .sf-subbar {
+  margin: -6px 0 20px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--sf-stroke);
+}
+.sf-agenda .sf-totals output {
+  margin-left: 5px;
+  font-size: 13px;
+}
+.sf-agenda .sf-net.is-positive {
+  color: var(--sf-done);
+}
+.sf-agenda .sf-net.is-negative {
+  color: var(--sf-loss);
+}
+.sf-agenda .sf-title {
+  text-transform: none;
+  font-family: var(--font-body);
+}
+.sf-agenda .sf-title::first-letter {
+  text-transform: uppercase;
+}
+.sf-agenda .sf-values {
+  display: grid;
+  gap: 1px;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+  min-width: 0;
+}
+.sf-agenda .sf-date {
+  grid-template-rows: auto auto 1fr auto;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.sf-agenda .sf-dates.all .sf-date {
+  grid-template-rows: auto 1fr auto;
+}
+.sf-agenda .sf-time {
+  display: grid;
+  gap: 2px;
+  font-weight: 600;
+}
+.sf-agenda .sf-time small {
+  font-size: 12px;
+  color: var(--sf-muted);
+}
+.sf-agenda .sf-pill.cancelled {
+  color: var(--sf-muted);
+}
+.sf-agenda .sf-text,
+.sf-agenda .sf-leg a,
+.sf-agenda .sf-leg button {
+  color: var(--sf-accent);
+  font-weight: 600;
+  padding: 4px 0;
+}
+.sf-agenda .sf-match:hover {
+  background: var(--sf-stroke);
+}
+.sf-agenda .sf-match:focus-visible {
+  outline-offset: -3px;
+}
+.sf-agenda .sf-leg .sf-desc {
+  flex: 1;
+  min-width: 125px;
+}
+.sf-agenda .sf-foot details {
+  max-width: 100%;
+}
+.sf-agenda .sf-foot summary {
+  cursor: pointer;
+}
+.sf-agenda .sf-foot details[open] {
+  flex-basis: 100%;
+}
+.sf-agenda .sf-foot p {
+  margin: 6px 0;
+}
+@container (max-width:610px) {
+  .sf-agenda .sf-header {
+    gap: 10px;
+  }
+  .sf-agenda .sf-header > div {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .sf-agenda .sf-toolbar select {
+    min-width: 0;
+    max-width: 48%;
+  }
+  .sf-agenda .sf-qty {
+    font-size: 12px;
+  }
+  .sf-agenda .sf-totals {
+    gap: 4px 15px;
+  }
+  .sf-agenda .sf-amount {
+    font-size: 12px;
+  }
+  .sf-agenda .sf-time {
+    overflow-wrap: anywhere;
+  }
+  .sf-agenda .sf-leg .sf-desc {
+    flex-basis: 75%;
+  }
+  .sf-agenda .sf-leg {
+    gap: 3px 9px;
+  }
+  .sf-agenda .sf-date .sf-net {
+    overflow-wrap: anywhere;
+  }
+  .sf-agenda .sf-filters button {
+    padding: 7px 6px;
+  }
+  .sf-agenda .sf-step {
+    width: 36px;
+    height: 36px;
+  }
+}
+
+.sf-agenda .sf-date.adjacent:not(:hover) {
+  background: var(--surface-1);
+  color: var(--sf-muted);
+  border-style: dashed;
+}
+.sf-agenda .sf-date.adjacent b {
+  font-size: 14px;
+}

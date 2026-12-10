@@ -1965,6 +1965,10 @@ test('includes the real portfolio, remaining exposure and Polymarket settlements
   );
   const grid = page.getByRole('region', { name: 'Escolher período' });
   await expect(
+    grid.getByRole('button', { name: /5 de setembro.*resultado \+2,90 U/ }),
+  ).toBeVisible();
+  await grid.getByLabel('Exibir resultado em').selectOption('money');
+  await expect(
     grid.getByRole('button', { name: /5 de setembro.*resultado Polymarket.*4,00/ }),
   ).toBeVisible();
   await expect(grid.getByRole('button', { name: /3 de setembro.*2 da Polymarket/ })).toBeVisible();
@@ -2000,18 +2004,20 @@ test('calendar preserves counts and opens linked bets without date-review action
   await expect(page.getByText(/Não há unidade positiva/)).toHaveCount(0);
   await expect(page.getByText(/Há saldo negativo/)).toBeVisible();
   await page.getByLabel('Mês do calendário').fill('2026-09');
-  await expect(page.getByText('2 seleções · 1 aposta distinta')).toBeVisible();
+  await expect(page.getByText('1 jogo · 1 aposta · 2 seleções')).toBeVisible();
   const agenda = page.getByRole('region', { name: 'Agenda de eventos' });
   const calendar = page.getByRole('region', { name: 'Escolher período' });
   const monthlyResult = calendar.getByRole('status', { name: 'Resultado líquido do mês' });
   if ((page.viewportSize()?.width ?? 0) > 1100) {
     const pickerSize = await calendar.boundingBox();
     const agendaSize = await agenda.boundingBox();
-    expect(pickerSize!.width).toBeGreaterThan(agendaSize!.width);
+    expect(pickerSize!.y + pickerSize!.height).toBeLessThanOrEqual(agendaSize!.y);
   }
-  const firstResultDay = calendar.getByRole('button', { name: /5 de setembro.*resultado 2,50 U/ });
+  const firstResultDay = calendar.getByRole('button', {
+    name: /5 de setembro.*resultado \+2,50 U/,
+  });
   await expect(firstResultDay).toBeVisible();
-  await expect(firstResultDay.locator('.calendar-count.chip-open')).toHaveText('2');
+  await expect(firstResultDay).toContainText('1 aposta');
   await expect(monthlyResult).toHaveText('-1,25 U');
   await firstResultDay.click();
   await expect(monthlyResult).toHaveText('-1,25 U');
@@ -2042,7 +2048,8 @@ test('calendar preserves counts and opens linked bets without date-review action
   await expect(page.getByRole('button', { name: 'Conferir data', exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Pendências (1)' }).click();
   await expect(page.getByRole('heading', { name: 'Datas a conferir' })).toBeVisible();
-  await expect(page.getByText('Sem data', { exact: true })).toBeVisible();
+  await expect(agenda.getByText('Sem data', { exact: true })).toBeVisible();
+  await agenda.getByRole('button', { name: /Sem data/ }).click();
   await expect(page.getByRole('button', { name: 'Conferir data', exact: true })).toHaveCount(0);
   await page
     .getByRole('button', { name: /^Ver aposta/ })
