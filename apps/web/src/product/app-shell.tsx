@@ -1,15 +1,60 @@
 import { useEffect, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { polymarketBotUptimeSchema } from '@stakeframe/shared';
+import { request } from './api.js';
 import { Button } from '../components/ui/button.js';
 import { NavGlyph, type NavIcon } from './nav-icons.js';
 import { SIDEBAR_MODES, writeSidebarMode, type SidebarMode } from './sidebar-mode.js';
 
 /** Cabeçalho do produto: marca, identidade conectada e saída de sessão. */
 
+function BotUptime({ ownerId }: { ownerId: string }) {
+  const query = useQuery({
+    queryKey: ['product', 'bot-uptime', ownerId],
+    queryFn: ({ signal }) =>
+      request(
+        '/api/v1/polymarket/bot-uptime',
+        polymarketBotUptimeSchema,
+        { signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]) },
+        { decorative: true },
+      ),
+    refetchInterval: 15_000,
+    networkMode: 'always',
+    retry: false,
+  });
+  const status = query.isError ? undefined : query.data?.status;
+  if (status === 'unconfigured') return null;
+  const labels = {
+    online: 'Bot online',
+    offline: 'Bot offline',
+    paused: 'Bot pausado',
+    waiting: 'Aguardando VPS',
+  };
+  const minutes = status === 'online' ? query.data?.minutes : null;
+  return (
+    <span className="bot-uptime" data-online={status === 'online'}>
+      <span className="bot-uptime-label">
+        <i aria-hidden="true" />
+        {status ? labels[status] : query.isPending ? 'Consultando bot…' : 'Status indisponível'}
+      </span>
+      {minutes != null && (
+        <span
+          className="bot-uptime-duration"
+          aria-label={`${Math.floor(minutes / 1440)} dias, ${Math.floor(minutes / 60) % 24} horas e ${minutes % 60} minutos`}
+        >
+          {Math.floor(minutes / 1440)}d {Math.floor(minutes / 60) % 24}h {minutes % 60}min
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function TopBar({
   brand = 'stakeframe',
   collapsed,
   onToggleSidebar,
   ownerName,
+  ownerId,
   onSignOut,
   signingOut,
   newBetDisabled,
@@ -21,6 +66,7 @@ export function TopBar({
   collapsed: boolean;
   onToggleSidebar: () => void;
   ownerName: string;
+  ownerId: string;
   onSignOut: () => void;
   signingOut: boolean;
   newBetDisabled: boolean;
@@ -75,6 +121,7 @@ export function TopBar({
         )}
       </a>
       <div className="product-topbar-spacer" />
+      <BotUptime ownerId={ownerId} />
       {/* O cabecalho da skin e o unico visivel em todas as larguras (ela
           esconde .product-topbar a partir de 761px, e o CTA da sidebar saiu por
           decisao do dono): a acao principal mora aqui, com o mesmo estado

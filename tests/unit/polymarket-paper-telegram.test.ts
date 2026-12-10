@@ -78,6 +78,22 @@ it('keeps Brasília game time separate from entry, sale and settlement times acr
   for (const message of [...openingAndSale, ...messages({ ...row, pnl: 2, settledAt: now })])
     expect(message.text).toContain('Data e hora do evento · 08/12/2026, 22:30 (Brasília)');
   const legacy = { ...row, timing: undefined };
+  const adjusted = paperTelegramMessages(
+    {
+      settings: {},
+      startedAt: null,
+      entries: [],
+      real: {
+        requestedAt: 1,
+        entries: [legacy],
+        annotations: {
+          o1: { label: '', note: '', sport: '', startsAt: '2026-12-09T00:45:00Z' },
+        },
+      },
+    },
+    now,
+  );
+  expect(adjusted[0]?.text).toContain('08/12/2026, 21:45 (Brasília)');
   expect(messages({ ...legacy, eventDate: '2026-12-09' })[0]?.text).toContain(
     '09/12/2026 · Hora a definir',
   );

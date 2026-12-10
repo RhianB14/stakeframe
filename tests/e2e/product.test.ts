@@ -1973,7 +1973,16 @@ test('includes the real portfolio, remaining exposure and Polymarket settlements
 test('calendar preserves counts and opens linked bets without date-review actions', async ({
   page,
 }, info) => {
-  await enabledProduct(page, fixture(), [], bet, null);
+  await enabledProduct(
+    page,
+    { ...fixture(), warnings: ['UNIT_PENDING', 'NEGATIVE_BALANCE'] },
+    [],
+    bet,
+    null,
+  );
+  await page.route('**/api/v1/polymarket/bot-uptime', (route) =>
+    route.fulfill({ json: { status: 'online', minutes: 1563 } }),
+  );
   await page.addInitScript(() =>
     localStorage.setItem(
       'bettrack.preview.preferences',
@@ -1987,6 +1996,9 @@ test('calendar preserves counts and opens linked bets without date-review action
     return route.fulfill({ json: { id: betId, version: 2 } });
   });
   await page.goto('/#calendar');
+  await expect(page.getByText('1d 2h 3min')).toBeVisible();
+  await expect(page.getByText(/Não há unidade positiva/)).toHaveCount(0);
+  await expect(page.getByText(/Há saldo negativo/)).toBeVisible();
   await page.getByLabel('Mês do calendário').fill('2026-09');
   await expect(page.getByText('2 seleções · 1 aposta distinta')).toBeVisible();
   const agenda = page.getByRole('region', { name: 'Agenda de eventos' });
@@ -1999,6 +2011,7 @@ test('calendar preserves counts and opens linked bets without date-review action
   }
   const firstResultDay = calendar.getByRole('button', { name: /5 de setembro.*resultado 2,50 U/ });
   await expect(firstResultDay).toBeVisible();
+  await expect(firstResultDay.locator('.calendar-count.chip-open')).toHaveText('2');
   await expect(monthlyResult).toHaveText('-1,25 U');
   await firstResultDay.click();
   await expect(monthlyResult).toHaveText('-1,25 U');
@@ -2016,6 +2029,11 @@ test('calendar preserves counts and opens linked bets without date-review action
   await expect(calendar.getByLabel('Mês do calendário')).toHaveValue('2026-09');
   await expect(agenda).not.toContainText('R$');
   await page.screenshot({ path: info.outputPath('product-calendar.png'), fullPage: true });
+  await calendar.getByRole('button', { name: 'Hoje', exact: true }).click();
+  await expect(calendar.locator('button[aria-current="date"]')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
   expect(
     await page.evaluate(
       () => document.documentElement.scrollWidth <= (visualViewport?.width ?? innerWidth),

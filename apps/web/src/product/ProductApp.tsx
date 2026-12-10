@@ -943,6 +943,7 @@ function ProductShell({
       {variant === 'web' ? (
         <TopBar
           brand="bettrack"
+          ownerId={owner.id}
           collapsed={sidebarMode !== 'expanded'}
           mobileNavOpen={mobileNavOpen}
           onToggleMobileNav={() => setMobileNavOpen((open) => !open)}
@@ -1123,13 +1124,11 @@ function ProductShell({
               ×
             </button>
           ) : null}
-          {workspace.warnings.map((warning) => (
-            <div key={warning} role="status" className="notice warning">
-              {warning === 'NEGATIVE_BALANCE'
-                ? 'Há saldo negativo. Confira os lançamentos e a conciliação da casa.'
-                : 'Não há unidade positiva para este mês. Confira o histórico em Configurações; apostas podem ser registradas com a pendência identificada.'}
+          {workspace.warnings.includes('NEGATIVE_BALANCE') && (
+            <div role="status" className="notice warning">
+              Há saldo negativo. Confira os lançamentos e a conciliação da casa.
             </div>
-          ))}
+          )}
           {!workspace.initialized && !onboardingActive ? (
             <div className="initial-card">
               <div>

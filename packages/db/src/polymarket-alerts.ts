@@ -66,6 +66,7 @@ import { sha256Hex, type Database } from './index.js';
  */
 
 const ORG = `current_setting($$app.organization_id$$, true)::uuid`;
+const executorTimeoutMs = 120_000;
 
 export type PolymarketAlertsErrorCode =
   'FAVORITE_NOT_FOUND' | 'FAVORITES_LIMIT_REACHED' | 'FAVORITE_INVALID' | 'ALERT_CONFIG_INVALID';
@@ -130,8 +131,13 @@ export function createPolymarketAlertsService(database: Database) {
     const row = rows[0]!;
     if (heartbeat)
       await database.pool.query(
-        'update integration.polymarket_paper_executor set last_seen_at=now() where user_id=$1 and token_hash=$2',
-        [row.user_id, tokenHash],
+        `update integration.polymarket_paper_executor set
+           online_since = case when last_seen_at is null
+               or last_seen_at <= now() - $3::int * interval '1 millisecond' then now()
+             else coalesce(online_since, last_seen_at) end,
+           last_seen_at = greatest(last_seen_at, now())
+         where user_id=$1 and token_hash=$2`,
+        [row.user_id, tokenHash, executorTimeoutMs],
       );
     return { userId: row.user_id, organizationId: row.organization_id, role: 'owner' as const };
   }
@@ -142,6 +148,40 @@ export function createPolymarketAlertsService(database: Database) {
       [userId],
     );
     return rows.length ? { lastSeenAt: rows[0]?.last_seen_at?.toISOString() ?? null } : null;
+  }
+
+  async function botUptime(context: OrganizationContext) {
+    return read(context, async (client) => {
+      const { rows } = await client.query<{
+        last_seen_at: Date | null;
+        online_since: Date | null;
+        activated_at: string | null;
+        observed_at: Date;
+      }>(
+        `select e.last_seen_at, e.online_since, now() as observed_at,
+                coalesce(a.polymarket_paper_state #>> '{state,real,requestedAt}',
+                         a.polymarket_paper_state #>> '{state,startedAt}') as activated_at
+           from integration.polymarket_paper_executor e
+           left join core.onboarding_state a on a.user_id=e.user_id and a.organization_id=$2
+          where e.user_id=$1`,
+        [context.userId, context.organizationId],
+      );
+      const row = rows[0];
+      if (!row) return { status: 'unconfigured', minutes: null } as const;
+      if (row.activated_at === null) return { status: 'paused', minutes: null } as const;
+      const now = row.observed_at.getTime();
+      const seen = row.last_seen_at?.getTime();
+      if (seen === undefined || now - seen >= executorTimeoutMs)
+        return { status: 'offline', minutes: null } as const;
+      const activation = Number(row.activated_at);
+      if (seen < activation || !row.online_since)
+        return { status: 'waiting', minutes: null } as const;
+      const start = Math.max(row.online_since.getTime(), activation);
+      return {
+        status: 'online',
+        minutes: Math.max(0, Math.floor((now - start) / 60_000)),
+      } as const;
+    });
   }
 
   async function telegramReceipts(context: OrganizationContext, page: number, orderId?: string) {
@@ -277,7 +317,9 @@ export function createPolymarketAlertsService(database: Database) {
         );
         saved = written.rowCount === 1;
       }
-      const result = await client.query<{ snapshot: { revision: number; state: unknown } }>(
+      const result = await client.query<{
+        snapshot: { revision: number; state: PolymarketPaperStateUpdate['state'] | null };
+      }>(
         'select polymarket_paper_state as snapshot from core.onboarding_state where user_id=$1 and organization_id=$2',
         [context.userId, context.organizationId],
       );
@@ -803,6 +845,7 @@ export function createPolymarketAlertsService(database: Database) {
     paperState,
     authenticatePaperExecutor,
     paperExecutorStatus,
+    botUptime,
     listFavorites,
     addFavorite,
     removeFavorite,

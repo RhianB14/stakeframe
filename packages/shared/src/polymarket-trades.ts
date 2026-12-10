@@ -111,6 +111,7 @@ const paperSnapshot = z.object({
             label: z.string().trim().max(240),
             sport: z.string().trim().max(80),
             note: z.string().trim().max(1000),
+            startsAt: z.iso.datetime().nullable().optional(),
             archived: z.boolean().optional(),
           }),
         )
@@ -194,6 +195,12 @@ const paperSnapshot = z.object({
 });
 export type RealPosition = NonNullable<z.infer<typeof paperSnapshot>['real']>['entries'][number];
 
+export function displayedGameTime(timing: RealPosition['timing'], startsAt?: string | null) {
+  return startsAt && startsAt !== timing?.startsAt
+    ? { startsAt, phase: 'unknown' as const }
+    : timing;
+}
+
 export function botPositionHref(orderId: string) {
   return '#bets?position=' + encodeURIComponent(orderId);
 }
@@ -218,6 +225,11 @@ export const telegramReceiptPageSchema = z.object({
   more: z.boolean(),
 });
 export type TelegramReceipt = z.infer<typeof telegramReceiptSchema>;
+
+export const polymarketBotUptimeSchema = z.object({
+  status: z.enum(['online', 'offline', 'paused', 'waiting', 'unconfigured']),
+  minutes: z.number().int().nonnegative().nullable(),
+});
 
 export const polymarketPaperStateSchema = z.object({
   revision: z.number().int().nonnegative(),

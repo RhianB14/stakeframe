@@ -44,20 +44,19 @@ function formatUnits(value: string) {
     ? `${number.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} U`
     : `${value} U`;
 }
-/**
- * STK-F2-18 (Fase 4): a grade usava `['D','S','T','Q','Q','S','S']` — duas
- * quartas e dois sábados idênticos, e o leitor de tela anunciava "Q" duas
- * vezes sem distinguir qual era. A sigla continua curta; o nome inteiro
- * vai em `title`, que é o que o leitor de tela e o hover anunciam.
- */
 const weekdayNames = [
-  { short: 'D', long: 'Domingo' },
-  { short: 'S', long: 'Segunda' },
-  { short: 'T', long: 'Terça' },
-  { short: 'Q', long: 'Quarta' },
-  { short: 'Q', long: 'Quinta' },
-  { short: 'S', long: 'Sexta' },
-  { short: 'S', long: 'Sábado' },
+  { short: 'Dom', long: 'Domingo' },
+  { short: 'Seg', long: 'Segunda' },
+  { short: 'Ter', long: 'Terça' },
+  { short: 'Qua', long: 'Quarta' },
+  { short: 'Qui', long: 'Quinta' },
+  { short: 'Sex', long: 'Sexta' },
+  { short: 'Sáb', long: 'Sábado' },
+] as const;
+const calendarStates = [
+  { key: 'open', label: 'Em aberto' },
+  { key: 'settled', label: 'Liquidadas' },
+  { key: 'cancelled', label: 'Canceladas' },
 ] as const;
 const firstCalendarMonth = '2000-01';
 const lastCalendarMonth = '2100-12';
@@ -228,13 +227,14 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
     const grouped = new Map<string, AgendaItem[]>();
     for (const item of [...(monthQuery.data?.items ?? []), ...botItems]) {
       const date = item.selection.eventDate;
-      if (!date) continue;
+      if (!date || date.slice(0, 7) !== month) continue;
       const list = grouped.get(date) ?? [];
       list.push(item);
       grouped.set(date, list);
     }
+    for (const items of grouped.values()) items.sort(agendaOrder);
     return grouped;
-  }, [monthQuery.data, botItems]);
+  }, [monthQuery.data, botItems, month]);
   const resultsByDay = useMemo(
     () => new Map((monthQuery.data?.dailyResults ?? []).map((result) => [result.date, result])),
     [monthQuery.data],
@@ -288,6 +288,17 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
                 >
                   <span aria-hidden="true">›</span>
                 </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    setMonth(today.slice(0, 7));
+                    setDay(today);
+                    changeView('scheduled');
+                  }}
+                >
+                  Hoje
+                </Button>
               </div>
             </div>
             <Field label="Exibir resultado em">
@@ -299,15 +310,23 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
                 <option value="money">Valor em moeda</option>
               </select>
             </Field>
-            <div className="calendar-month-summary">
-              <span title="Liquidações da banca geral">Resultado líquido do mês · Banca geral</span>
+          </div>
+          <div
+            className="calendar-month-summary"
+            role="group"
+            aria-label="Resultado líquido do mês por banca"
+          >
+            <div>
+              <span>Banca geral · Resultado do mês</span>
               <output
                 aria-label="Resultado líquido do mês"
                 className={`calendar-month-total${monthlyTone}`}
               >
                 {monthlyResult}
               </output>
-              <span>Resultado líquido do mês · Polymarket</span>
+            </div>
+            <div>
+              <span>Polymarket · Resultado do mês</span>
               <output
                 aria-label="Resultado Polymarket no mês"
                 className={`calendar-month-total${botResults.total < 0 ? ' is-negative' : botResults.total > 0 ? ' is-positive' : ''}`}
@@ -332,7 +351,16 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
             {Array.from({ length: days }, (_, index) => {
               const value = `${month}-${String(index + 1).padStart(2, '0')}`;
               const items = byDay.get(value) ?? [];
+              const first = items[0]?.selection;
+              const firstTime = first?.eventAt ? timeValue(first.eventAt).slice(0, 5) : '';
               const botCount = items.filter((item) => item.orderId).length;
+              const counts = calendarStates
+                .map(({ key, label }) => ({
+                  key,
+                  label,
+                  count: items.filter((item) => item.betState === key).length,
+                }))
+                .filter(({ count }) => count > 0);
               const dailyResult = resultsByDay.get(value);
               const botResult = botResults.daily.get(value);
               const displayedResult = dailyResult
@@ -360,6 +388,8 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
                       ? `${items.length} ${items.length === 1 ? 'seleção' : 'seleções'}`
                       : '',
                     botCount ? `${botCount} da Polymarket` : '',
+                    first ? [firstTime, first.event].filter(Boolean).join(' · ') : '',
+                    ...counts.map(({ count, label }) => `${label}: ${count}`),
                     displayedResult ? `resultado ${displayedResult}` : '',
                     botResult !== undefined
                       ? `resultado Polymarket ${calendarUsd.format(botResult)}`
@@ -368,6 +398,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
                     .filter(Boolean)
                     .join(', ')}
                   aria-pressed={selected}
+                  aria-current={value === today ? 'date' : undefined}
                   className={[
                     'calendar-day',
                     tone,
@@ -384,29 +415,42 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
                   }}
                 >
                   <span className="calendar-daynum">{index + 1}</span>
+                  {first && (
+                    <span
+                      className="calendar-day-preview"
+                      title={[firstTime, first.event].filter(Boolean).join(' · ')}
+                    >
+                      {firstTime && <time dateTime={first.eventAt!}>{firstTime}</time>}
+                      <span>{first.event}</span>
+                    </span>
+                  )}
                   {displayedResult ? (
-                    <span className="calendar-day-result" title={displayedResult}>
+                    <span
+                      className={`calendar-day-result ${tone}`}
+                      title={`Banca geral · ${displayedResult}`}
+                    >
                       {displayedResult}
                     </span>
                   ) : null}
                   {botResult !== undefined && (
                     <span
                       className={`calendar-day-result ${botResult < 0 ? 'is-negative' : botResult > 0 ? 'is-positive' : ''}`}
+                      title={`Polymarket · ${calendarUsd.format(botResult)}`}
                     >
-                      Polymarket {calendarUsd.format(botResult)}
+                      {calendarUsd.format(botResult)}
                     </span>
                   )}
                   {items.length > 0 ? (
                     <span className="calendar-chips" aria-hidden="true">
-                      {items.slice(0, 3).map((item) => (
+                      {counts.map(({ key, label, count }) => (
                         <span
-                          key={item.selection.id}
-                          className={`calendar-chip chip-${item.betState}`}
-                        />
+                          key={key}
+                          className={`calendar-count chip-${key}`}
+                          title={`${label}: ${count}`}
+                        >
+                          {count}
+                        </span>
                       ))}
-                      {items.length > 3 ? (
-                        <span className="calendar-chip chip-more">+{items.length - 3}</span>
-                      ) : null}
                     </span>
                   ) : null}
                 </button>
@@ -414,15 +458,11 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
             })}
           </div>
           <div className="calendar-legend" aria-hidden="true">
-            <span>
-              <i className="chip-open" /> Em aberto
-            </span>
-            <span>
-              <i className="chip-settled" /> Liquidada
-            </span>
-            <span>
-              <i className="chip-cancelled" /> Cancelada
-            </span>
+            {calendarStates.map(({ key, label }) => (
+              <span key={key}>
+                <i className={`chip-${key}`} /> {label}
+              </span>
+            ))}
           </div>
           <Button
             variant="ghost"
@@ -446,7 +486,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
               <h2>
                 {view === 'pending' ? 'Datas a conferir' : day ? dayLabel(day) : 'Agenda do mês'}
               </h2>
-              <p>Cada seleção mantém seu vínculo com o bilhete.</p>
+              <p>Horário de Brasília</p>
             </div>
           </div>
           {/* STK-F2-18 (Fase 4): as duas abas eram ambas `default`, ou seja dois
@@ -536,14 +576,14 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
                     <article className="event-card" key={item.selection.id}>
                       <div className="event-timing">
                         <strong>
-                          {item.selection.eventDate
-                            ? item.selection.eventDate.split('-').reverse().join('/')
-                            : 'Sem data'}
-                        </strong>
-                        <span>
                           {item.selection.eventAt
                             ? timeValue(item.selection.eventAt).slice(0, 5)
                             : 'Hora a definir'}
+                        </strong>
+                        <span>
+                          {item.selection.eventDate
+                            ? item.selection.eventDate.split('-').reverse().join('/')
+                            : 'Sem data'}
                         </span>
                       </div>
                       <div className="event-description">
@@ -615,10 +655,6 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
               </div>
             </>
           )}
-          <p className="muted">
-            O resultado diário soma o lucro líquido das liquidações. As seleções da agenda continuam
-            vinculadas às datas dos eventos.
-          </p>
         </section>
       </div>
       <PolymarketRealSummary view="calendar" from={from} to={to} />
