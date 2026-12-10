@@ -290,6 +290,9 @@ async function enabledProduct(
       },
     }),
   );
+  await page.route('**/api/v1/polymarket/paper-state', (route) =>
+    route.fulfill({ json: { revision: 0, state: null } }),
+  );
   await page.route('**/api/v1/workspace', (route) => route.fulfill({ json: workspace }));
   await page.route('**/api/v1/reports?*', (route) => route.fulfill({ json: reportFixture() }));
   await page.route('**/api/v1/dashboard?*', (route) =>
