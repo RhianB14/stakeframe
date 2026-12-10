@@ -3,12 +3,10 @@ import { polymarketPaperStateSchema } from '../../packages/shared/src/polymarket
 // @ts-expect-error The executor is an ESM module run directly on the VPS.
 import { reconcileManualSales } from '../../apps/api/src/polymarket-executor-manual-sales.mjs';
 // @ts-expect-error The executor is an ESM module run directly on the VPS.
-import {
-  copyPositions,
-  confirmResolvedLosses,
-} from '../../apps/api/src/polymarket-executor-runtime.mjs';
+import * as trading from '../../apps/api/src/polymarket-executor-runtime.mjs';
 import { paperTelegramMessages } from '../../apps/worker/src/polymarket-paper-telegram.js';
 
+const { copyPositions, confirmResolvedLosses } = trading;
 const wallet = '0x' + '1'.repeat(40);
 const client = { account: { wallet } };
 const at = 1_785_000_000_000;
