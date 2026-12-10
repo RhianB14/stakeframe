@@ -374,11 +374,11 @@ export function localNow() {
   }).format(date);
   return `${displayDateInTimeZone(date)}T${parts}`;
 }
-export function localDateTime(value: string) {
+export function localDateTime(value: string, timezone = displayTimeZone()) {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime())) return '';
   const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: displayTimeZone(),
+    timeZone: timezone,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -391,7 +391,7 @@ export function localDateTime(value: string) {
     parts.find((item) => item.type === type)?.value ?? '';
   return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}:${part('second')}`;
 }
-export function localInstant(value: string) {
+export function localInstant(value: string, timezone = displayTimeZone()) {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(value))
     throw new Error('Informe uma data e hora válidas.');
   const normalized = value.length === 16 ? `${value}:00` : value;
@@ -399,7 +399,6 @@ export function localInstant(value: string) {
   const [year, month, day] = datePart.split('-').map(Number);
   const [hour, minute, second] = timePart.split(':').map(Number);
   const target = Date.UTC(year!, month! - 1, day!, hour!, minute!, second!);
-  const timezone = displayTimeZone();
   const formatter = new Intl.DateTimeFormat('en-GB', {
     timeZone: timezone,
     year: 'numeric',

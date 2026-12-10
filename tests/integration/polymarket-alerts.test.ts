@@ -349,7 +349,15 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       stake: 5,
       shares: 10,
     };
-    const annotations = { order: { label: '', sport: '', note: 'Revisada', archived: true } };
+    const annotations = {
+      order: {
+        label: '',
+        sport: '',
+        note: 'Revisada',
+        archived: true,
+        startsAt: '2026-12-10T12:00:00Z',
+      },
+    };
     const state = { settings: {}, startedAt: null, entries: [] };
     const saved = await service.paperState(owner, {
       revision: 0,

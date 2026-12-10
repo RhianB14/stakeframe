@@ -441,17 +441,24 @@ test('shows confirmed real purchases in Apostas and updates the same row after c
 
   await row.getByRole('button', { name: /Editar aposta do bot/ }).click();
   await page.getByRole('textbox', { name: 'Nome para exibição' }).fill('Aurora · Série final');
+  await page.getByLabel('Data do jogo (Brasília)').fill('2026-12-10');
+  await page.getByRole('button', { name: 'Salvar alterações' }).click();
+  await expect(page.getByText('Preencha a data e a hora do jogo em Brasília.')).toBeVisible();
+  await page.getByLabel('Hora do jogo (Brasília)').fill('22:30');
   await page.getByRole('textbox', { name: 'Esporte' }).fill('Basquete');
   await page.getByRole('textbox', { name: 'Observações' }).fill('Revisada');
   await page.getByRole('button', { name: 'Salvar alterações' }).click();
   const edited = page.getByRole('row', { name: /Aurora · Série final.*Feita pelo bot/ });
   await expect(edited).toContainText('Basquete');
+  await expect(edited).toContainText('10/12/2026, 22:30');
+  expect(annotations).toMatchObject({ 'order-1': { startsAt: '2026-12-11T01:30:00.000Z' } });
   await expect(edited).toContainText('Cashout');
   await expect(edited.locator('.bets-history-column-return')).toHaveText('6,00 USDC');
   await expect(edited.locator('.bets-history-column-result')).toHaveText('1,00 USDC');
   await page.reload();
   await edited.getByRole('button', { name: /Ver aposta do bot/ }).click();
   await expect(page.getByRole('dialog')).toContainText('Revisada');
+  await expect(page.getByRole('dialog')).toContainText('10/12/2026, 22:30 · Ajuste manual');
 
   await page.goto('/#finance');
   await page.getByRole('button', { name: 'Polymarket', exact: true }).click();

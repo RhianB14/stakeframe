@@ -69,7 +69,10 @@ export type State = {
     balances?: { checkedAt: number; available: number | null; portfolio: number | null };
     rejected?: Entry[];
     blockedSignals?: Entry[];
-    annotations?: Record<string, { label: string; sport: string; note: string }>;
+    annotations?: Record<
+      string,
+      { label: string; sport: string; note: string; startsAt?: string | null | undefined }
+    >;
     closedOnly?: boolean;
     requestedAt: number | null;
     issue?: string;

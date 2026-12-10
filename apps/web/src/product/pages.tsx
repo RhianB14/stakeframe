@@ -46,7 +46,7 @@ import { Button } from '../components/ui/button.js';
 import { Dialog } from '../components/ui/dialog.js';
 import { ProductErrorIcon } from './product-error-icon.js';
 import { BetForm, Field } from './forms.js';
-import { request, dateLabel, localInstant, localNow } from './api.js';
+import { request, dateLabel, localDateTime, localInstant, localNow } from './api.js';
 import { TelegramLinkPanel } from './telegram-link.js';
 import type { OpenModal } from './ProductApp.js';
 import { BetAttachments } from './imports.js';
@@ -600,6 +600,17 @@ function BotHistoryEditor({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const editor = useRef<HTMLFormElement>(null);
+  const [original] = useState(() => {
+    const start = selected.timing?.startsAt;
+    const local = start ? localDateTime(start, 'America/Sao_Paulo') : '';
+    return {
+      date: local.slice(0, 10) || selected.eventDate || '',
+      time: local.slice(11, 16),
+      label: selected.displayLabel,
+      sport: selected.displaySport,
+      note: selected.note,
+    };
+  });
   useEffect(() => {
     editor.current?.scrollIntoView?.({ block: 'nearest' });
     editor.current?.querySelector('input')?.focus();
@@ -614,13 +625,23 @@ function BotHistoryEditor({
         if (saving) return;
         const fields = new FormData(event.currentTarget);
         const value = (name: string) => String(fields.get(name) ?? '').trim();
+        const date = value('gameDate');
+        const time = value('gameTime');
+        const changed = date !== original.date || time !== original.time;
+        if (changed && (!date || !time) && !(selected.manualTime && !date && !time)) {
+          setSaveError('Preencha a data e a hora do jogo em Brasília.');
+          return;
+        }
         setSaving(true);
         setSaveError('');
         try {
           await updatePolymarketBetAnnotation(selected.orderId, {
-            label: value('label'),
-            sport: value('sport'),
-            note: value('note'),
+            ...(value('label') !== original.label ? { label: value('label') } : {}),
+            ...(value('sport') !== original.sport ? { sport: value('sport') } : {}),
+            ...(value('note') !== original.note ? { note: value('note') } : {}),
+            ...(changed
+              ? { startsAt: date ? localInstant(date + 'T' + time, 'America/Sao_Paulo') : null }
+              : {}),
           });
           await refetch();
           close();
@@ -633,15 +654,26 @@ function BotHistoryEditor({
     >
       <label>
         Nome para exibição
-        <input name="label" maxLength={240} defaultValue={selected.displayLabel} />
+        <input name="label" maxLength={240} defaultValue={original.label} />
       </label>
       <label>
         Esporte
-        <input name="sport" maxLength={80} defaultValue={selected.displaySport} />
+        <input name="sport" maxLength={80} defaultValue={original.sport} />
       </label>
       <label>
+        Data do jogo (Brasília)
+        <input type="date" name="gameDate" defaultValue={original.date} />
+      </label>
+      <label>
+        Hora do jogo (Brasília)
+        <input type="time" name="gameTime" defaultValue={original.time} />
+      </label>
+      {selected.manualTime && (
+        <small>Limpe os dois campos para voltar ao horário da Polymarket.</small>
+      )}
+      <label>
         Observações
-        <textarea name="note" maxLength={1000} defaultValue={selected.note} />
+        <textarea name="note" maxLength={1000} defaultValue={original.note} />
       </label>
       {saveError && <p role="alert">{saveError}</p>}
       <Button type="submit" disabled={saving}>
@@ -1958,6 +1990,16 @@ export function BetsPage({
             }}
           >
             <dl className="bets-bot-details">
+              <div>
+                <dt>Data e hora do jogo (Brasília)</dt>
+                <dd>
+                  {formatPolymarketEventTime(
+                    viewingBotBet.timing?.startsAt,
+                    viewingBotBet.eventDate,
+                  )}
+                  {viewingBotBet.manualTime && ' · Ajuste manual'}
+                </dd>
+              </div>
               <div>
                 <dt>Esporte</dt>
                 <dd>{viewingBotBet.displaySport || '—'}</dd>

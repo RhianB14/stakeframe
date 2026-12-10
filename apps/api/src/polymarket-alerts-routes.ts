@@ -54,6 +54,7 @@ import {
 import type { OwnerAuth } from './auth.js';
 import { ownerSessionSecurity } from './openapi.js';
 import { sendApiError } from './api-errors.js';
+import { createGameSchedule } from './polymarket-schedule.js';
 
 const collateralAddress = '0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB';
 const polygonUsdcAddress = '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359';
@@ -114,6 +115,7 @@ export function registerPolymarketAlertsRoutes(
   recommendations?: PolymarketRecommendationStore,
 ) {
   const marketTags = createPolymarketMarketTags();
+  const fillGameTimes = createGameSchedule();
   const contexts = new WeakMap<FastifyRequest, OrganizationContext>();
   const executorRequests = new WeakSet<FastifyRequest>();
   const errors = {
@@ -509,6 +511,7 @@ export function registerPolymarketAlertsRoutes(
         service!.paperState(context),
         service!.paperExecutorStatus(context.userId),
       ]);
+      if (snapshot.state?.real) fillGameTimes(snapshot.state.real.entries);
       return { ...snapshot, executor };
     },
   );
@@ -524,12 +527,12 @@ export function registerPolymarketAlertsRoutes(
         response: { 200: polymarketPaperStateSchema, ...errors },
       },
     },
-    async (request) =>
-      service!.paperState(
-        contexts.get(request)!,
-        polymarketPaperStateUpdateSchema.parse(request.body),
-        executorRequests.has(request),
-      ),
+    async (request) => {
+      const update = polymarketPaperStateUpdateSchema.parse(request.body);
+      const fromExecutor = executorRequests.has(request);
+      if (fromExecutor && update.state.real) fillGameTimes(update.state.real.entries);
+      return service!.paperState(contexts.get(request)!, update, fromExecutor);
+    },
   );
 
   const marketResolution = z.object({

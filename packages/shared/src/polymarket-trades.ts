@@ -111,6 +111,7 @@ const paperSnapshot = z.object({
             label: z.string().trim().max(240),
             sport: z.string().trim().max(80),
             note: z.string().trim().max(1000),
+            startsAt: z.iso.datetime().nullable().optional(),
             archived: z.boolean().optional(),
           }),
         )
@@ -193,6 +194,12 @@ const paperSnapshot = z.object({
   reinforcementPending: z.record(z.string(), z.number()).optional(),
 });
 export type RealPosition = NonNullable<z.infer<typeof paperSnapshot>['real']>['entries'][number];
+
+export function displayedGameTime(timing: RealPosition['timing'], startsAt?: string | null) {
+  return startsAt && startsAt !== timing?.startsAt
+    ? { startsAt, phase: 'unknown' as const }
+    : timing;
+}
 
 export function botPositionHref(orderId: string) {
   return '#bets?position=' + encodeURIComponent(orderId);

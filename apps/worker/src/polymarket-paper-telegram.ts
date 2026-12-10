@@ -3,6 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { Database } from '@stakeframe/db';
 import {
   botPositionHref,
+  displayedGameTime,
   formatPolymarketEventTime,
   polymarketPaperStateSchema,
   type TelegramReceipt,
@@ -50,9 +51,13 @@ function positionText(row: Position) {
 }
 
 export function paperTelegramMessages(state: Snapshot, now: number) {
-  return state.real
-    ? telegramMessages(state.real.entries, state.settings, state.real.requestedAt, now)
-    : [];
+  if (!state.real) return [];
+  const { annotations, entries, requestedAt } = state.real;
+  const positions = entries.map((row) => {
+    const startsAt = annotations?.[row.orderId]?.startsAt;
+    return startsAt ? { ...row, timing: displayedGameTime(row.timing, startsAt) } : row;
+  });
+  return telegramMessages(positions, state.settings, requestedAt, now);
 }
 
 function telegramMessages(

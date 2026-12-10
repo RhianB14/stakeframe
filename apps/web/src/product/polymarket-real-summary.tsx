@@ -1,7 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import { Button } from '../components/ui/button.js';
 import { useQuery } from '@tanstack/react-query';
-import { botPositionHref, polymarketPaperStateSchema, saoPauloDate } from '@stakeframe/shared';
+import {
+  botPositionHref,
+  displayedGameTime,
+  polymarketPaperStateSchema,
+  saoPauloDate,
+} from '@stakeframe/shared';
 import { request } from './api.js';
 import { recommendationSportOf } from './polymarket-sports.js';
 
@@ -225,6 +230,8 @@ export function usePolymarketRealEntries(enabled = true) {
           const annotation = real.annotations?.[row.orderId];
           return {
             ...row,
+            timing: displayedGameTime(row.timing, annotation?.startsAt),
+            manualTime: Boolean(annotation?.startsAt),
             displayLabel: annotation?.label || row.market,
             displaySport:
               annotation?.sport ||
@@ -242,7 +249,13 @@ export function usePolymarketRealEntries(enabled = true) {
 
 export async function updatePolymarketBetAnnotation(
   orderId: string,
-  annotation: Partial<{ label: string; sport: string; note: string; archived: boolean }>,
+  annotation: Partial<{
+    label: string;
+    sport: string;
+    note: string;
+    archived: boolean;
+    startsAt: string | null;
+  }>,
 ) {
   const url = '/api/v1/polymarket/paper-state';
   for (let attempt = 0; attempt < 3; attempt++) {

@@ -1,6 +1,6 @@
 import { DeclinedSignals } from './polymarket-decisions.js';
 import { DeliveryReceipts } from './polymarket-delivery.js';
-import { botPositionHref, formatPolymarketEventTime } from '@stakeframe/shared';
+import { botPositionHref, displayedGameTime, formatPolymarketEventTime } from '@stakeframe/shared';
 import { executionDelay, formatExecutionDelay } from './polymarket-real-summary.js';
 import {
   applyPaperEntries,
@@ -934,6 +934,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                   ...entry,
                   market: annotation.label || entry.market,
                   sport: annotation.sport || entry.sport,
+                  timing: displayedGameTime(entry.timing, annotation.startsAt),
                 }
               : entry;
           }),

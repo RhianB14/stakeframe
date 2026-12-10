@@ -317,7 +317,9 @@ export function createPolymarketAlertsService(database: Database) {
         );
         saved = written.rowCount === 1;
       }
-      const result = await client.query<{ snapshot: { revision: number; state: unknown } }>(
+      const result = await client.query<{
+        snapshot: { revision: number; state: PolymarketPaperStateUpdate['state'] | null };
+      }>(
         'select polymarket_paper_state as snapshot from core.onboarding_state where user_id=$1 and organization_id=$2',
         [context.userId, context.organizationId],
       );
