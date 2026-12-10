@@ -1,4 +1,5 @@
 import { formatBRL, formatDecimalOdds } from '@stakeframe/shared';
+import { miniAppHeaders } from './miniapp-session.js';
 
 export type DisplayPreferences = {
   language: 'en' | 'pt-BR';
@@ -61,8 +62,8 @@ export function setReferenceRates(
 }
 
 export async function fetchReferenceRates() {
-  const response = await fetch('https://api.frankfurter.dev/v2/rates?base=BRL&quotes=USD,EUR,MXN', {
-    headers: { accept: 'application/json' },
+  const response = await fetch('/api/v1/reports/exchange-rates', {
+    headers: { accept: 'application/json', ...miniAppHeaders() },
     signal: AbortSignal.timeout(10_000),
   });
   if (!response.ok) throw new Error(`Exchange-rate source returned ${response.status}.`);
@@ -93,6 +94,13 @@ export async function fetchReferenceRates() {
 
 export function referenceRateDate() {
   return referenceRates?.date ?? null;
+}
+
+/** Both inputs keep their original accounting currency. Missing FX never becomes a zero balance. */
+export function combinedBankrollBRL(brl: string, usd: number): string | null {
+  if (usd === 0) return brl;
+  const rate = referenceRates?.rates.USD;
+  return rate && rate > 0 ? (Number(brl) + usd / rate).toFixed(2) : null;
 }
 
 export function displayCurrencyReady() {

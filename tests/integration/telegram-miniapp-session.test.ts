@@ -169,6 +169,32 @@ describe('STK-F2-12 — sessão do Mini App', () => {
     await cleanup();
   });
 
+  it('consulta o câmbio pelo vínculo do Mini App sem cookie e exige autenticação em cache', async () => {
+    await createUser('fixture-owner', 'owner@stk.test');
+    await link('fixture-owner');
+    const rows = ['USD', 'EUR', 'MXN'].map((quote) => ({
+      date: '2026-12-09',
+      base: 'BRL',
+      quote,
+      rate: 0.2,
+    }));
+    const upstream = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(rows));
+    try {
+      const url = '/api/v1/reports/exchange-rates';
+      const response = await app.inject({ method: 'GET', url, headers: header(sign()) });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual(rows);
+      expect(
+        (await app.inject({ method: 'GET', url, headers: header('invalid') })).statusCode,
+      ).toBe(401);
+      expect((await app.inject({ method: 'GET', url })).statusCode).toBe(401);
+      expect(upstream).toHaveBeenCalledTimes(1);
+    } finally {
+      upstream.mockRestore();
+      await cleanup();
+    }
+  });
+
   it('recusa initData forjado, expirado, no futuro, duplicado e de outro bot', async () => {
     await createUser('fixture-owner', 'owner@stk.test');
     await link('fixture-owner');

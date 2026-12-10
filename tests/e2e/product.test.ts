@@ -290,6 +290,9 @@ async function enabledProduct(
       },
     }),
   );
+  await page.route('**/api/v1/polymarket/paper-state', (route) =>
+    route.fulfill({ json: { revision: 0, state: null } }),
+  );
   await page.route('**/api/v1/workspace', (route) => route.fulfill({ json: workspace }));
   await page.route('**/api/v1/reports?*', (route) => route.fulfill({ json: reportFixture() }));
   await page.route('**/api/v1/dashboard?*', (route) =>
@@ -1883,6 +1886,89 @@ async function calendarRoutes(page: Page, item = calendarItem()) {
     });
   });
 }
+
+test('includes the real portfolio, remaining exposure and Polymarket settlements on the calendar', async ({
+  page,
+}) => {
+  const workspace = fixture();
+  workspace.bankroll = '1000.00';
+  workspace.exposure = '20.00';
+  await enabledProduct(page, workspace, [bet], bet, null);
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'bettrack.preview.preferences',
+      JSON.stringify({ language: 'pt-BR', currency: 'BRL' }),
+    ),
+  );
+  await page.route('**/api/v1/reports/exchange-rates', (route) =>
+    route.fulfill({
+      json: ['USD', 'EUR', 'MXN'].map((quote) => ({
+        base: 'BRL',
+        quote,
+        rate: 0.2,
+        date: '2026-09-05',
+      })),
+    }),
+  );
+  const position = {
+    id: 'signal',
+    token: 'token',
+    wallet: 'owner',
+    market: 'Final',
+    side: 'A',
+    trader: 'Alpha',
+    at: Date.parse('2026-09-02T20:00:00Z'),
+    eventDate: '2026-09-03',
+    odd: 2,
+    stake: 10,
+    shares: 20,
+  };
+  await page.route('**/api/v1/polymarket/paper-state', (route) =>
+    route.fulfill({
+      json: {
+        revision: 1,
+        state: {
+          settings: {},
+          startedAt: null,
+          entries: [],
+          real: {
+            requestedAt: null,
+            balances: { checkedAt: Date.now(), available: 80, portfolio: 100 },
+            entries: [
+              {
+                ...position,
+                orderId: 'open',
+                entryFees: 2,
+                exit: { filled: 10, proceeds: 8, fingerprint: 'partial' },
+              },
+              {
+                ...position,
+                orderId: 'settled',
+                pnl: 4,
+                settledAt: Date.parse('2026-09-06T01:00:00Z'),
+              },
+            ],
+          },
+        },
+      },
+    }),
+  );
+  await calendarRoutes(page);
+  await page.goto('/#overview');
+  const cards = page.locator('.overview-dashboard-metrics section');
+  await expect(cards.nth(0).locator('strong').first()).toHaveText(/1.500,00/);
+  await expect(cards.nth(1).locator('strong').first()).toHaveText(/50,00/);
+  await page.goto('/#calendar');
+  await page.getByLabel('Mês do calendário').fill('2026-09');
+  await expect(page.getByRole('status', { name: 'Resultado Polymarket no mês' })).toContainText(
+    '4,00',
+  );
+  const grid = page.getByRole('region', { name: 'Escolher período' });
+  await expect(
+    grid.getByRole('button', { name: /5 de setembro.*resultado Polymarket.*4,00/ }),
+  ).toBeVisible();
+  await expect(grid.getByRole('button', { name: /3 de setembro.*2 da Polymarket/ })).toBeVisible();
+});
 
 test('calendar preserves counts and opens linked bets without date-review actions', async ({
   page,

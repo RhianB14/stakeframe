@@ -3,9 +3,10 @@ import { polymarketPaperStateSchema } from '../../packages/shared/src/polymarket
 // @ts-expect-error The executor is an ESM module run directly on the VPS.
 import { reconcileManualSales } from '../../apps/api/src/polymarket-executor-manual-sales.mjs';
 // @ts-expect-error The executor is an ESM module run directly on the VPS.
-import { copyPositions } from '../../apps/api/src/polymarket-executor-runtime.mjs';
+import * as trading from '../../apps/api/src/polymarket-executor-runtime.mjs';
 import { paperTelegramMessages } from '../../apps/worker/src/polymarket-paper-telegram.js';
 
+const { copyPositions, confirmResolvedLosses } = trading;
 const wallet = '0x' + '1'.repeat(40);
 const client = { account: { wallet } };
 const at = 1_785_000_000_000;
@@ -152,9 +153,31 @@ it('reconciles immediately after order recovery while paused and before redempti
   expect(execute).not.toHaveBeenCalled();
 });
 
+it('uses the wallet’s settled losing tokens across pages when the market feed is incomplete', async () => {
+  const api = {
+    fetchTokenReferences: vi.fn(async () => [
+      { assetId: 'winner', resolved: true, finalPrice: '1' },
+      { assetId: 'resolved', resolved: true, finalPrice: '0' },
+      { assetId: 'live', resolved: false, finalPrice: '0' },
+    ]),
+    listPositions: vi.fn(async function* () {
+      yield { items: [{ tokenId: 'other' }, { tokenId: 'winner' }] };
+      yield { items: [{ tokenId: 'lost' }] };
+    }),
+  };
+  expect(await confirmResolvedLosses(client, ['lost', 'winner', 'live', 'resolved'], api)).toEqual(
+    new Set(['resolved', 'lost']),
+  );
+  expect(api.listPositions).toHaveBeenCalledWith(
+    client,
+    { user: wallet, status: 'REDEEMABLE_LOST', pageSize: 1000 },
+    expect.anything(),
+  );
+});
+
 it('closes only zero-payout positions after counting an earlier partial sale, even while paused', async () => {
   const losing = { ...entry('lost', 10), marketResolvedAt: at + 1 };
-  const otherLoss = entry('also-lost', 10, at, '43');
+  const otherLoss = { ...entry('also-lost', 10, at, '43'), entryFees: 0.05 };
   const winner = entry('winner', 10, at, '44');
   const splitPayout = entry('split', 10, at, '45');
   const resolvedAt = at + 4000;
@@ -191,7 +214,7 @@ it('closes only zero-payout positions after counting an earlier partial sale, ev
   const updated = await copyPositions({ ...options, state });
   expect(updated.real.entries).toMatchObject([
     { resolvedLoss: true, received: 2, pnl: -3, settledAt: resolvedAt, marketResolvedAt: at + 1 },
-    { resolvedLoss: true, received: 0, pnl: -5, settledAt: resolvedAt },
+    { resolvedLoss: true, received: 0, pnl: -5.05, settledAt: resolvedAt },
     { orderId: 'winner', marketResolvedAt: expect.any(Number) },
     { orderId: 'split', marketResolvedAt: expect.any(Number) },
   ]);

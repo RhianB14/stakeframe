@@ -296,7 +296,7 @@ export function createApp(options: {
     registerImportBatchRoutes(app, options.ownerAuth, options.importBatches, options.entitlements);
     registerEventRoutes(app, options.ownerAuth, options.events);
     registerFreebetRoutes(app, options.ownerAuth, options.freebets, options.notifications);
-    registerReportRoutes(app, options.ownerAuth, options.reports);
+    registerReportRoutes(app, options.ownerAuth, options.reports, telegramGate);
     // STK-F2-08 — a página HTML PRIVADA do relatório. Fica ao lado das rotas de
     // relatório de propósito: as duas leem o mesmo serviço e o mesmo contexto,
     // e uma delas ler o snapshot enquanto a outra recomputaria criaria

@@ -106,6 +106,9 @@ describe('catálogo de recomendações no Postgres', () => {
         },
       ],
     });
+    expect(first.options.sports.map((option) => option.value)).toContain('cs2');
+    expect(first.options.leagues).toContainEqual({ value: 'pgl', label: 'PGL' });
+    expect(first.options.markets.map((option) => option.value)).toContain('moneyline');
     expect(first.items[0]?.metrics?.curve).toBeUndefined();
     expect(
       (await store.compare(filters, [], [wallet], now))[0]?.metrics?.curve?.length,
