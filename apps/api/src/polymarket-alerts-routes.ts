@@ -37,6 +37,7 @@ import {
   telegramReceiptPageSchema,
   telegramReceiptRetrySchema,
   polymarketPaperStateSchema,
+  polymarketBotUptimeSchema,
   polymarketPaperStateUpdateSchema,
   polymarketTradeAlertSchema,
   polymarketTipCategorySettingSchema,
@@ -475,6 +476,21 @@ export function registerPolymarketAlertsRoutes(
     },
     async (request) =>
       service!.retryTelegramReceipt(contexts.get(request)!, receiptKey.parse(request.params).key),
+  );
+  app.get(
+    '/api/v1/polymarket/bot-uptime',
+    {
+      onRequest: authorize,
+      schema: {
+        ...common,
+        operationId: 'getPolymarketBotUptime',
+        response: { 200: polymarketBotUptimeSchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      return service!.botUptime(contexts.get(request)!);
+    },
   );
   app.get(
     '/api/v1/polymarket/paper-state',

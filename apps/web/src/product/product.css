@@ -4619,281 +4619,263 @@
 }
 .calendar-layout {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(300px, 1fr);
-  gap: 22px;
+  grid-template-columns: minmax(0, 1.55fr) minmax(320px, 1fr);
+  gap: 18px;
   align-items: start;
 }
-.calendar-picker {
+.calendar-layout > .panel {
   min-width: 0;
-  padding: clamp(12px, 2vw, 24px);
-}
-.calendar-agenda {
-  min-width: 0;
+  padding: clamp(14px, 1.6vw, 24px);
+  border: 1px solid var(--border);
 }
 .calendar-picker-toolbar {
   display: flex;
   flex-wrap: wrap;
-  gap: 16px;
   align-items: end;
-}
-.calendar-picker-toolbar > .form-field:where(:first-child) {
-  flex: 1 1 230px;
-  max-width: 300px;
-}
-.calendar-picker-toolbar > .form-field:where(:nth-child(2)) {
-  flex: 1 1 140px;
-  max-width: 180px;
-}
-.calendar-month-summary {
-  display: grid;
-  flex: 1 1 145px;
-  gap: 4px;
-  color: var(--text-secondary);
-  font-size: var(--text-xs);
-  text-align: right;
-}
-.calendar-month-total {
-  color: var(--text-primary);
-  font-size: 22px;
-  font-variant-numeric: tabular-nums;
-  font-weight: 700;
-  line-height: 1.2;
-  overflow-wrap: anywhere;
-}
-.calendar-month-total.is-positive {
-  color: var(--pos);
-}
-.calendar-month-total.is-negative {
-  color: var(--web-avatar-red);
+  justify-content: space-between;
+  gap: 12px;
 }
 .calendar-month-control {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  grid-template-columns: 44px minmax(0, 1fr) 44px auto;
   align-items: stretch;
-  gap: 6px;
-}
-.calendar-month-control button {
-  padding-inline: 0;
-  font-size: 1.35rem;
+  gap: 4px;
 }
 .calendar-month-control input {
   min-width: 0;
+  font-weight: 600;
+}
+.calendar-month-control button {
+  padding-inline: 8px;
+}
+.calendar-month-control button[aria-label] {
+  font-size: 1.25rem;
+}
+.calendar-month-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 18px;
+  padding: 14px 0;
+  border-block: 1px solid var(--border);
+}
+.calendar-month-summary > div {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+}
+.calendar-month-summary > div + div {
+  border-left: 1px solid var(--border);
+  padding-left: 16px;
+}
+.calendar-month-summary span {
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+.calendar-month-total {
+  font-weight: 650;
+  font-size: clamp(18px, 1.5vw, 24px);
+  line-height: 1.15;
+}
+.calendar-month-total,
+.calendar-day-result,
+.event-timing {
+  font-variant-numeric: tabular-nums;
+}
+.calendar-picker :is(.calendar-month-total, .calendar-day-result).is-positive {
+  color: var(--web-profit);
+}
+.calendar-picker :is(.calendar-month-total, .calendar-day-result).is-negative {
+  color: var(--web-loss);
 }
 .calendar-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 6px;
-  margin: 20px 0 12px;
+  gap: 4px;
+  margin: 12px 0;
+}
+.calendar-weekday {
+  padding: 4px;
   text-align: center;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
 }
-.calendar-grid button {
-  border: 1px solid transparent;
-  border-radius: 7px;
-  background: transparent;
-  padding: 9px 0;
-  cursor: pointer;
-  color: var(--text-primary);
+.calendar-weekday abbr {
+  border: 0;
+  text-decoration: none;
 }
-/* STK-F2-18 (Fase 4) — a grade deixou de ser um seletor de dia e passou a
-   mostrar o que existe em cada dia. O botão precisava de altura para caber
-   número + chips: 9px de padding no grid de 7 colunas de 265px rendia um
-   alvo de 26px, muito abaixo dos 44px do sistema. */
 .calendar-grid button.calendar-day {
-  position: relative;
   display: flex;
   flex-direction: column;
-  align-items: stretch;
-  gap: 4px;
-  min-height: 104px;
-  padding: 10px;
+  align-items: flex-start;
+  min-width: 0;
+  min-height: 74px;
+  padding: 6px;
+  gap: 3px;
+  cursor: pointer;
+  color: var(--text-secondary);
+  background: var(--surface-1);
   border: 1px solid var(--border);
-  background: var(--surface-3);
-  text-align: left;
+  border-radius: 6px;
 }
 .calendar-daynum {
-  font-size: 16px;
-  font-variant-numeric: tabular-nums;
-  /* Dia sem evento recua, mas continua legível: --text-tertiary mede
-     5,26:1 em --surface-3, acima do mínimo de texto. */
-  color: var(--text-secondary);
-}
-.calendar-day-result {
-  position: absolute;
-  inset: 50% 4px auto;
-  transform: translateY(-50%);
-  overflow: hidden;
-  color: var(--text-primary);
-  text-align: center;
+  display: grid;
+  place-items: center;
+  min-width: 24px;
+  height: 24px;
+  font-weight: 600;
   font-size: 15px;
   font-variant-numeric: tabular-nums;
-  font-weight: 700;
-  line-height: 1.2;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.calendar-grid button.calendar-day.is-positive {
-  --calendar-result-color: var(--web-profit);
-}
-.calendar-grid button.calendar-day.is-negative {
-  --calendar-result-color: var(--web-avatar-red);
-}
-.calendar-grid button.calendar-day:is(.is-positive, .is-negative) {
-  background: color-mix(in srgb, var(--calendar-result-color) 15%, var(--surface-3));
-  border-color: color-mix(in srgb, var(--calendar-result-color) 55%, var(--border));
-}
-.calendar-grid button.calendar-day:is(.is-positive, .is-negative):hover {
-  background: color-mix(in srgb, var(--calendar-result-color) 24%, var(--surface-3));
-}
-.calendar-grid button.calendar-day:is(.is-positive, .is-negative) .calendar-day-result {
-  color: var(--calendar-result-color);
-}
-.calendar-grid button.calendar-day .calendar-chips {
-  margin-top: auto;
-}
-.calendar-grid button[aria-pressed='true'] .calendar-daynum {
-  color: var(--text-primary);
-  font-weight: 600;
 }
 .calendar-grid button.has-events {
-  border-color: var(--border-strong);
+  background: var(--surface-3);
+  color: var(--text-primary);
 }
 .calendar-grid button.calendar-day:hover {
-  background: var(--surface-2);
+  border-color: var(--border-strong);
 }
-.calendar-grid button.calendar-today {
-  border-color: var(--focus);
+.calendar-grid .calendar-today .calendar-daynum {
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--bg);
 }
 .calendar-grid button.calendar-day[aria-pressed='true'] {
   border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface-1));
+}
+.calendar-grid button.calendar-day:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.calendar-day-result {
+  display: block;
+  max-width: 100%;
+  text-align: left;
+  font-size: var(--text-xs);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+}
+.calendar-day-preview {
+  display: flex;
+  flex-direction: column;
+  max-width: 100%;
+  text-align: left;
+  font-size: var(--text-xs);
+  line-height: 1.25;
+}
+.calendar-day-preview time {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+.calendar-day-preview > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-secondary);
+}
+.calendar-chips,
+.calendar-legend,
+.calendar-legend span,
+.calendar-count {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
 }
 .calendar-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px;
+  margin-top: auto;
+  gap: 3px 6px;
 }
-.calendar-chip {
-  width: 6px;
-  height: 6px;
-  border-radius: 2px;
-  /* Cancelada é a ausência de sinal, não um sinal: a marca usa a cor de
-     texto terciário porque é a única informação que a linha carrega — e um
-     token de texto como fundo é o defeito que a guarda barra. Ela carrega a
-     INFORMAÇÃO; a forma (6px, dentro de um dia com borda) é que comunica que
-     é uma marca e não um bloco de conteúdo. */
-  background: var(--muted);
-}
-.calendar-chip.chip-open {
-  background: var(--warn);
-}
-.calendar-chip.chip-settled {
-  /* D2: o chip diz "liquidada", não "ganha" — por isso é neutro. */
-  background: var(--surface-3);
-}
-.calendar-chip.chip-cancelled {
-  background: var(--muted);
-}
-.calendar-chip.chip-more {
-  width: auto;
-  padding: 0 3px;
-  border-radius: 3px;
+.calendar-count {
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
   font-size: var(--text-xs);
-  line-height: 10px;
-  color: var(--text-secondary);
-  background: var(--surface-2);
-  border: 1px solid var(--border);
+  color: var(--text-primary);
 }
 .calendar-legend {
-  display: flex;
-  flex-wrap: wrap;
   gap: 12px;
-  margin: 0 0 14px;
+  margin-block: 10px;
   color: var(--text-secondary);
   font-size: var(--text-xs);
 }
 .calendar-legend span {
-  display: inline-flex;
-  align-items: center;
   gap: 5px;
 }
-.calendar-legend i {
-  width: 7px;
-  height: 7px;
-  border-radius: 2px;
-  background: var(--muted);
+.calendar-legend i,
+.calendar-count::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--calendar-mark);
 }
-.calendar-legend i.chip-open {
-  background: var(--warn);
+.calendar-picker .chip-open {
+  --calendar-mark: var(--warn);
 }
-.calendar-legend i.chip-settled {
-  background: var(--surface-3);
+.calendar-picker .chip-settled {
+  --calendar-mark: var(--web-avatar-teal);
 }
-.calendar-weekday abbr {
-  text-decoration: none;
-  border: 0;
-}
-/* Estado de onde se está, não ação: o mesmo peso dos dois lados e o
-   selecionado marcado por superfície + `aria-pressed`. */
-.calendar-tabs .segment-selected {
-  background: var(--surface-3);
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-  font-weight: 600;
-}
-.calendar-weekday {
-  color: var(--text-tertiary);
-  padding: 6px 0;
-  font-size: var(--text-xs);
+.calendar-picker .chip-cancelled {
+  --calendar-mark: var(--web-gray-soft);
 }
 .calendar-tabs {
-  margin-bottom: 20px;
-  flex-wrap: wrap;
+  margin: 14px 0;
+  display: flex;
+  gap: 4px;
+}
+.calendar-tabs .segment-selected {
+  border-color: var(--border-strong);
+  background: var(--surface-3);
 }
 .calendar-summary {
-  color: var(--text-tertiary);
-  margin: 22px 0 12px;
+  margin: 14px 0 4px;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
 }
 .event-card {
   display: grid;
-  grid-template-columns: 82px minmax(0, 1fr) auto;
-  gap: 16px;
-  padding: 22px 0;
+  grid-template-columns: minmax(64px, auto) minmax(0, 1fr);
+  column-gap: 14px;
+  row-gap: 6px;
   border-top: 1px solid var(--border);
-  align-items: start;
+  padding: 14px 0;
 }
 .event-timing {
-  display: grid;
-  gap: 5px;
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
+  grid-row: span 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
 }
 .event-timing strong {
-  color: var(--text-tertiary);
+  color: var(--text-primary);
+  font-size: 17px;
+}
+.event-timing span,
+.event-description small {
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
 }
 .event-description {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.event-description h3 {
+.calendar-agenda .event-description h3 {
   margin: 0;
-  font-size: var(--text-body);
-  color: var(--text-primary);
+  font: 600 1rem/1.3 var(--font-body);
+  text-transform: none;
 }
 .event-description p {
-  margin: 5px 0;
-  color: var(--text-secondary);
-}
-.event-description small {
-  color: var(--text-tertiary);
+  margin: 4px 0;
+  color: var(--text-primary);
 }
 .event-description .button-row {
-  margin-top: 10px;
   flex-wrap: wrap;
-  gap: 5px;
+  margin-top: 6px;
 }
 .event-actions {
-  display: grid;
-  gap: 5px;
+  grid-column: 2;
+  justify-self: start;
+  font-size: var(--text-sm);
 }
 .event-search-panel {
   border: 1px solid var(--text-tertiary);
@@ -4934,41 +4916,34 @@
   }
 }
 @media (max-width: 760px) {
-  .calendar-picker-toolbar {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 8px;
-  }
-  .calendar-picker-toolbar > .form-field {
-    max-width: none;
-  }
-  .calendar-month-summary {
-    text-align: left;
-  }
-  .calendar-grid {
-    gap: 3px;
-  }
-  .calendar-grid button.calendar-day {
-    min-height: 66px;
-    padding: 6px 4px;
-  }
-  .calendar-daynum {
-    font-size: 14px;
-  }
-  .calendar-day-result {
-    font-size: 13px;
-    overflow-wrap: anywhere;
-    white-space: normal;
-  }
-  .event-card {
-    grid-template-columns: 1fr;
-    gap: 10px;
-  }
-  .event-timing,
-  .event-actions {
-    display: flex;
+  .calendar-layout {
     gap: 12px;
   }
+  .calendar-layout > .panel {
+    padding: 12px;
+  }
+  .calendar-grid {
+    gap: 2px;
+  }
+  .calendar-grid button.calendar-day {
+    min-height: 57px;
+    padding: 3px;
+  }
+  .calendar-day-result {
+    font-size: var(--text-xs);
+  }
+  .calendar-day-preview > span {
+    display: none;
+  }
+  .calendar-daynum {
+    min-width: 20px;
+    height: 20px;
+    font-size: 13px;
+  }
+  .calendar-month-summary span {
+    font-size: var(--text-xs);
+  }
+
   .event-search-panel {
     padding: 14px;
   }
@@ -7192,6 +7167,54 @@
   background: var(--web-blue);
   color: var(--web-white);
   font-family: var(--font-display);
+}
+.bot-uptime {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline: 10px;
+  border-inline-start: 1px solid var(--border);
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.bot-uptime-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.bot-uptime i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.bot-uptime[data-online='true'] i {
+  background: var(--web-profit);
+}
+.bot-uptime-duration {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+@media (max-width: 760px) {
+  .bot-uptime {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    border: 0;
+    padding-inline: 0;
+    font-size: var(--text-xs);
+  }
+}
+@media (max-width: 450px) {
+  .bettrack-theme .product-topbar-github:has(.bot-uptime) {
+    gap: 7px;
+    padding-inline: 8px;
+  }
+  .bettrack-theme .product-topbar-github:has(.bot-uptime) .product-topbar-brand-copy small {
+    display: none;
+  }
 }
 .bettrack-theme .product-topbar-signout {
   color: var(--web-text-secondary);

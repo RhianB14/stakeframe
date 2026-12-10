@@ -219,6 +219,11 @@ export const telegramReceiptPageSchema = z.object({
 });
 export type TelegramReceipt = z.infer<typeof telegramReceiptSchema>;
 
+export const polymarketBotUptimeSchema = z.object({
+  status: z.enum(['online', 'offline', 'paused', 'waiting', 'unconfigured']),
+  minutes: z.number().int().nonnegative().nullable(),
+});
+
 export const polymarketPaperStateSchema = z.object({
   revision: z.number().int().nonnegative(),
   saved: z.boolean().optional(),

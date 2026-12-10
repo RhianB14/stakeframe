@@ -525,8 +525,40 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     );
     expect(await service.authenticatePaperExecutor('2'.repeat(64), true)).toBeNull();
     expect(await service.paperExecutorStatus(otherContext.userId)).toBeNull();
+    expect(await service.botUptime(otherContext)).toEqual({
+      status: 'unconfigured',
+      minutes: null,
+    });
     expect(await service.authenticatePaperExecutor(hash, true)).toEqual(context);
     expect((await service.paperExecutorStatus(context.userId))?.lastSeenAt).toBeTruthy();
+    const snapshot = await service.paperState(context);
+    const state = {
+      settings: {},
+      entries: [],
+      startedAt: null,
+      real: { requestedAt: Date.now() - 48 * 3_600_000, entries: [] },
+    };
+    await service.paperState(context, { revision: snapshot.revision, state });
+    await database.pool.query(
+      `update integration.polymarket_paper_executor set online_since=now()-interval '1 day 2 hours 3 minutes'
+       where user_id=$1`,
+      [context.userId],
+    );
+    await service.authenticatePaperExecutor(hash, true);
+    expect(await service.botUptime(context)).toEqual({ status: 'online', minutes: 1563 });
+    await database.pool.query(
+      `update integration.polymarket_paper_executor set last_seen_at=now()-interval '3 minutes'
+       where user_id=$1`,
+      [context.userId],
+    );
+    expect(await service.botUptime(context)).toEqual({ status: 'offline', minutes: null });
+    await service.authenticatePaperExecutor(hash, true);
+    expect(await service.botUptime(context)).toEqual({ status: 'online', minutes: 0 });
+    await service.paperState(context, {
+      revision: snapshot.revision + 1,
+      state: { ...state, real: { requestedAt: null, entries: [] } },
+    });
+    expect(await service.botUptime(context)).toEqual({ status: 'paused', minutes: null });
   });
 
   it('cada conta tem sua própria lista', async () => {
