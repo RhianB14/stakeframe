@@ -1,5 +1,10 @@
+import { calendarRows } from './calendar-data.js';
 import { usePolymarketRealEntries } from './polymarket-real-summary.js';
-import { overviewOpenBets, openPolymarketExposure } from './overview-bankroll.js';
+import {
+  overviewOpenBets,
+  openPolymarketExposure,
+  settledPolymarket,
+} from './overview-bankroll.js';
 import { PolymarketRealSummary } from './polymarket-real-summary.js';
 import { LoadingStatus } from '../components/ui/loading-status.js';
 import { useSavedFilter } from './saved-filter.js';
@@ -18,6 +23,9 @@ import { capturePageView, identifyOwner, setSensitiveSurface } from '../lib/tele
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   workspaceSchema,
+  botPositionHref,
+  positionBalance,
+  positionEntryTime,
   onboardingStatusSchema,
   accountWebSettingsResponseSchema,
   betPageSchema,
@@ -808,7 +816,9 @@ function ProductShell({
   });
   const dashboardToday = saoPauloDate(new Date());
   const dashboardMonth = dashboardToday.slice(0, 7);
-  const botPositions = usePolymarketRealEntries(variant === 'web' && page === 'overview');
+  const botPositions = usePolymarketRealEntries(
+    variant === 'web' && (page === 'overview' || page === 'analytics'),
+  );
   const dashboardBets = useQuery({
     queryKey: ['product', 'overview-open-bets', workspace.version],
     queryFn: ({ signal }) => overviewOpenBets(signal),
@@ -828,9 +838,16 @@ function ProductShell({
     dashboardBets.data && botPositions.data
       ? dashboardBets.data.length + openPolymarketExposure(botPositions.data).count
       : undefined;
-  const dashboardSettledToday = dashboardReport.data?.timeline.find(
-    (bucket) => bucket.date === dashboardToday,
-  )?.metrics.settledBets;
+  const dashboardSettledToday =
+    dashboardReport.data && botPositions.data
+      ? (dashboardReport.data.timeline.find((bucket) => bucket.date === dashboardToday)?.metrics
+          .settledBets ?? 0) + settledPolymarket(botPositions.data, dashboardToday).count
+      : undefined;
+  const dashboardSettledMonth =
+    dashboardReport.data && botPositions.data
+      ? dashboardReport.data.metrics.settledBets +
+        settledPolymarket(botPositions.data, dashboardMonth + '-01', dashboardToday).count
+      : undefined;
   // First login lands on the first-steps flow; the server state decides, and finishing it
   // (or having it already finished) restores the regular overview. A failed lookup never
   // counts as completed — the page itself surfaces the error with a retry affordance.
@@ -1017,11 +1034,11 @@ function ProductShell({
                   : page === 'hedge' && variant === 'web'
                     ? `STEP ${flowStep + 1} OF 3 · ${['WHERE WE START', 'THE OTHER ODDS', 'THE DECISION'][flowStep] ?? 'WHERE WE START'}`
                     : page === 'analytics' && variant === 'web'
-                      ? `${dashboardReport.data?.metrics.settledBets ?? '—'} SETTLED BETS · SINCE ${formatDisplayDate(dashboardReport.data?.timeline.find((bucket) => bucket.metrics.settledBets > 0)?.date ?? dashboardToday, { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase()}`
+                      ? `${dashboardSettledMonth ?? '—'} LIQUIDADAS NO MÊS · BANCA GERAL E POLYMARKET`
                       : page === 'settings' && variant === 'web'
                         ? 'HOW THE APP BEHAVES WITH YOU'
                         : page === 'overview' && variant === 'web'
-                          ? `TODAY · ${dashboardOpenCount ?? '—'} OPEN · ${dashboardSettledToday === undefined ? 'LOADING RESULTS' : dashboardSettledToday === 0 ? 'NONE SETTLED THAT DAY' : `${dashboardSettledToday} SETTLED TODAY`}`
+                          ? `${dashboardOpenCount ?? '—'} EM ABERTO · ${dashboardSettledToday ?? '—'} LIQUIDADAS HOJE`
                           : `STAKEFRAME / ${formatDisplayDate(new Date().toISOString(), { month: 'long', year: 'numeric' })}`}
               </p>
               <h1>
@@ -1615,7 +1632,12 @@ function Overview({
           onSelectDate={setSelectedDate}
         />
       </Suspense>
-      <BetTrackDashboardBottom workspace={workspace} open={open} selectedDate={selectedDate} />
+      <BetTrackDashboardBottom
+        workspace={workspace}
+        open={open}
+        selectedDate={selectedDate}
+        hideAmounts={hideAmounts}
+      />
     </>
   );
 }
@@ -1624,27 +1646,60 @@ function BetTrackDashboardBottom({
   workspace,
   open,
   selectedDate,
+  hideAmounts,
 }: {
   workspace: Workspace;
   open: OpenModal;
   selectedDate: string;
+  hideAmounts: boolean;
 }) {
-  const params = new URLSearchParams({ page: '1', pageSize: '100' }).toString();
-  const query = useQuery({
-    queryKey: ['product', 'bets', workspace.version, params],
-    queryFn: () => request(`/api/v1/bets?${params}`, betPageSchema),
+  const manual = useQuery({
+    queryKey: ['product', 'overview-open-bets', workspace.version],
+    queryFn: ({ signal }) => overviewOpenBets(signal),
   });
-  const rows = query.data?.items ?? [];
-  const openBets = rows.filter((bet) => bet.state === 'open');
-  const todayBets = rows.filter((bet) =>
-    bet.selections.some((selection) => {
-      if (selection.eventAt) return saoPauloDate(new Date(selection.eventAt)) === selectedDate;
-      return selection.dateStatus === 'confirmed' && selection.eventDate === selectedDate;
+  const scheduled = useQuery({
+    queryKey: ['product', 'calendar-month', selectedDate, selectedDate, workspace.version],
+    queryFn: ({ signal }) => calendarRows(selectedDate, selectedDate, 'scheduled', signal),
+  });
+  const bot = usePolymarketRealEntries();
+  const loaded = manual.isSuccess && bot.isSuccess;
+  const openBets = [
+    ...(manual.data ?? []).map((bet) => ({
+      href: '#bets/' + bet.id,
+      at: Date.parse(bet.placedAt),
+      sport:
+        bet.ticketKind === 'simple' ? ticketSportLabel(bet.selections[0]?.sport ?? null) : 'MULTI',
+      label: bet.selections[0]?.selection || bet.reference || 'Aposta sem título',
+      detail: bet.selections[0]?.event || bet.bookmakerId,
+      value: formatDisplayMoney(bet.stake ?? '0'),
+    })),
+    ...(bot.data ?? []).flatMap((row) => {
+      const balance = positionBalance(row);
+      if (row.reason || balance.remaining <= 0) return [];
+      return [
+        {
+          href: botPositionHref(row.orderId),
+          at: positionEntryTime(row),
+          sport: row.displaySport || 'Polymarket',
+          label: row.side,
+          detail: (balance.residual ? 'Saldo residual · ' : 'Bot · ') + row.displayLabel,
+          value: balance.cost.toLocaleString('pt-BR', { style: 'currency', currency: 'USD' }),
+        },
+      ];
     }),
-  );
+  ].sort((a, b) => b.at - a.at);
+  const daySports = new Map<string, string>();
+  for (const item of scheduled.data?.items ?? []) {
+    if (!daySports.has(item.betId)) daySports.set(item.betId, item.selection.sport || 'Outros');
+  }
+  for (const row of bot.data ?? []) {
+    const date = row.timing ? saoPauloDate(new Date(row.timing.startsAt)) : row.eventDate;
+    if (!row.reason && !row.archived && date === selectedDate)
+      daySports.set('pm:' + row.orderId, row.displaySport || 'Outros');
+  }
   const sportCounts = new Map<string, number>();
-  for (const bet of todayBets) {
-    const sport = bet.selections[0]?.sport?.toUpperCase() || 'OTHER';
+  for (const name of daySports.values()) {
+    const sport = name.toUpperCase();
     sportCounts.set(sport, (sportCounts.get(sport) ?? 0) + 1);
   }
   return (
@@ -1653,24 +1708,26 @@ function BetTrackDashboardBottom({
         <header>
           <div>
             <h2>Open bets</h2>
-            <span>{openBets.length} to settle</span>
+            <span>{loaded ? openBets.length + ' em aberto' : '—'}</span>
           </div>
           <a href="#bets">VIEW ALL</a>
         </header>
-        {openBets.length ? (
+        {!loaded ? (
+          <p role="status">
+            {manual.isError || bot.isError
+              ? 'Não foi possível conferir as apostas.'
+              : 'Conferindo apostas…'}
+          </p>
+        ) : openBets.length ? (
           <div className="bettrack-open-bet-list">
             {openBets.slice(0, 5).map((bet) => (
-              <a href={`#bets/${bet.id}`} key={bet.id} className="bettrack-open-bet-row">
-                <strong>
-                  {bet.ticketKind === 'simple'
-                    ? ticketSportLabel(bet.selections[0]?.sport ?? null)
-                    : 'MULTI'}
-                </strong>
+              <a href={bet.href} key={bet.href} className="bettrack-open-bet-row">
+                <strong>{bet.sport}</strong>
                 <span>
-                  <b>{bet.selections[0]?.selection || bet.reference || 'Untitled bet'}</b>
-                  <small>{bet.selections[0]?.event || bet.bookmakerId}</small>
+                  <b>{bet.label}</b>
+                  <small>{bet.detail}</small>
                 </span>
-                <em>{formatDisplayMoney(bet.stake ?? '0')}</em>
+                <em>{hideAmounts ? '••••' : bet.value}</em>
               </a>
             ))}
           </div>
@@ -1693,7 +1750,13 @@ function BetTrackDashboardBottom({
             •••
           </button>
         </header>
-        {sportCounts.size ? (
+        {!scheduled.isSuccess || !bot.isSuccess ? (
+          <p role="status">
+            {scheduled.isError || bot.isError
+              ? 'Programação indisponível.'
+              : 'Conferindo programação…'}
+          </p>
+        ) : sportCounts.size ? (
           <div className="bettrack-breakdown-list">
             {[...sportCounts].map(([sport, count]) => (
               <div key={sport}>

@@ -1,5 +1,10 @@
-import { overviewOpenBets, openPolymarketExposure } from './overview-bankroll.js';
+import {
+  overviewOpenBets,
+  openPolymarketExposure,
+  settledPolymarket,
+} from './overview-bankroll.js';
 import { usePolymarketBuyingPower } from './polymarket-real-summary.js';
+import { calendarPolymarketResults } from './calendar-model.js';
 import { combinedBankrollBRL, displayLocale, formatDisplayMoney } from './preferences.js';
 import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -59,6 +64,14 @@ export function OverviewReport({
   const openBets = betsQuery.data ?? [];
   const { data: polymarket, isSuccess: realLoaded } = usePolymarketBuyingPower();
   const positions = openPolymarketExposure(polymarket?.entries ?? []);
+  const settled = settledPolymarket(polymarket?.entries ?? [], selectedDate);
+  const settledDays = useMemo(
+    () => calendarPolymarketResults(polymarket?.entries ?? [], month).daily,
+    [polymarket, month],
+  );
+  const dailyManual = selectedBucket?.metrics.profit ?? '0.00';
+  const dailyResult = realLoaded ? combinedBankrollBRL(dailyManual, settled.profit) : null;
+  const dailyCount = (selectedBucket?.metrics.settledBets ?? 0) + settled.count;
   const balances = polymarket?.balances;
   const portfolio = !realLoaded ? null : !polymarket ? 0 : (balances?.portfolio ?? null);
   const available = balances ? balances.available : (polymarket?.buyingPower ?? null);
@@ -138,9 +151,12 @@ export function OverviewReport({
   }).format(new Date(`${selectedDate}T12:00:00Z`));
   const rangeProfit = (date: string) => {
     const bucket = bucketsByDate.get(date);
-    return bucket
-      ? dashboardAmount(bucket.metrics.profit, unit?.amount ?? null, 'units', false)
-      : 'no bets';
+    const botDay = settledDays.get(date);
+    if (!realLoaded || !query.isSuccess) return 'Resultado pendente';
+    if (!bucket?.metrics.bets && !botDay) return 'Sem apostas';
+    const manual = bucket?.metrics.profit ?? '0.00';
+    const usd = botDay?.money ?? 0;
+    return combinedAmount(combinedBankrollBRL(manual, usd), manual, usd);
   };
   const moveSelectedDate = (offset: number) => onSelectDate(shiftDate(selectedDate, offset));
 
@@ -160,6 +176,11 @@ export function OverviewReport({
           <div className="overview-timeline-track" />
           {days.map((date, index) => {
             const bucket = bucketsByDate.get(date);
+            const botDay = settledDays.get(date);
+            const dayProfit = combinedBankrollBRL(
+              bucket?.metrics.profit ?? '0.00',
+              botDay?.money ?? 0,
+            );
             const isToday = date === today;
             const isSelected = date === selectedDate;
             return (
@@ -173,9 +194,9 @@ export function OverviewReport({
                 title={`${formatDay(date)} · ${rangeProfit(date)}`}
                 onClick={() => onSelectDate(date)}
               >
-                {bucket && bucket.metrics.bets > 0 ? (
+                {botDay || (bucket && bucket.metrics.bets > 0) ? (
                   <span
-                    className={`overview-day-marker${moneyCents(bucket.metrics.profit) < 0n ? ' is-negative' : ''}`}
+                    className={`overview-day-marker${dayProfit !== null && moneyCents(dayProfit) < 0n ? ' is-negative' : ''}`}
                   />
                 ) : null}
                 {isToday ? <span className="overview-today-marker" /> : null}
@@ -277,7 +298,8 @@ export function OverviewReport({
                 ? '••••'
                 : openBetCount === undefined
                   ? 'Carregando apostas'
-                  : `${openBetCount} ${openBetCount === 1 ? 'aposta aberta' : 'apostas abertas'}`}
+                  : `${openBetCount} ${openBetCount === 1 ? 'aposta aberta' : 'apostas abertas'}` +
+                    (positions.residual ? ` · ${positions.residual} com saldo residual` : '')}
             </span>
             <span>
               {hideAmounts
@@ -310,24 +332,13 @@ export function OverviewReport({
               Settled result for the date selected on the activity timeline.
             </MetricHelp>
           </div>
-          <strong
-            className={`is-${selectedBucket ? signTone(selectedBucket.metrics.profit) : 'neutral'}`}
-          >
-            {dashboardAmount(
-              selectedBucket?.metrics.profit ?? '0.00',
-              unit?.amount ?? null,
-              amountMode,
-              hideAmounts,
-            )}
+          <strong className={`is-${dailyResult !== null ? signTone(dailyResult) : 'neutral'}`}>
+            {combinedAmount(dailyResult, dailyManual, realLoaded ? settled.profit : null)}
           </strong>
           <div className="bettrack-metric-divider" />
           <div className="bettrack-metric-split">
             <span>RESULT FOR THE DAY</span>
-            <span>
-              {selectedBucket?.metrics.settledBets
-                ? `${selectedBucket.metrics.settledBets} SETTLED`
-                : 'NOTHING SETTLED'}
-            </span>
+            <span>{realLoaded && query.isSuccess ? `${dailyCount} liquidadas` : '—'}</span>
           </div>
           <div className="bettrack-metric-bottom">
             <span>NO CAP SET</span>
@@ -340,7 +351,7 @@ export function OverviewReport({
         <section className="panel overview-running-panel">
           <div className="bettrack-running-head">
             <div className="bettrack-running-title">
-              <h2>RUNNING RESULT</h2>
+              <h2>Resultado acumulado · Banca geral</h2>
               <MetricHelp label="What Running result means">
                 The cumulative result of settled bets by event date.
               </MetricHelp>
@@ -441,7 +452,7 @@ export function OverviewReport({
         <aside className="panel overview-insights">
           <div className="section-heading">
             <div className="bettrack-insights-title">
-              <h2>INSIGHTS</h2>
+              <h2>Insights · Banca geral</h2>
             </div>
           </div>
           <div className="bettrack-insight-card">

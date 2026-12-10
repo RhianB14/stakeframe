@@ -21,7 +21,7 @@ it('desconta reservas de compra apenas do saldo disponível e soma todo o caixa 
 
   await expect(
     readTradingBalances(client, { readCollateral, readPositions, readOpenOrders, checkedAt }),
-  ).resolves.toEqual({ checkedAt, available: 71.6, portfolio: 137.5 });
+  ).resolves.toEqual({ checkedAt, available: 71.6, portfolio: 137.5, positionsValue: 37.5 });
   expect(readPositions).toHaveBeenCalledWith(
     client,
     { user: wallet },
@@ -48,7 +48,7 @@ it('distingue uma consulta incompleta de um saldo zero', async () => {
       readOpenOrders: failingOrders,
       checkedAt,
     }),
-  ).resolves.toEqual({ checkedAt, available: null, portfolio: 137.5 });
+  ).resolves.toEqual({ checkedAt, available: null, portfolio: 137.5, positionsValue: 37.5 });
   await expect(
     readTradingBalances(client, {
       readCollateral,
@@ -56,7 +56,7 @@ it('distingue uma consulta incompleta de um saldo zero', async () => {
       readOpenOrders: noOrders,
       checkedAt,
     }),
-  ).resolves.toEqual({ checkedAt, available: 80, portfolio: null });
+  ).resolves.toEqual({ checkedAt, available: 80, portfolio: null, positionsValue: null });
   await expect(
     readTradingBalances(client, {
       readCollateral: async () => ({ balance: 0n, allowances: {} }),
@@ -64,7 +64,7 @@ it('distingue uma consulta incompleta de um saldo zero', async () => {
       readOpenOrders: noOrders,
       checkedAt,
     }),
-  ).resolves.toEqual({ checkedAt, available: 0, portfolio: 0 });
+  ).resolves.toEqual({ checkedAt, available: 0, portfolio: 0, positionsValue: 0 });
 });
 
 it('rejeita posições retornadas para outra carteira', async () => {
@@ -77,5 +77,5 @@ it('rejeita posições retornadas para outra carteira', async () => {
       },
       checkedAt,
     }),
-  ).resolves.toEqual({ checkedAt, available: 80, portfolio: null });
+  ).resolves.toEqual({ checkedAt, available: 80, portfolio: null, positionsValue: null });
 });

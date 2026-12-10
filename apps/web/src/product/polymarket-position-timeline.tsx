@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { RealPosition } from '@stakeframe/shared';
+import { positionCost, positionEntryTime, type RealPosition } from '@stakeframe/shared';
 import { receiptTitle, useBotReceipts } from './polymarket-delivery.js';
 const stamp = new Intl.DateTimeFormat('pt-BR', {
   dateStyle: 'short',
@@ -19,17 +19,19 @@ export function positionEvents(row: RealPosition): PositionEvent[] {
   });
   events.push({
     key: 'buy',
-    at: row.executedAt ?? row.at,
+    at: positionEntryTime(row),
     title:
       row.executedAt !== undefined
         ? 'Compra confirmada'
         : 'Compra confirmada · horário de execução indisponível',
     detail:
-      money.format(row.stake) +
+      money.format(positionCost(row)) +
       ' · ' +
       qty.format(row.shares) +
       ' cotas · Odd ' +
-      qty.format(row.odd),
+      qty.format(row.odd) +
+      ' · Taxa ' +
+      (row.entryFees == null ? 'a conferir' : money.format(row.entryFees)),
   });
   if (row.lastEntryAt !== undefined && row.lastEntryAt > row.at)
     events.push({ key: 'reinforcement', at: row.lastEntryAt, title: 'Último reforço registrado' });
@@ -62,7 +64,12 @@ export function positionEvents(row: RealPosition): PositionEvent[] {
       key: 'sell:' + sale.orderId,
       at: sale.at,
       title: sale.target ? 'Venda automática a 99,9¢' : 'Venda pelo bot',
-      detail: qty.format(sale.shares) + ' cotas · Recebido ' + money.format(sale.received),
+      detail:
+        qty.format(sale.shares) +
+        ' cotas · Recebido ' +
+        money.format(sale.received) +
+        ' · Taxa ' +
+        (sale.fee == null ? 'a conferir' : qty.format(sale.fee) + ' USDC'),
     });
   for (const sale of row.manualSales ?? [])
     events.push({
@@ -72,6 +79,7 @@ export function positionEvents(row: RealPosition): PositionEvent[] {
       detail: [
         sale.shares === undefined ? '' : qty.format(sale.shares) + ' cotas',
         sale.received === undefined ? '' : 'Recebido ' + money.format(sale.received),
+        sale.fee === undefined ? 'Taxa a conferir' : 'Taxa ' + qty.format(sale.fee) + ' USDC',
         sale.transactionHash,
       ]
         .filter(Boolean)

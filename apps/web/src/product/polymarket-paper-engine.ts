@@ -1,4 +1,9 @@
-import type { polymarketTradeFeedSchema, polymarketPaperBooksSchema } from '@stakeframe/shared';
+import type {
+  polymarketTradeFeedSchema,
+  polymarketPaperBooksSchema,
+  RealBankroll,
+  RealPosition,
+} from '@stakeframe/shared';
 import { paperBookFill, paperBookExit, type PaperFee } from './polymarket-paper-fill.js';
 import { recommendationSportOf } from './polymarket-sports.js';
 
@@ -60,13 +65,19 @@ export type Entry = {
   lastEntryAt?: number;
 };
 export type State = {
+  bankroll?: RealBankroll;
   settings: typeof defaults;
   startedAt: number | null;
   entries: Entry[];
   real?: {
     checkedAt?: number;
     buyingPower?: number;
-    balances?: { checkedAt: number; available: number | null; portfolio: number | null };
+    balances?: {
+      checkedAt: number;
+      available: number | null;
+      portfolio: number | null;
+      positionsValue?: number | null;
+    };
     rejected?: Entry[];
     blockedSignals?: Entry[];
     annotations?: Record<
@@ -82,13 +93,15 @@ export type State = {
       signalOdd?: number;
       signalAt?: number;
       executedAt?: number;
+      confirmedAt?: number;
+      sales?: RealPosition['sales'];
       received?: number;
       marketResolvedAt?: number;
       resolvedLoss?: true;
       closeReason?: 'auto-sell-999';
       targetSale?: { at: number; orderId: string; shares: number; received: number };
       closeOrderId?: string;
-      manualSales?: { transactionHash: string; at: number }[];
+      manualSales?: RealPosition['manualSales'];
       redemptionTx?: string;
     })[];
   };

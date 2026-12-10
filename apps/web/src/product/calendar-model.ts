@@ -1,10 +1,16 @@
-import { saoPauloDate, type CalendarItem, type RealPosition } from '@stakeframe/shared';
+import {
+  positionRealizations,
+  saoPauloDate,
+  type CalendarItem,
+  type RealPosition,
+} from '@stakeframe/shared';
 
 export type AgendaItem = Pick<
   CalendarItem,
   'betId' | 'betState' | 'bookmaker' | 'betReference' | 'scheduleStatus'
 > & {
   orderId?: string;
+  residual?: boolean;
   pnl?: number;
   units?: number | null;
   selection: Pick<
@@ -24,15 +30,16 @@ export function calendarPolymarketResults(rows: RealPosition[], month: string) {
   const daily = new Map<string, { money: number; units: number | null }>();
   let total = 0;
   for (const row of rows) {
-    if (row.reason || row.pnl === undefined || row.settledAt === undefined) continue;
-    const date = saoPauloDate(new Date(row.settledAt));
-
-    const day = daily.get(date) ?? { money: 0, units: 0 };
-    const units = positionUnits(row);
-    day.money += row.pnl;
-    day.units = day.units === null || units === null ? null : day.units + units;
-    daily.set(date, day);
-    if (date.startsWith(month)) total += row.pnl;
+    for (const movement of positionRealizations(row)) {
+      if (movement.at === undefined) continue;
+      const date = saoPauloDate(new Date(movement.at));
+      const day = daily.get(date) ?? { money: 0, units: 0 };
+      const units = positionUnits({ ...row, pnl: movement.pnl });
+      day.money += movement.pnl;
+      day.units = day.units === null || units === null ? null : day.units + units;
+      daily.set(date, day);
+      if (date.startsWith(month)) total += movement.pnl;
+    }
   }
   return { daily, total };
 }

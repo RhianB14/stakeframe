@@ -47,6 +47,32 @@ async function* pages<T>(...items: T[][]) {
   for (const rows of items) yield { items: rows };
 }
 
+const soldOut = {
+  wallet,
+  assetId: '42',
+  currentSize: '0',
+  status: 'CLOSED',
+  redeemable: false,
+  lastEventAt: at + 1000,
+};
+
+it('keeps a residual when a closed position still holds shares or the position is missing', async () => {
+  const rows = [entry('one', 10.006)];
+  const api = {
+    listActivity: () => pages([sale('e', 10, 9.99)]),
+    listPositions: vi
+      .fn()
+      .mockReturnValueOnce(pages([]))
+      .mockReturnValueOnce(pages([{ ...soldOut, currentSize: '0.006', redeemable: true }]))
+      .mockReturnValueOnce(pages([{ ...soldOut, lastEventAt: at + 4000 }])),
+  };
+  for (let i = 0; i < 3; i++) {
+    await reconcileManualSales(client, rows, new Set(), [], api);
+    expect(rows[0]?.pnl).toBeUndefined();
+    expect(rows[0]?.exit?.proceeds).toBe(9.99);
+  }
+});
+
 it('splits confirmed proceeds by FIFO across entries and closes the rounded remainder only with wallet evidence', async () => {
   const entries = [entry('second', 10.612412, at + 10), entry('first', 11.02)];
   const withdrawal = sale('a', 21.63, 21.60729);
@@ -55,7 +81,7 @@ it('splits confirmed proceeds by FIFO across entries and closes the rounded rema
     listPositions: vi
       .fn()
       .mockReturnValueOnce(pages([{ assetId: '42', currentSize: '2' }]))
-      .mockReturnValueOnce(pages([])),
+      .mockReturnValueOnce(pages([soldOut])),
   };
 
   await reconcileManualSales(client, entries, new Set(), [], api);
@@ -83,6 +109,16 @@ it('splits confirmed proceeds by FIFO across entries and closes the rounded rema
       message.text.includes('Cashout manual'),
     ),
   ).toHaveLength(2);
+});
+
+it('counts a duplicated wallet page once and deducts purchase costs on a manual exit', async () => {
+  const rows = [{ ...entry('one', 10), entryFees: 0.15 }];
+  const first = sale('a', 5, 3);
+  const api = { listActivity: () => pages([first], [first, sale('b', 5, 4)]) };
+  await reconcileManualSales(client, rows, new Set(), [], api);
+  expect(rows[0]?.manualSales).toHaveLength(2);
+  expect(rows[0]?.received).toBe(7);
+  expect(rows[0]?.pnl).toBeCloseTo(1.85);
 });
 
 it('preserves an open remainder, ignores bot sales and only reconciles another confirmed manual transaction once', async () => {
@@ -126,7 +162,7 @@ it('reconciles immediately after order recovery while paused and before redempti
     reconcileManualSales: (entries: Entry[]) =>
       reconcileManualSales(client, entries, new Set(), [], {
         listActivity: () => pages([sale('d', 12.43, 12.41695)]),
-        listPositions: () => pages([]),
+        listPositions: () => pages([soldOut]),
       }),
     redeem: vi.fn((entries: Entry[]) => expect(entries[0]?.received).toBe(12.41695)),
   };

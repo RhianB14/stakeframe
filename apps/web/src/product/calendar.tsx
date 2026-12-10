@@ -2,7 +2,8 @@ import { useId, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   botPositionHref,
-  calendarPageSchema,
+  positionBalance,
+  positionRealized,
   roundedDivide,
   saoPauloDate,
   type Workspace,
@@ -11,7 +12,7 @@ import { LoadingStatus } from '../components/ui/loading-status.js';
 import { PolymarketRealSummary, usePolymarketRealEntries } from './polymarket-real-summary.js';
 import { useSavedFilter } from './saved-filter.js';
 import { formatDisplayMoney } from './preferences.js';
-import { request } from './api.js';
+import { calendarRows } from './calendar-data.js';
 import type { OpenModal } from './ProductApp.js';
 import {
   calendarDates,
@@ -56,25 +57,6 @@ function timeValue(instant: string | null) {
       }).format(new Date(instant))
     : '';
 }
-async function calendarRows(from: string, to: string, view: string, signal: AbortSignal) {
-  const size = 100;
-  const load = (page: number) =>
-    request(
-      `/api/v1/calendar?from=${from}&to=${to}&view=${view}&page=${page}&pageSize=${size}`,
-      calendarPageSchema,
-      { signal },
-    );
-  const first = await load(1);
-  const items = [...first.items];
-  // Fetch whole fixtures before filtering or paginating so a game never spans two pages.
-  for (let page = 2; items.length < first.total; page++) {
-    const next = await load(page);
-    if (!next.items.length) break;
-    items.push(...next.items);
-  }
-  return { ...first, items };
-}
-
 function agendaOrder(a: AgendaItem, b: AgendaItem) {
   const date = (a.selection.eventDate ?? '9999-12-31').localeCompare(
     b.selection.eventDate ?? '9999-12-31',
@@ -230,7 +212,17 @@ function Game({
         {expanded &&
           items.map(
             (
-              { selection, orderId, betId, bookmaker, betReference, betState, pnl, units: result },
+              {
+                selection,
+                orderId,
+                betId,
+                bookmaker,
+                betReference,
+                betState,
+                residual,
+                pnl,
+                units: result,
+              },
               index,
             ) => (
               <div className="sf-leg" key={selection.id}>
@@ -248,6 +240,7 @@ function Game({
                 </div>
                 {pnl !== undefined ? (
                   <span className={'sf-net ' + tone(pnl)}>
+                    {betState === 'open' && (residual ? 'Saldo residual · ' : 'Parcial · ')}
                     {showUnits && result != null ? unitLabel(result) : calendarUsd.format(pnl)}
                   </span>
                 ) : (
@@ -258,7 +251,9 @@ function Game({
                     }
                   >
                     {betState === 'open'
-                      ? 'Em aberto'
+                      ? residual
+                        ? 'Saldo residual'
+                        : 'Em aberto'
                       : betState === 'settled'
                         ? 'Liquidada'
                         : 'Cancelada'}
@@ -330,27 +325,31 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
     () =>
       (botQuery.data ?? [])
         .filter((row) => !row.archived && !row.reason)
-        .map((row) => ({
-          betId: row.orderId,
-          orderId: row.orderId,
-          betState: row.pnl === undefined ? 'open' : 'settled',
-          bookmaker: 'Polymarket',
-          betReference: row.trader,
-          scheduleStatus: 'scheduled',
-          ...(row.pnl !== undefined ? { pnl: row.pnl, units: positionUnits(row) } : {}),
-          selection: {
-            id: 'polymarket:' + row.orderId,
-            event: row.displayLabel,
-            sport: row.displaySport || null,
-            eventDate: row.timing
-              ? saoPauloDate(new Date(row.timing.startsAt))
-              : (row.eventDate ?? null),
-            eventAt: row.timing?.startsAt ?? null,
-            dateStatus: row.timing || row.eventDate ? 'confirmed' : 'pending',
-            market: row.market,
-            selection: row.side,
-          },
-        })),
+        .map((row) => {
+          const pnl = positionRealized(row);
+          return {
+            betId: row.orderId,
+            orderId: row.orderId,
+            betState: row.pnl === undefined ? 'open' : 'settled',
+            residual: positionBalance(row).residual,
+            bookmaker: 'Polymarket',
+            betReference: row.trader,
+            scheduleStatus: 'scheduled',
+            ...(pnl !== undefined ? { pnl, units: positionUnits({ ...row, pnl }) } : {}),
+            selection: {
+              id: 'polymarket:' + row.orderId,
+              event: row.displayLabel,
+              sport: row.displaySport || null,
+              eventDate: row.timing
+                ? saoPauloDate(new Date(row.timing.startsAt))
+                : (row.eventDate ?? null),
+              eventAt: row.timing?.startsAt ?? null,
+              dateStatus: row.timing || row.eventDate ? 'confirmed' : 'pending',
+              market: row.market,
+              selection: row.side,
+            },
+          };
+        }),
     [botQuery.data],
   );
   const byDay = useMemo(() => {
@@ -803,9 +802,9 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
             <details>
               <summary>Como calculamos</summary>
               <p>
-                Os jogos aparecem no dia do evento. O resultado líquido inclui todas as liquidações
-                do dia, mesmo ao filtrar a agenda. Uma aposta com várias seleções conta uma vez por
-                dia.
+                Os jogos aparecem no dia do evento. O resultado líquido inclui as vendas parciais e
+                as liquidações de cada dia, mesmo ao filtrar a agenda. Uma aposta com várias
+                seleções conta uma vez por dia.
               </p>
               <p>
                 Em unidades, somamos o resultado da banca geral em U e o lucro ou prejuízo de cada

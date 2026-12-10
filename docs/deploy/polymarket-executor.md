@@ -44,7 +44,7 @@ desatualizadas.
 ## Execução real
 
 A unidade padrão inicia em simulação. Para instalar o modo real, copie
-`polymarket-executor-{runtime,bankroll,copy,orders,wallet,redemption,manual-sales}.mjs` de `apps/api/src` para o
+`polymarket-executor-{runtime,bankroll,copy,costs,orders,wallet,redemption,manual-sales}.mjs` de `apps/api/src` para o
 bundle e inclua as dependências de runtime do SDK e do assinador.
 
 Monte o arquivo privado `trading-wallet` no diretório de credenciais do
@@ -71,6 +71,22 @@ preservar o histórico sem registrar novamente a mesma movimentação.
 
 O modo real registra compras e vendas depois da confirmação de liquidação.
 A venda segue a saída total do tipster, respeitando o preço mínimo configurado.
+
+## Conciliação de custos
+
+Publique a API e o contrato atualizado antes de instalar o executor. Os campos
+novos no estado são opcionais. A atualização do executor deve incluir o módulo
+de custos, a leitura de posições, as vendas manuais e a conciliação de resgates.
+O histórico é conferido em janelas diárias. Cada compra usa o débito da
+carteira menos o valor executado. Em vendas, a taxa corresponde ao valor bruto
+das cotas vendidas menos o crédito líquido. Créditos já líquidos entram uma
+única vez no resultado. Operações ambíguas permanecem pendentes.
+
+Confira se o caixa coincide com a banca inicial mais depósitos, menos saques
+e compras, mais vendas e resgates. Compare o mesmo instante e a mesma carteira.
+O disponível para negociação pode excluir reservas. Cada venda realiza apenas
+o custo proporcional das cotas vendidas. O crédito final liquida o restante.
+Uma fração ainda em carteira continua disponível para conciliação posterior.
 
 ## Resgate de posições vencedoras
 
