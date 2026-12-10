@@ -6,7 +6,7 @@ import { expect, it } from 'vitest';
 
 // Run the deployed entry point with an isolated engine, wallet and HTTP transport.
 // Nothing from the real trading runtime or the local credentials is loaded.
-function cycle(failingBatch = 0) {
+function cycle(failingBatch = 0, includeRejected = false) {
   const dir = mkdtempSync(join(tmpdir(), 'stakeframe-books-'));
   try {
     copyFileSync('scripts/deployment/polymarket-paper-executor.mjs', join(dir, 'executor.mjs'));
@@ -31,6 +31,7 @@ function cycle(failingBatch = 0) {
         const quoted = trades.filter(t => books.has(t.tokenId));
         console.log('RESULT', JSON.stringify({
           trades: trades.length, quoted: quoted.length, books: books.size,
+          signalIds: trades.filter(t => t.id).map(t => t.id),
           first: books.has(state.real.entries[0].token), last: books.has(state.real.entries.at(-1).token),
           resolutions: resolutions.size, ...globalThis.calls,
         }));
@@ -44,16 +45,23 @@ function cycle(failingBatch = 0) {
       const tokens = Array.from({length: 212}, (_, i) => String(10n ** 77n + BigInt(i)));
       const wallet = '0x' + '1'.repeat(40);
       const entries = tokens.map(token => ({ token, wallet }));
+      const rejected = ${includeRejected} ? [{id: 'old', token: '42', wallet}] : [];
+      const signals = ${includeRejected} ? [
+        {id: 'old', tokenId: '42', wallet, timestamp: 1},
+        {id: 'stale', tokenId: '42', wallet, timestamp: 2},
+        {id: 'fresh', tokenId: '42', wallet, timestamp: Date.now()/1000 + 1},
+        {id: 'other', tokenId: '42', wallet: '0x' + '2'.repeat(40), timestamp: 2},
+      ] : [];
       const calls = globalThis.calls = { groups: [], sizes: [], settlementGroups: [] };
       globalThis.fetch = async (url, init) => {
         const path = new URL(url).pathname.split('/').at(-1);
         const body = init.body && JSON.parse(init.body);
         const ok = value => ({ok: true, json: async () => value});
         if (path === 'paper-state') return ok(init.method === 'PUT' ? {saved:true} : {
-          executor: true, state: {settings: {stake: 5}, startedAt: null, entries: [], real: {requestedAt: 1, entries}}
+          executor: true, state: {settings: {stake: 5}, startedAt: null, entries: [], real: {requestedAt: 1, entries, rejected}}
         });
         if (path === 'favorites') return ok({favorites: [{proxyWallet:wallet}]});
-        if (path === 'feed') return ok({trades: tokens.map(tokenId => ({tokenId, wallet}))});
+        if (path === 'feed') return ok({trades: [...tokens.map(tokenId => ({tokenId, wallet})), ...signals]});
         if (path === 'positions') return ok({positions: []});
         if (path === 'paper-books' || path === 'paper-resolutions') {
           calls.sizes.push(Buffer.byteLength(init.body));
@@ -98,6 +106,10 @@ it('deduplicates 212 overlapping buy and exit tokens within the 16 KiB API limit
     resolutions: 212,
   });
   expect(Math.max(...result.sizes)).toBeLessThan(16_384);
+});
+
+it('allows fresh follow-ups without replaying rejected trades or stale follow-ups on restart', () => {
+  expect(cycle(0, true).signalIds).toEqual(['fresh', 'other']);
 });
 
 it('preserves both healthy batches and defers only signals from the failed batch', () => {

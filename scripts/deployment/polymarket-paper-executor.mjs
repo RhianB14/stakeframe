@@ -11,6 +11,7 @@ const base = 'https://stakeframe.com.br/api/v1/polymarket';
 const tokenPattern = /^(?:\d{1,78}|0x[0-9a-f]{1,64})$/i;
 const walletPattern = /^0x[0-9a-f]{40}$/i;
 const controller = new AbortController();
+const executorStartedAt = Date.now();
 const interval = 8000;
 const balanceRefreshInterval = 16_000;
 const credential = process.env.CREDENTIALS_DIRECTORY;
@@ -216,7 +217,23 @@ async function tick(token) {
         };
         const monitoring = current.startedAt === null && realState.requestedAt !== null;
         const watched = monitoring ? eligiblePaperTrades(copyState, feedTrades, traders) : [];
-        const eligible = allowBuy ? watched : [];
+        // A previously rejected trade must not create a simulated position that
+        // shadows a different, newer signal from the same trader on that token.
+        const rejected = realState.rejected ?? [];
+        const rejectedIds = new Set(rejected.map((row) => row.id));
+        const rejectedSelections = new Set(
+          rejected.map((row) => row.wallet.toLowerCase() + ':' + row.token),
+        );
+        const eligible = allowBuy
+          ? watched.filter((trade) => {
+              if (rejectedIds.has(trade.id)) return false;
+              // Do not catch up on old follow-ups when the service restarts.
+              const selection = trade.wallet.toLowerCase() + ':' + trade.tokenId;
+              return (
+                !rejectedSelections.has(selection) || trade.timestamp * 1000 >= executorStartedAt
+              );
+            })
+          : [];
         if (monitoring && !allowBuy && watched.length) {
           const reason = realState.closedOnly
             ? 'Conta em modo somente encerramento.'
