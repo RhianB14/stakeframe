@@ -1,7 +1,7 @@
 """Native forwarding from three approved Telegram sources to a private group."""
 import argparse
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from getpass import getpass
 import json
 import os
@@ -10,7 +10,7 @@ import re
 import secrets
 import sqlite3
 
-from market_client import MarketClient
+from market_client import LocalMarketClient, MarketClient
 from signal_preview import SignalPreview
 
 SOURCE_NAMES = ("Pomet Chasing", "BOT DO FM", "Pomet Consensus")
@@ -197,6 +197,18 @@ async def review_protected(client, preview, sources, destination, errors, market
             await record_preview(preview, source, message, market_client)
 
 
+async def replay_cutover(client, sources, since, receive_message):
+    for source, entity in sources.items():
+        batch = []
+        async for message in client.iter_messages(entity, limit=50):
+            if message.date < since:
+                break
+            if getattr(message, "message", None) is not None:
+                batch.append(message)
+        for message in reversed(batch):
+            await receive_message(source, message)
+
+
 async def main(args):
     from telethon import TelegramClient, errors, events
     from telethon.tl.functions.messages import ForwardMessagesRequest
@@ -225,17 +237,21 @@ async def main(args):
             await authorize(client, errors)
             dialogs = [dialog for dialog in await client.get_dialogs()
                        if dialog.is_group or dialog.is_channel]
-            sources = {}
-            for name in SOURCE_NAMES:
-                title = input(f"Nome do canal ou grupo para {name} [{name}]: ").strip() or name
-                sources[name] = matches(dialogs, title).id
-            destination_name = input("Nome exato do grupo privado de destino: ").strip()
-            destination = matches(dialogs, destination_name)
-            config = {"sources": sources, "destination": destination.id}
+            if args.use_saved_routes:
+                config = json.loads(config_file.read_text(encoding="utf-8"))
+            else:
+                sources = {}
+                for name in SOURCE_NAMES:
+                    title = input(f"Nome do canal ou grupo para {name} [{name}]: ").strip() or name
+                    sources[name] = matches(dialogs, title).id
+                destination_name = input("Nome exato do grupo privado de destino: ").strip()
+                destination = matches(dialogs, destination_name)
+                config = {"sources": sources, "destination": destination.id}
             resolve_routes(dialogs, config)
             if not credential_file.exists():
                 write_config(credential_file, {"api_id": api_id, "api_hash": api_hash})
-            write_config(config_file, config)
+            if not args.use_saved_routes:
+                write_config(config_file, config)
             print("ROTAS_CONFIGURADAS", flush=True)
             return
 
@@ -253,30 +269,44 @@ async def main(args):
         outbox = Outbox(directory / "outbox.sqlite")
         wake = asyncio.Event()
         started_at = datetime.now(timezone.utc).replace(microsecond=0)
+        cutover_path = directory / "cutover.json"
+        recover = cutover_path.is_file()
+        if recover:
+            timestamp = json.loads(cutover_path.read_text(encoding="utf-8"))["since"]
+            requested = datetime.fromtimestamp(timestamp, timezone.utc)
+            started_at = max(started_at - timedelta(minutes=5), min(started_at, requested))
         preview = None
         market_client = None
         if args.preview:
             resolver_config = directory / "resolver.json"
-            if resolver_config.is_file():
+            if args.resolve_local:
+                market_client = LocalMarketClient()
+            elif resolver_config.is_file():
                 try:
                     market_client = MarketClient(resolver_config)
                 except (OSError, ValueError, KeyError, TypeError):
                     print("OBSERVADOR_DE_MERCADO_INDISPONIVEL", flush=True)
             try:
-                preview = SignalPreview(directory, outbox.connection, {peer: name for name, peer in config["sources"].items()})
+                preview = SignalPreview(
+                    directory, outbox.connection, {peer: name for name, peer in config["sources"].items()},
+                    args.preview_path,
+                )
             except (OSError, sqlite3.Error):
                 print("PREVIA_INDISPONIVEL", flush=True)
 
-        async def receive(event):
-            if event.chat_id not in sources or event.message.date < started_at:
+        async def receive_message(source, message):
+            if source not in sources or message.date < started_at:
                 return
             if live:
-                outbox.add(event.chat_id, event.message.id, destination.id)
+                outbox.add(source, message.id, destination.id)
                 wake.set()
             else:
                 print("MENSAGEM_NOVA_SIMULADA", flush=True)
             if preview is not None:
-                await record_preview(preview, event.chat_id, event.message, market_client)
+                await record_preview(preview, source, message, market_client)
+
+        async def receive(event):
+            await receive_message(event.chat_id, event.message)
 
         async def check_destination():
             entity = await client.get_entity(destination.input_entity)
@@ -289,6 +319,10 @@ async def main(args):
         )) if live else None
         print("ENCAMINHAMENTO_ATIVO" if live else "MODO_SIMULADO", flush=True)
         try:
+            if recover:
+                await replay_cutover(client, sources, started_at, receive_message)
+                cutover_path.unlink()
+                print("TRANSICAO_TELEGRAM_CONCILIADA", flush=True)
             if preview is not None:
                 await review_protected(client, preview, sources, destination.id, errors, market_client)
                 print("PREVIA_LOCAL_ATIVA", flush=True)
@@ -317,9 +351,16 @@ def cli():
     parser.add_argument("--state-dir", type=Path, default=DEFAULT_STATE)
     parser.add_argument("--send", action="store_true", help="Encaminha mensagens no modo run.")
     parser.add_argument("--preview", action="store_true", help="Mostra os campos identificados numa prévia local.")
+    parser.add_argument("--resolve-local", action="store_true", help="Consulta o catálogo público diretamente.")
+    parser.add_argument("--preview-path", type=Path, help="Arquivo para exportar a prévia.")
+    parser.add_argument("--use-saved-routes", action="store_true", help="Valida as rotas pré-configuradas na autorização.")
     args = parser.parse_args()
     if args.mode != "run" and (args.send or args.preview):
         parser.error("--send e --preview são exclusivos do modo run")
+    if (args.resolve_local or args.preview_path) and not args.preview:
+        parser.error("--resolve-local e --preview-path exigem --preview")
+    if args.use_saved_routes and args.mode != "setup":
+        parser.error("--use-saved-routes é exclusivo do modo setup")
     try:
         asyncio.run(main(args))
     except KeyboardInterrupt:

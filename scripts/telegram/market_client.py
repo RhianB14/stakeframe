@@ -6,7 +6,7 @@ import re
 import subprocess
 from urllib.parse import urlsplit
 
-from market_resolution import LINK
+from market_resolution import LINK, resolve
 
 
 def market_paths(message):
@@ -26,6 +26,11 @@ def market_paths(message):
         if url.scheme == "https" and url.netloc.lower() in {"polymarket.com", "www.polymarket.com"} and LINK.fullmatch(url.path):
             paths.add(url.path.rstrip("/"))
     return sorted(paths)
+
+
+class LocalMarketClient:
+    async def resolve(self, message, selection):
+        return await asyncio.to_thread(resolve, market_paths(message), selection)
 
 
 class MarketClient:

@@ -83,3 +83,28 @@ A prévia sinaliza seleção ambígua, mercado fechado e cotação pendente. Os
 tipos reconhecidos incluem total de gols com linha exata, vencedor de partida
 ou mapa e dupla chance em mercados de três resultados confirmados. A
 identificação usa consultas GET e apresenta o resultado para conferência.
+
+## Sessão independente na VPS
+
+A unidade `scripts/deployment/stakeframe-telegram-signals.service` usa uma conta
+de serviço dedicada, um diretório de sessão privado e o catálogo público da
+Polymarket. O pacote de dependências deve corresponder à versão de Telethon dos
+requisitos. Em uma implantação com dependências empacotadas, a unidade usa
+o diretório `vendor` dentro do aplicativo.
+
+Prepare o arquivo `routes.json` no diretório privado da conta de serviço com as
+três origens e o grupo de destino já aprovados. Execute `setup` com
+`--use-saved-routes` e o diretório de estado dessa conta. Digite API ID, hash,
+telefone e o código do Telegram num terminal interativo privado. A autorização
+cria uma sessão nova na VPS.
+
+Valide as três rotas com `check` antes da troca. Pare a instância anterior,
+preserve o SQLite do encaminhador e inicialize a unidade na VPS. O arquivo
+`cutover.json` recebe o instante exato da transição no campo `since` em segundos
+Unix. A retomada examina somente a janela da troca e usa a fila existente para
+evitar reenvios. A unidade mantém a consulta de mercados e exporta a prévia
+para o diretório próprio.
+
+Se a prévia precisar aparecer no computador do operador, `preview_sync.py` usa
+uma identidade SSH separada cujo comando obrigatório somente lê a prévia
+exportada. O catálogo e a sessão do Telegram são usados na própria VPS.

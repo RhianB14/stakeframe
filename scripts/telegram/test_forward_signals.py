@@ -1,10 +1,11 @@
 import asyncio
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
 
-from forward_signals import Outbox, SOURCE_NAMES, matches, resolve_routes, forward_pending
+from forward_signals import Outbox, SOURCE_NAMES, matches, resolve_routes, forward_pending, replay_cutover
 
 
 def chat(peer, name, *, public=False, managed=False):
@@ -65,6 +66,30 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(queue.pending(-1009), [])
             finally:
                 queue.close()
+
+    async def test_cutover_replays_only_recent_messages_in_source_order(self):
+        now = datetime(2026, 12, 11, 15, 30, tzinfo=timezone.utc)
+        published = [
+            SimpleNamespace(id=5, date=now, message="último"),
+            SimpleNamespace(id=4, date=now - timedelta(seconds=1), message="anterior"),
+            SimpleNamespace(id=3, date=now - timedelta(seconds=8), message="fora da janela"),
+        ]
+        seen = []
+
+        class Telegram:
+            async def iter_messages(self, entity, *, limit):
+                self.entity = entity
+                self.limit = limit
+                for message in published:
+                    yield message
+
+        async def receive(source, message):
+            seen.append((source, message.id))
+
+        client = Telegram()
+        await replay_cutover(client, {-1001: "origem configurada"}, now - timedelta(seconds=3), receive)
+        self.assertEqual((client.entity, client.limit), ("origem configurada", 50))
+        self.assertEqual(seen, [(-1001, 4), (-1001, 5)])
 
     async def test_respects_protected_messages_and_never_sends_removed_sources(self):
         with tempfile.TemporaryDirectory() as directory:

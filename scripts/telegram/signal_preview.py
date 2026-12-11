@@ -41,10 +41,11 @@ def signal_fields(text, origin):
 
 
 class SignalPreview:
-    def __init__(self, directory, connection, sources):
+    def __init__(self, directory, connection, sources, export_path=None):
         self.connection = connection
         self.sources = sources
-        self.path = Path(directory) / "sinais-telegram.html"
+        self.path = export_path or Path(directory) / "sinais-telegram.html"
+        self.exported = export_path is not None
         with self.connection:
             self.connection.execute(
                 """create table if not exists signal_preview (
@@ -169,4 +170,6 @@ tr:last-child td {{border-bottom:0}} a {{color:#c9f267}} h2 {{font-size:1.05rem}
 </main></body></html>"""
         temp = self.path.with_suffix(".tmp")
         temp.write_text(document, encoding="utf-8")
+        if self.exported:
+            temp.chmod(0o640)
         temp.replace(self.path)

@@ -3,8 +3,10 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from forward_signals import Outbox, review_protected
+from preview_sync import publish_preview
 from signal_preview import SignalPreview, signal_fields
 
 
@@ -53,6 +55,21 @@ class SignalPreviewTests(unittest.IsolatedAsyncioTestCase):
             signal_fields(base + "Odd Polymarket: 1.64", "Pomet Chasing")[3:],
             ("1.64", "Campos reconhecidos"),
         )
+
+    def test_sync_replaces_the_local_preview_only_with_a_complete_dashboard(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "preview.html"
+            target.write_text("anterior", encoding="utf-8")
+            command = ["ssh", "observer"]
+            with patch("preview_sync.subprocess.run", return_value=SimpleNamespace(stdout="erro remoto")):
+                with self.assertRaises(ValueError):
+                    publish_preview(command, target)
+            self.assertEqual(target.read_text(encoding="utf-8"), "anterior")
+
+            html = "<!doctype html><title>Sinais do Telegram · StakeFrame</title><p>Mercado identificado</p>"
+            with patch("preview_sync.subprocess.run", return_value=SimpleNamespace(stdout=html)):
+                publish_preview(command, target)
+            self.assertEqual(target.read_text(encoding="utf-8"), html)
 
     async def test_reads_only_detected_protected_messages_and_builds_a_safe_preview(self):
         with tempfile.TemporaryDirectory() as directory:
