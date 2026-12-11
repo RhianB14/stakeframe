@@ -11,6 +11,7 @@ import {
 } from './polymarket-executor-costs.mjs';
 import { reconcileManualSales } from './polymarket-executor-manual-sales.mjs';
 import { redeemWinningEntries } from './polymarket-executor-redemption.mjs';
+import { createLossSweep } from './polymarket-executor-loss-cleanup.mjs';
 import { listMarketOrderAttempts, recordSaleRecovery } from './polymarket-executor-orders.mjs';
 import {
   executeCopyIntent,
@@ -99,6 +100,7 @@ export async function createTradingExecutor(credentialFile, journal) {
   let orderAttempts = [];
   const saleChecks = new Map();
   const firstEligible = new Map();
+  const sweepLosses = createLossSweep(join(dirname(credentialFile), 'loss-cleanup'), journal);
   const redemptionLogAt = new Map();
   function observeRedemption(code) {
     const now = Date.now();
@@ -132,7 +134,7 @@ export async function createTradingExecutor(credentialFile, journal) {
     confirmResolvedLosses: (assets) => confirmResolvedLosses(client, assets),
     async redeem(entries, pendingSales) {
       const now = Date.now();
-      if (now < nextRedemptionCheck || !entries.some((entry) => entry.pnl === undefined)) return;
+      if (now < nextRedemptionCheck) return;
       nextRedemptionCheck = now + 20_000;
       if (!redemptionClient) {
         try {
@@ -161,13 +163,23 @@ export async function createTradingExecutor(credentialFile, journal) {
           observeRedemption('RESGATE_CREDENCIAL_RELAYER_INDISPONIVEL');
         }
       }
+      let sendingWinner = false;
       await redeemWinningEntries(redemptionClient ?? client, journal, entries, undefined, {
         submit: Boolean(redemptionClient),
         pendingSales,
         firstEligible,
         now,
-        observe: observeRedemption,
+        observe(code) {
+          if (code.startsWith('RESGATE_ENVIO') || code === 'RESGATE_ENVIADO_AO_RELAYER')
+            sendingWinner = true;
+          observeRedemption(code);
+        },
       });
+      if (!sendingWinner && redemptionClient) {
+        const pending = new Set(pendingSales);
+        for (const entry of entries) if (entry.pnl === undefined) pending.add(entry.token);
+        void sweepLosses(redemptionClient, pending, now, observeRedemption);
+      }
     },
     check: async () => {
       const { collateral, restriction } = await checkTradingWallet(client);
