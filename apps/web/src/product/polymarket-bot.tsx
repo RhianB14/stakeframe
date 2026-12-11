@@ -1,4 +1,5 @@
 import { DeclinedSignals } from './polymarket-decisions.js';
+import { PolymarketProfit } from './polymarket-profit.js';
 import { DeliveryReceipts } from './polymarket-delivery.js';
 import {
   botPositionHref,
@@ -2010,7 +2011,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               <h2>{mode === 'real' ? 'Desempenho real' : 'Desempenho simulado'}</h2>
               <p>
                 {mode === 'real'
-                  ? 'Resultado por data de venda ou liquidação. Os saldos refletem a carteira inteira.'
+                  ? 'Os filtros valem para o bot. O Profit/Loss usa o período da carteira inteira.'
                   : 'Posições encerradas · Taxas estimadas quando informadas pelo mercado'}
               </p>
             </div>
@@ -2041,6 +2042,9 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               </label>
             </div>
           </div>
+          {mode === 'real' && syncStatus !== 'loading' && (
+            <PolymarketProfit sync={state.bankroll?.sync} />
+          )}
           {mode === 'real' && (
             <div className="paper-metrics paper-results" aria-label="Carteira completa">
               <TradingBalances
@@ -2061,7 +2065,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                 detail={
                   net === null
                     ? 'Aguardando saldo e movimentações da banca'
-                    : 'Desde o início, descontados os aportes líquidos.'
+                    : 'Portfólio atual menos aportes líquidos desde o início no StakeFrame.'
                 }
               />
               <Metric

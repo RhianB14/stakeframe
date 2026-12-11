@@ -255,6 +255,19 @@ export const telegramReceiptPageSchema = z.object({
 });
 export type TelegramReceipt = z.infer<typeof telegramReceiptSchema>;
 
+export const polymarketProfitPeriodSchema = z.enum(['1d', '1w', '1m', 'max']);
+export type PolymarketProfitPeriod = z.infer<typeof polymarketProfitPeriodSchema>;
+export const polymarketProfitQuerySchema = z.strictObject({ period: polymarketProfitPeriodSchema });
+export const polymarketProfitSchema = z.object({
+  wallet: z.string().regex(/^0x[0-9a-f]{40}$/),
+  period: polymarketProfitPeriodSchema,
+  asOf: z.number().int().positive(),
+  tradePnl: z.number().finite().nullable(),
+  economicPnl: z.number().finite().nullable(),
+  feesPaid: z.number().finite().nullable(),
+});
+export type PolymarketProfit = z.infer<typeof polymarketProfitSchema>;
+
 export const polymarketBotUptimeSchema = z.object({
   status: z.enum(['online', 'offline', 'paused', 'waiting', 'unconfigured']),
   minutes: z.number().int().nonnegative().nullable(),

@@ -220,7 +220,8 @@ export function PolymarketBankrollMovements() {
 export function usePolymarketBuyingPower() {
   return useQuery({
     ...polymarketRealQuery,
-    select: (snapshot) => snapshot.state?.real,
+    select: ({ state }) =>
+      state?.real ? { ...state.real, bankrollSync: state.bankroll?.sync } : undefined,
   });
 }
 
