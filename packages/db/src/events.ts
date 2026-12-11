@@ -15,6 +15,7 @@ import {
 import type { PoolClient } from 'pg';
 import type { Database } from './index.js';
 import { FinanceError, validateEventDate } from './finance-core.js';
+import { betEventDateSql } from './report-query.js';
 import {
   createTenantContext,
   type OrganizationContext,
@@ -177,17 +178,24 @@ export function createEventService(
         const dailyResults = (
           await client.query<{ date: string; profit: string; profit_units: string | null }>(
             `
-          select (s.settled_at at time zone 'America/Sao_Paulo')::date::text as date,
+          with event_dates as (
+            select bet_id, ${betEventDateSql} as event_date
+            from finance.selection
+            where organization_id=current_setting($$app.organization_id$$, true)::uuid
+            group by bet_id
+          )
+          select d.event_date::text as date,
             coalesce(sum(s.return_amount-s.real_principal_closed),0)::numeric(31,2)::text as profit,
             case when bool_and(b.unit_amount is not null and b.unit_amount>0)
               then coalesce(sum((s.return_amount-s.real_principal_closed)/b.unit_amount),0)::numeric(35,6)::text
               else null end as profit_units
           from finance.settlement s
           join finance.bet b on b.id=s.bet_id and b.organization_id=s.organization_id
+          join event_dates d on d.bet_id=b.id
           left join finance.settlement_reversal r on r.settlement_id=s.id and r.organization_id=s.organization_id
           where s.organization_id=current_setting($$app.organization_id$$, true)::uuid
             and r.settlement_id is null
-            and (s.settled_at at time zone 'America/Sao_Paulo')::date between $1::date and $2::date
+            and d.event_date between $1::date and $2::date
           group by 1 order by 1`,
             [query.from, query.to],
           )

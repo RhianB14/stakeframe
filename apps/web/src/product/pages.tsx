@@ -5,6 +5,7 @@ import {
   positionBalance,
   positionCost,
   positionEntryTime,
+  positionEventDate,
   positionRealized,
 } from '@stakeframe/shared';
 import { shortTipster } from './polymarket-paper-engine.js';
@@ -203,13 +204,9 @@ function eventAndSelection(event: string, selection: string) {
   return pick && pick !== '—' && pick !== title ? `${title}: ${pick}` : title;
 }
 
-function betScheduledDate(bet: Bet) {
-  const dates = bet.selections.flatMap((selection) => {
-    if (selection.dateStatus !== 'confirmed') return [];
-    if (selection.eventAt) return [saoPauloDate(new Date(selection.eventAt))];
-    return selection.eventDate ? [selection.eventDate] : [];
-  });
-  return dates.sort()[0] ?? null;
+function betResultDate(bet: Bet) {
+  const dates = bet.selections.map((selection) => selection.eventDate);
+  return dates.every((date) => date !== null) ? (dates.sort().at(-1) ?? null) : null;
 }
 
 function unitsValue(amount: string, unitAmount: string | null) {
@@ -800,6 +797,7 @@ export function BetsPage({
   const params = new URLSearchParams({
     page: String(compact ? page : 1),
     pageSize: compact ? '5' : '100',
+    dateBasis: 'event',
   });
   if (compact && state) params.set('state', state);
   if (compact && house) params.set('bookmakerId', house);
@@ -832,6 +830,7 @@ export function BetsPage({
   const historyParams = new URLSearchParams({
     page: '1',
     pageSize: '100',
+    dateBasis: 'event',
   });
   if (activeHistoryFilters.search.trim())
     historyParams.set('search', activeHistoryFilters.search.trim());
@@ -1008,9 +1007,8 @@ export function BetsPage({
     };
     const searchTerm = activeHistoryFilters.search.trim().toLocaleLowerCase(displayLocale());
     const historyRows = historyQueryRows.filter((row) => {
-      const placedDate = saoPauloDate(new Date(row.bet.placedAt));
-      if (archiveView || (onlyToday && (betScheduledDate(row.bet) ?? placedDate) !== today))
-        return false;
+      const date = betResultDate(row.bet) ?? saoPauloDate(new Date(row.bet.placedAt));
+      if (archiveView || (onlyToday && date !== today)) return false;
       if (
         activeHistoryFilters.bookmakerId &&
         row.bet.bookmakerId !== activeHistoryFilters.bookmakerId
@@ -1018,8 +1016,6 @@ export function BetsPage({
         return false;
       if (activeHistoryFilters.tipsterId && row.bet.tipsterId !== activeHistoryFilters.tipsterId)
         return false;
-      if (activeHistoryFilters.from && placedDate < activeHistoryFilters.from) return false;
-      if (activeHistoryFilters.to && placedDate > activeHistoryFilters.to) return false;
       if (
         activeHistoryFilters.sport &&
         !row.bet.selections.some(
@@ -1065,18 +1061,16 @@ export function BetsPage({
     const filteredHistory = historyRows;
     const botRows = (botBets.data ?? []).filter((row) => {
       const filters = activeHistoryFilters;
-      const date = saoPauloDate(new Date(positionEntryTime(row)));
-      const eventDate = row.timing
-        ? saoPauloDate(new Date(row.timing.startsAt))
-        : (row.eventDate ?? date);
+      const date = positionEventDate(row);
+      const agendaDate = date ?? saoPauloDate(new Date(positionEntryTime(row)));
       const outcome = botHistoryOutcome(row);
       return (
         row.archived === archiveView &&
-        (!onlyToday || eventDate === today) &&
+        (!onlyToday || agendaDate === today) &&
         (!filters.bookmakerId || filters.bookmakerId === 'polymarket-bot') &&
         (!filters.tipsterId || filters.tipsterId === 'pm:' + row.wallet.toLowerCase()) &&
-        (!filters.from || date >= filters.from) &&
-        (!filters.to || date <= filters.to) &&
+        (!filters.from || (date !== null && date >= filters.from)) &&
+        (!filters.to || (date !== null && date <= filters.to)) &&
         (!filters.sport ||
           row.displaySport.toLocaleLowerCase() === filters.sport.toLocaleLowerCase()) &&
         (!filters.ticketKind || filters.ticketKind === 'simple') &&
@@ -1119,12 +1113,14 @@ export function BetsPage({
     const displayedHistoryRows = mergedHistory.slice((historyPage - 1) * 100, historyPage * 100);
     const completeHistoryPage =
       historyQuery.data !== undefined && historyQuery.data.items.length === historyQuery.data.total;
+    const profitInHistory = (bet: Bet) =>
+      onlyToday && betResultDate(bet) !== today ? '0.00' : (bet.profit ?? '0.00');
     const historySummaryFallback = {
       stake: moneyFromCents(
         filteredHistory.reduce((total, row) => total + cents(row.bet.stake ?? '0'), 0n),
       ),
       profit: moneyFromCents(
-        filteredHistory.reduce((total, row) => total + cents(row.bet.profit ?? '0'), 0n),
+        filteredHistory.reduce((total, row) => total + cents(profitInHistory(row.bet)), 0n),
       ),
       stakeUnits: (() => {
         if (!completeHistoryPage && !onlyToday && !archiveView) return null;
@@ -1138,7 +1134,7 @@ export function BetsPage({
       profitUnits: (() => {
         if (!completeHistoryPage && !onlyToday && !archiveView) return null;
         const values = filteredHistory.map((row) =>
-          unitHundredths(row.bet.profit ?? '0.00', row.bet.unitAmount),
+          unitHundredths(profitInHistory(row.bet), row.bet.unitAmount),
         );
         return values.every((value) => value !== null)
           ? moneyFromCents(values.reduce<bigint>((total, value) => total + (value ?? 0n), 0n))
@@ -1448,7 +1444,7 @@ export function BetsPage({
                                     )}
                                     {!visibleHistoryColumns.includes('eventTime') &&
                                       !expandable &&
-                                      betScheduledDate(row.bet) && (
+                                      betResultDate(row.bet) && (
                                         <small>
                                           {row.details.gameDate} · {row.details.gameTime}
                                         </small>
@@ -1675,7 +1671,7 @@ export function BetsPage({
           <button
             type="button"
             aria-pressed={!archiveView && onlyToday}
-            title="Jogos de hoje. Sem data de evento, vale a data da entrada."
+            title="Jogos de hoje. Apostas sem data aparecem no dia da entrada."
             onClick={() => {
               setArchiveView(false);
               setOnlyToday(true);
@@ -1803,7 +1799,7 @@ export function BetsPage({
             </select>
           </label>
           <label>
-            <span>FROM</span>
+            <span title="Data do jogo">FROM</span>
             <input
               type="date"
               value={draftHistoryFilters.from}
@@ -1811,7 +1807,7 @@ export function BetsPage({
             />
           </label>
           <label>
-            <span>TO</span>
+            <span title="Data do jogo">TO</span>
             <input
               type="date"
               value={draftHistoryFilters.to}
@@ -1934,7 +1930,13 @@ export function BetsPage({
                 <span>Resultado Polymarket</span>
                 <strong>
                   {formatBotTotal(
-                    botRows.reduce((total, row) => total + (positionRealized(row) ?? 0), 0),
+                    botRows.reduce(
+                      (total, row) =>
+                        onlyToday && positionEventDate(row) !== today
+                          ? total
+                          : total + (positionRealized(row) ?? 0),
+                      0,
+                    ),
                   )}
                 </strong>
               </p>

@@ -150,6 +150,7 @@ it('counts each bet once, separates sale residues and uses the same cost and Sã
     exit: { filled: 9.995, proceeds: 9, fingerprint: 'exit' },
   });
   const paid = entry({
+    eventDate: '2026-12-09',
     received: 4.024589,
     entryFees: 0.09573981,
     pnl: -0.98115,
@@ -163,7 +164,7 @@ it('counts each bet once, separates sale residues and uses the same cost and Sã
   const exposure = openPolymarketExposure([partial, residual, paid]);
   expect(exposure).toMatchObject({ count: 2, residual: 1 });
   expect(exposure.cost).toBeCloseTo(3.0025, 8);
-  const day = settledPolymarket([partial, residual, paid], '2026-12-10');
+  const day = settledPolymarket([partial, residual, paid], '2026-12-09');
   expect(day).toEqual({ count: 1, profit: -0.98115 });
   expect(calendarPolymarketResults([partial, residual, paid], '2026-12').total).toBe(day.profit);
   const messages = paperTelegramMessages(
@@ -282,9 +283,14 @@ it('replaces a gross receipt with the verified credit once and preserves the old
   expect(row.sales[0]!.fee).toBeUndefined();
 });
 
-it('realizes the sold fraction on the correct São Paulo day and only the remainder at redemption', () => {
+it('attributes the partial sale and redemption to the game day while retaining both ledger timestamps', () => {
   const first = timestamp - 60000;
-  const partial = { ...sold('one', first), at: first - 1000, confirmedAt: first - 1000 };
+  const partial = {
+    ...sold('one', first),
+    eventDate: '2026-12-09',
+    at: first - 1000,
+    confirmedAt: first - 1000,
+  };
   expect(positionRealizations(partial)).toHaveLength(1);
   const closed = {
     ...partial,
@@ -294,18 +300,16 @@ it('realizes the sold fraction on the correct São Paulo day and only the remain
     redemptionTx: hash('b'),
   };
   const ledger = positionRealizations(closed);
-  expect(ledger).toHaveLength(2);
+  expect(ledger.map((movement) => movement.at)).toEqual([first, timestamp]);
   expect(ledger[0]?.pnl).toBeCloseTo(3.9925, 8);
   expect(ledger[1]?.pnl).toBeCloseTo(0.0025, 8);
   expect(ledger.reduce((n, r) => n + r.cost, 0)).toBeCloseTo(5, 8);
-  expect(settledPolymarket([closed], '2026-12-09')).toEqual({
+  expect(settledPolymarket([partial], '2026-12-09')).toEqual({
     count: 0,
     profit: expect.closeTo(3.9925, 8),
   });
-  expect(settledPolymarket([closed], '2026-12-10')).toEqual({
-    count: 1,
-    profit: expect.closeTo(0.0025, 8),
-  });
+  expect(settledPolymarket([closed], '2026-12-09')).toEqual({ count: 1, profit: 3.995 });
+  expect(settledPolymarket([closed], '2026-12-10')).toEqual({ count: 0, profit: 0 });
   expect(calendarPolymarketResults([closed], '2026-12').total).toBeCloseTo(3.995, 8);
   const messages = paperTelegramMessages(
     { settings: {}, startedAt: null, entries: [], real: { requestedAt: first, entries: [closed] } },
@@ -331,6 +335,10 @@ it('reports fees by trade date, excludes rejections and distinguishes unavailabl
   });
   expect(positionRealizations(undated)).toEqual([{ at: undefined, cost: 3, pnl: 1 }]);
   expect(settledPolymarket([undated], '2026-12-10')).toEqual({ count: 0, profit: 0 });
+  expect(settledPolymarket([{ ...undated, eventDate: '2026-12-10' }], '2026-12-10')).toEqual({
+    count: 0,
+    profit: 1,
+  });
 });
 
 it('uses wallet value once and removes net contributions, including a zero opening balance', () => {

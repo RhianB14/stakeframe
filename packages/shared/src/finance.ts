@@ -333,6 +333,7 @@ export const betQuerySchema = pageQuerySchema.extend({
   ticketKind: z.enum(['simple', 'multiple', 'betbuild']).optional(),
   historyOutcome: z.enum(['open', 'settled', 'won', 'lost', 'void', 'cashout']).optional(),
   historyBefore: z.iso.date().optional(),
+  dateBasis: z.enum(['placement', 'event']).optional(),
 });
 export type BetQuery = z.infer<typeof betQuerySchema>;
 export const betPageSchema = z

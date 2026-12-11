@@ -3,7 +3,7 @@ import {
   openPolymarketExposure,
   settledPolymarket,
 } from './overview-bankroll.js';
-import { usePolymarketBuyingPower } from './polymarket-real-summary.js';
+import { usePolymarketBuyingPower, usePolymarketRealEntries } from './polymarket-real-summary.js';
 import { PolymarketProfit } from './polymarket-profit.js';
 import { calendarPolymarketResults } from './calendar-model.js';
 import { combinedBankrollBRL, displayLocale, formatDisplayMoney } from './preferences.js';
@@ -65,10 +65,11 @@ export function OverviewReport({
   const openBets = betsQuery.data ?? [];
   const { data: polymarket, isSuccess: realLoaded } = usePolymarketBuyingPower();
   const positions = openPolymarketExposure(polymarket?.entries ?? []);
-  const settled = settledPolymarket(polymarket?.entries ?? [], selectedDate);
+  const { data: realEntries } = usePolymarketRealEntries();
+  const settled = settledPolymarket(realEntries ?? [], selectedDate);
   const settledDays = useMemo(
-    () => calendarPolymarketResults(polymarket?.entries ?? [], month).daily,
-    [polymarket, month],
+    () => calendarPolymarketResults(realEntries ?? [], month).daily,
+    [realEntries, month],
   );
   const dailyManual = selectedBucket?.metrics.profit ?? '0.00';
   const dailyResult = realLoaded ? combinedBankrollBRL(dailyManual, settled.profit) : null;

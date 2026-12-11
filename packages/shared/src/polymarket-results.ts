@@ -1,9 +1,14 @@
+import { saoPauloDate } from './decimal.js';
 import {
   positionCost,
   positionEntryTime,
   type RealBankroll,
   type RealPosition,
 } from './polymarket-trades.js';
+
+export function positionEventDate(row: Pick<RealPosition, 'timing' | 'eventDate'>) {
+  return row.timing ? saoPauloDate(new Date(row.timing.startsAt)) : (row.eventDate ?? null);
+}
 
 // Proceeds are net wallet credits. Sale fees are disclosed, never subtracted again.
 function salesOf(row: RealPosition) {
@@ -16,8 +21,8 @@ function salesOf(row: RealPosition) {
 
 export type Realization = { at: number | undefined; cost: number; pnl: number };
 
-// Report each confirmed disposal on its own date. On settlement only book the
-// difference from the lifetime P&L so a later redemption cannot count a sale twice.
+// Keep the actual time of each confirmed disposal. On settlement only book the
+// difference from lifetime P&L so a later redemption cannot count a sale twice.
 export function positionRealizations(row: RealPosition): Realization[] {
   if (row.reason) return [];
   const cost = positionCost(row);

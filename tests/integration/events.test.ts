@@ -12,6 +12,7 @@ import {
 } from '../../packages/db/src/index.js';
 import { migrateLocalDatabase } from '../../packages/db/src/migrate.js';
 import {
+  saoPauloDate,
   type FinanceCommand,
   type BetInput,
   type EventCandidate,
@@ -156,6 +157,60 @@ describe('calendar and event search persistence', () => {
         pageSize: 25,
       }),
     ).toThrow();
+  });
+  it('attributes profit once to the final game date and filters the bet period by the same date', async () => {
+    const now = new Date();
+    const today = saoPauloDate(now);
+    const lastGame = saoPauloDate(new Date(now.getTime() - 86_400_000));
+    const firstGame = saoPauloDate(new Date(now.getTime() - 2 * 86_400_000));
+    const bet = await makeBet([
+      { ...selection, odds: '1.50', eventDate: firstGame, dateStatus: 'confirmed' },
+      {
+        ...selection,
+        odds: '1.33',
+        event: 'Aurora × Norte',
+        eventDate: lastGame,
+        dateStatus: 'confirmed',
+      },
+    ]);
+    await run({
+      type: 'bet.settle',
+      id: bet.id,
+      outcome: 'win',
+      returnAmount: '200.00',
+      closedPrincipal: '100.00',
+      settledAt: new Date().toISOString(),
+      reason: 'Liquidação após o jogo',
+    });
+
+    const request = { from: firstGame, to: today, page: 1, pageSize: 25 } as const;
+    const calendar = () => events.calendar(tenantContext, { ...request, view: 'scheduled' });
+    expect((await calendar()).dailyResults).toEqual([
+      { date: lastGame, profit: '100.00', profitUnits: '10.000000' },
+    ]);
+    expect(
+      await finance.bets(tenantContext, { ...request, to: firstGame, dateBasis: 'event' }),
+    ).toMatchObject({ total: 0 });
+    expect(
+      await finance.bets(tenantContext, {
+        ...request,
+        from: lastGame,
+        to: lastGame,
+        dateBasis: 'event',
+      }),
+    ).toMatchObject({ total: 1, summary: { profit: '100.00' } });
+    expect(
+      await finance.bets(tenantContext, { ...request, from: today, dateBasis: 'event' }),
+    ).toMatchObject({ total: 0 });
+
+    const detail = await finance.bet(tenantContext, bet.id);
+    await run({
+      type: 'settlement.reverse',
+      id: detail.settlements[0]!.id,
+      reason: 'Correção de teste',
+      effectiveAt: new Date().toISOString(),
+    });
+    expect((await calendar()).dailyResults).toEqual([]);
   });
   it('keeps selection IDs and source evidence through reorder/market correction, rejecting foreign IDs atomically', async () => {
     const bet = await makeBet([selection, { ...selection, event: 'Aurora × Norte' }]);

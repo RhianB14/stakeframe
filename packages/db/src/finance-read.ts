@@ -11,6 +11,7 @@ import {
 } from '@stakeframe/shared';
 import type { PoolClient } from 'pg';
 import { FinanceError, type BetRow, type SettingsRow } from './finance-core.js';
+import { betEventDateSql } from './report-query.js';
 
 export async function readWorkspace(client: PoolClient) {
   const settings = (
@@ -213,9 +214,19 @@ export async function readBets(client: PoolClient, query: BetQuery) {
   if (query.state) where('b.state=?', query.state);
   if (query.bookmakerId) where('b.bookmaker_id=?', query.bookmakerId);
   if (query.tipsterId) where('b.tipster_id=?', query.tipsterId);
-  if (query.from)
-    where("(b.placed_at at time zone 'America/Sao_Paulo')::date>=?::date", query.from);
-  if (query.to) where("(b.placed_at at time zone 'America/Sao_Paulo')::date<=?::date", query.to);
+  if (query.dateBasis === 'event' && (query.from || query.to)) {
+    values.push(query.from ?? '-infinity', query.to ?? 'infinity');
+    clauses.push(`b.id in (
+      select s.bet_id from finance.selection s
+      where s.organization_id=current_setting($$app.organization_id$$, true)::uuid
+      group by s.bet_id
+      having (${betEventDateSql}) between $${values.length - 1}::date and $${values.length}::date
+    )`);
+  } else {
+    const placedDate = "(b.placed_at at time zone 'America/Sao_Paulo')::date";
+    if (query.from) where(`${placedDate}>=?::date`, query.from);
+    if (query.to) where(`${placedDate}<=?::date`, query.to);
+  }
   if (query.search) {
     values.push(`%${query.search}%`);
     const pattern = `$${values.length}`;
