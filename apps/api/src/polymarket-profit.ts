@@ -1,5 +1,10 @@
 import { createPublicClient } from '@polymarket/client';
-import { fetchUserPnl, UserPnlFidelity, UserPnlInterval } from '@polymarket/client/actions';
+import {
+  fetchUserPnl,
+  fetchUserStats,
+  UserPnlFidelity,
+  UserPnlInterval,
+} from '@polymarket/client/actions';
 import {
   polymarketProfitSchema,
   type PolymarketProfit,
@@ -36,23 +41,33 @@ function amount(value: string | null) {
   return Number.isFinite(number) ? number : null;
 }
 
-// /v2/user-pnl reports cumulative amounts. A wallet created inside the window
-// has no opening observation. Subtracting its first trade would erase that P/L.
+// /v2/user-pnl reports cumulative amounts on an aligned time grid. The
+// published join date distinguishes a new wallet from an incomplete response.
 export function profitForWindow(
   wallet: string,
   period: PolymarketProfitPeriod,
   points: readonly Point[],
+  { now, joinedAt }: { now: number; joinedAt: number | null } = { now: Date.now(), joinedAt: null },
 ): PolymarketProfit {
   const first = points[0];
   const last = points.at(-1);
   if (!first || !last || points.some((p, i) => i > 0 && p.timestamp <= points[i - 1]!.timestamp))
     throw new Error('POLYMARKET_PROFIT_MISSING');
   const { hours, step } = grids[period];
-  const fullWindow =
-    period !== 'max' && last.timestamp - first.timestamp >= (hours - step) * 3_600_000;
+  const start = now - hours * 3_600_000;
+  const gridMs = step * 3_600_000;
+  const openingGrid = Math.ceil(start / gridMs) * gridMs;
+  const openingPoint = points.find((point) => point.timestamp >= start);
+  const createdInWindow = joinedAt !== null && joinedAt >= start && joinedAt <= last.timestamp;
+  const useZero = period === 'max' || createdInWindow;
+  const hasOpening =
+    joinedAt !== null &&
+    joinedAt < start &&
+    openingPoint?.timestamp === openingGrid &&
+    openingPoint.timestamp < last.timestamp;
   const change = (field: 'tradePnl' | 'economicPnl' | 'feesPaid') => {
     const closing = amount(last[field]);
-    const opening = fullWindow ? amount(first[field]) : 0;
+    const opening = useZero ? 0 : hasOpening && openingPoint ? amount(openingPoint[field]) : null;
     return closing === null || opening === null ? null : closing - opening;
   };
   return polymarketProfitSchema.parse({
@@ -67,22 +82,28 @@ export function profitForWindow(
 
 const client = createPublicClient();
 async function loadProfit(wallet: string, period: PolymarketProfitPeriod) {
-  const series = await fetchUserPnl(
-    client,
-    {
-      user: wallet,
-      interval: grids[period].interval,
-      fidelity: grids[period].fidelity,
-    },
-    { signal: AbortSignal.timeout(6000) },
-  );
+  const now = Date.now();
+  const options = { signal: AbortSignal.timeout(6000) };
+  const [series, stats] = await Promise.all([
+    fetchUserPnl(
+      client,
+      {
+        user: wallet,
+        interval: grids[period].interval,
+        fidelity: grids[period].fidelity,
+      },
+      options,
+    ),
+    period === 'max' ? null : fetchUserStats(client, { user: wallet }, options).catch(() => null),
+  ]);
   if (
     series.wallet.toLowerCase() !== wallet ||
     series.interval !== period ||
     series.fidelity !== grids[period].fidelity
   )
     throw new Error('POLYMARKET_PROFIT_MISMATCH');
-  return profitForWindow(wallet, period, series.points);
+  const joinedAt = stats?.wallet.toLowerCase() === wallet ? stats.joinDate : null;
+  return profitForWindow(wallet, period, series.points, { now, joinedAt });
 }
 
 // Keep requests off the trading loop. Only concurrent reads for the exact
