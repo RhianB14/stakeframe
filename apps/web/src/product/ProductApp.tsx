@@ -83,6 +83,7 @@ import { savePendingUpload } from './upload-storage.js';
 import { CalendarPage } from './calendar.js';
 import { EventReview } from './events.js';
 import { OnboardingPage } from './onboarding.js';
+import { DotBetAccess } from './dot-bet-access.js';
 import { TelegramLinkPanel } from './telegram-link.js';
 import { NavGlyph, type NavIcon } from './nav-icons.js';
 import { BetTrackSidebar, TopBar } from './app-shell.js';
@@ -1271,6 +1272,7 @@ function ProductShell({
           ) : (
             <SettingsPage workspace={workspace} open={open} />
           )}
+          {page === 'settings' && variant === 'web' && <DotBetAccess />}
         </main>
         <div className="product-footer">
           Seus movimentos, com contexto.

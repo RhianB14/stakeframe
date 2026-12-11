@@ -1,5 +1,22 @@
 # Autenticação do proprietário
 
+## Editor delegado de apostas
+
+O proprietário gera ou revoga o acesso em **Configurações → Acesso do Dot**.
+Preencha o código diretamente no formulário de `/dot-bets` no navegador do Dot.
+O código é exibido uma vez e é consumido na primeira entrada. A concessão dura
+até sete dias a partir da emissão. Revogar ou substituir encerra as próximas
+requisições da sessão anterior.
+
+O editor corrige registros manuais completos pelas regras financeiras
+existentes e aceita nome, esporte, horário e observação nos registros da
+Polymarket. Ele não autoriza criação, exclusão, liquidação ou envio de ordens.
+As correções manuais identificam a concessão na auditoria.
+
+O servidor grava apenas o hash do código ou da sessão. O cookie HttpOnly vale
+somente para a API do editor. O restante do StakeFrame mantém sua autenticação.
+A migração `0045_dot_bet_access` deve ser aplicada antes da publicação.
+
 ## Estado e escopo
 
 STK-M0-08 implementa Google OAuth com Better Auth e sessões no PostgreSQL.

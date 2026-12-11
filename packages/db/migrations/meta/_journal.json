@@ -316,6 +316,13 @@
       "when": 1790900000044,
       "tag": "0044_polymarket_executor_online_since",
       "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1790900000045,
+      "tag": "0045_dot_bet_access",
+      "breakpoints": true
     }
   ]
 }

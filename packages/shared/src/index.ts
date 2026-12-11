@@ -297,6 +297,7 @@ export * from './report-snapshots.js';
 export * from './report-snapshot-contract.js';
 export * from './polymarket-trades.js';
 export * from './polymarket-results.js';
+export * from './dot-bets.js';
 export * from './polymarket-recommendations.js';
 export * from './polymarket-recommendation-math.js';
 export * from './polymarket-event-source.js';

@@ -1,0 +1,42 @@
+.dot-bet-editor {
+  width: min(100% - 32px, 960px);
+  margin: 32px auto;
+}
+.dot-bet-editor header,
+.dot-bet-editor nav {
+  margin-block-end: 16px;
+}
+.dot-editor-card,
+.dot-editor-row {
+  padding: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.dot-editor-card {
+  display: grid;
+  gap: 12px;
+  margin-block: 16px;
+}
+.dot-editor-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.dot-editor-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 12px;
+}
+.dot-editor-card label {
+  display: grid;
+  gap: 4px;
+}
+.dot-editor-card :is(input, select, textarea) {
+  min-width: 0;
+  min-height: var(--tap);
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--fg);
+}

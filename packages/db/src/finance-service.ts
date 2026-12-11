@@ -75,6 +75,18 @@ export function createFinanceService(database: Database) {
     bets(context: OrganizationContext, query: BetQuery) {
       return read(context, (client) => readBets(client, query));
     },
+    dotBets(context: OrganizationContext, query: BetQuery) {
+      return read(context, async (client) => {
+        const workspace = await readWorkspace(client);
+        const bets = await readBets(client, query);
+        return {
+          manual: bets.items,
+          total: bets.total,
+          version: workspace.version,
+          catalog: workspace.catalog,
+        };
+      });
+    },
     bet(context: OrganizationContext, id: string) {
       return read(context, (client) => readBetDetail(client, id));
     },
