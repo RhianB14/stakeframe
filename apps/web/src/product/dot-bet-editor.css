@@ -23,6 +23,12 @@
   align-items: center;
   gap: 12px;
 }
+.dot-editor-details {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin-block-start: 4px;
+}
 .dot-editor-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));

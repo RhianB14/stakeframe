@@ -17,7 +17,7 @@ afterEach(async () => {
   for (const app of apps.splice(0)) await app.close();
 });
 
-function fixture() {
+function fixture(polymarketAlerts?: Parameters<typeof createApp>[0]['polymarketAlerts']) {
   let grant:
     | {
         user_id: string;
@@ -58,6 +58,7 @@ function fixture() {
   const command = vi.fn(async () => ({ id: 'a1122334-5678-4900-a000-123456789abc', version: 11 }));
   const app = createApp({
     checkDatabase: async () => undefined,
+    ...(polymarketAlerts && { polymarketAlerts }),
     ownerAuth: {
       origin,
       getOwner: async (headers: Headers) => (headers.get('cookie') === authCookie ? owner : null),
@@ -177,4 +178,73 @@ it('redeems a code once, confines the session to the bet editor and honors revoc
       .statusCode,
   ).toBe(200);
   expect((await app.inject({ url: root + '/manual', headers })).statusCode).toBe(401);
+});
+
+it('lists the effective event time and retains the distinction from manual adjustments', async () => {
+  const automatic = '2026-12-10T12:00:00.000Z';
+  const adjusted = '2026-12-10T13:30:00.000Z';
+  const position = { market: 'Aurora x Central', side: 'Aurora', at: 1, sport: 'Tênis' };
+  const confirmed = { startsAt: automatic, phase: 'unknown' };
+  const paperState = vi.fn(async (_context: unknown, update?: unknown) => ({
+    revision: 3,
+    saved: Boolean(update),
+    state: {
+      real: {
+        entries: [
+          { ...position, orderId: 'automatic', timing: confirmed },
+          { ...position, orderId: 'adjusted', timing: confirmed },
+          { ...position, orderId: 'date-only', eventDate: '2026-12-10' },
+          { ...position, orderId: 'unknown' },
+        ],
+        annotations: { adjusted: { startsAt: adjusted, sport: 'Futebol' } },
+      },
+    },
+  }));
+  const { app } = fixture({ paperState } as unknown as NonNullable<
+    Parameters<typeof createApp>[0]['polymarketAlerts']
+  >);
+  const issued = await app.inject({
+    method: 'POST',
+    url: manage,
+    headers: { origin, cookie: authCookie },
+  });
+  const exchange = await app.inject({
+    method: 'POST',
+    url: root + '/session',
+    headers: { origin },
+    payload: { code: issued.json().code },
+  });
+  const cookie = String(exchange.headers['set-cookie']).split(';')[0]!;
+  const list = await app.inject({ url: root + '/polymarket', headers: { origin, cookie } });
+  expect(list.statusCode).toBe(200);
+  expect(list.json().items).toMatchObject([
+    {
+      orderId: 'automatic',
+      startsAt: null,
+      eventStartsAt: automatic,
+      recordedSport: 'Tênis',
+      sport: '',
+    },
+    {
+      orderId: 'adjusted',
+      startsAt: adjusted,
+      eventStartsAt: adjusted,
+      recordedSport: 'Tênis',
+      sport: 'Futebol',
+    },
+    { orderId: 'date-only', startsAt: null, eventStartsAt: null, eventDate: '2026-12-10' },
+    { orderId: 'unknown', startsAt: null, eventStartsAt: null, eventDate: null },
+  ]);
+  const saved = await app.inject({
+    method: 'POST',
+    url: root + '/polymarket',
+    headers: { origin, cookie },
+    payload: { orderId: 'adjusted', label: '', note: 'Horário conferido' },
+  });
+  expect(saved.statusCode).toBe(200);
+  expect(saved.json()).toEqual({ saved: true });
+  expect(paperState.mock.lastCall?.[1]).toMatchObject({
+    revision: 3,
+    state: { real: { annotations: { adjusted: { startsAt: adjusted, sport: 'Futebol' } } } },
+  });
 });
