@@ -13722,6 +13722,12 @@
             "in": "query",
             "name": "historyBefore",
             "required": false
+          },
+          {
+            "schema": { "type": "string", "enum": ["placement", "event"] },
+            "in": "query",
+            "name": "dateBasis",
+            "required": false
           }
         ],
         "security": [{ "localOwnerSession": [] }, { "secureOwnerSession": [] }],
@@ -14186,6 +14192,12 @@
             },
             "in": "query",
             "name": "historyBefore",
+            "required": false
+          },
+          {
+            "schema": { "type": "string", "enum": ["placement", "event"] },
+            "in": "query",
+            "name": "dateBasis",
             "required": false
           }
         ],

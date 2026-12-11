@@ -204,7 +204,8 @@ test('uses the game day in the calendar, keeps unscheduled bot bets pending and 
   await expect(agenda.getByText('Jogo encerrado')).toHaveCount(0);
   await agenda.getByRole('button', { name: 'Liquidadas 1' }).click();
   await agenda.getByRole('button', { name: /Jogo encerrado/ }).click();
-  await expect(agenda.getByText('+0,40 U')).toBeVisible();
+  await expect(agenda.locator('.sf-day-total')).toHaveText('Resultado líquido do dia +0,40 U');
+  await expect(agenda.locator('.sf-details').getByText('+0,40 U', { exact: true })).toBeVisible();
   await agenda.getByRole('button', { name: 'Abertas 2' }).click();
   await picker.getByRole('button', { name: 'Pendências (1)' }).click();
   await agenda.getByRole('button', { name: /Jogo sem horário/ }).click();

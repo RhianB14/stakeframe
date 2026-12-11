@@ -8,6 +8,7 @@ import {
   positionBalance,
   positionCost,
   positionEntryTime,
+  positionEventDate,
   positionRealizations,
   positionRealized,
   portfolioResult,
@@ -551,19 +552,14 @@ function TradingBalances({
   );
 }
 
-function summarize(rows: Entry[], movements?: { pnl: number; cost: number }[]) {
+function summarize(rows: Entry[], movements: { pnl: number; cost: number }[]) {
   let pnl = 0,
     peak = 0,
     drawdown = 0,
     won = 0,
     staked = 0,
     oddSum = 0;
-  const flow =
-    movements ??
-    [...rows]
-      .sort((a, b) => (a.settledAt ?? 0) - (b.settledAt ?? 0))
-      .map((row) => ({ pnl: row.pnl ?? 0, cost: positionCost(row) }));
-  for (const { pnl: result, cost } of flow) {
+  for (const { pnl: result, cost } of movements) {
     pnl += result;
     peak = Math.max(peak, pnl);
     drawdown = Math.max(drawdown, peak - pnl);
@@ -942,22 +938,22 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
 
   const timingByTrade = new Map(feed.data?.trades.map((trade) => [trade.id, trade.timing]));
   const realComparison = new Map(state.real?.entries.map((row) => [row.id, row]));
+  const realEntries = (state.real?.entries ?? []).map((entry) => {
+    const annotation = state.real?.annotations?.[entry.orderId];
+    return annotation
+      ? {
+          ...entry,
+          market: annotation.label || entry.market,
+          sport: annotation.sport || entry.sport,
+          timing: displayedGameTime(entry.timing, annotation.startsAt),
+        }
+      : entry;
+  });
   const history = (
     mode === 'real'
-      ? [
-          ...(state.real?.entries ?? []).map((entry) => {
-            const annotation = state.real?.annotations?.[entry.orderId];
-            return annotation
-              ? {
-                  ...entry,
-                  market: annotation.label || entry.market,
-                  sport: annotation.sport || entry.sport,
-                  timing: displayedGameTime(entry.timing, annotation.startsAt),
-                }
-              : entry;
-          }),
-          ...(state.real?.rejected ?? []),
-        ].sort((a, b) => positionEntryTime(a) - positionEntryTime(b))
+      ? [...realEntries, ...(state.real?.rejected ?? [])].sort(
+          (a, b) => positionEntryTime(a) - positionEntryTime(b),
+        )
       : state.entries
   )
     .map((row) => {
@@ -1055,38 +1051,28 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
           return Number.isFinite(price) ? [[book.asset_id, 1 / price] as const] : [];
         }),
   );
-  const settled = entries.filter((row) => row.pnl !== undefined && row.settledAt !== undefined);
   const today = day.format(new Date());
-  const daily = settled.filter((row) => day.format(row.settledAt) === today);
-  const monthly = settled.filter(
-    (row) => day.format(row.settledAt).slice(0, 7) === today.slice(0, 7),
-  );
   const todayEntries = entries.filter((row) => day.format(positionEntryTime(row)) === today);
   const resultOptions = [
-    { id: 'day', label: 'Hoje', rows: daily },
-    { id: 'month', label: 'Este mês', rows: monthly },
-    { id: 'all', label: 'Todo o período', rows: settled },
+    { id: 'day', label: 'Hoje' },
+    { id: 'month', label: 'Este mês' },
+    { id: 'all', label: 'Todo o período' },
   ] as const;
-  const resultRows = [...(resultOptions.find(({ id }) => id === resultPeriod)?.rows ?? settled)]
-    .filter((row) => tipsterMatches(row, resultsTipster))
-    .sort((a, b) => (a.settledAt ?? 0) - (b.settledAt ?? 0));
-  const inPeriod = (at: number | undefined) =>
+  const inPeriod = (date: string | null) =>
     resultPeriod === 'all' ||
-    (at !== undefined &&
-      (resultPeriod === 'day'
-        ? day.format(at) === today
-        : day.format(at).slice(0, 7) === today.slice(0, 7)));
-  const realRows =
-    mode === 'real'
-      ? (state.real?.entries ?? []).filter(
-          (row) => !row.reason && tipsterMatches(row, resultsTipster),
-        )
-      : [];
-  const movements = realRows
-    .flatMap(positionRealizations)
-    .filter((m) => inPeriod(m.at))
-    .sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
-  const fees = tradingFees(realRows, inPeriod);
+    (date !== null &&
+      (resultPeriod === 'day' ? date === today : date.startsWith(today.slice(0, 7))));
+  const matchesResult = (row: Entry) =>
+    !row.reason && tipsterMatches(row, resultsTipster) && inPeriod(positionEventDate(row));
+  const realRows = mode === 'real' ? realEntries.filter(matchesResult) : [];
+  const resultRows = (mode === 'real' ? realRows : entries.filter(matchesResult))
+    .filter((row) => row.pnl !== undefined)
+    .sort(
+      (a, b) =>
+        (positionEventDate(a) ?? '').localeCompare(positionEventDate(b) ?? '') ||
+        (a.settledAt ?? 0) - (b.settledAt ?? 0),
+    );
+  const fees = tradingFees(realRows);
   const allFees = tradingFees(state.real?.entries ?? []);
   const portfolio = state.real?.balances?.portfolio;
   const net = portfolioResult(state.bankroll, portfolio);
@@ -1096,26 +1082,45 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
     openValue == null || knownTipsters.has(resultsTipster) ? null : openValue - openStake;
   const beforeFees =
     net == null || allFees.pending || allFees.total == null ? null : net + allFees.total;
-  const result = summarize(resultRows, mode === 'real' ? movements : undefined);
   const realizedToday =
     mode === 'real'
-      ? (state.real?.entries ?? [])
-          .flatMap(positionRealizations)
-          .reduce((n, m) => (m.at !== undefined && day.format(m.at) === today ? n + m.pnl : n), 0)
-      : summarize(daily).pnl;
-  const points =
+      ? realEntries
+          .filter((row) => positionEventDate(row) === today)
+          .reduce((sum, row) => sum + (positionRealized(row) ?? 0), 0)
+      : entries
+          .filter((row) => positionEventDate(row) === today)
+          .reduce((sum, row) => sum + (row.pnl ?? 0), 0);
+  const movements =
     mode === 'real'
-      ? movements
-      : resultRows.map((row) => ({ at: row.settledAt, pnl: row.pnl ?? 0 }));
+      ? realRows.flatMap((row) => {
+          const date = positionEventDate(row) ?? '';
+          return positionRealizations(row).map(({ pnl, cost }) => ({ date, pnl, cost }));
+        })
+      : resultRows.map((row) => ({
+          date: positionEventDate(row) ?? '',
+          pnl: row.pnl ?? 0,
+          cost: positionCost(row),
+        }));
+  const resultByDate = new Map<string, { pnl: number; cost: number }>();
+  for (const { date, pnl, cost } of movements) {
+    const daily = resultByDate.get(date) ?? { pnl: 0, cost: 0 };
+    daily.pnl += pnl;
+    daily.cost += cost;
+    resultByDate.set(date, daily);
+  }
+  const points = [...resultByDate.entries()].sort(([a], [b]) =>
+    (a || '9999').localeCompare(b || '9999'),
+  );
+  const result = summarize(
+    resultRows,
+    points.map(([, totals]) => totals),
+  );
   let balance = 0;
   const curve = [
     { label: 'Início', balance },
-    ...points.map((row) => ({
-      label:
-        row.at === undefined
-          ? 'Data indisponível'
-          : logTime.format(row.at) + ' · ' + day.format(row.at),
-      balance: (balance += row.pnl),
+    ...points.map(([date, { pnl }]) => ({
+      label: date ? date.split('-').reverse().join('/') : 'Data do jogo indisponível',
+      balance: (balance += pnl),
     })),
   ];
 
@@ -2011,8 +2016,8 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               <h2>{mode === 'real' ? 'Desempenho real' : 'Desempenho simulado'}</h2>
               <p>
                 {mode === 'real'
-                  ? 'Os filtros valem para o bot. O Profit/Loss usa o período da carteira inteira.'
-                  : 'Posições encerradas · Taxas estimadas quando informadas pelo mercado'}
+                  ? 'Resultados do bot pela data do jogo. Profit/Loss da carteira integra todas as posições.'
+                  : 'Resultados pela data do jogo · Taxas estimadas quando informadas pelo mercado'}
               </p>
             </div>
             <div className="paper-toggle">
@@ -2130,7 +2135,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               value={currency.format(result.staked + result.pnl)}
               detail={
                 mode === 'real'
-                  ? 'Créditos de vendas e resgates no período.'
+                  ? 'Vendas e resgates das posições com jogo no período.'
                   : 'Inclui o valor recuperado das stakes.'
               }
             />

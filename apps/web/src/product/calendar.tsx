@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   botPositionHref,
   positionBalance,
+  positionEventDate,
   positionRealized,
   roundedDivide,
   saoPauloDate,
@@ -340,9 +341,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
               id: 'polymarket:' + row.orderId,
               event: row.displayLabel,
               sport: row.displaySport || null,
-              eventDate: row.timing
-                ? saoPauloDate(new Date(row.timing.startsAt))
-                : (row.eventDate ?? null),
+              eventDate: positionEventDate(row),
               eventAt: row.timing?.startsAt ?? null,
               dateStatus: row.timing || row.eventDate ? 'confirmed' : 'pending',
               market: row.market,
@@ -585,7 +584,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
                 dayLabel(date),
                 countLabel(count, 'aposta'),
                 bots ? bots + ' da Polymarket' : '',
-                result?.label ?? 'sem liquidações',
+                result?.label ?? 'sem resultado',
               ]
                 .filter(Boolean)
                 .join(', ');
@@ -693,7 +692,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
               </div>
               {!pending && !wholeMonth && !incomplete && (
                 <div className="sf-day-total sf-muted">
-                  {net ? <>Resultado líquido do dia {net.content}</> : 'Sem liquidações no dia'}
+                  {net ? <>Resultado líquido do dia {net.content}</> : 'Sem resultado no dia'}
                 </div>
               )}
             </div>
@@ -798,13 +797,14 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
             </button>
           )}
           <footer className="sf-foot sf-flex sf-between sf-muted">
-            <span>Horário de Brasília · Resultado pela data da liquidação</span>
+            <span>Horário de Brasília · Resultado pela data do jogo</span>
             <details>
               <summary>Como calculamos</summary>
               <p>
-                Os jogos aparecem no dia do evento. O resultado líquido inclui as vendas parciais e
-                as liquidações de cada dia, mesmo ao filtrar a agenda. Uma aposta com várias
-                seleções conta uma vez por dia.
+                A agenda mostra cada jogo no seu dia. Vendas parciais e liquidações entram no
+                resultado do dia do jogo, mesmo quando acontecem depois. Para bilhetes com várias
+                seleções, o resultado entra na data do último jogo quando todas as datas estiverem
+                preenchidas.
               </p>
               <p>
                 Em unidades, somamos o resultado da banca geral em U e o lucro ou prejuízo de cada

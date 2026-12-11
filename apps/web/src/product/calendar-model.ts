@@ -1,6 +1,6 @@
 import {
-  positionRealizations,
-  saoPauloDate,
+  positionEventDate,
+  positionRealized,
   type CalendarItem,
   type RealPosition,
 } from '@stakeframe/shared';
@@ -30,16 +30,15 @@ export function calendarPolymarketResults(rows: RealPosition[], month: string) {
   const daily = new Map<string, { money: number; units: number | null }>();
   let total = 0;
   for (const row of rows) {
-    for (const movement of positionRealizations(row)) {
-      if (movement.at === undefined) continue;
-      const date = saoPauloDate(new Date(movement.at));
-      const day = daily.get(date) ?? { money: 0, units: 0 };
-      const units = positionUnits({ ...row, pnl: movement.pnl });
-      day.money += movement.pnl;
-      day.units = day.units === null || units === null ? null : day.units + units;
-      daily.set(date, day);
-      if (date.startsWith(month)) total += movement.pnl;
-    }
+    const date = positionEventDate(row);
+    const pnl = positionRealized(row);
+    if (!date || pnl === undefined) continue;
+    const day = daily.get(date) ?? { money: 0, units: 0 };
+    const units = positionUnits({ ...row, pnl });
+    day.money += pnl;
+    day.units = day.units === null || units === null ? null : day.units + units;
+    daily.set(date, day);
+    if (date.startsWith(month)) total += pnl;
   }
   return { daily, total };
 }

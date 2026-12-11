@@ -64,7 +64,7 @@ describe('agenda de apostas', () => {
     expect(games[0]!.items).toHaveLength(3);
     expect(distinctBets(games[0]!.items)).toBe(2);
   });
-  it('uses the historical stake and São Paulo settlement day and excludes rejected and open positions', () => {
+  it('uses historical stake and the São Paulo game day when settlement occurs the next day', () => {
     const row: RealPosition = {
       id: 'a',
       orderId: 'a',
@@ -78,7 +78,8 @@ describe('agenda de apostas', () => {
       odd: 2,
       stake: 4.9,
       pnl: 2.5,
-      settledAt: Date.parse('2027-01-01T02:00:00Z'),
+      timing: { startsAt: '2027-01-01T00:00:00Z', phase: 'pregame' },
+      settledAt: Date.parse('2027-01-01T04:00:00Z'),
       ruleAtDecision: {
         stake: 5,
         minOdd: 1,
@@ -94,12 +95,13 @@ describe('agenda de apostas', () => {
         { ...row, ruleAtDecision: undefined, entryFees: 0.1, pnl: -5 },
         { ...row, reason: 'blocked' },
         { ...row, pnl: undefined },
-        { ...row, settledAt: Date.parse('2027-01-01T04:00:00Z') },
+        { ...row, timing: undefined, eventDate: '2027-01-01' },
+        { ...row, timing: undefined },
       ],
       '2026-12',
     );
     expect(result.daily.get('2026-12-31')).toEqual({ money: -2.5, units: -0.5 });
     expect(result.total).toBe(-2.5);
-    expect(result.daily.get('2027-01-01')?.units).toBe(0.5);
+    expect(result.daily.get('2027-01-01')).toEqual({ money: 2.5, units: 0.5 });
   });
 });

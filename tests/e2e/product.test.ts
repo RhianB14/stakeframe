@@ -1887,7 +1887,7 @@ async function calendarRoutes(page: Page, item = calendarItem()) {
   });
 }
 
-test('includes the real portfolio, remaining exposure and Polymarket settlements on the calendar', async ({
+test('includes the real portfolio, remaining exposure and Polymarket result on the game day', async ({
   page,
 }) => {
   const workspace = fixture();
@@ -1944,10 +1944,14 @@ test('includes the real portfolio, remaining exposure and Polymarket settlements
               {
                 ...position,
                 orderId: 'settled',
+                eventDate: '2026-09-04',
                 pnl: 4,
                 settledAt: Date.parse('2026-09-06T01:00:00Z'),
               },
             ],
+            annotations: {
+              settled: { label: '', note: '', sport: '', startsAt: '2026-09-04T00:00:00Z' },
+            },
           },
         },
       },
@@ -1961,17 +1965,32 @@ test('includes the real portfolio, remaining exposure and Polymarket settlements
   await page.goto('/#calendar');
   await page.getByLabel('Mês do calendário').fill('2026-09');
   await expect(page.getByRole('status', { name: 'Resultado Polymarket no mês' })).toContainText(
-    '4,00',
+    '6,00',
   );
   const grid = page.getByRole('region', { name: 'Escolher período' });
   await expect(
-    grid.getByRole('button', { name: /5 de setembro.*resultado \+2,90 U/ }),
+    grid.getByRole('button', { name: /5 de setembro.*resultado \+2,50 U/ }),
+  ).toBeVisible();
+  await expect(
+    grid.getByRole('button', { name: /3 de setembro.*resultado \+0,57 U/ }),
   ).toBeVisible();
   await grid.getByLabel('Exibir resultado em').selectOption('money');
   await expect(
-    grid.getByRole('button', { name: /5 de setembro.*resultado Polymarket.*4,00/ }),
+    grid.getByRole('button', { name: /3 de setembro.*resultado Polymarket.*6,00/ }),
   ).toBeVisible();
   await expect(grid.getByRole('button', { name: /3 de setembro.*2 da Polymarket/ })).toBeVisible();
+
+  await page.clock.setFixedTime(new Date('2026-09-06T01:00:00Z'));
+  await page.goto('/#pm-bot-results');
+  await page.getByRole('combobox', { name: 'Modo', exact: true }).selectOption('real');
+  const period = page.getByRole('combobox', { name: 'Período', exact: true });
+  const realized = page.locator('.paper-metric').filter({ hasText: 'Resultado realizado' });
+  await period.selectOption('day');
+  await expect(realized).toContainText('0,00');
+  await expect(page.getByRole('heading', { name: 'Posições encerradas (0)' })).toBeVisible();
+  await period.selectOption('month');
+  await expect(realized).toContainText('6,00');
+  await expect(page.getByRole('heading', { name: 'Posições encerradas (1)' })).toBeVisible();
 });
 
 test('calendar preserves counts and opens linked bets without date-review actions', async ({

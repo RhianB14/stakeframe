@@ -1,8 +1,8 @@
 import {
   betPageSchema,
   positionBalance,
-  positionRealizations,
-  saoPauloDate,
+  positionEventDate,
+  positionRealized,
   type RealPosition,
 } from '@stakeframe/shared';
 import { request } from './api.js';
@@ -41,16 +41,11 @@ export function settledPolymarket(positions: RealPosition[], from: string, to = 
   let count = 0,
     profit = 0;
   for (const position of positions) {
-    if (position.reason) continue;
-    if (position.pnl !== undefined && position.settledAt !== undefined) {
-      const date = saoPauloDate(new Date(position.settledAt));
-      if (date >= from && date <= to) count++;
-    }
-    for (const event of positionRealizations(position)) {
-      if (event.at === undefined) continue;
-      const date = saoPauloDate(new Date(event.at));
-      if (date >= from && date <= to) profit += event.pnl;
-    }
+    const date = positionEventDate(position);
+    const pnl = positionRealized(position);
+    if (!date || date < from || date > to || pnl === undefined) continue;
+    if (position.pnl !== undefined) count++;
+    profit += pnl;
   }
   return { count, profit };
 }

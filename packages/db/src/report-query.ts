@@ -43,12 +43,15 @@ const populationFilterSql = `  where b.organization_id=current_setting($$app.org
     and ($5::text is null or coalesce(sr.sport_key,'unknown')=$5)
     and ($6::text='all' or ($6='freebet')=(b.freebet_id is not null))
     and ($7::text is null or b.state=$7)`;
+export const betEventDateSql =
+  'case when bool_and(event_date is not null) then max(event_date) end';
+
 const eligibleSql = `eligible as (
   select * from population where event_date between $1::date and $2::date
     and ($8::boolean or confirmed)
 )`;
 export const reportPopulation = `with selection_rollup as (
-  select bet_id, case when bool_and(event_date is not null) then max(event_date) end event_date,
+  select bet_id, ${betEventDateSql} event_date,
     bool_and(date_status='confirmed') confirmed,
     string_agg(event,' / ' order by position) event_summary,
     count(*)::int selection_count,
@@ -148,7 +151,7 @@ const normalizeText = (expression: string) =>
  * `unknown` na própria consulta.
  */
 export const splitPopulation = `with selection_rollup as (
-  select bet_id, case when bool_and(event_date is not null) then max(event_date) end event_date,
+  select bet_id, ${betEventDateSql} event_date,
     bool_and(date_status='confirmed') confirmed,
     string_agg(event,' / ' order by position) event_summary,
     case when bool_or(sport is null or trim(sport)='') then 'unknown'
