@@ -197,6 +197,52 @@ function credit(char: string) {
   return { ...buy(char, 8.99, 9.995), side: 'SELL', price: 0.9 };
 }
 
+it('separates an execution price adjustment from the fee and preserves the full debit on replay', async () => {
+  const row = entry({
+    shares: 13.83333,
+    stake: 4.8416669,
+    entryFees: 0.1759531,
+    received: 0,
+    pnl: -5.01762,
+    settledAt: timestamp + 500,
+  });
+  expect(costs.hasPendingFees(row)).toBe(true);
+  const evidence = { ...buy('a', 5.01762, row.shares), price: 4.86 / row.shares };
+  await reconcileEntryCosts(client, [row], read({ ...evidence, amount: 5.02 }));
+  expect(row.stake).toBe(4.8416669);
+  await reconcileEntryCosts(client, [row], read(evidence));
+  expect(row.stake).toBe(4.86);
+  expect(row.odd).toBeCloseTo(row.shares / 4.86, 8);
+  expect(row.entryFees).toBe(0.15762);
+  expect(positionCost(row)).toBeCloseTo(5.01762, 8);
+  expect(row.pnl).toBeCloseTo(-5.01762, 8);
+  expect(costs.hasPendingFees(row)).toBeFalsy();
+});
+
+it('uses each matched transaction price and rejects inconsistent price evidence', async () => {
+  const row = entry({ shares: 10, stake: 4.88, entryTransactions: [hash('a'), hash('b')] });
+  const a = { ...buy('a', 2.05, 4), price: 0.5 };
+  const b = { ...buy('b', 2.94, 6), price: 0.48 };
+  await reconcileEntryCosts(client, [row], read(a, { ...a, price: 0.48 }, b));
+  expect(row.entryFees).toBeUndefined();
+  await reconcileEntryCosts(client, [row], read(a, b));
+  expect(row.entryFees).toBe(0.11);
+  expect(positionCost(row)).toBeCloseTo(4.99, 8);
+});
+
+it('normalizes a legacy automatic sale once and reconciles its fee even with a known entry cost', async () => {
+  const row = sold();
+  delete row.sales;
+  expect(costs.hasPendingFees(row)).toBe(true);
+  await reconcileSaleCosts(client, [row], read(credit('a')));
+  await reconcileSaleCosts(client, [row], read(credit('a')));
+  expect(row.sales).toHaveLength(1);
+  expect(row.sales?.[0]).toMatchObject({ target: true, orderId: 's', received: 8.99 });
+  expect(tradingFees([row]).sales).toBeCloseTo(0.0055, 8);
+  expect(tradingFees([row]).pending).toBe(0);
+  expect(costs.hasPendingFees(row)).toBeFalsy();
+});
+
 it('matches identical sale groups only with complete evidence and does not charge a net fill twice', async () => {
   const rows = [sold('one'), sold('two')];
   await reconcileSaleCosts(client, rows, read(credit('a'), credit('a')));
