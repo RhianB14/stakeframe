@@ -101,6 +101,29 @@ identificador segue em conciliação pelo histórico, pois a transação pode te
 sido enviada. Consulte os registros `RESGATE_*` no log do serviço para
 acompanhar o envio e o crédito.
 
+## Limpeza de perdas resolvidas
+
+Inclua `polymarket-executor-loss-cleanup.mjs` no bundle do executor real.
+Para habilitar a rotina na carteira de depósito autorizada, crie o arquivo
+`loss-cleanup` no diretório de credenciais com o JSON
+`{"wallet":"<endereço público do perfil>"}`. A ausência do arquivo ou a
+troca da carteira desativa a rotina. Ela usa a autorização de resgate do
+relayer existente. Remova o arquivo para interromper as próximas varreduras.
+
+A cada cinco minutos o executor consulta as perdas resgatáveis e confere
+carteira, posição, preço final, saldo e resolução na Polygon. Cada lote inclui
+até oito mercados. Após um envio a próxima consulta ocorre em um minuto.
+A rotina usa apenas o índice perdedor do CTF ou a posição binária V2 com
+pagamento final zero. Preserva o lado vencedor, inclusive frações, e mantém
+os lançamentos, resultados e taxas do StakeFrame. Posições com venda pendente,
+entradas ainda sem liquidação ou dados divergentes ficam para revisão.
+
+O log `LIMPEZA_PERDAS` informa quantas perdas a carteira listou e quantas
+foram enviadas. A baixa é conferida na consulta seguinte. Preserve os arquivos
+`.loss` junto ao diário de ordens. Um envio ambíguo requer conciliação antes
+de uma nova tentativa. Apenas uma rejeição definitiva do relayer admite uma
+segunda tentativa individual.
+
 ## Recuperação das ordens reais
 
 Inclua o volume de `POLYMARKET_ORDER_JOURNAL` no backup criptografado da VPS.
