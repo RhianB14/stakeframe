@@ -44,6 +44,7 @@ async function dropCurrentDatabase() {
  * migration runner still sees a contiguous prefix and can replay the complete chain.
  */
 async function reopenCoreMigration() {
+  await database.pool.query('DROP TABLE IF EXISTS integration.dot_bet_access');
   await database.pool.query('DROP SCHEMA "core" CASCADE');
   await database.pool.query(
     'ALTER TABLE finance.bet DROP CONSTRAINT IF EXISTS bet_organization_id_ticket_number_idx, DROP CONSTRAINT IF EXISTS bet_ticket_number_positive',
