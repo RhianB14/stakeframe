@@ -6,26 +6,49 @@ const day = 86_400_000;
 const time = (entry) => entry.executedAt ?? entry.confirmedAt ?? entry.at;
 const key = (token, hash) => token + ':' + hash.toLowerCase();
 const sameSize = (a, b) => Math.abs(a - b) <= 1.000001e-6;
+const micros = (value) => Math.round(value * 1e6) / 1e6;
+// The wallet settles in microdollars. A sub-micro fee comes from subtracting
+// the executor's reconstructed fill price, not a settled fee.
+const needsEntryCost = (row) =>
+  row.entryFees == null || Math.abs(row.entryFees - micros(row.entryFees)) > 1e-9;
+const legacyTarget = (row) =>
+  row.exit && row.targetSale && !row.sales?.some((s) => s.orderId === row.targetSale.orderId)
+    ? row.targetSale
+    : undefined;
+
+function grossCost(fill) {
+  const price = Number(fill.price);
+  if (fill.price == null) return undefined;
+  return price > 0 && price <= 1 ? micros(Number(fill.shares) * price) : NaN;
+}
 
 export function hasPendingFees(row) {
   return (
-    row.entryFees === undefined ||
+    needsEntryCost(row) ||
+    Boolean(legacyTarget(row)) ||
     row.sales?.some((sale) => sale.fee === undefined) ||
     row.manualSales?.some((sale) => sale.shares && sale.fee === undefined)
   );
 }
 
-function recordCost(entry, paid) {
-  if (!Number.isFinite(paid) || paid < entry.stake - 1e-6 || paid > entry.shares + 1e-6) return;
+function recordCost(entry, paid, gross) {
+  if (!Number.isFinite(paid) || paid > entry.shares + 1e-6) return;
+  if (entry.entryFees != null && !sameSize(entry.stake + entry.entryFees, paid)) return;
+  const principal = gross ?? micros(entry.stake);
+  if (!Number.isFinite(principal) || principal <= 0 || principal > micros(paid)) return;
   if (entry.pnl !== undefined && !Number.isFinite(entry.received)) return;
-  entry.entryFees = Math.max(0, paid - entry.stake);
+  // A delayed fill can use a rounded order price. Only the wallet's executed
+  // price times the confirmed quantity separates principal from the debit.
+  if (gross != null) entry.odd = entry.shares / principal;
+  entry.stake = principal;
+  entry.entryFees = micros(paid - principal);
   if (entry.pnl !== undefined) entry.pnl = entry.received - entry.stake - entry.entryFees;
 }
 
 // Compare wallet debits with the fee-exclusive fill. Never infer a cost from a
 // current position's average price: a token can span many buys and partial exits.
 export async function reconcileEntryCosts(client, entries, read = listActivity, cycle = 0) {
-  const missing = entries.filter((row) => row.entryFees === undefined && !row.reason);
+  const missing = entries.filter((row) => needsEntryCost(row) && !row.reason);
   if (!missing.length) return;
   // Rotate bounded windows so an ambiguous old fill cannot starve newer ones.
   const days = [...new Set(missing.map((row) => Math.floor(time(row) / day)))].sort(
@@ -67,7 +90,11 @@ export async function reconcileEntryCosts(client, entries, read = listActivity, 
       const prior = buys.get(id);
       // Repeated pages must not double the debit. An inconsistent hash is unsafe.
       if (!prior) buys.set(id, row);
-      else if (prior.shares !== row.shares || prior.amount !== row.amount)
+      else if (
+        prior.shares !== row.shares ||
+        prior.amount !== row.amount ||
+        prior.price !== row.price
+      )
         buys.set(id, { conflict: true });
     }
   }
@@ -83,7 +110,7 @@ export async function reconcileEntryCosts(client, entries, read = listActivity, 
     if (entry.reason || time(entry) < start - 2 * minute || time(entry) >= start + day + 2 * minute)
       continue;
     if (entry.entryTransactions?.length) {
-      if (entry.entryFees !== undefined) continue;
+      if (!needsEntryCost(entry)) continue;
       const fills = entry.entryTransactions.map((hash) => {
         const id = key(entry.token, hash);
         return owners.get(id) === entry ? buys.get(id) : undefined;
@@ -98,6 +125,9 @@ export async function reconcileEntryCosts(client, entries, read = listActivity, 
         recordCost(
           entry,
           fills.reduce((n, row) => n + Number(row.amount), 0),
+          fills.every((row) => row.price != null)
+            ? micros(fills.reduce((n, row) => n + grossCost(row), 0))
+            : undefined,
         );
       continue;
     }
@@ -119,13 +149,13 @@ export async function reconcileEntryCosts(client, entries, read = listActivity, 
     if (!matches?.length) continue;
     for (const entry of matches) {
       if (!candidates.has(entry)) candidates.set(entry, []);
-      candidates.get(entry).push({ matches, paid: Number(row.amount) });
+      candidates.get(entry).push({ matches, paid: Number(row.amount), gross: grossCost(row) });
     }
   }
+  const matched = [];
   for (const [entry, fills] of candidates) {
-    if (entry.entryFees !== undefined || time(entry) < start || time(entry) >= start + day)
-      continue;
-    const { matches, paid } = fills[0];
+    if (!needsEntryCost(entry) || time(entry) < start || time(entry) >= start + day) continue;
+    const { matches, paid, gross } = fills[0];
     // Simultaneous identical buys can be costed as a set without assigning a
     // speculative transaction to an individual order.
     if (
@@ -136,17 +166,25 @@ export async function reconcileEntryCosts(client, entries, read = listActivity, 
       fills.every(
         (fill) =>
           fill.paid === paid &&
+          fill.gross === gross &&
           fill.matches.length === matches.length &&
           fill.matches.every((other, index) => other === matches[index]),
       )
     )
-      recordCost(entry, paid);
+      matched.push({ entry, paid, gross });
   }
+  // Snapshot all matches before updating any principal in an identical group.
+  for (const { entry, paid, gross } of matched) recordCost(entry, paid, gross);
 }
 
 // Match actual credits to recorded fills, never to a quote. Historical orders
 // without hashes require a unique asset, size, amount and time match both ways.
 export async function reconcileSaleCosts(client, entries, read = listActivity, cycle = 0) {
+  for (const entry of entries) {
+    const target = legacyTarget(entry);
+    if (!entry.reason && target)
+      entry.sales = [...(entry.sales ?? []), { ...target, target: true }];
+  }
   const sales = entries
     .filter((entry) => !entry.reason && entry.exit)
     .flatMap((entry) => [
