@@ -8,9 +8,11 @@ import {
   dotBotBetsSchema,
   dotManualEditSchema,
   dotBotEditSchema,
+  formatPolymarketEventTime,
 } from '@stakeframe/shared';
 import { Button } from '../components/ui/button.js';
 import { ApiFailure, localDateTime, localInstant, request } from './api.js';
+import { recommendationSportOf } from './polymarket-sports.js';
 import './dot-bet-editor.css';
 
 const base = '/api/v1/dot-bets';
@@ -184,9 +186,15 @@ export function DotBetEditor() {
           {tab === 'polymarket' &&
             botList.data?.items.map((bet) => (
               <div className="dot-editor-row" key={bet.orderId}>
-                <span>
-                  {bet.label || bet.market} · {bet.side}
-                </span>
+                <div>
+                  <span>
+                    {bet.label || bet.market} · {bet.side}
+                  </span>
+                  <div className="dot-editor-details">
+                    <small>{botSport(bet) || 'Esporte não informado'}</small>
+                    <BotEventTime bet={bet} />
+                  </div>
+                </div>
                 <Button
                   variant="secondary"
                   onClick={() => {
@@ -389,7 +397,34 @@ function ManualFields({ bet, data, ...controls }: Controls & { bet: ManualBet; d
   );
 }
 
+function botSport(bet: BotBet) {
+  return (
+    bet.sport ||
+    bet.recordedSport ||
+    recommendationSportOf({ eventSlug: '', title: bet.market })?.label ||
+    ''
+  );
+}
+
+function BotEventTime({ bet }: { bet: BotBet }) {
+  const startsAt = bet.eventStartsAt;
+  const label = formatPolymarketEventTime(startsAt ?? undefined, bet.eventDate ?? undefined);
+  return (
+    <small>
+      {startsAt ? (
+        <time dateTime={startsAt} title="Horário de Brasília">
+          {label}
+        </time>
+      ) : (
+        label
+      )}
+    </small>
+  );
+}
+
 function BotFields({ bet, ...controls }: Controls & { bet: BotBet }) {
+  const manualStart = bet.startsAt ? localDateTime(bet.startsAt, timezone) : '';
+  const sport = botSport(bet);
   return (
     <form
       className="dot-editor-card"
@@ -398,12 +433,15 @@ function BotFields({ bet, ...controls }: Controls & { bet: BotBet }) {
         const field = formValues(event);
         void controls.save(async () => {
           const starts = field('starts-at');
+          const editedSport = field('sport');
           const edit = dotBotEditSchema.parse({
             orderId: bet.orderId,
             label: field('label'),
-            sport: field('sport'),
+            ...(editedSport !== sport && { sport: editedSport }),
             note: field('note'),
-            startsAt: starts ? localInstant(starts, timezone) : null,
+            ...(starts !== manualStart && {
+              startsAt: starts ? localInstant(starts, timezone) : null,
+            }),
           });
           const reply = await send(base + '/polymarket', dotAccessSavedSchema, edit);
           if (!reply.saved)
@@ -414,6 +452,7 @@ function BotFields({ bet, ...controls }: Controls & { bet: BotBet }) {
       <h2>
         {bet.market} · {bet.side}
       </h2>
+      <BotEventTime bet={bet} />
       <div className="dot-editor-fields">
         <label>
           Nome do evento
@@ -421,15 +460,11 @@ function BotFields({ bet, ...controls }: Controls & { bet: BotBet }) {
         </label>
         <label>
           Esporte
-          <input name="sport" maxLength={80} defaultValue={bet.sport} />
+          <input name="sport" maxLength={80} defaultValue={sport} />
         </label>
         <label>
-          Horário do evento (Brasília)
-          <input
-            type="datetime-local"
-            name="starts-at"
-            defaultValue={bet.startsAt ? localDateTime(bet.startsAt, timezone) : ''}
-          />
+          Ajuste manual do horário (Brasília)
+          <input type="datetime-local" name="starts-at" defaultValue={manualStart} />
         </label>
         <label>
           Observação

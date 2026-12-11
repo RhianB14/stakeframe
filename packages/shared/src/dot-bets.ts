@@ -34,13 +34,16 @@ export const dotManualEditSchema = z.strictObject({
 export const dotBotEditSchema = z.strictObject({
   orderId: z.string().min(1).max(160),
   label: z.string().trim().max(240),
-  sport: z.string().trim().max(80),
+  sport: z.string().trim().max(80).optional(),
   note: z.string().trim().max(1000),
-  startsAt: z.iso.datetime().nullable(),
+  startsAt: z.iso.datetime().nullable().optional(),
 });
 export const dotBotBetsSchema = z.object({
   items: z.array(
-    dotBotEditSchema.extend({
+    dotBotEditSchema.required({ startsAt: true, sport: true }).extend({
+      eventStartsAt: z.iso.datetime().nullable(),
+      eventDate: z.iso.date().nullable(),
+      recordedSport: z.string(),
       market: z.string(),
       side: z.string(),
       placedAt: z.number(),

@@ -13,6 +13,7 @@ import {
   betQuerySchema,
   commandHeadersSchema,
   commandResultSchema,
+  displayedGameTime,
   dotAccessCodeSchema,
   dotAccessCreatedSchema,
   dotAccessStatusSchema,
@@ -289,8 +290,11 @@ export function registerDotBetRoutes(
             orderId: row.orderId,
             label: edit?.label ?? '',
             sport: edit?.sport ?? '',
+            recordedSport: row.sport ?? '',
             note: edit?.note ?? '',
             startsAt: edit?.startsAt ?? null,
+            eventStartsAt: displayedGameTime(row.timing, edit?.startsAt)?.startsAt ?? null,
+            eventDate: row.eventDate ?? null,
             market: row.market,
             side: row.side,
             placedAt: positionEntryTime(row),
@@ -314,11 +318,12 @@ export function registerDotBetRoutes(
     async (request, reply) => {
       if (!polymarket) return sendApiError(request, reply, 503, 'AUTH_UNAVAILABLE');
       const { context } = contexts.get(request)!;
-      const { orderId, ...edit } = dotBotEditSchema.parse(request.body);
+      const { orderId, sport, ...edit } = dotBotEditSchema.parse(request.body);
       for (let attempt = 0; attempt < 3; attempt++) {
         const { state, revision } = await polymarket.paperState(context);
         if (!state?.real?.entries.some((row) => row.orderId === orderId && !row.reason))
           return sendApiError(request, reply, 404, 'NOT_FOUND');
+        const annotation = state.real.annotations?.[orderId];
         const result = await polymarket.paperState(context, {
           revision,
           state: {
@@ -327,7 +332,7 @@ export function registerDotBetRoutes(
               ...state.real,
               annotations: {
                 ...state.real.annotations,
-                [orderId]: { ...state.real.annotations?.[orderId], ...edit },
+                [orderId]: { ...annotation, ...edit, sport: sport ?? annotation?.sport ?? '' },
               },
             },
           },
