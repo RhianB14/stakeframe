@@ -44,27 +44,26 @@ export function DotBetAccess() {
     }
   }
 
+  const hasAccess = Boolean(status.data?.activated || status.data?.expiresAt);
   return (
     <section className="panel" aria-labelledby="dot-access-heading">
       <h2 id="dot-access-heading">Acesso do Dot</h2>
       <p>
-        O código dá acesso ao editor de apostas por até sete dias. Gerar outro encerra o acesso
-        anterior.
+        Use o código em até sete dias para ativar a sessão. Depois disso, o acesso dura até você
+        revogar ou substituir a sessão.
       </p>
       <p>
         <a href="/dot-bets">Abrir editor do Dot</a>
       </p>
+      {status.data?.activated && <p>Acesso ativo até revogação.</p>}
       {status.data?.expiresAt && (
-        <p>
-          {status.data.activated ? 'Acesso ativo' : 'Código disponível'} até{' '}
-          {when.format(new Date(status.data.expiresAt))} (Brasília).
-        </p>
+        <p>Código disponível até {when.format(new Date(status.data.expiresAt))} (Brasília).</p>
       )}
       <div>
         <Button disabled={busy || !status.isSuccess} onClick={() => void change('POST')}>
-          {status.data?.expiresAt ? 'Substituir acesso' : 'Gerar código de acesso'}
+          {hasAccess ? 'Substituir acesso' : 'Gerar código de acesso'}
         </Button>{' '}
-        {status.data?.expiresAt && (
+        {hasAccess && (
           <Button variant="secondary" disabled={busy} onClick={() => void change('DELETE')}>
             Revogar acesso
           </Button>

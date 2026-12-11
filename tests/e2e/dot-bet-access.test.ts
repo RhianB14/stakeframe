@@ -26,7 +26,7 @@ test('edits a Polymarket record with a Dot code and without a Google session', a
     expect(route.request().postDataJSON()).toEqual({ code: '1'.repeat(64) });
     authenticated = true;
     return route.fulfill({
-      json: { expiresAt: new Date(Date.now() + 60000).toISOString(), activated: true },
+      json: { expiresAt: null, activated: true },
     });
   });
   await page.route('**/api/v1/dot-bets/polymarket**', (route) => {

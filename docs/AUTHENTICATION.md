@@ -4,9 +4,10 @@
 
 O proprietário gera ou revoga o acesso em **Configurações → Acesso do Dot**.
 Preencha o código diretamente no formulário de `/dot-bets` no navegador do Dot.
-O código é exibido uma vez e é consumido na primeira entrada. A concessão dura
-até sete dias a partir da emissão. Revogar ou substituir encerra as próximas
-requisições da sessão anterior.
+O código é exibido uma vez e pode ser usado em até sete dias. Depois da primeira
+entrada, a concessão fica ativa até revogação ou substituição pelo proprietário.
+O navegador renova a validade do cookie com o uso. Se os dados do navegador
+forem apagados ou o cookie expirar por inatividade, gere um novo código.
 
 O editor corrige registros manuais completos pelas regras financeiras
 existentes e aceita nome, esporte, horário e observação nos registros da

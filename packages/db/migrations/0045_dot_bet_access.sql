@@ -4,5 +4,6 @@ CREATE TABLE integration.dot_bet_access (
   grant_id uuid NOT NULL UNIQUE,
   secret_hash text NOT NULL UNIQUE CHECK (secret_hash ~ '^[0-9a-f]{64}$'),
   activated boolean NOT NULL DEFAULT false,
-  expires_at timestamptz NOT NULL
+  expires_at timestamptz,
+  CHECK (activated = (expires_at IS NULL))
 );

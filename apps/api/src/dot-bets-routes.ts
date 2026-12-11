@@ -30,7 +30,9 @@ import { ownerSessionSecurity } from './openapi.js';
 
 const base = '/api/v1/dot-bets';
 const cookieName = 'stakeframe-dot-bets';
-const lifetime = 7 * 24 * 60 * 60;
+// Chrome caps persistent cookies at 400 days. Each authenticated request refreshes
+// the browser's cookie. The server-side access itself has no expiration date.
+const cookieMaxAge = 400 * 24 * 60 * 60;
 const newSecret = () => randomBytes(32).toString('hex');
 const hash = (secret: string) => createHash('sha256').update(secret).digest('hex');
 const responseErrors = { default: apiErrorSchema };
@@ -39,7 +41,7 @@ type Grant = {
   user_id: string;
   organization_id: string;
   grant_id: string;
-  expires_at: Date;
+  expires_at: Date | null;
   activated: boolean;
 };
 
@@ -53,8 +55,8 @@ export function registerDotBetRoutes(
   const contexts = new WeakMap<FastifyRequest, { context: OrganizationContext; grant: Grant }>();
   const originAllowed = (request: FastifyRequest) =>
     request.headers.origin === auth?.origin && request.headers['sec-fetch-site'] !== 'cross-site';
-  const cookie = (token: string, maxAge: number) =>
-    `${cookieName}=${token}; Path=${base}; Max-Age=${maxAge}; HttpOnly; SameSite=Strict` +
+  const cookie = (token: string) =>
+    `${cookieName}=${token}; Path=${base}; Max-Age=${cookieMaxAge}; HttpOnly; SameSite=Strict` +
     (auth?.origin.startsWith('https:') ? '; Secure' : '');
 
   const ownerContexts = new WeakMap<FastifyRequest, OrganizationContext>();
@@ -81,13 +83,13 @@ export function registerDotBetRoutes(
     )?.[1];
     if (!token) return sendApiError(request, reply, 401, 'UNAUTHENTICATED');
     const { rows } = await database.pool.query<Grant>(
-      'select user_id, organization_id, grant_id, expires_at, activated from integration.dot_bet_access where secret_hash=$1 and activated and expires_at > now()',
+      'select user_id, organization_id, grant_id from integration.dot_bet_access where secret_hash=$1 and activated',
       [hash(token)],
     );
     const grant = rows[0];
     if (!grant) return sendApiError(request, reply, 401, 'UNAUTHENTICATED');
     const account = await auth.resolveAccess(grant.user_id, {
-      expiresAt: grant.expires_at.toISOString(),
+      expiresAt: '',
     });
     if (
       account?.status !== 'ok' ||
@@ -95,6 +97,7 @@ export function registerDotBetRoutes(
       (account.organization.role !== 'owner' && account.organization.role !== 'superadmin')
     )
       return sendApiError(request, reply, 401, 'UNAUTHENTICATED');
+    reply.header('Set-Cookie', cookie(token));
     contexts.set(request, {
       grant,
       context: {
@@ -123,11 +126,11 @@ export function registerDotBetRoutes(
     async (request) => {
       const { userId, organizationId } = ownerContexts.get(request)!;
       const { rows } = await database!.pool.query<Grant>(
-        'select expires_at, activated from integration.dot_bet_access where user_id=$1 and organization_id=$2 and expires_at > now()',
+        'select expires_at, activated from integration.dot_bet_access where user_id=$1 and organization_id=$2 and (activated or expires_at > now())',
         [userId, organizationId],
       );
       return {
-        expiresAt: rows[0]?.expires_at.toISOString() ?? null,
+        expiresAt: rows[0]?.expires_at?.toISOString() ?? null,
         activated: rows[0]?.activated ?? false,
       };
     },
@@ -154,7 +157,7 @@ export function registerDotBetRoutes(
          expires_at=excluded.expires_at returning expires_at`,
         [userId, organizationId, randomUUID(), hash(code)],
       );
-      return { code, expiresAt: rows[0]!.expires_at.toISOString(), activated: false };
+      return { code, expiresAt: rows[0]!.expires_at!.toISOString(), activated: false };
     },
   );
   app.delete(
@@ -195,19 +198,14 @@ export function registerDotBetRoutes(
       if (!originAllowed(request)) return sendApiError(request, reply, 403, 'ORIGIN_NOT_ALLOWED');
       const code = dotAccessCodeSchema.parse(request.body).code;
       const token = newSecret();
-      const { rows } = await database.pool.query<Grant>(
-        `update integration.dot_bet_access set secret_hash=$2, activated=true
-       where secret_hash=$1 and not activated and expires_at > now() returning expires_at`,
+      const result = await database.pool.query(
+        `update integration.dot_bet_access set secret_hash=$2, activated=true, expires_at=null
+       where secret_hash=$1 and not activated and expires_at > now()`,
         [hash(code), hash(token)],
       );
-      const grant = rows[0];
-      if (!grant) return sendApiError(request, reply, 401, 'UNAUTHENTICATED');
-      const secondsRemaining = Math.max(
-        0,
-        Math.floor((grant.expires_at.getTime() - Date.now()) / 1000),
-      );
-      reply.header('Set-Cookie', cookie(token, Math.min(secondsRemaining, lifetime)));
-      return { expiresAt: grant.expires_at.toISOString(), activated: true };
+      if (result.rowCount !== 1) return sendApiError(request, reply, 401, 'UNAUTHENTICATED');
+      reply.header('Set-Cookie', cookie(token));
+      return { expiresAt: null, activated: true };
     },
   );
   app.get(

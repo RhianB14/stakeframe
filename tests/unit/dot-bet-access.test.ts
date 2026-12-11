@@ -23,7 +23,7 @@ function fixture() {
         user_id: string;
         organization_id: string;
         grant_id: string;
-        expires_at: Date;
+        expires_at: Date | null;
         secret: string;
         activated: boolean;
       }
@@ -45,10 +45,13 @@ function fixture() {
       return { rows: [] };
     }
     if (sql.startsWith('update')) {
-      if (!grant || grant.activated || grant.secret !== parameters[0]) return { rows: [] };
-      grant = { ...grant, secret: parameters[1]!, activated: true };
-      return { rows: [grant] };
+      if (!grant || grant.activated || grant.secret !== parameters[0]) return { rowCount: 0 };
+      grant = { ...grant, secret: parameters[1]!, activated: true, expires_at: null };
+      return { rowCount: 1 };
     }
+    if (sql.startsWith('select expires_at, activated'))
+      return { rows: grant?.user_id === parameters[0] ? [grant] : [] };
+    if (sql.includes('expires_at > now()') && grant?.expires_at === null) return { rows: [] };
     return { rows: grant?.activated && grant.secret === parameters[0] ? [grant] : [] };
   });
   const dotBets = vi.fn(async () => ({ manual: [], total: 0, version: 10, catalog: [] }));
@@ -94,6 +97,7 @@ it('redeems a code once, confines the session to the bet editor and honors revoc
     payload: { code },
   });
   expect(exchange.statusCode).toBe(200);
+  expect(exchange.json()).toEqual({ expiresAt: null, activated: true });
   const cookie = String(exchange.headers['set-cookie']);
   expect(cookie).toContain('HttpOnly; SameSite=Strict; Secure');
   expect(cookie).toContain('Path=' + root);
@@ -108,6 +112,9 @@ it('redeems a code once, confines the session to the bet editor and honors revoc
   expect(replay.statusCode).toBe(401);
   const list = await app.inject({ url: root + '/manual', headers });
   expect(list.statusCode).toBe(200);
+  expect(list.headers['set-cookie']).toBe(cookie);
+  const access = await app.inject({ url: manage, headers: { cookie: authCookie } });
+  expect(access.json()).toEqual({ expiresAt: null, activated: true });
   expect(dotBets).toHaveBeenCalledWith(
     expect.objectContaining({ organizationId: 'org-test' }),
     expect.anything(),
