@@ -19,6 +19,9 @@ const MiniApp = lazy(() =>
 const AdminPanel = lazy(() =>
   import('./admin/AdminPanel.js').then(({ AdminPanel }) => ({ default: AdminPanel })),
 );
+const DotBetEditor = lazy(() =>
+  import('./product/dot-bet-editor.js').then(({ DotBetEditor }) => ({ default: DotBetEditor })),
+);
 
 async function loadStatus() {
   const response = await fetch('/api/v1/system/status', { signal: AbortSignal.timeout(5_000) });
@@ -27,6 +30,10 @@ async function loadStatus() {
 }
 
 export function App() {
+  return window.location.pathname === '/dot-bets' ? <DotBetEditor /> : <PrimaryApp />;
+}
+
+function PrimaryApp() {
   const client = useQueryClient();
   const inviteToken = new URLSearchParams(window.location.search).get('invite');
   // The reset token is captured once per page load; the URL is cleaned afterwards so a

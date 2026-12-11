@@ -66,6 +66,12 @@ export function registerApiContracts(app: FastifyInstance) {
       ],
       components: {
         securitySchemes: {
+          dotBetSession: {
+            type: 'apiKey',
+            in: 'cookie',
+            name: 'stakeframe-dot-bets',
+            description: 'Sessão separada limitada à edição de registros de apostas.',
+          },
           operationsMonitor: {
             type: 'http',
             scheme: 'bearer',

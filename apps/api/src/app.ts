@@ -17,6 +17,7 @@ import type { OwnerAuth } from './auth.js';
 import { registerApiContracts } from './openapi.js';
 import { sendApiError } from './api-errors.js';
 import { registerFinanceRoutes } from './finance-routes.js';
+import { registerDotBetRoutes } from './dot-bets-routes.js';
 import type {
   FinanceService,
   ImportService,
@@ -277,6 +278,13 @@ export function createApp(options: {
     // sessão do Mini App (initData validado no servidor + vínculo da F2-04),
     // convergindo com o MESMO gate de escrita e contexto da web.
     registerFinanceRoutes(app, options.ownerAuth, options.finance, telegramGate);
+    registerDotBetRoutes(
+      app,
+      options.ownerAuth,
+      options.database,
+      options.finance,
+      options.polymarketAlerts,
+    );
     registerOnboardingRoutes(app, options.ownerAuth, options.onboarding);
     registerTelegramLinkRoutes(app, options.ownerAuth, options.telegramLink);
     registerTelegramTicketRoutes(app, options.ownerAuth, options.telegramTickets, options.database);
