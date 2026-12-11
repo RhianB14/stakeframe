@@ -64,3 +64,22 @@ que a cotação esteja identificada como Polymarket ou Poly. Se faltar, mostra
 `run --preview` permite observar sem encaminhar. `run --send --preview` também
 encaminha mensagens quando o Telegram permite. Os campos exibidos servem para
 conferência e o texto permanece fora do fluxo de execução de apostas.
+
+## Identificação de mercados na VPS
+
+A prévia consulta um observador isolado quando
+`~/.stakeframe/telegram-forwarder/resolver.json` contém o endereço da VPS em
+`host` e o caminho absoluto da identidade SSH dedicada em `identity`. A sessão
+e as credenciais do Telegram continuam no perfil local. A consulta inclui
+somente o caminho público da Polymarket e a seleção identificada.
+
+Na VPS, instale `market_resolution.py` com acesso de escrita restrito ao
+administrador. A chave pública do observador na conta `stakeframe-signals` usa
+a opção `restrict` do OpenSSH e um comando obrigatório
+`/usr/bin/python3 -I /opt/stakeframe-signal-observer/market_resolution.py`.
+A conta consulta o catálogo público da Polymarket e recebe os dados pelo stdin.
+
+A prévia sinaliza seleção ambígua, mercado fechado e cotação pendente. Os
+tipos reconhecidos incluem total de gols com linha exata, vencedor de partida
+ou mapa e dupla chance em mercados de três resultados confirmados. A
+identificação usa consultas GET e apresenta o resultado para conferência.

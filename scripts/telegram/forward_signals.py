@@ -10,6 +10,7 @@ import re
 import secrets
 import sqlite3
 
+from market_client import MarketClient
 from signal_preview import SignalPreview
 
 SOURCE_NAMES = ("Pomet Chasing", "BOT DO FM", "Pomet Consensus")
@@ -171,15 +172,17 @@ async def forward_pending(client, outbox, sources, destination, send_request, er
                 break
 
 
-def record_preview(preview, source, message):
+async def record_preview(preview, source, message, market_client=None):
     try:
-        preview.record(source, message.id, message.date, message.message)
+        selection = preview.record(source, message.id, message.date, message.message)
+        if selection and market_client is not None:
+            preview.record_market(source, message.id, await market_client.resolve(message, selection))
     except (OSError, sqlite3.Error):
         print("PREVIA_INDISPONIVEL", flush=True)
 
 
-async def review_protected(client, preview, sources, destination, errors):
-    for source, message_id in preview.protected_to_review(destination):
+async def review_protected(client, preview, sources, destination, errors, market_client=None):
+    for source, message_id in preview.protected_to_review(destination, market_client is not None):
         if source not in sources:
             continue
         try:
@@ -191,7 +194,7 @@ async def review_protected(client, preview, sources, destination, errors):
             print("MENSAGEM_INDISPONIVEL_PARA_PREVIA", flush=True)
             continue
         if message is not None:
-            record_preview(preview, source, message)
+            await record_preview(preview, source, message, market_client)
 
 
 async def main(args):
@@ -251,7 +254,14 @@ async def main(args):
         wake = asyncio.Event()
         started_at = datetime.now(timezone.utc).replace(microsecond=0)
         preview = None
+        market_client = None
         if args.preview:
+            resolver_config = directory / "resolver.json"
+            if resolver_config.is_file():
+                try:
+                    market_client = MarketClient(resolver_config)
+                except (OSError, ValueError, KeyError, TypeError):
+                    print("OBSERVADOR_DE_MERCADO_INDISPONIVEL", flush=True)
             try:
                 preview = SignalPreview(directory, outbox.connection, {peer: name for name, peer in config["sources"].items()})
             except (OSError, sqlite3.Error):
@@ -260,13 +270,13 @@ async def main(args):
         async def receive(event):
             if event.chat_id not in sources or event.message.date < started_at:
                 return
-            if preview is not None:
-                record_preview(preview, event.chat_id, event.message)
-            if not live:
+            if live:
+                outbox.add(event.chat_id, event.message.id, destination.id)
+                wake.set()
+            else:
                 print("MENSAGEM_NOVA_SIMULADA", flush=True)
-                return
-            outbox.add(event.chat_id, event.message.id, destination.id)
-            wake.set()
+            if preview is not None:
+                await record_preview(preview, event.chat_id, event.message, market_client)
 
         async def check_destination():
             entity = await client.get_entity(destination.input_entity)
@@ -280,7 +290,7 @@ async def main(args):
         print("ENCAMINHAMENTO_ATIVO" if live else "MODO_SIMULADO", flush=True)
         try:
             if preview is not None:
-                await review_protected(client, preview, sources, destination.id, errors)
+                await review_protected(client, preview, sources, destination.id, errors, market_client)
                 print("PREVIA_LOCAL_ATIVA", flush=True)
             if sender:
                 done, _ = await asyncio.wait((sender, client.disconnected), return_when=asyncio.FIRST_COMPLETED)

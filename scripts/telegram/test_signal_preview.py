@@ -86,5 +86,18 @@ class SignalPreviewTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("Nota privada", page)
                 self.assertEqual(queue.connection.execute("select count(*) from signal_preview").fetchone(), (1,))
                 self.assertEqual(queue.connection.execute("select state from forwarded where message=4").fetchone(), ("protected",))
+
+                class Observer:
+                    async def resolve(self, message, selection):
+                        self_id = message.id
+                        self_selection = selection
+                        calls.append((self_id, self_selection))
+                        return {"status": "Mercado identificado", "market": "Game 1 Winner", "outcome": "Central"}
+
+                await review_protected(Telegram(), preview, dict(SOURCES), -47, errors, Observer())
+                self.assertEqual(calls[-2:], [("BOT DO FM", 4), (4, "Central vence o Game 1")])
+                page = preview.path.read_text(encoding="utf-8")
+                self.assertIn("Mercado identificado", page)
+                self.assertIn("Game 1 Winner · Central", page)
             finally:
                 queue.close()

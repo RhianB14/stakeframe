@@ -54,29 +54,51 @@ class SignalPreview:
                      primary key (source,message)
                    )"""
             )
+            self.connection.execute(
+                """create table if not exists signal_market_preview (
+                     source integer not null, message integer not null, status text not null,
+                     market text not null, outcome text not null, url text not null,
+                     primary key (source,message)
+                   )"""
+            )
         self.render()
 
     def record(self, source, message, date, text):
         if source not in self.sources:
             return
+        fields = signal_fields(text, self.sources[source])
         with self.connection:
             self.connection.execute(
                 """insert into signal_preview values(?,?,?,?,?,?,?,?)
                    on conflict(source,message) do update set
                      observed_at=excluded.observed_at, event=excluded.event, market=excluded.market,
                      selection=excluded.selection, quote=excluded.quote, status=excluded.status""",
-                (source, message, int(date.timestamp()), *signal_fields(text, self.sources[source])),
+                (source, message, int(date.timestamp()), *fields),
+            )
+        self.render()
+        return fields[2]
+
+    def record_market(self, source, message, result):
+        with self.connection:
+            self.connection.execute(
+                """insert into signal_market_preview values(?,?,?,?,?,?)
+                   on conflict(source,message) do update set status=excluded.status,
+                     market=excluded.market, outcome=excluded.outcome, url=excluded.url""",
+                (source, message, *(result.get(field, "") for field in ("status", "market", "outcome", "url"))),
             )
         self.render()
 
-    def protected_to_review(self, destination):
+    def protected_to_review(self, destination, include_markets=False):
         return self.connection.execute(
             """select f.source,f.message from forwarded f
                where f.destination=? and f.state='protected' and f.source in (?,?,?)
-                 and not exists(select 1 from signal_preview p
-                                where p.source=f.source and p.message=f.message)
+                 and (not exists(select 1 from signal_preview p
+                                 where p.source=f.source and p.message=f.message)
+                      or (? and not exists(select 1 from signal_market_preview m
+                                           where m.source=f.source and m.message=f.message
+                                             and m.status not like '%indisponível')))
                order by f.rowid desc limit 20""",
-            (destination, *self.sources),
+            (destination, *self.sources, include_markets),
         ).fetchall()
 
     def render(self):
@@ -94,22 +116,31 @@ class SignalPreview:
             for source, name in self.sources.items()
         )
         entries = self.connection.execute(
-            """select source,message,observed_at,event,market,selection,quote,status
-               from signal_preview where source in (?,?,?)
-               order by observed_at desc, message desc limit 100""",
+            """select p.source,p.message,p.observed_at,p.event,p.market,p.selection,p.quote,p.status,
+                      m.status,m.market,m.outcome,m.url
+               from signal_preview p left join signal_market_preview m using(source,message)
+               where p.source in (?,?,?)
+               order by p.observed_at desc, p.message desc limit 100""",
             tuple(self.sources),
         )
         rows = []
-        for source, message, at, event, market, selection, quote, status in entries:
+        for row in entries:
+            source, message, at, event, market, selection, quote, status, match, contract, outcome, url = row
             when = datetime.fromtimestamp(at, BRASILIA).strftime("%d/%m/%Y %H:%M")
             origin = escape(self.sources[source])
             peer = str(source)
             if re.fullmatch(r"-100[1-9][0-9]*", peer):
                 origin = f'<a href="https://t.me/c/{peer[4:]}/{message}">{origin}</a>'
             game = f"{escape(event or '—')}<small>{escape(market)}</small>" if market else escape(event or "—")
-            cells = (when, origin, game, escape(selection or "—"), escape(quote or "—"), escape(status))
+            identified = escape(match or "—")
+            if contract and outcome:
+                detail = escape(f"{contract} · {outcome}")
+                if url:
+                    detail = f'<a href="{escape(url, quote=True)}">{detail}</a>'
+                identified += f"<small>{detail}</small>"
+            cells = (when, origin, game, escape(selection or "—"), escape(quote or "—"), escape(status), identified)
             rows.append("<tr>" + "".join(f"<td>{value}</td>" for value in cells) + "</tr>")
-        body = "".join(rows) or '<tr><td colspan="6">Aguardando sinais dos canais configurados.</td></tr>'
+        body = "".join(rows) or '<tr><td colspan="7">Aguardando sinais dos canais configurados.</td></tr>'
         document = f"""<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -134,7 +165,7 @@ tr:last-child td {{border-bottom:0}} a {{color:#c9f267}} h2 {{font-size:1.05rem}
 <div class="cards">{cards}</div>
 <h2>Mensagens recentes</h2>
 <div class="table"><table><thead><tr><th>Horário</th><th>Origem</th><th>Jogo e mercado</th>
-<th>Seleção</th><th>Cotação</th><th>Leitura</th></tr></thead><tbody>{body}</tbody></table></div>
+<th>Seleção</th><th>Cotação</th><th>Leitura</th><th>Mercado Polymarket</th></tr></thead><tbody>{body}</tbody></table></div>
 </main></body></html>"""
         temp = self.path.with_suffix(".tmp")
         temp.write_text(document, encoding="utf-8")
