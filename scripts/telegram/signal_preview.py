@@ -5,11 +5,14 @@ from pathlib import Path
 import re
 
 BRASILIA = timezone(timedelta(hours=-3))
-LABEL = re.compile(r"^[^\w]*(jogo|evento|mercado|entrada|seleção|cotação(?:\s+(?:poly(?:market)?|pinnacle))?|odd)\s*:\s*(.+?)\s*$", re.I)
+LABEL = re.compile(
+    r"^[^\w]*(jogo|evento|mercado|entrada|seleção|cotação(?:\s+(?:poly(?:market)?|pinnacle))?"
+    r"|odd(?:\s+poly(?:market)?)?)\s*:\s*(.+?)\s*$", re.I
+)
 QUOTE = re.compile(r"^\d{1,3}(?:[.,]\d+)?\s*%(?:\s*\(\s*odd\s+\d+(?:[.,]\d+)?\s*\))?$|^(?:odd\s+)?\d+(?:[.,]\d+)?$", re.I)
 
 
-def signal_fields(text):
+def signal_fields(text, origin):
     fields = {}
     for line in (text or "").splitlines():
         match = LABEL.fullmatch(line)
@@ -18,12 +21,22 @@ def signal_fields(text):
             fields.setdefault(" ".join(label.lower().split()), value[:240])
     event = fields.get("jogo") or fields.get("evento") or ""
     selection = fields.get("entrada") or fields.get("seleção") or ""
-    quote = fields.get("cotação polymarket") or fields.get("cotação poly") or fields.get("cotação") or fields.get("odd") or ""
+    polymarket_quote = (
+        fields.get("cotação polymarket") or fields.get("cotação poly")
+        or fields.get("odd polymarket") or fields.get("odd poly") or ""
+    )
+    chasing = origin == "Pomet Chasing"
+    quote = polymarket_quote if chasing else polymarket_quote or fields.get("cotação") or fields.get("odd") or ""
     if not QUOTE.fullmatch(quote):
         quote = ""
-    status = "Campos reconhecidos" if event and selection and quote else (
-        "Revisar formato" if text and text.strip() else "Sem texto disponível"
-    )
+    if event and selection and quote:
+        status = "Campos reconhecidos"
+    elif not text or not text.strip():
+        status = "Sem texto disponível"
+    elif chasing and (event or selection) and not quote:
+        status = "Cotação Polymarket pendente"
+    else:
+        status = "Revisar formato"
     return event, fields.get("mercado", ""), selection, quote, status
 
 
@@ -52,7 +65,7 @@ class SignalPreview:
                    on conflict(source,message) do update set
                      observed_at=excluded.observed_at, event=excluded.event, market=excluded.market,
                      selection=excluded.selection, quote=excluded.quote, status=excluded.status""",
-                (source, message, int(date.timestamp()), *signal_fields(text)),
+                (source, message, int(date.timestamp()), *signal_fields(text, self.sources[source])),
             )
         self.render()
 

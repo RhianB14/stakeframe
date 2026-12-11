@@ -22,18 +22,37 @@ Nota privada fora da prévia
 class SignalPreviewTests(unittest.IsolatedAsyncioTestCase):
     def test_recognizes_the_public_polymarket_quote_and_leaves_unknown_formats_for_review(self):
         self.assertEqual(
-            signal_fields(SAMPLE),
+            signal_fields(SAMPLE, "BOT DO FM"),
             ("Aurora x Central", "", "Central vence o Game 1", "57.0% (Odd 1.75)", "Campos reconhecidos"),
         )
         self.assertEqual(
             signal_fields(
                 "🏟 Jogo: Rio x Serra\nMercado: Gols\nEntrada: Mais de 3.5 gols\n"
-                "Cotação Pinnacle: 63.4% (Odd 1.58)\nCotação Poly: 61.0% (Odd 1.64)"
+                "Cotação Pinnacle: 63.4% (Odd 1.58)\nCotação Poly: 61.0% (Odd 1.64)",
+                "Pomet Chasing",
             ),
             ("Rio x Serra", "Gols", "Mais de 3.5 gols", "61.0% (Odd 1.64)", "Campos reconhecidos"),
         )
-        self.assertEqual(signal_fields("Jogo: Aurora x Central")[4], "Revisar formato")
-        self.assertEqual(signal_fields(None)[4], "Sem texto disponível")
+        self.assertEqual(signal_fields("Jogo: Aurora x Central", "Pomet Consensus")[4], "Revisar formato")
+        self.assertEqual(signal_fields(None, "BOT DO FM")[4], "Sem texto disponível")
+
+    def test_chasing_leaves_the_quote_pending_when_only_reference_or_unlabeled_odds_exist(self):
+        base = "Jogo: Aurora x Central\nEntrada: Central\n"
+        for line in (
+            "Cotação Pinnacle: 63% (Odd 1.59)",
+            "Cotação Pinnacle: 63% (Odd 1.59)\nCotação: 61% (Odd 1.64)",
+            "Odd: 1.64",
+            "Cotação Poly: indisponível\nCotação: 61% (Odd 1.64)",
+        ):
+            with self.subTest(line=line):
+                self.assertEqual(
+                    signal_fields(base + line, "Pomet Chasing")[3:],
+                    ("", "Cotação Polymarket pendente"),
+                )
+        self.assertEqual(
+            signal_fields(base + "Odd Polymarket: 1.64", "Pomet Chasing")[3:],
+            ("1.64", "Campos reconhecidos"),
+        )
 
     async def test_reads_only_detected_protected_messages_and_builds_a_safe_preview(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -57,7 +57,9 @@ também quando a mensagem está protegida contra encaminhamentos. Ela mostra a
 origem, o horário, o jogo, o mercado quando informado, a seleção e a cotação.
 O SQLite guarda somente os campos reconhecidos e a identificação da mensagem.
 Ao iniciar, a prévia também tenta ler até 20 mensagens bloqueadas já registradas
-na fila e ainda ausentes da visualização. A origem precisa continuar configurada.
+na fila e ainda ausentes da visualização. A origem precisa continuar configurada. Para Pomet Chasing, a prévia exige
+que a cotação esteja identificada como Polymarket ou Poly. Se faltar, mostra
+**Cotação Polymarket pendente**.
 
 `run --preview` permite observar sem encaminhar. `run --send --preview` também
 encaminha mensagens quando o Telegram permite. Os campos exibidos servem para
