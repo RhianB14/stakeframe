@@ -38,6 +38,8 @@ import {
   telegramReceiptRetrySchema,
   polymarketPaperStateSchema,
   polymarketBotUptimeSchema,
+  polymarketProfitQuerySchema,
+  polymarketProfitSchema,
   polymarketPaperStateUpdateSchema,
   polymarketTradeAlertSchema,
   polymarketTipCategorySettingSchema,
@@ -55,6 +57,7 @@ import type { OwnerAuth } from './auth.js';
 import { ownerSessionSecurity } from './openapi.js';
 import { sendApiError } from './api-errors.js';
 import { createGameSchedule } from './polymarket-schedule.js';
+import { createProfitReader } from './polymarket-profit.js';
 
 const collateralAddress = '0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB';
 const polygonUsdcAddress = '0x3c499c542cef5e3811e1192ce70d8cc03d5c3359';
@@ -116,6 +119,7 @@ export function registerPolymarketAlertsRoutes(
 ) {
   const marketTags = createPolymarketMarketTags();
   const fillGameTimes = createGameSchedule();
+  const readProfit = createProfitReader();
   const contexts = new WeakMap<FastifyRequest, OrganizationContext>();
   const executorRequests = new WeakSet<FastifyRequest>();
   const errors = {
@@ -492,6 +496,32 @@ export function registerPolymarketAlertsRoutes(
     async (request, reply) => {
       reply.header('Cache-Control', 'no-store');
       return service!.botUptime(contexts.get(request)!);
+    },
+  );
+  app.get(
+    '/api/v1/polymarket/portfolio-pnl',
+    {
+      onRequest: authorize,
+      schema: {
+        ...common,
+        operationId: 'getPolymarketPortfolioPnl',
+        querystring: polymarketProfitQuerySchema,
+        response: { 200: polymarketProfitSchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      const { period } = polymarketProfitQuerySchema.parse(request.query);
+      const { state } = await service!.paperState(contexts.get(request)!);
+      const sync = state?.bankroll?.sync;
+      const wallet = polymarketWalletSchema.safeParse(sync?.wallet.toLowerCase());
+      if (!wallet.success || sync?.issue === 'wallet-changed')
+        return sendApiError(request, reply, 503, 'REPORT_SERVICE_UNAVAILABLE');
+      try {
+        return await readProfit(wallet.data, period);
+      } catch {
+        return sendApiError(request, reply, 503, 'REPORT_SERVICE_UNAVAILABLE');
+      }
     },
   );
   app.get(

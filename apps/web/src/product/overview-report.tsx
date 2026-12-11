@@ -4,6 +4,7 @@ import {
   settledPolymarket,
 } from './overview-bankroll.js';
 import { usePolymarketBuyingPower } from './polymarket-real-summary.js';
+import { PolymarketProfit } from './polymarket-profit.js';
 import { calendarPolymarketResults } from './calendar-model.js';
 import { combinedBankrollBRL, displayLocale, formatDisplayMoney } from './preferences.js';
 import { useMemo } from 'react';
@@ -337,7 +338,7 @@ export function OverviewReport({
           </strong>
           <div className="bettrack-metric-divider" />
           <div className="bettrack-metric-split">
-            <span>RESULT FOR THE DAY</span>
+            <span>Realizado no dia</span>
             <span>{realLoaded && query.isSuccess ? `${dailyCount} liquidadas` : '—'}</span>
           </div>
           <div className="bettrack-metric-bottom">
@@ -347,6 +348,7 @@ export function OverviewReport({
         </section>
       </div>
 
+      <PolymarketProfit sync={polymarket?.bankrollSync} hidden={hideAmounts} />
       <div className="overview-running-layout">
         <section className="panel overview-running-panel">
           <div className="bettrack-running-head">
