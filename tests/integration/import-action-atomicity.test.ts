@@ -442,6 +442,7 @@ describe('schema, migration e upgrade da 0013 (R10)', () => {
     );
     await database.pool.query('drop table if exists integration.import_batch_receipt');
     await database.pool.query('drop table if exists integration.import_batch');
+    await database.pool.query('drop table if exists integration.dot_bet_access');
     // O limite de marcadores removidos acompanha a contagem de entradas do
     // journal a partir do índice 12 (migrações posteriores à 0012) — cresce a
     // cada migração nova, sem constante escrita à mão.
