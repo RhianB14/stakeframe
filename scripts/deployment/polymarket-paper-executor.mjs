@@ -11,6 +11,7 @@ const base = 'https://stakeframe.com.br/api/v1/polymarket';
 const tokenPattern = /^(?:\d{1,78}|0x[0-9a-f]{1,64})$/i;
 const walletPattern = /^0x[0-9a-f]{40}$/i;
 const controller = new AbortController();
+const executorStartedAt = Date.now();
 const interval = 8000;
 const balanceRefreshInterval = 16_000;
 const credential = process.env.CREDENTIALS_DIRECTORY;
@@ -22,7 +23,9 @@ let checkedAt = 0;
 let bankrollCheckedAt = 0;
 const once = process.argv.includes('--once');
 
-function batches(values, size = 250) {
+// Books and resolutions share the API's 16 KiB body limit. Even with 78-digit
+// token IDs, a 100-token request uses at most 8,112 bytes including JSON.
+function batches(values, size = 100) {
   return Array.from({ length: Math.ceil(values.length / size) }, (_, i) =>
     values.slice(i * size, (i + 1) * size),
   );
@@ -43,15 +46,26 @@ async function request(path, token, body, method = 'POST') {
 }
 
 async function getBooks(tokens, token) {
-  return new Map(
-    (
-      await Promise.all(
-        batches([...new Set(tokens)]).map((tokens) => request('/paper-books', token, { tokens })),
-      )
-    )
-      .flat()
-      .map((row) => [row.asset_id, row]),
+  const groups = batches([...new Set(tokens)]);
+  const books = new Map();
+  const failed = new Set();
+  await Promise.all(
+    groups.map(async (group, index) => {
+      try {
+        const rows = await request('/paper-books', token, { tokens: group });
+        if (!Array.isArray(rows) || rows.some((row) => !group.includes(row?.asset_id)))
+          throw new Error('Invalid books response');
+        for (const row of rows) books.set(row.asset_id, row);
+      } catch (error) {
+        for (const id of group) failed.add(id);
+        const status = /^StakeFrame HTTP (\d{3})$/.exec(error?.message)?.[1] ?? 'indisponivel';
+        console.warn('FALHA_LOTE_LIVROS', index + 1, group.length, status);
+      }
+    }),
   );
+  if (groups.length > 1 || failed.size)
+    console.info('CONSULTA_LIVROS', groups.length, books.size, failed.size);
+  return { books, failed };
 }
 
 async function getProfile(wallet, token) {
@@ -203,7 +217,23 @@ async function tick(token) {
         };
         const monitoring = current.startedAt === null && realState.requestedAt !== null;
         const watched = monitoring ? eligiblePaperTrades(copyState, feedTrades, traders) : [];
-        const eligible = allowBuy ? watched : [];
+        // A previously rejected trade must not create a simulated position that
+        // shadows a different, newer signal from the same trader on that token.
+        const rejected = realState.rejected ?? [];
+        const rejectedIds = new Set(rejected.map((row) => row.id));
+        const rejectedSelections = new Set(
+          rejected.map((row) => row.wallet.toLowerCase() + ':' + row.token),
+        );
+        const eligible = allowBuy
+          ? watched.filter((trade) => {
+              if (rejectedIds.has(trade.id)) return false;
+              // Do not catch up on old follow-ups when the service restarts.
+              const selection = trade.wallet.toLowerCase() + ':' + trade.tokenId;
+              return (
+                !rejectedSelections.has(selection) || trade.timestamp * 1000 >= executorStartedAt
+              );
+            })
+          : [];
         if (monitoring && !allowBuy && watched.length) {
           const reason = realState.closedOnly
             ? 'Conta em modo somente encerramento.'
@@ -221,13 +251,13 @@ async function tick(token) {
           state = { ...state, real: realState };
         }
         const open = state.real.entries.filter((entry) => entry.pnl === undefined);
-        const [books, profiles, resolutions] = await Promise.all([
+        const [{ books, failed }, profiles, resolutions] = await Promise.all([
           getBooks(
             [...eligible.map((row) => row.tokenId), ...open.map((row) => row.token)].filter((id) =>
               tokenPattern.test(id),
             ),
             token,
-          ).catch(() => new Map()),
+          ),
           getProfiles(
             [...new Set(open.map((row) => row.wallet.toLowerCase()))],
             feedTrades,
@@ -243,7 +273,9 @@ async function tick(token) {
         state = await trading.copyPositions({
           executor: tradingExecutor,
           state,
-          trades: eligible,
+          // A failed HTTP request is not a permanent rejection of the signal.
+          // Only reconsider it if it is still eligible in a subsequent live feed.
+          trades: eligible.filter((trade) => !failed.has(trade.tokenId)),
           traders,
           books,
           profiles,
@@ -299,11 +331,16 @@ async function tick(token) {
     const eligible = eligiblePaperTrades(state, trades, traders);
     if (eligible.length) {
       try {
-        const books = await getBooks(
+        const { books, failed } = await getBooks(
           eligible.map((row) => row.tokenId).filter((id) => tokenPattern.test(id)),
           token,
         );
-        state = applyPaperEntries(state, eligible, traders, books);
+        state = applyPaperEntries(
+          state,
+          eligible.filter((trade) => !failed.has(trade.tokenId)),
+          traders,
+          books,
+        );
       } catch {
         console.warn('LIVRO_INDISPONIVEL');
       }
@@ -369,7 +406,7 @@ async function tick(token) {
       .map((entry) => entry.token)
       .filter((id) => tokenPattern.test(id));
     let bids = new Map();
-    if (exitTokens.length) bids = await getBooks(exitTokens, token).catch(() => new Map());
+    if (exitTokens.length) bids = (await getBooks(exitTokens, token)).books;
     state = applyPaperSettlements(state, now, resolutions, exits, bids);
   }
   if (state.startedAt !== null) {
