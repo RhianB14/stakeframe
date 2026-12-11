@@ -1,6 +1,17 @@
 import { DeclinedSignals } from './polymarket-decisions.js';
 import { DeliveryReceipts } from './polymarket-delivery.js';
-import { botPositionHref, displayedGameTime, formatPolymarketEventTime } from '@stakeframe/shared';
+import {
+  botPositionHref,
+  displayedGameTime,
+  formatPolymarketEventTime,
+  positionBalance,
+  positionCost,
+  positionEntryTime,
+  positionRealizations,
+  positionRealized,
+  portfolioResult,
+  tradingFees,
+} from '@stakeframe/shared';
 import { executionDelay, formatExecutionDelay } from './polymarket-real-summary.js';
 import {
   applyPaperEntries,
@@ -539,20 +550,26 @@ function TradingBalances({
   );
 }
 
-function summarize(rows: Entry[]) {
+function summarize(rows: Entry[], movements?: { pnl: number; cost: number }[]) {
   let pnl = 0,
     peak = 0,
     drawdown = 0,
     won = 0,
     staked = 0,
     oddSum = 0;
-  for (const row of [...rows].sort((a, b) => (a.settledAt ?? 0) - (b.settledAt ?? 0))) {
-    const result = row.pnl ?? 0;
+  const flow =
+    movements ??
+    [...rows]
+      .sort((a, b) => (a.settledAt ?? 0) - (b.settledAt ?? 0))
+      .map((row) => ({ pnl: row.pnl ?? 0, cost: positionCost(row) }));
+  for (const { pnl: result, cost } of flow) {
     pnl += result;
     peak = Math.max(peak, pnl);
     drawdown = Math.max(drawdown, peak - pnl);
-    if (result > 0) won += 1;
-    staked += row.stake + (row.entryFees ?? 0);
+    staked += cost;
+  }
+  for (const row of rows) {
+    if ((row.pnl ?? 0) > 0) won += 1;
     oddSum += row.odd;
   }
   const pct = (value: number) => value.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%';
@@ -571,8 +588,8 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
   const key = 'stakeframe.paper-bot.v1.' + owner;
   const [state, setState] = useState(() => readState(key));
   const [activityFilter, setActivityFilter] = useSavedFilter<
-    'all' | 'entries' | 'open' | 'closed' | 'rejected'
-  >('pm-bot.activity.' + owner, 'all');
+    'all' | 'entries' | 'open' | 'active' | 'residual' | 'closed' | 'rejected'
+  >('pm-bot.activity.' + owner, 'entries');
   const [activityTipster, setActivityTipster] = useSavedFilter(
     'pm-bot.activity-tipster.' + owner,
     '',
@@ -939,7 +956,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               : entry;
           }),
           ...(state.real?.rejected ?? []),
-        ].sort((a, b) => a.at - b.at)
+        ].sort((a, b) => positionEntryTime(a) - positionEntryTime(b))
       : state.entries
   )
     .map((row) => {
@@ -975,30 +992,33 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
   const entries = history.filter((row) => !row.reason);
   const rejected = history.filter((row) => row.reason);
   const openEntries = entries.filter((row) => row.pnl === undefined);
-  const openStake = openEntries
-    .filter((row) => tipsterMatches(row, resultsTipster))
-    .reduce((total, row) => {
-      const shares = row.stake * row.odd;
-      const remainingRatio = shares > 0 ? Math.max(0, 1 - (row.exit?.filled ?? 0) / shares) : 0;
-      return total + (row.stake + (row.entryFees ?? 0)) * remainingRatio;
-    }, 0);
+  const residual = openEntries.filter((row) => positionBalance(row).residual);
+  const activeEntries = openEntries.filter((row) => !positionBalance(row).residual);
+  const currentPositions = openEntries.filter((row) => tipsterMatches(row, resultsTipster));
+  const openStake = currentPositions.reduce((total, row) => total + positionBalance(row).cost, 0);
+  const residualCount = currentPositions.filter((row) => positionBalance(row).residual).length;
   const activityOptions = [
-    { key: 'all', label: 'Todas', rows: history },
+    { key: 'all', label: 'Atividade com descartes', rows: history },
     { key: 'entries', label: 'Entradas', rows: entries },
     { key: 'open', label: 'Em aberto', rows: openEntries },
+    { key: 'active', label: 'Abertas sem resíduos', rows: activeEntries },
+    { key: 'residual', label: 'Saldo residual', rows: residual },
     { key: 'closed', label: 'Encerradas', rows: entries.filter((row) => row.pnl !== undefined) },
     { key: 'rejected', label: 'Descartadas', rows: rejected },
   ] as const;
   const selectedActivity =
     activityOptions.find((option) => option.key === activityFilter) ?? activityOptions[0];
   const searchTerm = activitySearch.trim().toLocaleLowerCase('pt-BR');
-  const visibleActivity = selectedActivity.rows.filter(
-    (row) =>
-      tipsterMatches(row, activityTipster) &&
-      [row.market, row.sport, row.side, row.trader, row.wallet, row.reason].some((value) =>
-        value?.toLocaleLowerCase('pt-BR').includes(searchTerm),
-      ),
+  const matchingActivity = new Set(
+    history.filter(
+      (row) =>
+        tipsterMatches(row, activityTipster) &&
+        [row.market, row.sport, row.side, row.trader, row.wallet, row.reason].some((value) =>
+          value?.toLocaleLowerCase('pt-BR').includes(searchTerm),
+        ),
+    ),
   );
+  const visibleActivity = selectedActivity.rows.filter((row) => matchingActivity.has(row));
   const pageCount = Math.max(1, Math.ceil(visibleActivity.length / pageSize));
   const currentPage = Math.min(activityPage, pageCount - 1);
   const activityRows = visibleActivity.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
@@ -1040,7 +1060,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
   const monthly = settled.filter(
     (row) => day.format(row.settledAt).slice(0, 7) === today.slice(0, 7),
   );
-  const todayEntries = entries.filter((row) => day.format(row.at) === today);
+  const todayEntries = entries.filter((row) => day.format(positionEntryTime(row)) === today);
   const resultOptions = [
     { id: 'day', label: 'Hoje', rows: daily },
     { id: 'month', label: 'Este mês', rows: monthly },
@@ -1049,13 +1069,52 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
   const resultRows = [...(resultOptions.find(({ id }) => id === resultPeriod)?.rows ?? settled)]
     .filter((row) => tipsterMatches(row, resultsTipster))
     .sort((a, b) => (a.settledAt ?? 0) - (b.settledAt ?? 0));
-  const result = summarize(resultRows);
+  const inPeriod = (at: number | undefined) =>
+    resultPeriod === 'all' ||
+    (at !== undefined &&
+      (resultPeriod === 'day'
+        ? day.format(at) === today
+        : day.format(at).slice(0, 7) === today.slice(0, 7)));
+  const realRows =
+    mode === 'real'
+      ? (state.real?.entries ?? []).filter(
+          (row) => !row.reason && tipsterMatches(row, resultsTipster),
+        )
+      : [];
+  const movements = realRows
+    .flatMap(positionRealizations)
+    .filter((m) => inPeriod(m.at))
+    .sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+  const fees = tradingFees(realRows, inPeriod);
+  const allFees = tradingFees(state.real?.entries ?? []);
+  const portfolio = state.real?.balances?.portfolio;
+  const net = portfolioResult(state.bankroll, portfolio);
+  // Available cash may exclude reservations and funds above the trading allowance.
+  const openValue = state.real?.balances?.positionsValue;
+  const openReturn =
+    openValue == null || knownTipsters.has(resultsTipster) ? null : openValue - openStake;
+  const beforeFees =
+    net == null || allFees.pending || allFees.total == null ? null : net + allFees.total;
+  const result = summarize(resultRows, mode === 'real' ? movements : undefined);
+  const realizedToday =
+    mode === 'real'
+      ? (state.real?.entries ?? [])
+          .flatMap(positionRealizations)
+          .reduce((n, m) => (m.at !== undefined && day.format(m.at) === today ? n + m.pnl : n), 0)
+      : summarize(daily).pnl;
+  const points =
+    mode === 'real'
+      ? movements
+      : resultRows.map((row) => ({ at: row.settledAt, pnl: row.pnl ?? 0 }));
   let balance = 0;
   const curve = [
     { label: 'Início', balance },
-    ...resultRows.map((row) => ({
-      label: logTime.format(row.settledAt) + ' · ' + day.format(row.settledAt),
-      balance: (balance += row.pnl ?? 0),
+    ...points.map((row) => ({
+      label:
+        row.at === undefined
+          ? 'Data indisponível'
+          : logTime.format(row.at) + ' · ' + day.format(row.at),
+      balance: (balance += row.pnl),
     })),
   ];
 
@@ -1077,10 +1136,10 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                   lines: [row.market + ' · ' + selection, row.reason],
                 }
               : {
-                  at: row.at,
+                  at: positionEntryTime(row),
                   title: mode === 'real' ? 'Entrada confirmada' : 'Entrada simulada',
                   detail: row.trader,
-                  lines: [row.market, selection + ' · Stake ' + currency.format(row.stake)],
+                  lines: [row.market, selection + ' · Custo ' + currency.format(positionCost(row))],
                 },
           ];
           const targetSale = mode === 'real' ? realComparison.get(row.id)?.targetSale : undefined;
@@ -1181,8 +1240,9 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
             {rows.map((row) => (
               <tr key={row.id}>
                 <td>
-                  <time dateTime={new Date(row.at).toISOString()}>
-                    {day.format(row.at).split('-').reverse().join('/')} {time.format(row.at)}
+                  <time dateTime={new Date(positionEntryTime(row)).toISOString()}>
+                    {day.format(positionEntryTime(row)).split('-').reverse().join('/')}{' '}
+                    {time.format(positionEntryTime(row))}
                   </time>
                 </td>
                 <td>
@@ -1263,7 +1323,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                         : 'Taxa de entrada: ' + currency.format(row.entryFees)
                   }
                 >
-                  {row.reason ? '—' : currency.format(row.stake + (row.entryFees ?? 0))}
+                  {row.reason ? '—' : currency.format(positionCost(row))}
                 </td>
                 {activity ? (
                   <td>
@@ -1273,12 +1333,26 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                           ? 'Perdida'
                           : 'Encerrada'
                         : row.exit
-                          ? 'Saída parcial · ' +
-                            odds.format(row.stake * row.odd - row.exit.filled) +
+                          ? (positionBalance(row).residual
+                              ? 'Saldo residual · '
+                              : 'Saída parcial · ') +
+                            positionBalance(row).remaining.toLocaleString('pt-BR', {
+                              minimumFractionDigits: 2,
+                              maximumFractionDigits: 6,
+                            }) +
                             ' cotas em aberto'
                           : row.exitPending
                             ? 'Saída aguardando liquidez'
                             : 'Em aberto')}
+                    {mode === 'real' &&
+                      row.pnl === undefined &&
+                      row.exit &&
+                      realComparison.has(row.id) && (
+                        <small>
+                          Realizado{' '}
+                          {currency.format(positionRealized(realComparison.get(row.id)!) ?? 0)}
+                        </small>
+                      )}
                     {row.pnl !== undefined && (
                       <small
                         className={
@@ -1745,9 +1819,24 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                 )}
                 <Metric label="Tipsters ativos" value={String(followed.length)} />
                 <Metric label="Stake por entrada" value={currency.format(state.settings.stake)} />
-                <Metric label="Entradas hoje" value={String(todayEntries.length)} />
-                <Metric label="Posições abertas" value={String(entries.length - settled.length)} />
-                <Metric label="Resultado de hoje" value={currency.format(summarize(daily).pnl)} />
+                <Metric
+                  label="Entradas hoje"
+                  value={String(todayEntries.length)}
+                  detail="Pela data de compra"
+                />
+                <Metric
+                  label="Apostas em aberto"
+                  value={String(openEntries.length)}
+                  detail={
+                    residual.length
+                      ? activeEntries.length +
+                        ' ativas · ' +
+                        residual.length +
+                        ' com saldo residual'
+                      : ''
+                  }
+                />
+                <Metric label="Resultado de hoje" value={currency.format(realizedToday)} />
               </div>
             </section>
           )}
@@ -1859,7 +1948,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                   >
                     {activityOptions.map(({ key, label, rows }) => (
                       <option key={key} value={key}>
-                        {label} ({rows.length})
+                        {label} ({rows.filter((row) => matchingActivity.has(row)).length})
                       </option>
                     ))}
                   </select>
@@ -1921,7 +2010,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               <h2>{mode === 'real' ? 'Desempenho real' : 'Desempenho simulado'}</h2>
               <p>
                 {mode === 'real'
-                  ? 'Posições encerradas com resultado confirmado'
+                  ? 'Resultado por data de venda ou liquidação. Os saldos refletem a carteira inteira.'
                   : 'Posições encerradas · Taxas estimadas quando informadas pelo mercado'}
               </p>
             </div>
@@ -1952,19 +2041,58 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               </label>
             </div>
           </div>
-          <div className="paper-metrics paper-results">
-            {mode === 'real' ? (
+          {mode === 'real' && (
+            <div className="paper-metrics paper-results" aria-label="Carteira completa">
               <TradingBalances
                 real={state.real}
                 ready={realReady}
                 offline={syncStatus === 'offline'}
               />
-            ) : botAccount?.verified && walletAddress([botAccount.address]) ? (
+              <Metric
+                label="Resultado patrimonial"
+                value={net === null ? '—' : currency.format(net)}
+                tone={
+                  net == null || Math.abs(net) < 0.005
+                    ? undefined
+                    : net > 0
+                      ? 'paper-profit'
+                      : 'paper-loss'
+                }
+                detail={
+                  net === null
+                    ? 'Aguardando saldo e movimentações da banca'
+                    : 'Desde o início, descontados os aportes líquidos.'
+                }
+              />
+              <Metric
+                label="Antes das taxas do bot"
+                value={beforeFees === null ? '—' : currency.format(beforeFees)}
+                detail={
+                  beforeFees === null
+                    ? 'Aguardando conciliação da carteira'
+                    : 'Resultado patrimonial mais as taxas do bot desde o início.'
+                }
+              />
+              {!knownTipsters.has(resultsTipster) && (
+                <Metric
+                  label="Variação em aberto"
+                  value={openReturn == null ? '—' : currency.format(openReturn)}
+                  detail="Valor atual das posições da carteira menos o custo em aberto do bot."
+                />
+              )}
+            </div>
+          )}
+          {mode === 'real' && <h3>Resultados do bot no período</h3>}
+          <div className="paper-metrics paper-results">
+            {mode !== 'real' && botAccount?.verified && walletAddress([botAccount.address]) ? (
               <WalletBalance address={botAccount.address} owner={owner} asset="USDC" />
             ) : null}
             <Metric
               primary
-              label={mode === 'real' ? 'Resultado da execução' : 'Resultado líquido'}
+              label={mode === 'real' ? 'Resultado realizado' : 'Resultado líquido'}
+              detail={
+                mode === 'real' ? 'Inclui vendas parciais e resgates, com taxas conhecidas.' : ''
+              }
               value={currency.format(result.pnl)}
               tone={
                 result.pnl >= 0.005
@@ -1974,28 +2102,55 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                     : undefined
               }
             />
-            <Metric label="Total apostado" value={currency.format(result.staked)} />
+            {mode === 'real' && (
+              <Metric
+                label="Taxas pagas"
+                value={fees.total === null ? '—' : currency.format(fees.total)}
+                detail={
+                  (fees.total === null
+                    ? 'Aguardando conciliação'
+                    : 'Compras ' +
+                      currency.format(fees.buys) +
+                      ' · Vendas ' +
+                      currency.format(fees.sales)) +
+                  (fees.pending ? ' · ' + fees.pending + ' a conferir' : '')
+                }
+              />
+            )}
+            <Metric
+              label={mode === 'real' ? 'Custo das cotas liquidadas' : 'Total apostado'}
+              value={currency.format(result.staked)}
+            />
             <Metric
               label="Retorno total"
               value={currency.format(result.staked + result.pnl)}
-              detail="Inclui o valor recuperado das stakes."
+              detail={
+                mode === 'real'
+                  ? 'Créditos de vendas e resgates no período.'
+                  : 'Inclui o valor recuperado das stakes.'
+              }
             />
             <Metric label="ROI" value={result.roi} />
             <Metric
               label="Acerto"
               value={result.hit}
-              detail={result.won + ' de ' + resultRows.length + ' posições com lucro'}
+              detail={result.won + ' de ' + resultRows.length + ' encerradas com lucro'}
             />
             <Metric label="Odd média" value={result.mean} />
             <Metric label="Maior queda acumulada" value={currency.format(result.drawdown)} />
             <Metric
               label="Valor apostado em aberto"
               value={currency.format(openStake)}
-              detail="Custo das cotas em aberto, incluindo taxas conhecidas."
+              detail={
+                currentPositions.length +
+                ' abertas agora · ' +
+                residualCount +
+                ' com saldo residual. Custo restante com taxas conhecidas.'
+              }
             />
           </div>
           <h3>Saldo acumulado</h3>
-          {resultRows.length > 0 && (
+          {points.length > 0 && (
             <div
               className="paper-chart"
               role="group"
@@ -2018,7 +2173,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                     name="Saldo acumulado"
                     stroke="var(--accent)"
                     strokeWidth={2}
-                    dot={resultRows.length <= 20}
+                    dot={points.length <= 20}
                   />
                 </LineChart>
               </ResponsiveContainer>

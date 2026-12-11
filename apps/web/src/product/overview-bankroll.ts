@@ -1,4 +1,10 @@
-import { betPageSchema, type RealPosition } from '@stakeframe/shared';
+import {
+  betPageSchema,
+  positionBalance,
+  positionRealizations,
+  saoPauloDate,
+  type RealPosition,
+} from '@stakeframe/shared';
 import { request } from './api.js';
 
 export async function overviewOpenBets(signal: AbortSignal) {
@@ -16,17 +22,35 @@ export async function overviewOpenBets(signal: AbortSignal) {
 
 export function openPolymarketExposure(positions: RealPosition[]) {
   let count = 0,
+    residual = 0,
     cost = 0,
     potentialProfit = 0;
   for (const position of positions) {
     if (position.pnl !== undefined || position.reason || position.shares <= 0) continue;
-    const remaining = Math.max(0, position.shares - (position.exit?.filled ?? 0));
+    const { remaining, cost: remainingCost, residual: isResidual } = positionBalance(position);
     if (remaining === 0) continue;
-    const remainingCost =
-      (position.stake + (position.entryFees ?? 0)) * (remaining / position.shares);
+    if (isResidual) residual++;
     count++;
     cost += remainingCost;
     potentialProfit += remaining - remainingCost;
   }
-  return { count, cost, potentialProfit };
+  return { count, residual, cost, potentialProfit };
+}
+
+export function settledPolymarket(positions: RealPosition[], from: string, to = from) {
+  let count = 0,
+    profit = 0;
+  for (const position of positions) {
+    if (position.reason) continue;
+    if (position.pnl !== undefined && position.settledAt !== undefined) {
+      const date = saoPauloDate(new Date(position.settledAt));
+      if (date >= from && date <= to) count++;
+    }
+    for (const event of positionRealizations(position)) {
+      if (event.at === undefined) continue;
+      const date = saoPauloDate(new Date(event.at));
+      if (date >= from && date <= to) profit += event.pnl;
+    }
+  }
+  return { count, profit };
 }

@@ -3,6 +3,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { Database } from '@stakeframe/db';
 import {
   botPositionHref,
+  positionCost,
+  positionEntryTime,
+  positionRealizations,
   displayedGameTime,
   formatPolymarketEventTime,
   polymarketPaperStateSchema,
@@ -34,8 +37,8 @@ const hourMs = 3600000;
 type Snapshot = NonNullable<ReturnType<typeof polymarketPaperStateSchema.parse>['state']>;
 type Position = NonNullable<Snapshot['real']>['entries'][number];
 
-function total(rows: Position[]) {
-  return rows.reduce((sum, row) => sum + (row.pnl ?? 0), 0);
+function total(rows: { pnl: number }[]) {
+  return rows.reduce((sum, row) => sum + row.pnl, 0);
 }
 
 function positionText(row: Position) {
@@ -45,8 +48,10 @@ function positionText(row: Position) {
     row.timing
       ? 'Data e hora do evento · ' + formatPolymarketEventTime(row.timing.startsAt) + ' (Brasília)'
       : 'Data e hora do evento · ' + formatPolymarketEventTime(undefined, row.eventDate),
-    'Entrada às ' + clock.format(row.executedAt ?? row.at) + ' · Odd ' + odd.format(row.odd),
-    'Valor apostado ' + usd.format(row.stake + (row.entryFees ?? 0)),
+    'Entrada às ' + clock.format(positionEntryTime(row)) + ' · Odd ' + odd.format(row.odd),
+    'Valor apostado ' +
+      usd.format(positionCost(row)) +
+      (row.entryFees === undefined ? ' (taxa pendente)' : ''),
   ];
 }
 
@@ -132,7 +137,8 @@ function telegramMessages(
           title + ' · ' + mode,
           ...positionText(row),
           'Encerrada às ' + clock.format(row.settledAt),
-          ...(row.closeReason === 'auto-sell-999' && row.received !== undefined
+          ...((row.closeReason === 'auto-sell-999' || row.redemptionTx) &&
+          row.received !== undefined
             ? ['Valor recebido ' + usd.format(row.received)]
             : []),
           'Resultado ' + usd.format(row.pnl),
@@ -148,13 +154,23 @@ function telegramMessages(
   const periodPositions = closed.filter(
     (row) => row.settledAt! >= start && row.settledAt! < boundary,
   );
+  const realized = positions
+    .flatMap((row) =>
+      positionRealizations(row).map((event) => ({
+        ...event,
+        wallet: row.wallet,
+        trader: row.trader,
+      })),
+    )
+    .filter((event) => event.at !== undefined && event.at < boundary);
+  const period = realized.filter((event) => event.at! >= start);
   const entered = positions.filter((row) => {
-    const at = row.executedAt ?? row.at;
+    const at = positionEntryTime(row);
     return at >= start && at < boundary;
   }).length;
   if (
     (midnight ? settings.telegramMidnight : settings.telegramHourly) !== 0 &&
-    (startedAt !== null || entered || periodPositions.length)
+    (startedAt !== null || entered || periodPositions.length || period.length)
   ) {
     const title = midnight
       ? '📊 Resumo do dia · ' + date
@@ -162,18 +178,23 @@ function telegramMessages(
     const report = [
       title + ' · ' + mode,
       'Apostas feitas ' + entered + ' · Encerradas ' + periodPositions.length,
-      'Ganhos ' + usd.format(total(periodPositions.filter((row) => row.pnl! > 0))),
-      'Perdas ' + usd.format(-total(periodPositions.filter((row) => row.pnl! < 0))),
-      'Resultado do período ' + usd.format(total(periodPositions)),
-      'Resultado acumulado ' + usd.format(total(closed.filter((row) => row.settledAt! < boundary))),
+      'Ganhos ' + usd.format(total(period.filter((row) => row.pnl > 0))),
+      'Perdas ' + usd.format(-total(period.filter((row) => row.pnl < 0))),
+      'Resultado do período ' + usd.format(total(period)),
+      'Resultado acumulado ' + usd.format(total(realized)),
     ];
     const parts = [report.join('\n')];
     if (midnight) {
       const byTrader = new Map<string, { name: string; pnl: number; settled: number }>();
+      for (const row of period) {
+        const key = row.wallet.toLowerCase();
+        const item = byTrader.get(key) ?? { name: row.trader.slice(0, 100), pnl: 0, settled: 0 };
+        item.pnl += row.pnl;
+        byTrader.set(key, item);
+      }
       for (const row of periodPositions) {
         const key = row.wallet.toLowerCase();
         const item = byTrader.get(key) ?? { name: row.trader.slice(0, 100), pnl: 0, settled: 0 };
-        item.pnl += row.pnl ?? 0;
         item.settled++;
         byTrader.set(key, item);
       }

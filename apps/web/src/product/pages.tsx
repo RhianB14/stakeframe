@@ -1,5 +1,12 @@
 import { PositionTimeline } from './polymarket-position-timeline.js';
-import { botPositionHref, formatPolymarketEventTime } from '@stakeframe/shared';
+import {
+  botPositionHref,
+  formatPolymarketEventTime,
+  positionBalance,
+  positionCost,
+  positionEntryTime,
+  positionRealized,
+} from '@stakeframe/shared';
 import { shortTipster } from './polymarket-paper-engine.js';
 import {
   updatePolymarketBetAnnotation,
@@ -1058,7 +1065,7 @@ export function BetsPage({
     const filteredHistory = historyRows;
     const botRows = (botBets.data ?? []).filter((row) => {
       const filters = activeHistoryFilters;
-      const date = saoPauloDate(new Date(row.executedAt ?? row.at));
+      const date = saoPauloDate(new Date(positionEntryTime(row)));
       const eventDate = row.timing
         ? saoPauloDate(new Date(row.timing.startsAt))
         : (row.eventDate ?? date);
@@ -1095,9 +1102,9 @@ export function BetsPage({
       })),
       ...botRows.map((bot) => ({
         bot,
-        at: bot.executedAt ?? bot.at,
+        at: positionEntryTime(bot),
         odds: bot.odd,
-        amount: bot.stake,
+        amount: positionCost(bot),
         outcome: botHistoryOutcome(bot),
       })),
     ].sort((left, right) => {
@@ -1250,6 +1257,7 @@ export function BetsPage({
               {displayedHistoryRows.map((item) => {
                 if ('bot' in item) {
                   const row = item.bot;
+                  const realized = positionRealized(row);
                   const at = new Date(item.at).toISOString();
                   const usdc = (value: number) =>
                     hideAmounts
@@ -1278,7 +1286,7 @@ export function BetsPage({
                     sport: row.displaySport || '—',
                     betType: 'Simples',
                     tipster: <span title={row.trader}>{shortTipster(row.trader)}</span>,
-                    stake: usdc(row.stake),
+                    stake: usdc(positionCost(row)),
                     odds: (
                       <span
                         title={
@@ -1295,7 +1303,7 @@ export function BetsPage({
                         ? row.exit?.proceeds
                           ? usdc(row.exit.proceeds)
                           : '—'
-                        : usdc(row.received ?? row.stake + row.pnl),
+                        : usdc(row.received ?? positionCost(row) + row.pnl),
                     status: row.resolvedLoss
                       ? 'Perdida'
                       : row.redemptionTx
@@ -1306,21 +1314,24 @@ export function BetsPage({
                             : row.manualSales?.length && !row.closeOrderId
                               ? 'Cashout manual'
                               : 'Cashout'
-                          : row.marketResolvedAt !== undefined
-                            ? 'Aguardando liquidação'
-                            : row.exit?.filled
-                              ? 'Cashout parcial'
-                              : 'Em aberto',
+                          : positionBalance(row).residual
+                            ? 'Saldo residual'
+                            : row.marketResolvedAt !== undefined
+                              ? 'Aguardando liquidação'
+                              : row.exit?.filled
+                                ? 'Cashout parcial'
+                                : 'Em aberto',
                     result:
-                      row.pnl === undefined ? (
+                      realized === undefined ? (
                         '—'
                       ) : (
                         <span
                           className={
-                            row.pnl > 0 ? 'positive' : row.pnl < 0 ? 'negative' : undefined
+                            realized > 0 ? 'positive' : realized < 0 ? 'negative' : undefined
                           }
                         >
-                          {usdc(row.pnl)}
+                          {usdc(realized)}
+                          {row.pnl === undefined && <small> Parcial</small>}
                         </span>
                       ),
                     technicalId: <code title={row.orderId}>{row.orderId}</code>,
@@ -1664,6 +1675,7 @@ export function BetsPage({
           <button
             type="button"
             aria-pressed={!archiveView && onlyToday}
+            title="Jogos de hoje. Sem data de evento, vale a data da entrada."
             onClick={() => {
               setArchiveView(false);
               setOnlyToday(true);
@@ -1915,13 +1927,15 @@ export function BetsPage({
               <p>
                 <span>Valor Polymarket</span>
                 <strong>
-                  {formatBotTotal(botRows.reduce((total, row) => total + row.stake, 0))}
+                  {formatBotTotal(botRows.reduce((total, row) => total + positionCost(row), 0))}
                 </strong>
               </p>
               <p>
                 <span>Resultado Polymarket</span>
                 <strong>
-                  {formatBotTotal(botRows.reduce((total, row) => total + (row.pnl ?? 0), 0))}
+                  {formatBotTotal(
+                    botRows.reduce((total, row) => total + (positionRealized(row) ?? 0), 0),
+                  )}
                 </strong>
               </p>
             </>
@@ -2014,7 +2028,15 @@ export function BetsPage({
               </div>
               <div>
                 <dt>Valor apostado</dt>
-                <dd>{formatBotTotal(viewingBotBet.stake)}</dd>
+                <dd>{formatBotTotal(positionCost(viewingBotBet))}</dd>
+              </div>
+              <div>
+                <dt>Taxa incluída</dt>
+                <dd>
+                  {viewingBotBet.entryFees === undefined
+                    ? 'Aguardando conciliação'
+                    : formatBotTotal(viewingBotBet.entryFees)}
+                </dd>
               </div>
               <div>
                 <dt>Resultado líquido</dt>

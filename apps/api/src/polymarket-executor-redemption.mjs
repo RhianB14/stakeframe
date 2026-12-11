@@ -30,16 +30,37 @@ const automaticRedemptionGrace = 120_000;
 const readOptions = () => ({ signal: AbortSignal.timeout(5000) });
 const paymentKey = (token, hash) => token + ':' + hash.toLowerCase();
 
-async function readActivity(client, actions, conditionId) {
-  return (
-    await actions
-      .listActivity(
-        client,
-        { user: client.account.wallet, type: ['REDEEM'], pageSize: 1000, conditionId },
-        readOptions(),
-      )
-      .firstPage()
-  ).items;
+async function walletRows(query, wallet) {
+  const rows = [];
+  let page = await query.firstPage();
+  for (;;) {
+    if (page.limitReached) throw new Error('Histórico incompleto');
+    for (const row of page.items) {
+      if (row.wallet && row.wallet.toLowerCase() !== wallet.toLowerCase())
+        throw new Error('Carteira divergente');
+      rows.push(row);
+    }
+    if (!page.nextCursor) return rows;
+    page = await query.from(page.nextCursor).firstPage();
+  }
+}
+
+async function readActivity(client, actions, conditionId, start) {
+  const user = client.account.wallet;
+  return walletRows(
+    actions.listActivity(
+      client,
+      {
+        user,
+        type: ['REDEEM'],
+        pageSize: 1000,
+        conditionId,
+        ...(start > 0 && { window: { start: new Date(start - 1000) } }),
+      },
+      readOptions(),
+    ),
+    user,
+  );
 }
 
 function hasPositionPayment(row, conditionId, outcomeIndex, cutoff) {
@@ -56,46 +77,59 @@ function hasPositionPayment(row, conditionId, outcomeIndex, cutoff) {
   );
 }
 
-function findPositionPayments(activity, group, conditionId, outcomeIndex) {
+function findPositionPayments(activity, group, conditionId, outcomeIndex, price = 1) {
   const cutoff = Math.max(...group.map(({ entry }) => entry.executedAt ?? entry.at ?? 0));
+  const { token, side } = group[0].entry;
   return activity
     .filter((row) => hasPositionPayment(row, conditionId, outcomeIndex, cutoff))
+    .filter((row) => {
+      const asset = row.assetId ?? row.tokenId;
+      if (asset) return asset === token;
+      if (row.outcomeIndex !== undefined && outcomeIndex !== undefined)
+        return row.outcomeIndex === outcomeIndex;
+      // For a split payout both outcomes may pay in the same transaction.
+      // The SDK omits the token ID on REDEEM, so require a matching outcome.
+      if (row.outcome && side)
+        return row.outcome.trim().toLowerCase() === side.trim().toLowerCase();
+      return price === 1;
+    })
     .sort((a, b) => a.timestamp - b.timestamp);
 }
 
-function settlePayment(group, payment) {
+function settlePayment(group, payment, price) {
   const shares = group.reduce((total, row) => total + row.shares, 0);
   const amount = Number(payment.amount);
+  const expected = shares * price;
   if (
-    !shares ||
+    !(shares > 0) ||
+    !(price > 0 && price <= 1) ||
     !Number.isFinite(amount) ||
     amount <= 0 ||
-    amount + positionPrecision < shares ||
-    (group.some((row) => row.pendingSale) && Math.abs(amount - shares) > positionPrecision) ||
+    Math.abs(amount - expected) > 1.000001e-6 ||
     !Number.isSafeInteger(payment.timestamp) ||
     !hashPattern.test(payment.transactionHash) ||
     group.some(({ entry }) => payment.timestamp < (entry.executedAt ?? entry.at ?? 0))
   )
     return false;
 
-  const payoutPerShare = Math.min(1, amount / shares);
+  const payoutPerShare = amount / shares;
   for (const row of group) {
     const received = (row.entry.exit?.proceeds ?? 0) + row.shares * payoutPerShare;
     Object.assign(row.entry, {
       settledAt: payment.timestamp,
       settlementLoggedAt: Date.now(),
       received,
-      pnl: received - row.entry.stake,
+      pnl: received - row.entry.stake - (row.entry.entryFees ?? 0),
       redemptionTx: payment.transactionHash,
     });
   }
   return true;
 }
 
-function reconcilePosition(token, group, payments, used, observe) {
+function reconcilePosition(token, group, payments, used, observe, price = 1) {
   for (const payment of payments) {
     const key = paymentKey(token, payment.transactionHash);
-    if (used.has(key) || !settlePayment(group, payment)) continue;
+    if (used.has(key) || !settlePayment(group, payment, price)) continue;
     used.add(key);
     observe('RESGATE_CREDITO_CONCILIADO');
     return true;
@@ -107,15 +141,17 @@ async function reconcileWalletRedemptions(client, groups, actions, activity, use
   if (!activity.length) return;
   const assets = [...groups.keys()].filter((token) => /^\d{1,78}$/.test(token));
   for (let index = 0; index < assets.length; index += 50) {
-    const references = await actions.fetchTokenReferences(
-      client,
-      { assetIds: assets.slice(index, index + 50) },
-      readOptions(),
-    );
+    const references = await actions
+      .fetchTokenReferences(client, { assetIds: assets.slice(index, index + 50) }, readOptions())
+      .catch(() => {
+        observe('RESGATE_REFERENCIAS_DE_MERCADO_INDISPONIVEIS');
+        return [];
+      });
     for (const reference of references) {
+      const price = Number(reference.finalPrice);
       if (
         !reference.resolved ||
-        Number(reference.finalPrice) !== 1 ||
+        !(price > 0 && price <= 1) ||
         !hashPattern.test(reference.conditionId)
       )
         continue;
@@ -126,9 +162,12 @@ async function reconcileWalletRedemptions(client, groups, actions, activity, use
         group,
         reference.conditionId,
         reference.outcomeIndex,
+        price,
       );
-      if (reconcilePosition(reference.assetId, group, payments, used, observe)) {
+      if (reconcilePosition(reference.assetId, group, payments, used, observe, price)) {
         groups.delete(reference.assetId);
+      } else if (payments.length) {
+        observe('RESGATE_CREDITO_EM_CONCILIACAO');
       }
     }
   }
@@ -233,7 +272,7 @@ export async function redeemWinningEntries(
     const shares = entry.shares - (entry.exit?.filled ?? 0);
     if (shares <= 0) continue;
     const group = groups.get(entry.token) ?? [];
-    group.push({ entry, shares, pendingSale: pendingSales.has(entry.token.toLowerCase()) });
+    group.push({ entry, shares });
     groups.set(entry.token, group);
   }
   for (const token of firstEligible?.keys() ?? []) {
@@ -248,7 +287,12 @@ export async function redeemWinningEntries(
   // Reconcile wallet-side redemptions before looking for positions still held.
   let activity;
   try {
-    activity = await readActivity(client, actions);
+    const earliest = Math.min(
+      ...[...groups.values()].flatMap((group) =>
+        group.map(({ entry }) => entry.executedAt ?? entry.at ?? 0),
+      ),
+    );
+    activity = await readActivity(client, actions, undefined, earliest);
   } catch {
     observe('RESGATE_HISTORICO_INDISPONIVEL');
     return;
@@ -282,21 +326,21 @@ export async function redeemWinningEntries(
     }
     if (!submit) continue;
     try {
-      positions ??= (
-        await actions
-          .listPositions(
-            client,
-            { user: client.account.wallet, status: PositionStatus.Redeemable, pageSize: 1000 },
-            readOptions(),
-          )
-          .firstPage()
-      ).items;
+      positions ??= await walletRows(
+        actions.listPositions(
+          client,
+          { user: client.account.wallet, status: PositionStatus.Redeemable, pageSize: 1000 },
+          readOptions(),
+        ),
+        client.account.wallet,
+      );
     } catch {
       observe('RESGATE_POSICOES_INDISPONIVEIS');
       return;
     }
     const position = positions.find(
-      (row) => row.redeemable && row.tokenId === token && Number(row.currentPrice) === 1,
+      (row) =>
+        row.redeemable && (row.assetId ?? row.tokenId) === token && Number(row.currentPrice) === 1,
     );
     const shares = group.reduce((sum, row) => sum + row.shares, 0);
     if (

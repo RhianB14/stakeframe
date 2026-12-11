@@ -3,6 +3,11 @@ import { Button } from '../components/ui/button.js';
 import { useQuery } from '@tanstack/react-query';
 import {
   botPositionHref,
+  positionBalance,
+  positionCost,
+  positionEntryTime,
+  positionRealized,
+  tradingFees,
   displayedGameTime,
   polymarketPaperStateSchema,
   saoPauloDate,
@@ -311,7 +316,7 @@ export function PolymarketRealSummary({
         {
           key: row.orderId + ':entry',
           orderId: row.orderId,
-          at: row.executedAt ?? row.at,
+          at: positionEntryTime(row),
           label: 'Entrada',
           market: row.displayLabel,
           result: undefined,
@@ -387,11 +392,10 @@ export function PolymarketRealSummary({
 
   const open = data.filter((row) => row.pnl === undefined);
   const closed = data.filter((row) => row.pnl !== undefined);
-  const result = closed.reduce((sum, row) => sum + (row.pnl ?? 0), 0);
-  const openStake = open.reduce((sum, row) => {
-    const remaining = row.shares > 0 ? Math.max(0, 1 - (row.exit?.filled ?? 0) / row.shares) : 1;
-    return sum + row.stake * remaining;
-  }, 0);
+  const result = data.reduce((sum, row) => sum + (positionRealized(row) ?? 0), 0);
+  const fees = tradingFees(data);
+  const openStake = open.reduce((sum, row) => sum + positionBalance(row).cost, 0);
+  const residual = open.filter((row) => positionBalance(row).residual).length;
   const byTrader = new Map<
     string,
     {
@@ -417,11 +421,9 @@ export function PolymarketRealSummary({
       delaySamples: 0,
       delay: 0,
     };
-    if (row.pnl !== undefined) {
-      summary.count++;
-      summary.pnl += row.pnl;
-      summary.stake += row.stake;
-    }
+    if (row.pnl !== undefined) summary.count++;
+    summary.pnl += positionRealized(row) ?? 0;
+    summary.stake += positionCost(row) - positionBalance(row).cost;
     if (row.signalOdd !== undefined) {
       summary.oddSamples++;
       summary.delta += row.odd - row.signalOdd;
@@ -443,6 +445,11 @@ export function PolymarketRealSummary({
         <div>
           <dt>Apostas abertas</dt>
           <dd>{open.length}</dd>
+          {residual > 0 && (
+            <small>
+              {open.length - residual} ativas · {residual} com saldo residual
+            </small>
+          )}
         </div>
         <div>
           <dt>Apostas encerradas</dt>
@@ -455,6 +462,12 @@ export function PolymarketRealSummary({
         <div>
           <dt>Resultado realizado</dt>
           <dd>{display(result)}</dd>
+          <small>Inclui vendas parciais</small>
+        </div>
+        <div>
+          <dt>Taxas pagas</dt>
+          <dd>{fees.total === null ? '—' : display(fees.total)}</dd>
+          <small>{fees.pending ? fees.pending + ' a conferir' : 'Compras e vendas'}</small>
         </div>
       </dl>
       {view === 'analytics' && byTrader.size > 0 && (
@@ -469,7 +482,7 @@ export function PolymarketRealSummary({
               <tr>
                 <th scope="col">Tipster</th>
                 <th scope="col">Encerradas</th>
-                <th scope="col">Valor apostado</th>
+                <th scope="col">Custo liquidado</th>
                 <th scope="col">Resultado</th>
                 <th scope="col" title="Odd executada menos odd do tipster">
                   Diferença média de odd

@@ -4,6 +4,11 @@ import { dirname, join } from 'node:path';
 import { relayerApiKey } from '@polymarket/client';
 import { fetchTokenReferences, listPositions, PositionStatus } from '@polymarket/client/actions';
 import { syncBankrollMovements } from './polymarket-executor-bankroll.mjs';
+import {
+  hasPendingFees,
+  reconcileEntryCosts,
+  reconcileSaleCosts,
+} from './polymarket-executor-costs.mjs';
 import { reconcileManualSales } from './polymarket-executor-manual-sales.mjs';
 import { redeemWinningEntries } from './polymarket-executor-redemption.mjs';
 import { listMarketOrderAttempts, recordSaleRecovery } from './polymarket-executor-orders.mjs';
@@ -89,6 +94,8 @@ export async function createTradingExecutor(credentialFile, journal) {
   let redemptionClient;
   let nextRedemptionCheck = 0;
   let nextManualSalesCheck = 0;
+  let nextCostCheck = 0;
+  let costCycle = 0;
   let orderAttempts = [];
   const saleChecks = new Map();
   const firstEligible = new Map();
@@ -104,6 +111,18 @@ export async function createTradingExecutor(credentialFile, journal) {
   return {
     balances: (checkedAt) => readTradingBalances(client, { checkedAt }),
     syncBankroll: (bankroll, window) => syncBankrollMovements(client, bankroll, window),
+    async reconcileEntryCosts(entries) {
+      const now = Date.now();
+      if (now < nextCostCheck || !entries.some(hasPendingFees)) return;
+      nextCostCheck = now + 30_000;
+      const cycle = costCycle++;
+      const checks = await Promise.allSettled([
+        reconcileEntryCosts(client, entries, undefined, cycle),
+        reconcileSaleCosts(client, entries, undefined, cycle),
+      ]);
+      if (checks.some((check) => check.status === 'rejected'))
+        console.warn('TAXAS_POLYMARKET_PENDENTES');
+    },
     async reconcileManualSales(entries, pendingSales) {
       const now = Date.now();
       if (now < nextManualSalesCheck || !entries.some((entry) => entry.pnl === undefined)) return;
@@ -278,6 +297,13 @@ export async function copyPositions({
     }
   }
 
+  async function reconcileCosts() {
+    try {
+      await executor.reconcileEntryCosts?.(entries);
+    } catch {
+      console.warn('CUSTOS_DE_COMPRA_POLYMARKET_PENDENTES');
+    }
+  }
   let verifiedSales;
   try {
     verifiedSales = await executor.reconcileManualSales?.(entries, pendingSales);
@@ -419,6 +445,7 @@ export async function copyPositions({
   }
 
   if (!allowBuy || real.requestedAt === null) {
+    await reconcileCosts();
     const issue = previousPendingOrderIssues.has(real.issue) ? '' : real.issue;
     return {
       ...state,
@@ -494,6 +521,8 @@ export async function copyPositions({
       });
     }
   }
+  // Include new fills in this snapshot without delaying the order loop.
+  await reconcileCosts();
   return {
     ...state,
     real: {
@@ -562,6 +591,9 @@ function confirmedBuy(entry, result) {
     odd: result.shares / result.collateral,
     executedAt: result.executedAt,
     confirmedAt: Date.now(),
+    ...(result.settlement?.length && {
+      entryTransactions: [...new Set(result.settlement.map((hash) => hash.toLowerCase()))],
+    }),
     stake: result.collateral,
     entryFees: undefined,
   };
@@ -606,6 +638,9 @@ function applySale(entry, result, reason) {
       shares: result.shares,
       received: result.collateral,
       target: reason === 'auto-sell-999',
+      ...(result.settlement?.length && {
+        transactions: [...new Set(result.settlement.map((hash) => hash.toLowerCase()))],
+      }),
     },
   ];
   const filled = (entry.exit?.filled ?? 0) + result.shares;

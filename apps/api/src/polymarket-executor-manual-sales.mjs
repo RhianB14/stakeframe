@@ -1,4 +1,9 @@
-import { listAccountTrades, listActivity, listPositions } from '@polymarket/client/actions';
+import {
+  listAccountTrades,
+  listActivity,
+  listPositions,
+  PositionStatus,
+} from '@polymarket/client/actions';
 
 const actions = { listAccountTrades, listActivity, listPositions };
 const hashPattern = /^0x[\da-f]{64}$/i;
@@ -10,13 +15,14 @@ const remaining = (entry) => Math.max(0, entry.shares - (entry.exit?.filled ?? 0
 
 function settle(entry, at) {
   entry.received = entry.exit.proceeds;
-  entry.pnl = entry.received - entry.stake;
+  entry.pnl = entry.received - entry.stake - (entry.entryFees ?? 0);
   entry.settledAt = at;
   entry.settlementLoggedAt = Date.now();
 }
 
 async function readSales(client, api, groups, used, start) {
   const sales = new Map();
+  const seen = new Set();
   const activity = api.listActivity(
     client,
     {
@@ -28,8 +34,11 @@ async function readSales(client, api, groups, used, start) {
     },
     readOptions(),
   );
-  for await (const { items } of activity) {
+  for await (const { items, limitReached } of activity) {
+    if (limitReached) throw new Error('Histórico de vendas incompleto');
     for (const row of items) {
+      if (row.wallet && row.wallet.toLowerCase() !== client.account.wallet.toLowerCase())
+        throw new Error('Carteira divergente');
       if (
         row.type !== 'TRADE' ||
         row.side !== 'SELL' ||
@@ -47,6 +56,9 @@ async function readSales(client, api, groups, used, start) {
       const proceeds = Number(row.amount);
       if (!Number.isFinite(shares) || shares <= 0 || !Number.isFinite(proceeds) || proceeds <= 0)
         continue;
+      const event = [key, row.timestamp, shares, proceeds].join(':');
+      if (seen.has(event)) continue;
+      seen.add(event);
       const previous = sales.get(key);
       sales.set(key, {
         asset: row.assetId,
@@ -125,6 +137,7 @@ async function settleDust(client, api, groups) {
     client,
     {
       user: client.account.wallet,
+      status: PositionStatus.Closed,
       includeArchived: true,
       filterType: 'TOKENS',
       filterAmount: 0,
@@ -132,14 +145,32 @@ async function settleDust(client, api, groups) {
     },
     readOptions(),
   );
-  for await (const { items } of positions) {
+  const confirmed = new Set();
+  for await (const { items, limitReached } of positions) {
+    if (limitReached) return;
     for (const position of items) {
-      const held = Number(position.currentSize);
-      if (!Number.isFinite(held) || held > saleDust + sharePrecision)
-        candidates.delete(position.assetId);
+      const token = position.assetId ?? position.tokenId;
+      const open = candidates.get(token);
+      if (!open) continue;
+      // A CLOSED row can still own redeemable fractions. Only round off when
+      // the last wallet movement was this sale and the wallet explicitly shows zero.
+      const lastSale = Math.max(
+        ...open.flatMap((entry) => entry.manualSales.map((sale) => sale.at)),
+      );
+      if (
+        position.wallet?.toLowerCase() === client.account.wallet.toLowerCase() &&
+        position.status === PositionStatus.Closed &&
+        !position.redeemable &&
+        position.currentSize != null &&
+        Number(position.currentSize) === 0 &&
+        position.lastEventAt === lastSale
+      )
+        confirmed.add(token);
+      else candidates.delete(token);
     }
   }
-  for (const open of candidates.values()) {
+  for (const [token, open] of candidates) {
+    if (!confirmed.has(token)) continue;
     for (const entry of open) {
       settle(entry, Math.max(...entry.manualSales.map((sale) => sale.at)));
     }
@@ -160,6 +191,8 @@ export async function reconcileManualSales(client, entries, pendingSales, attemp
       used.add(entry.token + ':' + sale.transactionHash.toLowerCase());
     }
     rememberOrder(entry.token, entry.closeOrderId);
+    rememberOrder(entry.token, entry.targetSale?.orderId);
+    for (const sale of entry.sales ?? []) rememberOrder(entry.token, sale.orderId);
     if (
       entry.exit?.fingerprint &&
       !entry.manualSales?.some((sale) => sale.transactionHash === entry.exit.fingerprint)

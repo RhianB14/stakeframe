@@ -67,6 +67,86 @@ const conditionId = '0x' + '2'.repeat(64);
 const transactionHash = '0x' + '3'.repeat(64);
 const payment = { type: 'REDEEM', conditionId, transactionHash, timestamp: 123456, amount: '5' };
 
+it('matches a split resolution by outcome and exact wallet proceeds even on a later page', async () => {
+  await scenario(async ({ actions, entries, check }) => {
+    Object.assign(entries[0]!, {
+      side: 'NIP',
+      shares: 8.049179,
+      stake: 4.90999919,
+      entryFees: 0.09573981,
+    });
+    actions.fetchTokenReferences.mockResolvedValue([
+      { assetId: '42', resolved: true, conditionId, finalPrice: '0.5', outcomeIndex: 1 },
+    ]);
+    const credit = { ...payment, amount: '4.024589', outcome: 'NIP' };
+    actions.listActivity.mockReturnValue({
+      firstPage: async () => ({ items: [{ ...credit, outcome: 'G2' }], nextCursor: 'next' }),
+      from: () => ({ firstPage: async () => ({ items: [credit, credit] }) }),
+    } as ReturnType<typeof actions.listActivity>);
+    await check({ submit: false });
+    await check({ submit: false });
+    expect(entries[0]).toMatchObject({
+      received: 4.024589,
+      pnl: expect.closeTo(-0.98115, 8),
+      redemptionTx: transactionHash,
+    });
+    expect(actions.redeemPositions).not.toHaveBeenCalled();
+  });
+});
+
+it('does not infer a split settlement from another outcome, stale or incomplete credit or an unresolved quote', async () => {
+  await scenario(async ({ actions, entries, check }) => {
+    Object.assign(entries[0]!, { side: 'NIP' });
+    const reference = {
+      assetId: '42',
+      resolved: true,
+      conditionId,
+      finalPrice: '0.5',
+      outcomeIndex: 1,
+    };
+    actions.fetchTokenReferences.mockResolvedValue([reference]);
+    const credit = { ...payment, amount: '2.5', outcome: 'NIP' };
+    actions.listActivity.mockReturnValue({
+      firstPage: async () => ({
+        items: [
+          { ...credit, outcome: 'G2' },
+          { ...credit, outcomeIndex: 0 },
+          { ...credit, assetId: '43' },
+          { ...credit, timestamp: 1 },
+          { ...credit, amount: '2.2' },
+          { ...credit, amount: '3' },
+          { ...payment, amount: '2.5' },
+        ],
+      }),
+    });
+    await check({ submit: false });
+    actions.fetchTokenReferences.mockResolvedValue([{ ...reference, resolved: false }]);
+    actions.listActivity.mockReturnValue({ firstPage: async () => ({ items: [credit] }) });
+    await check({ submit: false });
+    expect(entries[0]).not.toHaveProperty('pnl');
+  });
+});
+
+it('allocates one residual credit across the unsold shares and keeps previous sale proceeds', async () => {
+  await scenario(async ({ actions, entries, check }) => {
+    Object.assign(entries[0]!, { entryFees: 0.1, exit: { filled: 4.997, proceeds: 4.9 } });
+    entries.push({ ...entries[0]!, orderId: 'two' });
+    Object.assign(entries[1]!, { exit: { filled: 4.994, proceeds: 4.8 } });
+    actions.listActivity.mockReturnValue({
+      firstPage: async () => ({ items: [{ ...payment, amount: '0.009' }] }),
+    });
+    await check({ submit: false });
+    expect(entries[0]).toMatchObject({
+      received: expect.closeTo(4.903, 8),
+      pnl: expect.closeTo(1.303, 8),
+    });
+    expect(entries[1]).toMatchObject({
+      received: expect.closeTo(4.806, 8),
+      pnl: expect.closeTo(1.206, 8),
+    });
+  });
+});
+
 async function scenario(
   run: (fixture: Awaited<ReturnType<typeof redemptionFixture>>) => Promise<void>,
 ) {

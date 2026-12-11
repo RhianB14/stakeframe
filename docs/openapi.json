@@ -22981,7 +22981,12 @@
                                   "maximum": 9007199254740991
                                 },
                                 "available": { "nullable": true, "type": "number", "minimum": 0 },
-                                "portfolio": { "nullable": true, "type": "number", "minimum": 0 }
+                                "portfolio": { "nullable": true, "type": "number", "minimum": 0 },
+                                "positionsValue": {
+                                  "nullable": true,
+                                  "type": "number",
+                                  "minimum": 0
+                                }
                               },
                               "required": ["checkedAt", "available", "portfolio"],
                               "additionalProperties": false
@@ -23309,6 +23314,10 @@
                                   "signalAt": { "type": "number", "minimum": 0 },
                                   "executedAt": { "type": "number", "minimum": 0 },
                                   "confirmedAt": { "type": "number", "minimum": 0 },
+                                  "entryTransactions": {
+                                    "type": "array",
+                                    "items": { "type": "string", "pattern": "^0x[\\da-f]{64}$" }
+                                  },
                                   "received": { "type": "number", "minimum": 0 },
                                   "marketResolvedAt": { "type": "number" },
                                   "resolvedLoss": { "type": "boolean", "enum": [true] },
@@ -23326,7 +23335,15 @@
                                           "exclusiveMinimum": true
                                         },
                                         "received": { "type": "number", "minimum": 0 },
-                                        "target": { "type": "boolean" }
+                                        "target": { "type": "boolean" },
+                                        "fee": { "type": "number", "minimum": 0 },
+                                        "transactions": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string",
+                                            "pattern": "^0x[\\da-f]{64}$"
+                                          }
+                                        }
                                       },
                                       "required": ["orderId", "at", "shares", "received", "target"],
                                       "additionalProperties": false
@@ -23377,6 +23394,7 @@
                                       "properties": {
                                         "shares": { "type": "number", "minimum": 0 },
                                         "received": { "type": "number", "minimum": 0 },
+                                        "fee": { "type": "number", "minimum": 0 },
                                         "transactionHash": {
                                           "type": "string",
                                           "pattern": "^0x[\\da-f]{64}$"
@@ -23689,7 +23707,8 @@
                                 "maximum": 9007199254740991
                               },
                               "available": { "nullable": true, "type": "number", "minimum": 0 },
-                              "portfolio": { "nullable": true, "type": "number", "minimum": 0 }
+                              "portfolio": { "nullable": true, "type": "number", "minimum": 0 },
+                              "positionsValue": { "nullable": true, "type": "number", "minimum": 0 }
                             },
                             "required": ["checkedAt", "available", "portfolio"]
                           },
@@ -24001,6 +24020,10 @@
                                 "signalAt": { "type": "number", "minimum": 0 },
                                 "executedAt": { "type": "number", "minimum": 0 },
                                 "confirmedAt": { "type": "number", "minimum": 0 },
+                                "entryTransactions": {
+                                  "type": "array",
+                                  "items": { "type": "string", "pattern": "^0x[\\da-f]{64}$" }
+                                },
                                 "received": { "type": "number", "minimum": 0 },
                                 "marketResolvedAt": { "type": "number" },
                                 "resolvedLoss": { "type": "boolean", "enum": [true] },
@@ -24018,7 +24041,12 @@
                                         "exclusiveMinimum": true
                                       },
                                       "received": { "type": "number", "minimum": 0 },
-                                      "target": { "type": "boolean" }
+                                      "target": { "type": "boolean" },
+                                      "fee": { "type": "number", "minimum": 0 },
+                                      "transactions": {
+                                        "type": "array",
+                                        "items": { "type": "string", "pattern": "^0x[\\da-f]{64}$" }
+                                      }
                                     },
                                     "required": ["orderId", "at", "shares", "received", "target"]
                                   }
@@ -24066,6 +24094,7 @@
                                     "properties": {
                                       "shares": { "type": "number", "minimum": 0 },
                                       "received": { "type": "number", "minimum": 0 },
+                                      "fee": { "type": "number", "minimum": 0 },
                                       "transactionHash": {
                                         "type": "string",
                                         "pattern": "^0x[\\da-f]{64}$"
@@ -24342,7 +24371,12 @@
                                   "maximum": 9007199254740991
                                 },
                                 "available": { "nullable": true, "type": "number", "minimum": 0 },
-                                "portfolio": { "nullable": true, "type": "number", "minimum": 0 }
+                                "portfolio": { "nullable": true, "type": "number", "minimum": 0 },
+                                "positionsValue": {
+                                  "nullable": true,
+                                  "type": "number",
+                                  "minimum": 0
+                                }
                               },
                               "required": ["checkedAt", "available", "portfolio"],
                               "additionalProperties": false
@@ -24670,6 +24704,10 @@
                                   "signalAt": { "type": "number", "minimum": 0 },
                                   "executedAt": { "type": "number", "minimum": 0 },
                                   "confirmedAt": { "type": "number", "minimum": 0 },
+                                  "entryTransactions": {
+                                    "type": "array",
+                                    "items": { "type": "string", "pattern": "^0x[\\da-f]{64}$" }
+                                  },
                                   "received": { "type": "number", "minimum": 0 },
                                   "marketResolvedAt": { "type": "number" },
                                   "resolvedLoss": { "type": "boolean", "enum": [true] },
@@ -24687,7 +24725,15 @@
                                           "exclusiveMinimum": true
                                         },
                                         "received": { "type": "number", "minimum": 0 },
-                                        "target": { "type": "boolean" }
+                                        "target": { "type": "boolean" },
+                                        "fee": { "type": "number", "minimum": 0 },
+                                        "transactions": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string",
+                                            "pattern": "^0x[\\da-f]{64}$"
+                                          }
+                                        }
                                       },
                                       "required": ["orderId", "at", "shares", "received", "target"],
                                       "additionalProperties": false
@@ -24738,6 +24784,7 @@
                                       "properties": {
                                         "shares": { "type": "number", "minimum": 0 },
                                         "received": { "type": "number", "minimum": 0 },
+                                        "fee": { "type": "number", "minimum": 0 },
                                         "transactionHash": {
                                           "type": "string",
                                           "pattern": "^0x[\\da-f]{64}$"

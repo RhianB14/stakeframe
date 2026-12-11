@@ -100,6 +100,7 @@ const paperSnapshot = z.object({
           checkedAt: z.number().int().nonnegative(),
           available: amount.nullable(),
           portfolio: amount.nullable(),
+          positionsValue: amount.nullable().optional(),
         })
         .optional(),
       rejected: z.array(paperEntry).optional(),
@@ -127,6 +128,7 @@ const paperSnapshot = z.object({
           signalAt: amount.optional(),
           executedAt: amount.optional(),
           confirmedAt: amount.optional(),
+          entryTransactions: z.array(z.string().regex(/^0x[\da-f]{64}$/i)).optional(),
           received: amount.optional(),
           marketResolvedAt: z.number().optional(),
           resolvedLoss: z.literal(true).optional(),
@@ -139,6 +141,8 @@ const paperSnapshot = z.object({
                 shares: amount.positive(),
                 received: amount,
                 target: z.boolean(),
+                fee: amount.optional(),
+                transactions: z.array(z.string().regex(/^0x[\da-f]{64}$/i)).optional(),
               }),
             )
             .optional(),
@@ -167,6 +171,7 @@ const paperSnapshot = z.object({
               z.object({
                 shares: amount.optional(),
                 received: amount.optional(),
+                fee: amount.optional(),
                 transactionHash: z.string().regex(/^0x[\da-f]{64}$/i),
                 at: z.number().int().nonnegative(),
               }),
@@ -194,6 +199,30 @@ const paperSnapshot = z.object({
   reinforcementPending: z.record(z.string(), z.number()).optional(),
 });
 export type RealPosition = NonNullable<z.infer<typeof paperSnapshot>['real']>['entries'][number];
+export type RealBankroll = NonNullable<z.infer<typeof paperSnapshot>['bankroll']>;
+
+export function positionEntryTime(row: Pick<RealPosition, 'executedAt' | 'confirmedAt' | 'at'>) {
+  return row.executedAt ?? row.confirmedAt ?? row.at;
+}
+
+export function positionCost(row: Pick<RealPosition, 'stake' | 'entryFees'>) {
+  return row.stake + (row.entryFees ?? 0);
+}
+
+type PositionBalance = Pick<RealPosition, 'odd' | 'stake' | 'entryFees' | 'exit' | 'pnl'> & {
+  shares?: number;
+};
+
+export function positionBalance(row: PositionBalance) {
+  const shares = row.shares ?? row.stake * row.odd;
+  const remaining = row.pnl !== undefined ? 0 : Math.max(0, shares - (row.exit?.filled ?? 0));
+  return {
+    remaining,
+    cost: shares > 0 ? positionCost(row) * (remaining / shares) : 0,
+    // The executor can only submit sells in multiples of 0.01 shares.
+    residual: Boolean(row.exit?.filled && remaining > 0 && remaining < 0.01 - 1e-9),
+  };
+}
 
 export function displayedGameTime(timing: RealPosition['timing'], startsAt?: string | null) {
   return startsAt && startsAt !== timing?.startsAt

@@ -1,6 +1,105 @@
 import { expect, test } from '@playwright/test';
 import { bet, enabledProduct, fixture } from './product-fixtures.js';
 
+test('keeps real entries, residuals and fee-inclusive costs consistent across the dashboard, activity, bets and results', async ({
+  page,
+}) => {
+  await enabledProduct(page);
+  const at = Date.now() - 10000;
+  const base = {
+    wallet: '0x' + '1'.repeat(40),
+    token: '42',
+    at,
+    market: 'Aurora × Central',
+    side: 'Aurora',
+    trader: 'Alpha',
+    stake: 4.9,
+    entryFees: 0.1,
+    shares: 10,
+    odd: 2,
+    confirmedAt: at,
+  };
+  const entries = [
+    { ...base, id: 'a', orderId: 'o1' },
+    {
+      ...base,
+      id: 'b',
+      orderId: 'o2',
+      market: 'Final',
+      exit: { filled: 9.995, proceeds: 9, fingerprint: 'partial' },
+      sales: [{ shares: 9.995, received: 9, at, target: true, orderId: 'partial', fee: 0.02 }],
+    },
+    { ...base, id: 'c', orderId: 'o3', market: 'Encerrada', received: 4, pnl: -1, settledAt: at },
+  ];
+  await page.route('**/api/v1/polymarket/paper-state', (route) =>
+    route.fulfill({
+      json: {
+        revision: 1,
+        executor: { lastSeenAt: new Date().toISOString() },
+        state: {
+          settings: {},
+          startedAt: null,
+          bankroll: { initial: 100, movements: [] },
+          entries: [],
+          real: {
+            requestedAt: at,
+            checkedAt: at,
+            balances: { available: 74, portfolio: 101, positionsValue: 7, checkedAt: at },
+            entries,
+            rejected: [{ ...base, id: 'd', reason: 'Liquidez insuficiente' }],
+          },
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/calendar?*', (route) =>
+    route.fulfill({
+      json: {
+        items: [],
+        total: 0,
+        page: 1,
+        pageSize: 100,
+        distinctBets: 0,
+        pendingSelections: 0,
+      },
+    }),
+  );
+  await page.goto('/#overview');
+  await expect(page.locator('.bettrack-open-bet-row')).toHaveCount(2);
+  await expect(page.locator('.overview-dashboard-metrics section').nth(1)).toContainText(
+    /2 apostas abertas.*1 com saldo residual/,
+  );
+  await page.goto('/#pm-bot-activate');
+  const activity = page.getByRole('region', { name: 'Atividade do bot' });
+  await expect(activity.locator('tbody tr')).toHaveCount(3);
+  await activity.getByLabel('Situação').selectOption('residual');
+  await expect(activity.locator('tbody tr')).toHaveCount(1);
+  await expect(activity.locator('tbody tr')).toContainText('0,005 cotas em aberto');
+  await page.goto('/#bets');
+  const history = page.getByRole('region', { name: 'Tabela de apostas' });
+  await expect(history.getByRole('row', { name: /Feita pelo bot/ })).toHaveCount(3);
+  await expect(history.getByRole('row', { name: /Saldo residual/ })).toContainText('5,00 USDC');
+  await page.goto('/#pm-bot-results');
+  await expect(
+    page.locator('.paper-metric').filter({ hasText: 'Valor apostado em aberto' }),
+  ).toContainText(/5,00.*2 abertas agora.*1 com saldo residual/);
+  await expect(
+    page.locator('.paper-metric').filter({ hasText: 'Resultado realizado' }),
+  ).toContainText(/US\$\s*3,00/);
+  await expect(page.locator('.paper-metric').filter({ hasText: 'Taxas pagas' })).toContainText(
+    /0,32.*Compras.*0,30.*Vendas.*0,02/,
+  );
+  await expect(
+    page.locator('.paper-metric').filter({ hasText: /^Resultado patrimonial/ }),
+  ).toContainText(/US\$\s*1,00/);
+  await expect(
+    page.locator('.paper-metric').filter({ hasText: 'Antes das taxas do bot' }),
+  ).toContainText(/US\$\s*1,32/);
+  await expect(
+    page.locator('.paper-metric').filter({ hasText: 'Variação em aberto' }),
+  ).toContainText(/US\$\s*2,00/);
+});
+
 test('copies a full trader exit using book bids without replaying partial fills after reload', async ({
   page,
 }) => {

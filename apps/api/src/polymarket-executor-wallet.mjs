@@ -80,7 +80,9 @@ export async function readTradingBalances(
     (async () => {
       const result = await readPositions(client, { user: wallet }, { signal });
       if (result.wallet.toLowerCase() !== wallet) throw new Error('Carteira divergente');
-      return Number(result.value);
+      return result.value == null || String(result.value).trim() === ''
+        ? NaN
+        : Number(result.value);
     })(),
     reservedCash(client, readOpenOrders, signal),
   ]);
@@ -93,6 +95,7 @@ export async function readTradingBalances(
   return {
     checkedAt,
     available: balance >= 0 && Number.isFinite(available) ? available : null,
+    positionsValue: positionsValue >= 0 && Number.isFinite(positionsValue) ? positionsValue : null,
     portfolio: balance >= 0 && positionsValue >= 0 && Number.isFinite(portfolio) ? portfolio : null,
   };
 }
