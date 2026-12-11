@@ -49,6 +49,16 @@ A fila mantém a identidade do encaminhamento em tentativas posteriores. O bot
 pula mensagens protegidas pelo Telegram e informa quando o Telegram pede uma
 pausa por limite de uso. O início do processo não busca o histórico dos canais.
 
-A entrega dos sinais no grupo privado é a integração disponível neste passo.
-A leitura do texto, a identificação da seleção e a integração com o executor
-da Polymarket são etapas separadas.
+## Prévia local dos sinais
+
+Adicione `--preview` ao comando `run` para mostrar os campos reconhecidos em
+`~/.stakeframe/telegram-forwarder/sinais-telegram.html`. A página local atualiza
+também quando a mensagem está protegida contra encaminhamentos. Ela mostra a
+origem, o horário, o jogo, o mercado quando informado, a seleção e a cotação.
+O SQLite guarda somente os campos reconhecidos e a identificação da mensagem.
+Ao iniciar, a prévia também tenta ler até 20 mensagens bloqueadas já registradas
+na fila e ainda ausentes da visualização. A origem precisa continuar configurada.
+
+`run --preview` permite observar sem encaminhar. `run --send --preview` também
+encaminha mensagens quando o Telegram permite. Os campos exibidos servem para
+conferência e o texto permanece fora do fluxo de execução de apostas.

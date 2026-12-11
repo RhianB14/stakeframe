@@ -10,6 +10,8 @@ import re
 import secrets
 import sqlite3
 
+from signal_preview import SignalPreview
+
 SOURCE_NAMES = ("Pomet Chasing", "BOT DO FM", "Pomet Consensus")
 DEFAULT_STATE = Path.home() / ".stakeframe" / "telegram-forwarder"
 
@@ -169,6 +171,29 @@ async def forward_pending(client, outbox, sources, destination, send_request, er
                 break
 
 
+def record_preview(preview, source, message):
+    try:
+        preview.record(source, message.id, message.date, message.message)
+    except (OSError, sqlite3.Error):
+        print("PREVIA_INDISPONIVEL", flush=True)
+
+
+async def review_protected(client, preview, sources, destination, errors):
+    for source, message_id in preview.protected_to_review(destination):
+        if source not in sources:
+            continue
+        try:
+            message = await client.get_messages(sources[source], ids=message_id)
+        except errors.FloodWaitError as error:
+            print("TELEGRAM_PEDIU_PAUSA", error.seconds, flush=True)
+            break
+        except (OSError, TimeoutError, errors.RPCError):
+            print("MENSAGEM_INDISPONIVEL_PARA_PREVIA", flush=True)
+            continue
+        if message is not None:
+            record_preview(preview, source, message)
+
+
 async def main(args):
     from telethon import TelegramClient, errors, events
     from telethon.tl.functions.messages import ForwardMessagesRequest
@@ -225,10 +250,18 @@ async def main(args):
         outbox = Outbox(directory / "outbox.sqlite")
         wake = asyncio.Event()
         started_at = datetime.now(timezone.utc).replace(microsecond=0)
+        preview = None
+        if args.preview:
+            try:
+                preview = SignalPreview(directory, outbox.connection, {peer: name for name, peer in config["sources"].items()})
+            except (OSError, sqlite3.Error):
+                print("PREVIA_INDISPONIVEL", flush=True)
 
         async def receive(event):
             if event.chat_id not in sources or event.message.date < started_at:
                 return
+            if preview is not None:
+                record_preview(preview, event.chat_id, event.message)
             if not live:
                 print("MENSAGEM_NOVA_SIMULADA", flush=True)
                 return
@@ -246,6 +279,9 @@ async def main(args):
         )) if live else None
         print("ENCAMINHAMENTO_ATIVO" if live else "MODO_SIMULADO", flush=True)
         try:
+            if preview is not None:
+                await review_protected(client, preview, sources, destination.id, errors)
+                print("PREVIA_LOCAL_ATIVA", flush=True)
             if sender:
                 done, _ = await asyncio.wait((sender, client.disconnected), return_when=asyncio.FIRST_COMPLETED)
                 if sender in done:
@@ -270,9 +306,10 @@ def cli():
     parser.add_argument("mode", choices=("setup", "check", "run"))
     parser.add_argument("--state-dir", type=Path, default=DEFAULT_STATE)
     parser.add_argument("--send", action="store_true", help="Encaminha mensagens no modo run.")
+    parser.add_argument("--preview", action="store_true", help="Mostra os campos identificados numa prévia local.")
     args = parser.parse_args()
-    if args.send and args.mode != "run":
-        parser.error("--send é exclusivo do modo run")
+    if args.mode != "run" and (args.send or args.preview):
+        parser.error("--send e --preview são exclusivos do modo run")
     try:
         asyncio.run(main(args))
     except KeyboardInterrupt:
