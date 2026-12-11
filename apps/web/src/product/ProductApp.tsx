@@ -1663,6 +1663,7 @@ function BetTrackDashboardBottom({
   });
   const bot = usePolymarketRealEntries();
   const loaded = manual.isSuccess && bot.isSuccess;
+  const scheduleLoaded = scheduled.isSuccess && bot.isSuccess;
   const openBets = [
     ...(manual.data ?? []).map((bet) => ({
       href: '#bets/' + bet.id,
@@ -1750,13 +1751,7 @@ function BetTrackDashboardBottom({
             •••
           </button>
         </header>
-        {!scheduled.isSuccess || !bot.isSuccess ? (
-          <p role="status">
-            {scheduled.isError || bot.isError
-              ? 'Programação indisponível.'
-              : 'Conferindo programação…'}
-          </p>
-        ) : sportCounts.size ? (
+        {scheduleLoaded && sportCounts.size ? (
           <div className="bettrack-breakdown-list">
             {[...sportCounts].map(([sport, count]) => (
               <div key={sport}>
@@ -1769,10 +1764,21 @@ function BetTrackDashboardBottom({
           </div>
         ) : (
           <div className="bettrack-dashboard-empty">
-            <h3>NO BETS THAT DAY</h3>
-            <p>
-              Once there are bets on this date, this shows how the stake splits by type or sport.
-            </p>
+            {scheduleLoaded ? (
+              <>
+                <h3>NO BETS THAT DAY</h3>
+                <p>
+                  Once there are bets on this date, this shows how the stake splits by type or
+                  sport.
+                </p>
+              </>
+            ) : (
+              <p role="status">
+                {scheduled.isError || bot.isError
+                  ? 'Programação indisponível.'
+                  : 'Conferindo programação…'}
+              </p>
+            )}
             <Button
               variant="secondary"
               disabled={!workspace.initialized}
