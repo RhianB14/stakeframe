@@ -8,7 +8,7 @@ import { SIDEBAR_MODES, writeSidebarMode, type SidebarMode } from './sidebar-mod
 
 /** Cabeçalho do produto: marca, identidade conectada e saída de sessão. */
 
-function BotUptime({ ownerId }: { ownerId: string }) {
+export function BotUptime({ ownerId }: { ownerId: string }) {
   const query = useQuery({
     queryKey: ['product', 'bot-uptime', ownerId],
     queryFn: ({ signal }) =>
@@ -50,6 +50,7 @@ function BotUptime({ ownerId }: { ownerId: string }) {
 }
 
 export function TopBar({
+  centralSwitch,
   brand = 'stakeframe',
   collapsed,
   onToggleSidebar,
@@ -62,6 +63,7 @@ export function TopBar({
   mobileNavOpen = false,
   onToggleMobileNav,
 }: {
+  centralSwitch?: React.ReactNode;
   brand?: 'stakeframe' | 'bettrack';
   collapsed: boolean;
   onToggleSidebar: () => void;
@@ -121,6 +123,7 @@ export function TopBar({
         )}
       </a>
       <div className="product-topbar-spacer" />
+      {centralSwitch}
       <BotUptime ownerId={ownerId} />
       {/* O cabecalho da skin e o unico visivel em todas as larguras (ela
           esconde .product-topbar a partir de 761px, e o CTA da sidebar saiu por

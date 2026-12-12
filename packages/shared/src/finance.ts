@@ -294,6 +294,7 @@ export const betSchema = z
   .object({
     id: z.uuid(),
     ticketNumber: z.number().int().positive(),
+    channel: z.enum(['telegram', 'import', 'web']).optional(),
     bookmakerId: z.uuid().nullable(),
     tipsterId: z.uuid().nullable(),
     stake: moneySchema.nullable(),

@@ -43,7 +43,76 @@ export const accountWebSettingsSchema = z.strictObject({
   selectedBooks: z.array(z.uuid()).max(1000),
 });
 export type AccountWebSettings = z.infer<typeof accountWebSettingsSchema>;
+export const centralColumnSchema = z.enum([
+  'event',
+  'date',
+  'tipster',
+  'house',
+  'stake',
+  'odd',
+  'net',
+  'status',
+]);
+export const centralWidgetSchema = z.enum([
+  'wealth',
+  'performance',
+  'calendar',
+  'activity',
+  'positions',
+]);
+const centralFiltersSchema = z.strictObject({
+  status: z.enum(['all', 'open', 'closed', 'archived']).optional(),
+  house: z.string().max(120).optional(),
+  sport: z.string().max(120).optional(),
+  tipster: z.string().max(160).optional(),
+  from: z.union([z.iso.date(), z.literal('')]).optional(),
+  to: z.union([z.iso.date(), z.literal('')]).optional(),
+});
+export const centralPreferencesSchema = z.strictObject({
+  enabled: z.boolean().optional(),
+  dense: z.boolean().optional(),
+  hidden: z.boolean().optional(),
+  widgets: z
+    .array(centralWidgetSchema)
+    .min(1)
+    .max(5)
+    .refine((a) => new Set(a).size === a.length)
+    .optional(),
+  columns: z
+    .array(centralColumnSchema)
+    .min(1)
+    .max(8)
+    .refine((a) => a.includes('event') && new Set(a).size === a.length)
+    .optional(),
+  currency: z.enum(['USD', 'BRL']).optional(),
+  filtersBRL: centralFiltersSchema.optional(),
+  filtersUSD: centralFiltersSchema.optional(),
+  readAt: z.number().int().nonnegative().optional(),
+  trash: z.array(z.uuid()).max(1000).optional(),
+});
+export type CentralPreferences = z.infer<typeof centralPreferencesSchema>;
+export const trackedBotRules = [
+  'stake',
+  'minOdd',
+  'maxOdd',
+  'maxOpen',
+  'maxExposure',
+  'maxOddDrop',
+  'reinforcementMin',
+  'maxPositionStake',
+  'minExitPrice',
+  'autoSell999',
+] as const;
+export const botRuleChangeSchema = z.object({
+  at: z.number().int(),
+  rule: z.enum(trackedBotRules),
+  before: z.number().nullable(),
+  after: z.number().nullable(),
+});
+export type BotRuleChange = z.infer<typeof botRuleChangeSchema>;
 export const accountWebSettingsResponseSchema = z.object({
+  central: centralPreferencesSchema.optional(),
+  changes: z.array(botRuleChangeSchema).max(100).optional(),
   settings: accountWebSettingsSchema.nullable(),
 });
 export type OnboardingStepId = z.infer<typeof onboardingStepIdSchema>;

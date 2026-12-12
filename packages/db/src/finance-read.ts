@@ -135,12 +135,13 @@ export async function betDtos(client: PoolClient, rows: BetRow[]) {
     await client.query<{
       bet_id: string;
       ticket_kind: string | null;
+      channel: string | null;
       outcome: string | null;
     }>(
-      `select b.id as bet_id,i.ticket_kind,s.outcome
+      `select b.id as bet_id,i.ticket_kind,i.channel,s.outcome
        from unnest($1::uuid[]) as b(id)
        left join lateral (
-         select metadata->'userOverrides'->>'ticketKind' as ticket_kind
+         select metadata->'userOverrides'->>'ticketKind' as ticket_kind, case when source_key like 'telegram:%' then 'telegram' else 'import' end as channel
          from integration.inbox
          where organization_id=current_setting($$app.organization_id$$, true)::uuid
            and imported_bet_id=b.id
@@ -165,6 +166,7 @@ export async function betDtos(client: PoolClient, rows: BetRow[]) {
     return betSchema.parse({
       id: row.id,
       ticketNumber: row.ticket_number,
+      channel: betMetadata?.channel ?? 'web',
       bookmakerId: row.bookmaker_id,
       tipsterId: row.tipster_id,
       stake: row.stake,

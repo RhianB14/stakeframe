@@ -334,6 +334,22 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     expect((await service.paperState(otherContext)).state).toBeNull();
   });
 
+  it('registra somente regras aceitas pela web sem guardar identificadores de destino', async () => {
+    const account = await organizationFor('central-history');
+    const state = { settings: { stake: 3, telegramChatId: 22 }, startedAt: null, entries: [] };
+    await service.paperState(account, { revision: 0, state });
+    const next = { ...state, settings: { stake: 4, telegramChatId: 33 } };
+    expect((await service.paperState(account, { revision: 1, state: next })).saved).toBe(true);
+    expect((await service.paperState(account, { revision: 1, state })).saved).toBe(false);
+    await service.paperState(account, { revision: 2, state }, true);
+    const trail = await database.pool.query(
+      "select web_settings->'changes' as log from core.onboarding_state where user_id=$1",
+      [account.userId],
+    );
+    expect(trail.rows[0].log).toEqual([
+      { at: expect.any(Number), rule: 'stake', before: 3, after: 4 },
+    ]);
+  });
   it('mantém o arquivamento da conta quando o executor atualiza a posição', async () => {
     const owner = await organizationFor('archived-bet');
     const entry = {

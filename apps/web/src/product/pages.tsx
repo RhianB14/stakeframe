@@ -3470,7 +3470,9 @@ export function FinancePage({
     'BRL',
   );
   const bankrollCurrency = savedBankrollCurrency === 'USD' ? 'USD' : 'BRL';
-  const [bankrollView, setBankrollView] = useState<'general' | 'polymarket'>('general');
+  const [bankrollView, setBankrollView] = useState<'general' | 'polymarket'>(() =>
+    location.hash === '#finance?bank=polymarket' ? 'polymarket' : 'general',
+  );
   const polymarket = usePolymarketBuyingPower();
   const buyingPower = polymarket.data?.buyingPower;
   const hasLiveBalance =

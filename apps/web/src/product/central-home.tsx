@@ -1,0 +1,230 @@
+import { account, format, rangeRows, shift, stamp, totals } from './central-model.js';
+import type { Workspace } from '@stakeframe/shared';
+import { ChartCard, Delta, List, Summary, dayName, type Context } from './central-ui.js';
+import { defaultWidgets } from './central-bets.js';
+import { PolymarketProfit } from './polymarket-profit.js';
+export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace }) {
+  const { coin, rows, today, open, detail, data, prefs } = ctx;
+  const { value, cash, profit, float, positions, seen, sum } = account(
+    data.state,
+    workspace,
+    coin,
+    rows,
+  );
+  const pm = coin === 'USD',
+    bank = data.state?.bankroll;
+  const days = Array.from({ length: 7 }, (_, i) => shift(today, i - 4));
+  const weekday = (new Date(today + 'T12:00:00Z').getUTCDay() + 6) % 7;
+  const measures = [
+    ['Hoje', today, today],
+    ['Ontem', shift(today, -1), shift(today, -1)],
+    ['Semana', shift(today, -weekday), today],
+    ['Mês', today.slice(0, 7) + '-01', today],
+  ] as const;
+  const parts = {
+    wealth: (
+      <div className="sf-grid">
+        <section>
+          <div className="sf-line">
+            <h2>Patrimônio</h2>
+            <small>
+              {pm ? (seen ? 'Leitura de ' + stamp(seen) : 'Sem leitura') : 'Contas em reais'}
+            </small>
+          </div>
+          <button
+            className="sf-money"
+            onClick={() =>
+              open(
+                'Patrimônio',
+                rows,
+                'Disponível + posições. ' + format(cash, coin) + ' + ' + format(positions, coin),
+              )
+            }
+          >
+            {format(value, coin)}
+          </button>
+          <dl>
+            <div>
+              <dt>Disponível</dt>
+              <dd>
+                <a href={pm ? '#finance?bank=polymarket' : '#finance'}>{format(cash, coin)} ›</a>
+              </dd>
+            </div>
+            <div>
+              <dt>{pm ? 'Posições a mercado' : 'Em aberto'}</dt>
+              <dd>
+                <button
+                  onClick={() =>
+                    open(
+                      'Exposição',
+                      rows.filter((r) => r.open || r.held),
+                      'Custo das entradas, sem reavaliação individual.',
+                    )
+                  }
+                >
+                  {format(positions, coin)} ›
+                </button>
+              </dd>
+            </div>
+            <div>
+              <dt>Resultado total</dt>
+              <dd>
+                <button
+                  onClick={() =>
+                    open(
+                      'Resultado total',
+                      rows,
+                      pm
+                        ? 'Patrimônio menos o capital líquido. Inclui a variação em aberto e eventuais operações externas ao bot.'
+                        : 'Resultado das apostas registradas.',
+                    )
+                  }
+                >
+                  <Delta coin={coin} v={profit} />
+                </button>
+              </dd>
+            </div>
+            {pm && (
+              <div>
+                <dt>Variação e diferenças</dt>
+                <dd>
+                  <a href="#central/conciliacao">
+                    <Delta coin={coin} v={float} />
+                  </a>
+                </dd>
+              </div>
+            )}
+          </dl>
+          <div className="sf-tools">
+            <a className="sf-primary" href={pm ? '#finance?bank=polymarket' : '#finance'}>
+              Ver extrato
+            </a>
+            <a href="#central/relatorio">Relatório diário</a>
+          </div>
+        </section>
+        <ChartCard
+          rows={rows}
+          coin={coin}
+          base={pm ? (bank?.initial ?? null) : null}
+          variation={float}
+        />
+      </div>
+    ),
+    performance: (
+      <section>
+        <div className="sf-line">
+          <h2>Desempenho</h2>
+          <a href="#central/relatorio">Comparar períodos →</a>
+        </div>
+        <div className="sf-tiles">
+          {measures.map(([title, start, end]) => {
+            const a = rangeRows(rows, start, end),
+              s = totals(a);
+            return (
+              <button key={title} onClick={() => open(title, a, 'Pela data do jogo em Brasília.')}>
+                <small>{title}</small>
+                <strong>{s.used.length ? <Delta v={s.net} coin={coin} /> : '—'}</strong>
+                <small>{s.used.length} com resultado</small>
+              </button>
+            );
+          })}
+        </div>
+        <p>
+          Maiores sequências por data de jogo · {sum.winRun} ganhos · {sum.lossRun} perdas · Queda
+          máxima {format(sum.dip, coin)}
+        </p>
+        <Summary rows={rows} coin={coin} open={open} />
+        {pm && <PolymarketProfit sync={bank?.sync} />}
+      </section>
+    ),
+    calendar: (
+      <section>
+        <div className="sf-line">
+          <h2>Semana de jogos</h2>
+          <a href="#calendar">Abrir calendário →</a>
+        </div>
+        <div className="sf-week">
+          {days.map((day) => {
+            const list = rangeRows(rows, day, day),
+              s = totals(list);
+            return (
+              <button
+                key={day}
+                aria-current={day === today ? 'date' : undefined}
+                onClick={() => open(dayName(day), list)}
+              >
+                <small>{dayName(day).slice(0, 5)}</small>
+                <b>{s.used.length ? <Delta v={s.net} coin={coin} /> : '—'}</b>
+                <small>{list.length} apostas</small>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+    ),
+    activity: (
+      <section>
+        <div className="sf-line">
+          <h2>{pm ? 'Capital da carteira' : 'Contas e saldos'}</h2>
+          <a href={pm ? '#finance?bank=polymarket' : '#finance'}>
+            {pm ? 'Movimentações automáticas' : 'Registrar lançamento'} →
+          </a>
+        </div>
+        {pm ? (
+          <>
+            <p>
+              Saldo inicial · {format(bank?.initial)} ·{' '}
+              {bank?.sync ? 'Importação automática' : 'Verifique a sincronização na Banca'}
+            </p>
+            {[...(bank?.movements ?? [])]
+              .sort((a, b) => b.at - a.at)
+              .slice(0, 5)
+              .map((m) => (
+                <a
+                  className="sf-line sf-record"
+                  key={m.id}
+                  href={pm ? '#finance?bank=polymarket' : '#finance'}
+                >
+                  <span>
+                    {m.kind === 'deposit' ? 'Depósito' : 'Saque'}
+                    <small>{stamp(m.at)}</small>
+                  </span>
+                  <Delta v={m.kind === 'deposit' ? m.amount : -m.amount} coin={coin} />
+                </a>
+              ))}
+          </>
+        ) : (
+          <>
+            <p>Bilhetes pelo Telegram e depósitos e saques registrados manualmente.</p>
+            {workspace.accounts.map((a) => (
+              <a
+                key={a.id}
+                className="sf-line sf-record"
+                href={pm ? '#finance?bank=polymarket' : '#finance'}
+              >
+                {a.name}
+                <b>{format(Number(a.balance), coin)}</b>
+              </a>
+            ))}
+          </>
+        )}
+      </section>
+    ),
+    positions: (
+      <section>
+        <div className="sf-line">
+          <h2>Em aberto · {sum.open}</h2>
+          <a href="#central/acompanhar">Acompanhar →</a>
+        </div>
+        <List rows={rows.filter((r) => r.open && !r.archived)} detail={detail} />
+      </section>
+    ),
+  };
+  return (
+    <>
+      {(prefs.widgets ?? defaultWidgets).map((key) => (
+        <div key={key}>{parts[key]}</div>
+      ))}
+    </>
+  );
+}

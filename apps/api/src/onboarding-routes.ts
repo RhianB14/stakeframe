@@ -2,7 +2,11 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { fromNodeHeaders } from 'better-auth/node';
 import { OnboardingError, type OnboardingService, type OnboardingStatus } from '@stakeframe/db';
 import { apiErrorSchema, onboardingStatusSchema, onboardingUpdateSchema } from '@stakeframe/shared';
-import { accountWebSettingsSchema, accountWebSettingsResponseSchema } from '@stakeframe/shared';
+import {
+  centralPreferencesSchema,
+  accountWebSettingsSchema,
+  accountWebSettingsResponseSchema,
+} from '@stakeframe/shared';
 import type { OwnerAuth } from './auth.js';
 import { ownerSessionSecurity } from './openapi.js';
 import { sendApiError } from './api-errors.js';
@@ -95,6 +99,26 @@ export function registerOnboardingRoutes(
     },
     async (request) =>
       service!.webSettings(identities.get(request)!, accountWebSettingsSchema.parse(request.body)),
+  );
+  app.post(
+    '/api/v1/account/central',
+    {
+      onRequest: authorize,
+      schema: {
+        ...settingsRoute,
+        operationId: 'saveCentralPreferences',
+        summary: 'Atualizar visualização da central',
+        body: centralPreferencesSchema,
+      },
+    },
+    async (request, reply) => {
+      reply.header('cache-control', 'private, no-store');
+      return service!.webSettings(
+        identities.get(request)!,
+        undefined,
+        centralPreferencesSchema.parse(request.body),
+      );
+    },
   );
   app.get(
     '/api/v1/onboarding',

@@ -17,8 +17,12 @@
  *   (`firstBet: "deferred"`).
  * - Every error is the sanitized code itself — no SQL, table, host or personal data.
  */
-import { and, eq } from 'drizzle-orm';
-import { accountWebSettingsSchema, type AccountWebSettings } from '@stakeframe/shared';
+import { and, eq, sql } from 'drizzle-orm';
+import {
+  accountWebSettingsResponseSchema,
+  type AccountWebSettings,
+  type CentralPreferences,
+} from '@stakeframe/shared';
 import { authSchema } from './auth-schema.js';
 import { onboardingState } from './core-schema.js';
 import { TenantContextError, createTenantContext } from './tenant-context.js';
@@ -208,15 +212,26 @@ export function createOnboardingService(database: Database) {
     return statusFor(userId);
   }
 
-  async function webSettings(userId: string, settings?: AccountWebSettings) {
+  async function webSettings(
+    userId: string,
+    settings?: AccountWebSettings,
+    central?: CentralPreferences,
+  ) {
     const { organizationId } = await ensureContext(userId);
-    if (settings) {
+    if (settings || central) {
+      const payload = central ? { central } : settings;
       await database.orm
         .insert(onboardingState)
-        .values({ userId, organizationId, webSettings: settings })
+        .values({ userId, organizationId, webSettings: payload })
         .onConflictDoUpdate({
           target: onboardingState.userId,
-          set: { webSettings: settings, updatedAt: new Date() },
+          // Keep preferences from other tabs and the server's audit trail on concurrent saves.
+          set: {
+            webSettings: central
+              ? sql`jsonb_set(coalesce(${onboardingState.webSettings},'{}'::jsonb),'{central}',coalesce(${onboardingState.webSettings}->'central','{}'::jsonb) || ${JSON.stringify(central)}::jsonb)`
+              : sql`coalesce(${onboardingState.webSettings},'{}'::jsonb) || ${JSON.stringify(settings)}::jsonb`,
+            updatedAt: new Date(),
+          },
           setWhere: eq(onboardingState.organizationId, organizationId),
         });
     }
@@ -226,7 +241,12 @@ export function createOnboardingService(database: Database) {
       .where(
         and(eq(onboardingState.userId, userId), eq(onboardingState.organizationId, organizationId)),
       );
-    return { settings: accountWebSettingsSchema.nullable().parse(row?.settings ?? null) };
+    const { central: layout, changes, ...base } = (row?.settings ?? {}) as Record<string, unknown>;
+    return accountWebSettingsResponseSchema.parse({
+      settings: Object.keys(base).length ? base : null,
+      ...(layout ? { central: layout } : {}),
+      ...(changes ? { changes } : {}),
+    });
   }
 
   return { ensureContext, statusFor, updateProfile, finish, webSettings };
