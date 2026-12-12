@@ -48,6 +48,7 @@ import {
   polymarketPaperBooksSchema,
   polymarketPaperResolutionsSchema,
   polymarketPaperStateSchema,
+  trialReportSchema,
   polymarketPaperTokenPattern,
   polymarketRegionCheckSchema,
   polymarketWalletVerificationSchema,
@@ -581,6 +582,138 @@ function summarize(rows: Entry[], movements: { pnl: number; cost: number }[]) {
   };
 }
 
+function TrialBoard({
+  owner,
+  capital,
+  active,
+}: {
+  owner: string;
+  capital: number;
+  active: boolean;
+}) {
+  const [search, setSearch] = useState('');
+  const [take, setTake] = useState(30);
+  const { data, error } = useQuery({
+    queryKey: ['polymarket', 'paper-trial', owner],
+    queryFn: ({ signal }) =>
+      request('/api/v1/polymarket/paper-trial', trialReportSchema, { signal }),
+    refetchInterval: active ? 30000 : false,
+  });
+  if (!data)
+    return (
+      <p role="status">{error ? 'Não foi possível ler o teste.' : 'Consultando a simulação…'}</p>
+    );
+  const results = data.results.filter((r) =>
+    (r.name + ' ' + r.wallet).toLowerCase().includes(search.toLowerCase()),
+  );
+  const fresh = !error && data.seen && Date.now() - Date.parse(data.seen) < 120000;
+  return (
+    <section className="panel paper-panel">
+      <h2>Teste por tipster</h2>
+      <p role="status">
+        {!active ? 'Pausado' : fresh ? 'Monitorando' : 'Aguardando confirmação da coleta'} ·{' '}
+        {data.seen
+          ? 'Último ciclo ' +
+            new Date(data.seen).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) +
+            ' BRT'
+          : 'Sem ciclo confirmado'}
+        {data.gaps > 0 ? ' · ' + data.gaps + ' janelas com coleta parcial' : ''}
+      </p>
+      <div className="paper-metrics">
+        <Metric
+          label="Banca inicial por tipster"
+          value={currency.format(capital)}
+          detail="Dinheiro virtual"
+        />
+        <Metric
+          label="Perfis incluídos"
+          value={data.total.toLocaleString('pt-BR')}
+          detail={data.results.length + ' com entradas'}
+        />
+        <Metric
+          label="Entradas simuladas"
+          value={String(data.results.reduce((sum, r) => sum + r.open + r.closed, 0))}
+          detail={data.queued + ' em avaliação'}
+        />
+        <Metric
+          label="Bitcoin · 5 min"
+          value={String(data.results.reduce((sum, r) => sum + r.btc, 0))}
+          detail="Entradas simuladas"
+        />
+      </div>
+      <h3>Desempenho desde o início</h3>
+      <p>
+        Resultado líquido nas posições encerradas. O saldo disponível inclui saídas parciais e
+        desconta os custos das apostas em aberto.
+      </p>
+      <label>
+        Buscar tipster ou carteira{' '}
+        <input
+          type="search"
+          value={search}
+          onChange={(event) => {
+            setSearch(event.target.value);
+            setTake(30);
+          }}
+        />
+      </label>
+      <div style={{ overflowX: 'auto' }}>
+        <table className="product-table">
+          <thead>
+            <tr>
+              {[
+                'Tipster',
+                'Saldo livre',
+                'Abertas',
+                'Encerradas',
+                'BTC 5 min',
+                'Taxas',
+                'Líquido',
+                'ROI',
+                'Acerto',
+              ].map((h) => (
+                <th key={h}>{h}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {results.slice(0, take).map((r) => (
+              <tr key={r.wallet}>
+                <td>
+                  <a href={'#/polymarket/tipster/' + r.wallet} title={r.wallet}>
+                    {shortTipster(r.name)}
+                  </a>
+                </td>
+                <td>{currency.format(r.cash)}</td>
+                <td>{r.open}</td>
+                <td>{r.closed}</td>
+                <td>{r.btc}</td>
+                <td>{currency.format(r.fees)}</td>
+                <td>{currency.format(r.net)}</td>
+                <td>{r.cost ? ((r.net / r.cost) * 100).toFixed(2) + '%' : '—'}</td>
+                <td>{r.closed ? ((r.wins / r.closed) * 100).toFixed(1) + '%' : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {!results.length && <p>Nenhum tipster com entradas neste filtro.</p>}
+      {results.length > take && (
+        <button type="button" onClick={() => setTake(take + 50)}>
+          Mostrar mais
+        </button>
+      )}
+      <h3>Últimas entradas</h3>
+      {data.latest.map((r, i) => (
+        <p key={r.at + '-' + i}>
+          {new Date(r.at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })} ·{' '}
+          {shortTipster(r.name)} · {r.category} · {r.market} · <strong>{r.side}</strong> · Odd{' '}
+          {odds.format(r.odd)} · {currency.format(r.stake)} + {currency.format(r.entryFee)} de taxa
+        </p>
+      ))}
+    </section>
+  );
+}
 export function PolymarketBot({ page, owner }: { page: BotPage; owner: string }) {
   const key = 'stakeframe.paper-bot.v1.' + owner;
   const [state, setState] = useState(() => readState(key));
@@ -607,6 +740,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
   const [logFilter, setLogFilter] = useState('all');
   const [logSearch, setLogSearch] = useState('');
   const active = state.startedAt !== null;
+  const massTest = mode === 'test' && state.settings.paperUniverse > 0;
   const [remoteExecutor, setRemoteExecutor] = useState<{ lastSeenAt: string | null } | null>(null);
   const realActive = state.real?.requestedAt != null;
   const realReady =
@@ -614,10 +748,8 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
     Date.now() - (state.real?.checkedAt ?? 0) < 120_000;
   const realCanBuy =
     realReady && !state.real?.closedOnly && (state.real?.buyingPower ?? 0) >= state.settings.stake;
-  useEffect(() => {
-    if (realActive) setMode('real');
-  }, [realActive]);
-  const localActive = active && !remoteExecutor;
+
+  const localActive = active && !remoteExecutor && !state.settings.paperUniverse;
   useEffect(() => {
     try {
       localStorage.setItem(key, JSON.stringify(state));
@@ -626,6 +758,10 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
     }
   }, [key, state]);
   const [syncStatus, setSyncStatus] = useState<'loading' | 'ready' | 'offline'>('loading');
+  useEffect(() => {
+    if (syncStatus === 'ready' && realActive) setMode('real');
+    else if (page === 'pm-bot-activate' && active) setMode('test');
+  }, [realActive, syncStatus, page, active]);
   const syncState = useRef(state);
   syncState.current = state;
   useEffect(() => {
@@ -997,14 +1133,15 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
   const activityOptions = [
     { key: 'all', label: 'Atividade com descartes', rows: history },
     { key: 'entries', label: 'Entradas', rows: entries },
-    { key: 'open', label: 'Em aberto', rows: openEntries },
-    { key: 'active', label: 'Abertas sem resíduos', rows: activeEntries },
+    { key: 'open', label: 'Em aberto', rows: activeEntries },
     { key: 'residual', label: 'Saldo residual', rows: residual },
     { key: 'closed', label: 'Encerradas', rows: entries.filter((row) => row.pnl !== undefined) },
     { key: 'rejected', label: 'Descartadas', rows: rejected },
   ] as const;
   const selectedActivity =
-    activityOptions.find((option) => option.key === activityFilter) ?? activityOptions[0];
+    activityOptions.find(
+      (option) => option.key === (activityFilter === 'active' ? 'open' : activityFilter),
+    ) ?? activityOptions[0];
   const searchTerm = activitySearch.trim().toLocaleLowerCase('pt-BR');
   const matchingActivity = new Set(
     history.filter(
@@ -1418,6 +1555,12 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
     );
   }
 
+  if (syncStatus === 'loading' && (page === 'pm-bot-activate' || page === 'pm-bot-results'))
+    return (
+      <div role="status" className="paper-bot">
+        Sincronizando o estado do bot com a VPS…
+      </div>
+    );
   const status = (
     <span className="paper-status">
       {remoteExecutor &&
@@ -1425,18 +1568,16 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
           ? 'Executor na VPS online · '
           : 'Executor na VPS sem conexão · ')}
       {syncStatus === 'offline' && 'Sincronização indisponível · '}
-      {realActive || (page === 'pm-bot-activate' && mode === 'real')
-        ? state.real?.issue ||
-          (!realReady
-            ? 'Aguardando autenticação da carteira na VPS'
-            : realActive
-              ? 'Modo real solicitado'
-              : realCanBuy
-                ? 'Modo real disponível'
-                : 'Aguardando saldo ou autorização')
-        : active
-          ? 'Modo teste ativo'
-          : 'Modo teste pausado'}
+      {syncStatus === 'offline' && (realActive || mode === 'real')
+        ? 'Estado real não confirmado · dados locais'
+        : realActive
+          ? state.real?.issue ||
+            (!realReady ? 'Aguardando autenticação da carteira na VPS' : 'Modo real solicitado')
+          : (page === 'pm-bot-activate' || page === 'pm-bot-results') && mode === 'real'
+            ? 'Modo real pausado'
+            : active
+              ? 'Modo teste ativo'
+              : 'Modo teste pausado'}
     </span>
   );
 
@@ -1764,8 +1905,8 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               <Button
                 disabled={
                   mode === 'real'
-                    ? syncStatus !== 'ready' || (!realActive && !realCanBuy)
-                    : realActive
+                    ? syncStatus !== 'ready' || active || (!realActive && !realCanBuy)
+                    : realActive || (state.settings.paperUniverse > 0 && syncStatus !== 'ready')
                 }
                 variant={active ? 'secondary' : 'default'}
                 onClick={() =>
@@ -1803,22 +1944,29 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               </Button>
             </div>
           </div>
-          {!showLog && (
+          {!showLog && massTest && (
+            <TrialBoard owner={owner} capital={state.settings.paperCapital} active={active} />
+          )}
+          {!showLog && !massTest && (
             <section className="panel paper-panel">
               <div className="paper-heading">
                 <div>
                   <h2>
                     {mode === 'real'
-                      ? realActive
-                        ? 'Modo dinheiro real · Solicitado'
-                        : 'Modo dinheiro real · Pausado'
+                      ? syncStatus !== 'ready'
+                        ? 'Modo dinheiro real · Última leitura'
+                        : realActive
+                          ? 'Modo dinheiro real · Solicitado'
+                          : 'Modo dinheiro real · Pausado'
                       : active
                         ? 'Modo teste · Em execução'
                         : 'Modo teste · Pausado'}
                   </h2>
                   <p>
                     {mode === 'real'
-                      ? state.real?.issue ||
+                      ? (syncStatus === 'offline'
+                          ? 'Estado real não confirmado.'
+                          : realActive && state.real?.issue) ||
                         (realReady
                           ? 'Carteira autenticada na VPS.'
                           : 'Aguardando autenticação da carteira na VPS.')
@@ -1839,7 +1987,12 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                     offline={syncStatus === 'offline'}
                   />
                 )}
-                <Metric label="Tipsters ativos" value={String(followed.length)} />
+                <Metric
+                  label="Tipsters ativos"
+                  value={String(
+                    (mode === 'test' && state.settings.paperUniverse) || followed.length,
+                  )}
+                />
                 <Metric label="Stake por entrada" value={currency.format(state.settings.stake)} />
                 <Metric
                   label="Entradas hoje"
@@ -1848,7 +2001,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                 />
                 <Metric
                   label="Apostas em aberto"
-                  value={String(openEntries.length)}
+                  value={String(activeEntries.length)}
                   detail={
                     residual.length
                       ? activeEntries.length +
@@ -1941,7 +2094,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                 </p>
               )}
             </section>
-          ) : (
+          ) : massTest ? null : (
             <section
               className="panel paper-panel paper-activity"
               aria-labelledby="paper-activity-title"
@@ -2027,6 +2180,17 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               )}
             </section>
           )}
+        </>
+      ) : massTest ? (
+        <>
+          <label className="paper-select">
+            Modo
+            <select value={mode} onChange={() => setMode('real')}>
+              <option value="test">Teste</option>
+              <option value="real">Dinheiro real</option>
+            </select>
+          </label>
+          <TrialBoard owner={owner} capital={state.settings.paperCapital} active={active} />
         </>
       ) : (
         <section className="panel paper-panel">
@@ -2170,8 +2334,11 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               label="Valor apostado em aberto"
               value={currency.format(openStake)}
               detail={
-                currentPositions.length +
-                ' abertas agora · ' +
+                currentPositions.length -
+                residualCount +
+                (currentPositions.length - residualCount === 1
+                  ? ' aberta agora · '
+                  : ' abertas agora · ') +
                 residualCount +
                 ' com saldo residual. Custo restante com taxas conhecidas.'
               }

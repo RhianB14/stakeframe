@@ -25,7 +25,7 @@ import {
 export function Risk({ rows, open, coin }: Context) {
   const [field, set] = useState<'name' | 'sport' | 'league' | 'game' | 'house' | 'source'>('name');
   const active = rows.filter((r) => r.open || !!r.held),
-    multiple = overlap(active);
+    multiple = overlap(active.filter((r) => r.open));
   const total = totals(active).held;
   const groups = by(active, (r) => (field === 'name' ? r.pm?.wallet || r.name : r[field]))
     .map(([id, list]) => ({ id, list, cost: totals(list).held }))

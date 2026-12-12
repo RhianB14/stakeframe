@@ -76,19 +76,18 @@ function makeEnv() {
   };
 }
 
-function mockFetch({ failAt = 0, failStatus = 500, positiveLayoutId }) {
+function mockFetch({ failAt = 0, failStatus = 500 }) {
   let calls = 0;
   const impl = async () => {
     calls += 1;
     if (failAt === calls) return new Response('{}', { status: failStatus });
-    const layoutId = calls <= 10 ? positiveLayoutId : null;
     return Response.json({
       id: `fictional-${calls}`,
       model: OPENROUTER_MODEL,
       choices: [
         {
           finish_reason: 'stop',
-          message: { content: JSON.stringify({ layoutId, extraction: syntheticExtraction() }) },
+          message: { content: JSON.stringify(syntheticExtraction()) },
         },
       ],
       usage: { prompt_tokens: 10, completion_tokens: 10, cost: 0.001 },
@@ -114,10 +113,10 @@ test('replays draft-referenced images through the worker path and writes corpus.
   const own = makeHouse({ bookmaker: 'bet365' });
   const other = makeHouse({
     bookmaker: 'superbet',
-    extraction: { ...syntheticExtraction(), bookmaker: 'OtherHouse' },
+    extraction: { ...syntheticExtraction(), reference: 'OtherHouse' },
   });
   const env = makeEnv();
-  const fetchImpl = mockFetch({ positiveLayoutId: 'bet365-v1' });
+  const fetchImpl = mockFetch({});
   const { summary } = await runReplay({
     bookmaker: 'bet365',
     ownDir: own,
@@ -143,9 +142,9 @@ test('replays draft-referenced images through the worker path and writes corpus.
   assert.equal(corpus.cases.length, 15);
   for (const item of corpus.cases.slice(0, 10)) {
     assert.equal(item.expectedLayoutId, 'bet365-v1');
-    assert.equal(item.expected.bookmaker, 'Fictional');
+    assert.equal(item.expected.reference, 'fixture');
     assert.deepEqual(item.actual.extraction, syntheticExtraction());
-    assert.equal(item.actual.layoutId, 'bet365-v1');
+    assert.equal(item.actual.layoutId, null);
     assert.equal(item.actual.requestCount, 1);
     assert.equal(item.actual.costUsd, 0.001);
     assert.equal(item.actual.model, OPENROUTER_MODEL);
@@ -153,7 +152,7 @@ test('replays draft-referenced images through the worker path and writes corpus.
   }
   for (const item of corpus.cases.slice(10)) {
     assert.equal(item.expectedLayoutId, null);
-    assert.equal(item.expected.bookmaker, 'OtherHouse');
+    assert.equal(item.expected.reference, 'OtherHouse');
     assert.equal(item.actual.layoutId, null);
   }
   assert.equal(existsSync(join(own, 'evaluation.json')), false);
@@ -174,7 +173,7 @@ test('never overwrites an existing corpus.json', async () => {
       otherDir: other,
       bookmakerId: BOOKMAKER_ID,
       env: makeEnv(),
-      fetchImpl: mockFetch({ positiveLayoutId: 'bet365-v1' }),
+      fetchImpl: mockFetch({}),
     }),
     (error) => error.name === 'ReplayError' && error.message === 'REPLAY_OUTPUT_EXISTS',
   );
@@ -184,7 +183,7 @@ test('fails closed on image hash mismatch or missing image before any call', asy
   const own = makeHouse({ bookmaker: 'bet365' });
   const other = makeHouse({ bookmaker: 'superbet' });
   writePrivate(join(own, 'photo_bet365_3.jpg'), jpeg(12345));
-  const fetchImpl = mockFetch({ positiveLayoutId: 'bet365-v1' });
+  const fetchImpl = mockFetch({});
   await assert.rejects(
     runReplay({
       bookmaker: 'bet365',
@@ -233,7 +232,7 @@ test('ignores duplicate files listed in the draft and refuses overlaps with case
     otherDir: other,
     bookmakerId: BOOKMAKER_ID,
     env: makeEnv(),
-    fetchImpl: mockFetch({ positiveLayoutId: 'bet365-v1' }),
+    fetchImpl: mockFetch({}),
   });
   assert.equal(summary.duplicatesIgnored, 3);
   assert.equal(summary.calls, 15);
@@ -255,7 +254,7 @@ test('ignores duplicate files listed in the draft and refuses overlaps with case
       otherDir: other2,
       bookmakerId: BOOKMAKER_ID,
       env: makeEnv(),
-      fetchImpl: mockFetch({ positiveLayoutId: 'bet365-v1' }),
+      fetchImpl: mockFetch({}),
     }),
     (error) => error.name === 'ReplayError' && error.message === 'REPLAY_DUPLICATE_IN_CASES',
   );
@@ -264,7 +263,7 @@ test('ignores duplicate files listed in the draft and refuses overlaps with case
 test('preserves per-image call failures as sanitized errors and keeps going', async () => {
   const own = makeHouse({ bookmaker: 'bet365' });
   const other = makeHouse({ bookmaker: 'superbet' });
-  const fetchImpl = mockFetch({ failAt: 3, failStatus: 500, positiveLayoutId: 'bet365-v1' });
+  const fetchImpl = mockFetch({ failAt: 3, failStatus: 500 });
   const { summary } = await runReplay({
     bookmaker: 'bet365',
     ownDir: own,
@@ -286,7 +285,7 @@ test('preserves per-image call failures as sanitized errors and keeps going', as
 test('aborts without writing on budget exhaustion and never retries', async () => {
   const own = makeHouse({ bookmaker: 'bet365' });
   const other = makeHouse({ bookmaker: 'superbet' });
-  const fetchImpl = mockFetch({ failAt: 2, failStatus: 402, positiveLayoutId: 'bet365-v1' });
+  const fetchImpl = mockFetch({ failAt: 2, failStatus: 402 });
   await assert.rejects(
     runReplay({
       bookmaker: 'bet365',
@@ -329,10 +328,7 @@ test('paces calls internally and preserves only sanitized 429 metadata', async (
         {
           finish_reason: 'stop',
           message: {
-            content: JSON.stringify({
-              layoutId: 'bet365-v1',
-              extraction: syntheticExtraction(),
-            }),
+            content: JSON.stringify(syntheticExtraction()),
           },
         },
       ],
@@ -366,7 +362,7 @@ test('paces calls internally and preserves only sanitized 429 metadata', async (
 test('dry run validates plan and config without any call or write', async () => {
   const own = makeHouse({ bookmaker: 'bet365' });
   const other = makeHouse({ bookmaker: 'superbet' });
-  const fetchImpl = mockFetch({ positiveLayoutId: 'bet365-v1' });
+  const fetchImpl = mockFetch({});
   const { summary } = await runReplay({
     bookmaker: 'bet365',
     ownDir: own,
@@ -389,7 +385,7 @@ test('dry run validates plan and config without any call or write', async () => 
 test('dry run records the selected model without calls, writes or cost', async () => {
   const own = makeHouse({ bookmaker: 'bet365' });
   const other = makeHouse({ bookmaker: 'superbet' });
-  const fetchImpl = mockFetch({ positiveLayoutId: 'bet365-v1' });
+  const fetchImpl = mockFetch({});
   const { summary } = await runReplay({
     bookmaker: 'bet365',
     ownDir: own,
@@ -442,14 +438,13 @@ test('flags cross-house false positives instead of adapting expectations', async
   let calls = 0;
   const fetchImpl = async () => {
     calls += 1;
-    const layoutId = calls <= 10 || calls === 11 || calls === 13 ? 'bet365-v1' : null;
     return Response.json({
       id: `fictional-${calls}`,
       model: OPENROUTER_MODEL,
       choices: [
         {
           finish_reason: 'stop',
-          message: { content: JSON.stringify({ layoutId, extraction: syntheticExtraction() }) },
+          message: { content: JSON.stringify(syntheticExtraction()) },
         },
       ],
       usage: { prompt_tokens: 10, completion_tokens: 10, cost: 0.001 },
@@ -465,7 +460,10 @@ test('flags cross-house false positives instead of adapting expectations', async
   });
   const corpus = JSON.parse(readFileSync(join(own, 'corpus.json'), 'utf8'));
   assert.equal(corpus.cases[10].expectedLayoutId, null);
-  assert.equal(corpus.cases[10].actual.layoutId, 'bet365-v1');
+  // The model now returns neutral tickets. Inject invalid server classifications
+  // into the evaluator only, without altering the expected layout or the draft.
+  assert.equal(corpus.cases[10].actual.layoutId, null);
+  for (const i of [10, 12]) corpus.cases[i].actual.layoutId = 'bet365-v1';
   const report = evaluateCorpus(corpus);
   assert.equal(report.eligibleForOwnerReview, false);
   assert.equal(report.fieldCounts.layout.mismatches, 2);
@@ -488,7 +486,7 @@ test('qualifies exactly one selected chain model per request without cross-model
           {
             finish_reason: 'stop',
             message: {
-              content: JSON.stringify({ layoutId: 'bet365-v1', extraction: syntheticExtraction() }),
+              content: JSON.stringify(syntheticExtraction()),
             },
           },
         ],
@@ -518,7 +516,7 @@ test('qualifies exactly one selected chain model per request without cross-model
 test('refuses a model outside the approved chain before any network call or write', async () => {
   const own = makeHouse({ bookmaker: 'bet365' });
   const other = makeHouse({ bookmaker: 'superbet' });
-  const fetchImpl = mockFetch({ positiveLayoutId: 'bet365-v1' });
+  const fetchImpl = mockFetch({});
   await assert.rejects(
     runReplay({
       bookmaker: 'bet365',
@@ -557,7 +555,7 @@ test('aborts sanitized when the returned model differs and never produces a corp
         {
           finish_reason: 'stop',
           message: {
-            content: JSON.stringify({ layoutId: 'bet365-v1', extraction: syntheticExtraction() }),
+            content: JSON.stringify(syntheticExtraction()),
           },
         },
       ],
@@ -594,7 +592,7 @@ test('supports versioned drafts and records their hashes without touching defaul
     otherDir: other,
     bookmakerId: BOOKMAKER_ID,
     env: makeEnv(),
-    fetchImpl: mockFetch({ positiveLayoutId: 'bet365-v1' }),
+    fetchImpl: mockFetch({}),
   }).catch((error) => error);
   assert.equal(defaultAttempt.message, 'REPLAY_DRAFT_INVALID');
   const { summary } = await runReplay({
@@ -603,7 +601,7 @@ test('supports versioned drafts and records their hashes without touching defaul
     otherDir: other,
     bookmakerId: BOOKMAKER_ID,
     env: makeEnv(),
-    fetchImpl: mockFetch({ positiveLayoutId: 'bet365-v1' }),
+    fetchImpl: mockFetch({}),
     draftFile: 'ground-truth-v2.json',
   });
   assert.equal(summary.draftFile, 'ground-truth-v2.json');
@@ -745,10 +743,7 @@ function mockOcrFetch({ azureStatus = 200, googleStatus = 200, failOcrAt = 0 } =
         {
           finish_reason: 'stop',
           message: {
-            content: JSON.stringify({
-              layoutId: modelCalls <= 10 ? 'bet365-v1' : null,
-              extraction: syntheticExtraction(),
-            }),
+            content: JSON.stringify(syntheticExtraction()),
           },
         },
       ],
@@ -910,7 +905,7 @@ test('dry run reports the OCR configuration without calls, writes or cost', asyn
 test('keeps the visual-only behavior when OCR is not configured', async () => {
   const own = makeHouse({ bookmaker: 'bet365' });
   const other = makeHouse({ bookmaker: 'superbet' });
-  const fetchImpl = mockFetch({ positiveLayoutId: 'bet365-v1' });
+  const fetchImpl = mockFetch({});
   const { summary } = await ocrRun(own, other, makeEnv(), fetchImpl);
   assert.equal(summary.ocr.enabled, false);
   assert.equal(summary.ocr.calls, 0);

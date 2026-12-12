@@ -1710,14 +1710,14 @@ function BetTrackDashboardBottom({
     })),
     ...(bot.data ?? []).flatMap((row) => {
       const balance = positionBalance(row);
-      if (row.reason || balance.remaining <= 0) return [];
+      if (row.reason || balance.residual || balance.remaining <= 0) return [];
       return [
         {
           href: botPositionHref(row.orderId),
           at: positionEntryTime(row),
           sport: row.displaySport || 'Polymarket',
           label: row.side,
-          detail: (balance.residual ? 'Saldo residual · ' : 'Bot · ') + row.displayLabel,
+          detail: 'Bot · ' + row.displayLabel,
           value: balance.cost.toLocaleString('pt-BR', { style: 'currency', currency: 'USD' }),
         },
       ];

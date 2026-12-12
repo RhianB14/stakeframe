@@ -1,7 +1,16 @@
 import { useState } from 'react';
 import { positionBalance, type BotRuleChange } from '@stakeframe/shared';
 import { receiptTitle } from './polymarket-delivery.js';
-import { activeQueue, by, format, positions, stamp, totals, type Entry } from './central-model.js';
+import {
+  reconciliation,
+  activeQueue,
+  by,
+  format,
+  positions,
+  stamp,
+  totals,
+  type Entry,
+} from './central-model.js';
 import { Badge, Delta, dayName, short, type Context } from './central-ui.js';
 export function Watch({ rows, data, coin, detail }: Context) {
   const [mode, choose] = useState(0),
@@ -11,7 +20,7 @@ export function Watch({ rows, data, coin, detail }: Context) {
     resolved = portfolio.data?.resolved;
   const active = rows.filter((x) => x.open);
   const next = active.filter((x) => x.time && x.time > now);
-  const due = rows.filter((x) => x.pm && resolved?.has(x.pm.token) && !x.pm.redemptionTx);
+  const due = reconciliation(rows, resolved).redeem;
   const groups = [
     active,
     next,
@@ -130,9 +139,8 @@ export function Audit({
   const marks = portfolio.data?.marks,
     resolved = portfolio.data?.resolved;
   const active = rows.filter((r) => r.open);
-  const closing = active.filter(
-    (r) => r.pm && (r.pm.marketResolvedAt || resolved?.has(r.pm.token)),
-  );
+  const checks = reconciliation(rows, resolved, marks);
+  const { closing } = checks;
   const tokens = new Set(rows.map((r) => r.pm?.token));
   const untracked = marks ? [...marks].filter(([id]) => !tokens.has(id)) : null;
   const issues: [string, Entry[], string][] = [
@@ -164,33 +172,28 @@ export function Audit({
         closing,
         'Confira a liquidação antes de considerar a posição encerrada.',
       ],
-      [
-        'Vendas pendentes',
-        rows.filter(
-          (r) =>
-            r.pm?.exitPending ||
-            r.pm?.saleChecks?.some(
-              (c) => c.status === 'pending' && !r.pm?.sales?.some((s) => s.orderId === c.orderId),
-            ),
-        ),
-        'Uma pendência pode exigir confirmação do executor.',
-      ],
+      ['Vendas pendentes', checks.pending, 'Uma pendência pode exigir confirmação do executor.'],
     );
     if (marks && resolved)
       issues.push(
         [
           'Sem correspondência na carteira',
-          active.filter((r) => r.pm && !marks.has(r.pm.token) && !resolved.has(r.pm.token)),
+          checks.untracked,
           'Compare os horários das leituras antes de revisar uma posição.',
         ],
         [
           'Resgates a verificar',
-          rows.filter((r) => r.pm && resolved.has(r.pm.token) && !r.pm.redemptionTx),
+          checks.redeem,
           'Inclui mercados sem crédito. Não indica prêmio a receber.',
         ],
       );
   }
   const messages = data.messages ?? [];
+  const [issuesOnly, showIssues] = useState(false);
+  const [shown, showMore] = useState(30);
+  const visibleMessages = issuesOnly
+    ? messages.filter((m) => m.state === 'unconfirmed' || m.state === 'failed')
+    : messages;
   const balance = data.state?.real?.balances;
   const gap =
     balance?.portfolio != null && balance.available != null && balance.positionsValue != null
@@ -263,16 +266,31 @@ export function Audit({
               <button onClick={() => save({ readAt: Date.now() })}>Marcar como lidos</button>
             </div>
             <p>
-              Até cinco páginas recentes ·{' '}
+              Histórico recente e pendências de todo o período ·{' '}
               {messages.filter((r) => r.state === 'unconfirmed').length} sem confirmação ·{' '}
               {messages.filter((r) => r.state === 'failed').length} falhas
             </p>
+            <button
+              aria-pressed={issuesOnly}
+              onClick={() => {
+                showIssues(!issuesOnly);
+                showMore(30);
+              }}
+            >
+              {issuesOnly ? 'Mostrar recentes' : 'Ver apenas pendências'}
+            </button>
+            {issuesOnly && (
+              <p>
+                Sem confirmação significa que a resposta não chegou. Confira a conversa antes de
+                reenviar.
+              </p>
+            )}
             {delivery.isError ? (
               <p role="alert">Não foi possível consultar os avisos.</p>
             ) : delivery.isPending ? (
               <p>Consultando…</p>
             ) : (
-              messages.map((x) => (
+              visibleMessages.slice(0, shown).map((x) => (
                 <a
                   className="sf-line sf-record"
                   key={x.key}
@@ -287,6 +305,9 @@ export function Audit({
                   <small>{stamp(Date.parse(x.updatedAt ?? x.createdAt))}</small>
                 </a>
               ))
+            )}
+            {visibleMessages.length > shown && (
+              <button onClick={() => showMore(shown + 30)}>Ver mais recibos</button>
             )}
             <a href="#pm-telegram">Ver recibos e opções de reenvio →</a>
           </section>

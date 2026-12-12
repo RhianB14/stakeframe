@@ -3555,21 +3555,28 @@ export function FinancePage({
       setDailyLimitFeedback('Informe um percentual entre 0,01% e 100%.');
       return;
     }
+    if (!dailyLimitQuery.data || dailyLimitQuery.isError) {
+      setDailyLimitFeedback('Atualize a banca antes de editar o limite.');
+      return;
+    }
     setDailyLimitSaving(true);
     setDailyLimitFeedback('');
     try {
       await request('/api/v1/bankroll/rules', dailyLimitStateSchema, {
         method: 'PUT',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ dailyLimitPercent: normalized || null }),
+        body: JSON.stringify({
+          dailyLimitPercent: normalized || null,
+          expectedVersion: dailyLimitQuery.data.version,
+        }),
       });
       await client.invalidateQueries({ queryKey: ['product', 'workspace'] });
-      await dailyLimitQuery.refetch();
+      await client.invalidateQueries({ queryKey: ['product', 'daily-limit'] });
       setDailyLimitEditing(false);
-      setDailyLimitFeedback('Saved');
+      setDailyLimitFeedback('Limite salvo');
     } catch (error) {
       setDailyLimitFeedback(
-        error instanceof Error ? error.message : 'Could not save the daily limit.',
+        error instanceof Error ? error.message : 'Não foi possível salvar o limite diário.',
       );
     } finally {
       setDailyLimitSaving(false);

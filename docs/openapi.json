@@ -13472,6 +13472,207 @@
         }
       }
     },
+    "/api/v1/bankroll/rules": {
+      "get": {
+        "operationId": "getBankrollRules",
+        "summary": "Consultar limite diário da banca geral",
+        "tags": ["Financeiro"],
+        "security": [{ "localOwnerSession": [] }, { "secureOwnerSession": [] }],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "dailyLimitPercent": { "nullable": true, "type": "string" },
+                    "dailyLimit": { "nullable": true, "type": "string" },
+                    "usedToday": { "type": "string" },
+                    "remainingToday": { "nullable": true, "type": "string" },
+                    "date": { "type": "string" },
+                    "version": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "dailyLimitPercent",
+                    "dailyLimit",
+                    "usedToday",
+                    "remainingToday",
+                    "date",
+                    "version"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateBankrollRules",
+        "summary": "Alterar limite diário da banca geral",
+        "tags": ["Financeiro"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "dailyLimitPercent": {
+                    "nullable": true,
+                    "type": "string",
+                    "pattern": "^(?:0|[1-9]\\d{0,2})(?:\\.\\d{1,2})?$"
+                  },
+                  "expectedVersion": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "exclusiveMinimum": true,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": ["dailyLimitPercent", "expectedVersion"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "security": [{ "localOwnerSession": [] }, { "secureOwnerSession": [] }],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "dailyLimitPercent": { "nullable": true, "type": "string" },
+                    "dailyLimit": { "nullable": true, "type": "string" },
+                    "usedToday": { "type": "string" },
+                    "remainingToday": { "nullable": true, "type": "string" },
+                    "date": { "type": "string" },
+                    "version": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "dailyLimitPercent",
+                    "dailyLimit",
+                    "usedToday",
+                    "remainingToday",
+                    "date",
+                    "version"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/workspace": {
       "get": {
         "operationId": "getWorkspace",
@@ -14574,7 +14775,7 @@
                           "properties": {
                             "status": {
                               "type": "string",
-                              "enum": ["all", "open", "closed", "archived"]
+                              "enum": ["all", "open", "closed", "residual", "archived"]
                             },
                             "house": { "type": "string", "maxLength": 120 },
                             "sport": { "type": "string", "maxLength": 120 },
@@ -14607,7 +14808,7 @@
                           "properties": {
                             "status": {
                               "type": "string",
-                              "enum": ["all", "open", "closed", "archived"]
+                              "enum": ["all", "open", "closed", "residual", "archived"]
                             },
                             "house": { "type": "string", "maxLength": 120 },
                             "sport": { "type": "string", "maxLength": 120 },
@@ -14832,7 +15033,7 @@
                           "properties": {
                             "status": {
                               "type": "string",
-                              "enum": ["all", "open", "closed", "archived"]
+                              "enum": ["all", "open", "closed", "residual", "archived"]
                             },
                             "house": { "type": "string", "maxLength": 120 },
                             "sport": { "type": "string", "maxLength": 120 },
@@ -14865,7 +15066,7 @@
                           "properties": {
                             "status": {
                               "type": "string",
-                              "enum": ["all", "open", "closed", "archived"]
+                              "enum": ["all", "open", "closed", "residual", "archived"]
                             },
                             "house": { "type": "string", "maxLength": 120 },
                             "sport": { "type": "string", "maxLength": 120 },
@@ -15049,7 +15250,10 @@
                   "filtersBRL": {
                     "type": "object",
                     "properties": {
-                      "status": { "type": "string", "enum": ["all", "open", "closed", "archived"] },
+                      "status": {
+                        "type": "string",
+                        "enum": ["all", "open", "closed", "residual", "archived"]
+                      },
                       "house": { "type": "string", "maxLength": 120 },
                       "sport": { "type": "string", "maxLength": 120 },
                       "tipster": { "type": "string", "maxLength": 160 },
@@ -15079,7 +15283,10 @@
                   "filtersUSD": {
                     "type": "object",
                     "properties": {
-                      "status": { "type": "string", "enum": ["all", "open", "closed", "archived"] },
+                      "status": {
+                        "type": "string",
+                        "enum": ["all", "open", "closed", "residual", "archived"]
+                      },
                       "house": { "type": "string", "maxLength": 120 },
                       "sport": { "type": "string", "maxLength": 120 },
                       "tipster": { "type": "string", "maxLength": 160 },
@@ -15170,7 +15377,7 @@
                           "properties": {
                             "status": {
                               "type": "string",
-                              "enum": ["all", "open", "closed", "archived"]
+                              "enum": ["all", "open", "closed", "residual", "archived"]
                             },
                             "house": { "type": "string", "maxLength": 120 },
                             "sport": { "type": "string", "maxLength": 120 },
@@ -15203,7 +15410,7 @@
                           "properties": {
                             "status": {
                               "type": "string",
-                              "enum": ["all", "open", "closed", "archived"]
+                              "enum": ["all", "open", "closed", "residual", "archived"]
                             },
                             "house": { "type": "string", "maxLength": 120 },
                             "sport": { "type": "string", "maxLength": 120 },
@@ -23670,11 +23877,151 @@
         }
       }
     },
+    "/api/v1/polymarket/paper-trial": {
+      "get": {
+        "operationId": "getPaperTrial",
+        "tags": ["Integrações"],
+        "security": [{ "localOwnerSession": [] }, { "secureOwnerSession": [] }],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "seen": { "nullable": true, "type": "string" },
+                    "gaps": { "type": "number" },
+                    "queued": { "type": "number" },
+                    "total": { "type": "number" },
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "wallet": { "type": "string" },
+                          "name": { "type": "string" },
+                          "net": { "type": "number" },
+                          "cost": { "type": "number" },
+                          "fees": { "type": "number" },
+                          "cash": { "type": "number" },
+                          "open": { "type": "number" },
+                          "closed": { "type": "number" },
+                          "wins": { "type": "number" },
+                          "btc": { "type": "number" }
+                        },
+                        "required": [
+                          "wallet",
+                          "name",
+                          "net",
+                          "cost",
+                          "fees",
+                          "cash",
+                          "open",
+                          "closed",
+                          "wins",
+                          "btc"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "latest": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "name": { "type": "string" },
+                          "market": { "type": "string" },
+                          "side": { "type": "string" },
+                          "category": { "type": "string" },
+                          "at": { "type": "number" },
+                          "odd": { "type": "number" },
+                          "stake": { "type": "number" },
+                          "entryFee": { "type": "number" },
+                          "pnl": { "type": "number" }
+                        },
+                        "required": [
+                          "name",
+                          "market",
+                          "side",
+                          "category",
+                          "at",
+                          "odd",
+                          "stake",
+                          "entryFee"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": ["seen", "gaps", "queued", "total", "results", "latest"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/polymarket/telegram-receipts": {
       "get": {
         "operationId": "listPolymarketTelegramReceipts",
         "tags": ["Integrações"],
         "parameters": [
+          {
+            "schema": { "type": "string", "enum": ["1"] },
+            "in": "query",
+            "name": "issues",
+            "required": false
+          },
           {
             "schema": { "default": 1, "type": "integer", "minimum": 1, "maximum": 100000 },
             "in": "query",

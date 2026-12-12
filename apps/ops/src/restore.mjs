@@ -46,7 +46,7 @@ export async function restore(config, requestedSnapshot, parentSignal) {
   );
   assert.notEqual(connectionString, config.connectionString);
   const database = createDatabase(connectionString, { statementTimeoutMs: 30_000 });
-  const client = database.createMigrationClient();
+  const client = database.createMigrationClient('snapshot');
   client.on('error', () => controller.abort());
   const abort = () => {
     controller.abort();

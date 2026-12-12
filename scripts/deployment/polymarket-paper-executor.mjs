@@ -124,6 +124,9 @@ async function tick(token) {
   if (!snapshot.state) return;
   if (!snapshot.executor) throw new Error('Executor não registrado');
   const current = { ...snapshot.state, settings: { ...defaults, ...snapshot.state.settings } };
+  // An isolated public-data worker owns the large trial. Never initialize a trading
+  // client or copy favorites a second time while this trial runs.
+  if (current.settings.paperUniverse > 0 && current.startedAt !== null) return;
   let state = current;
   let trades = [];
   let bankrollSync;
@@ -212,7 +215,7 @@ async function tick(token) {
           ...state,
           startedAt: state.real.requestedAt,
           entries: state.real.entries,
-          settings: { ...state.settings, reinforcementMin: 0 },
+          settings: { ...state.settings, reinforcementMin: 0, paperCapital: 0, paperUniverse: 0 },
           reinforcementSeen: [],
         };
         const monitoring = current.startedAt === null && realState.requestedAt !== null;

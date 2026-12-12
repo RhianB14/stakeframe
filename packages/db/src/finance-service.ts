@@ -1,5 +1,7 @@
 import {
   cents,
+  money,
+  roundedDivide,
   saoPauloDate,
   financeCommandSchema,
   type FinanceCommand,
@@ -62,7 +64,76 @@ export function createFinanceService(database: Database) {
       }
     });
   }
+  // This reporting threshold covers only real cash staked in the general bankroll.
+  async function dailyRule(client: PoolClient) {
+    const { bankroll, version } = await readWorkspace(client);
+    const {
+      rows: [row],
+    } = await client.query<{ percent: string | null; day: string; used: string }>(
+      `with current_day as (select (now() at time zone 'America/Sao_Paulo')::date as day)
+      select s.daily_limit_percent::text as percent,d.day::text as day,
+        (select coalesce(sum(greatest(b.stake-coalesce(f.amount,0),0)),0)::text
+         from finance.bet b left join finance.freebet f on f.id=b.freebet_id and f.organization_id=b.organization_id
+         where b.organization_id=s.organization_id and b.state<>'cancelled' and b.completion_state='complete'
+           and b.placed_at >= (d.day::timestamp at time zone 'America/Sao_Paulo')
+           and b.placed_at < ((d.day+1)::timestamp at time zone 'America/Sao_Paulo')) used
+      from finance.settings s cross join current_day d
+      where s.organization_id=current_setting('app.organization_id',true)::uuid`,
+    );
+    if (!row) throw new FinanceError('NOT_FOUND');
+    const base = cents(bankroll),
+      used = cents(row.used);
+    const limit =
+      row.percent === null
+        ? null
+        : roundedDivide((base > 0n ? base : 0n) * cents(row.percent), 10000n);
+    return {
+      dailyLimitPercent: row.percent,
+      dailyLimit: limit === null ? null : money(limit),
+      usedToday: money(used),
+      remainingToday: limit === null ? null : money(limit > used ? limit - used : 0n),
+      date: row.day,
+      version,
+    };
+  }
   return {
+    dailyLimit(context: OrganizationContext) {
+      return read(context, dailyRule);
+    },
+    setDailyLimit(context: OrganizationContext, value: string | null, expectedVersion: number) {
+      if (
+        value !== null &&
+        (!/^(?:0|[1-9]\d{0,2})(?:\.\d{1,2})?$/.test(value) ||
+          cents(value) <= 0n ||
+          cents(value) > 10000n)
+      )
+        throw new FinanceError('INVALID_FINANCIAL_OPERATION');
+      return tenant.withOrganizationTransaction(context, async (client) => {
+        const before = (
+          await client.query<SettingsRow & { daily_limit_percent: string | null }>(
+            LOCK_SETTINGS_SQL,
+          )
+        ).rows[0]!;
+        if (before.version !== expectedVersion) throw new FinanceError('VERSION_CONFLICT');
+        const next = value === null ? null : money(cents(value));
+        if (before.daily_limit_percent !== next) {
+          await client.query(
+            "update finance.settings set daily_limit_percent=$1, version=version+1 where organization_id=current_setting('app.organization_id',true)::uuid",
+            [next],
+          );
+          await client.query(
+            "insert into finance.audit(type,actor,entity_id,before,after) values('bankroll.daily-limit',$1,$2,$3,$4)",
+            [
+              context.userId,
+              context.organizationId,
+              JSON.stringify({ percent: before.daily_limit_percent }),
+              JSON.stringify({ percent: next }),
+            ],
+          );
+        }
+        return dailyRule(client);
+      });
+    },
     /** Returns the authenticated user's organization context (provisioning on first use). */
     ensureContext(userId: string) {
       return tenant.ensureOrganizationMembership(userId);

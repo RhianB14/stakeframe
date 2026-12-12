@@ -143,7 +143,7 @@ export async function backup(config, env, parentSignal, dependencies = {}) {
     ...(parentSignal ? [parentSignal] : []),
   ]);
   const database = createDatabase(config.connectionString, { statementTimeoutMs: 30_000 });
-  const client = database.createMigrationClient();
+  const client = database.createMigrationClient('snapshot');
   client.on('error', () => controller.abort());
   const command = restic(config, signal);
   const previous = await readStatus();

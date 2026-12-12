@@ -1,3 +1,5 @@
+import { sendTrialReports } from '../../apps/worker/src/trial-reports.js';
+import { trialTick } from '../../apps/worker/src/polymarket-trial.js';
 import { startPaperTelegram } from '../../apps/worker/src/polymarket-paper-telegram.js';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -276,6 +278,119 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     }
   });
 
+  it('isolates trial balances and produces idempotent digests without real orders', async () => {
+    const account = await organizationFor('mass');
+    const uid = account.userId;
+    const roster = ['1', '2'].map((n) => ({
+      wallet: '0x' + n.repeat(40),
+      userName: 'Tester ' + n,
+      groups: ['global'],
+    }));
+    const settings = {
+      paperUniverse: 2,
+      paperCapital: 1000,
+      stake: 5,
+      minOdd: 1.15,
+      maxOdd: 3.5,
+      maxOddDrop: 0.15,
+      autoSell999: 1,
+      minExitPrice: 0,
+      maxOpen: 0,
+      maxExposure: 0,
+    };
+    const start = Date.now() - 15000;
+    await service.paperState(account, {
+      revision: 0,
+      state: { settings, startedAt: start, entries: [], real: { entries: [], requestedAt: null } },
+    });
+    await database.pool.query(
+      "insert into integration.polymarket_trial(user_id,roster,created_at) values($1,$2,now()-interval '8 minutes')",
+      [uid, JSON.stringify(roster)],
+    );
+    const config = {
+      recipientUserId: uid,
+      token: 'unused',
+      chatId: 13,
+      siteUrl: 'https://example.test',
+    };
+    const signal = new AbortController().signal;
+    let closed = false;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith('https://data-api.polymarket.com/v2/trades?'))
+        return Response.json({
+          pagination: { next_cursor: null },
+          data: roster.map((p) => ({
+            proxy_wallet: p.wallet,
+            token_id: '123',
+            timestamp: Math.floor(start / 1000) + 1,
+            title: 'BTC',
+            event_slug: 'btc-updown-5m-123',
+            price: 0.5,
+            side: 'BUY',
+            outcome: 'YES',
+          })),
+        });
+      if (url.startsWith('https://gamma-api.polymarket.com/markets?'))
+        return Response.json([
+          {
+            closed,
+            clobTokenIds: '["123","456"]',
+            feeSchedule: { rate: 0.04, exponent: 1 },
+            resolutionStatus: closed ? 'resolved' : 'proposed',
+            outcomePrices: '["0","1"]',
+          },
+        ]);
+      if (url === 'https://clob.polymarket.com/books')
+        return Response.json([
+          { asset_id: '123', min_order_size: '1', asks: [{ size: '100', price: '0.5' }], bids: [] },
+        ]);
+      throw Error('UNEXPECTED_REQUEST');
+    });
+    try {
+      await trialTick(database, config, signal);
+      const first = await service.trialReport(account);
+      expect(first.results).toHaveLength(2);
+      expect(first.results[0]).toMatchObject({
+        cash: 994.9,
+        open: 1,
+        closed: 0,
+        fees: 0.1,
+        btc: 1,
+      });
+      expect((await service.trialReport(otherContext)).results).toHaveLength(0);
+      closed = true;
+      await trialTick(database, config, signal);
+      await trialTick(database, config, signal);
+      const settled = await service.trialReport(account);
+      expect(settled.results).toHaveLength(2);
+      expect(settled.results[0]).toMatchObject({ cash: 994.9, open: 0, closed: 1, net: -5.1 });
+      expect((await service.paperState(account)).state?.real?.entries).toEqual([]);
+      const midnight = Date.parse('2026-12-13T03:00:00Z');
+      const start = midnight - 3600000;
+      await database.pool.query(
+        'update integration.polymarket_trial set created_at=to_timestamp($2),last_report=$3 where user_id=$1',
+        [uid, start / 1000, midnight - 300000],
+      );
+      await database.pool.query(
+        "update integration.polymarket_trial_pick set opened_at=to_timestamp($2),settled_at=to_timestamp($2),data=data||jsonb_build_object('at',$3::bigint,'settled',$3::bigint) where user_id=$1",
+        [uid, (midnight - 1000) / 1000, midnight - 1000],
+      );
+      const dispatch = () =>
+        sendTrialReports(database, config, midnight - 300000, start, midnight, 0, 1000, 2);
+      await Promise.all([dispatch(), dispatch()]);
+      const queued = await database.pool.query(
+        "select event_kind,message_text from integration.polymarket_paper_telegram_delivery where user_id=$1 and message_text like '%SIMULAÇÃO%' and message_text like '%Bitcoin%' order by event_kind",
+        [uid],
+      );
+      expect(queued.rows.map((r) => r.event_kind)).toEqual(['daily', 'entry', 'hourly']);
+      expect(queued.rows[0]?.message_text).toContain('10,20');
+      expect(fetchMock.mock.calls.every(([url]) => !/order\b/.test(String(url)))).toBe(true);
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
   it('isolates Telegram receipts and requeues only a definitive failure once', async () => {
     const key = 'd'.repeat(64);
     await database.pool.query(
@@ -294,6 +409,10 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       orderId: 'audit-order',
     });
     expect(list.items[0]).not.toHaveProperty('message_text');
+    expect(
+      (await service.telegramReceipts(context, 1, undefined, true)).items.map((x) => x.key),
+    ).toContain(key);
+    expect((await service.telegramReceipts(otherContext, 1, undefined, true)).items).toEqual([]);
     expect((await service.telegramReceipts(otherContext, 1, 'audit-order')).items).toEqual([]);
     expect(await service.retryTelegramReceipt(otherContext, key)).toEqual({ queued: false });
     const retry = await Promise.all([
@@ -301,6 +420,9 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       service.retryTelegramReceipt(context, key),
     ]);
     expect(retry.filter((x) => x.queued)).toHaveLength(1);
+    expect(
+      (await service.telegramReceipts(context, 1, undefined, true)).items.map((x) => x.key),
+    ).not.toContain(key);
     await database.pool.query(
       "update integration.polymarket_paper_telegram_delivery set delivery_state='unconfirmed' where user_id=$1 and event_key=$2",
       [context.userId, key],

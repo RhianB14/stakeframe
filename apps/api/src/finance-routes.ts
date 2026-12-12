@@ -87,6 +87,56 @@ export function registerFinanceRoutes(
       throw error;
     }
   };
+  const dailyRule = z.object({
+    dailyLimitPercent: z.string().nullable(),
+    dailyLimit: z.string().nullable(),
+    usedToday: z.string(),
+    remainingToday: z.string().nullable(),
+    date: z.string(),
+    version: z.number().int(),
+  });
+  const updateRule = z.strictObject({
+    dailyLimitPercent: z
+      .string()
+      .regex(/^(?:0|[1-9]\d{0,2})(?:\.\d{1,2})?$/)
+      .nullable(),
+    expectedVersion: z.number().int().positive(),
+  });
+  const ruleOptions = {
+    tags: ['Financeiro'],
+    security: ownerSessionSecurity,
+    response: { 200: dailyRule, ...errors },
+  };
+  app.get(
+    '/api/v1/bankroll/rules',
+    {
+      onRequest: authorize,
+      schema: {
+        ...ruleOptions,
+        operationId: 'getBankrollRules',
+        summary: 'Consultar limite diário da banca geral',
+      },
+    },
+    (request, reply) => execute(request, reply, () => service!.dailyLimit(contexts.get(request)!)),
+  );
+  app.put(
+    '/api/v1/bankroll/rules',
+    {
+      onRequest: authorize,
+      bodyLimit: 1024,
+      schema: {
+        ...ruleOptions,
+        operationId: 'updateBankrollRules',
+        summary: 'Alterar limite diário da banca geral',
+        body: updateRule,
+      },
+    },
+    (request, reply) =>
+      execute(request, reply, () => {
+        const { dailyLimitPercent, expectedVersion } = updateRule.parse(request.body);
+        return service!.setDailyLimit(contexts.get(request)!, dailyLimitPercent, expectedVersion);
+      }),
+  );
   app.get(
     '/api/v1/workspace',
     {

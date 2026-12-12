@@ -738,6 +738,7 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
       // que a 0030 não introduziu uma tabela de execução.
       // A 0042 acrescenta o catálogo, a classificação dos mercados e os
       // agregados por perfil para recomendar tipsters a partir de dados públicos.
+      // A 0047 separa a lista do teste e as entradas virtuais por tipster.
       expect(tables).toEqual([
         'polymarket_activity_window',
         'polymarket_aggregate',
@@ -761,6 +762,8 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
         'polymarket_trade_feed',
         'polymarket_trade_sync',
         'polymarket_trader',
+        'polymarket_trial',
+        'polymarket_trial_pick',
       ]);
       // E o que a F2-17 NAO pode ter criado: nenhuma tabela de ordem, aposta,
       // execucao ou wallet — `execute` entrou na lista de termos proibidos

@@ -261,12 +261,15 @@ export function createDatabase(
   return {
     pool,
     orm,
-    createMigrationClient() {
+    createMigrationClient(purpose?: 'snapshot') {
+      // Backups and isolated restore verification count all rows in the same snapshot.
+      // Keep the short deadline for schema changes and ordinary queries.
+      const timeout = purpose === 'snapshot' ? 180_000 : 30_000;
       return new pg.Client({
         connectionString,
         connectionTimeoutMillis: 3_000,
-        statement_timeout: 30_000,
-        query_timeout: 35_000,
+        statement_timeout: timeout,
+        query_timeout: timeout + 5_000,
         lock_timeout: 10_000,
       });
     },

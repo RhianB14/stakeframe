@@ -323,6 +323,20 @@
       "when": 1790900000045,
       "tag": "0045_dot_bet_access",
       "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1790900000046,
+      "tag": "0046_bankroll_daily_rule",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1790900000047,
+      "tag": "0047_polymarket_trial",
+      "breakpoints": true
     }
   ]
 }

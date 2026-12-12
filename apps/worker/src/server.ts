@@ -14,6 +14,7 @@ import { startAttachments } from './attachments.js';
 import { startAccountPurge } from './account-purge.js';
 import { startEventSearch } from './event-providers.js';
 import { startFreebetAlerts } from './freebet-alerts.js';
+import { startTrial } from './polymarket-trial.js';
 import { startPolymarketTradeFeed } from './polymarket-trade-feed.js';
 import { startPolymarketRankingIngest } from './polymarket-ingest.js';
 import { startPolymarketRecommendations } from './polymarket-recommendations.js';
@@ -31,6 +32,7 @@ async function main() {
   );
   const connectionString = requireDatabaseUrl(readDatabaseConfig(process.env));
   const database = createDatabase(connectionString);
+  const collectionDb = createDatabase(connectionString, { statementTimeoutMs: 20_000 });
   if (![undefined, 'true', 'false'].includes(process.env.MONITORING_ENABLED))
     throw new Error('MONITORING_CONFIGURATION_INVALID');
   const budget =
@@ -56,6 +58,7 @@ async function main() {
   // disponível na página privada da conta.
   const telegram = readTelegramConfig(process.env);
   const polymarketTelegram = readPolymarketTelegramConfig(process.env, telegram);
+  let trial: ReturnType<typeof startTrial> | undefined;
   let paperTelegram: ReturnType<typeof startPaperTelegram> | undefined;
   const reports = telegram ? startReportCadence(database, telegram) : undefined;
   try {
@@ -80,7 +83,8 @@ async function main() {
     tradeFeed = startPolymarketTradeFeed(database, null);
     if (process.env.STAKEFRAME_RUNTIME === 'production') {
       rankingIngest = startPolymarketRankingIngest(database);
-      recommendations = startPolymarketRecommendations(database);
+      recommendations = startPolymarketRecommendations(collectionDb);
+      if (polymarketTelegram) trial = startTrial(collectionDb, polymarketTelegram);
     }
   } catch (error) {
     await integrations.stop();
@@ -89,6 +93,7 @@ async function main() {
     await accountPurge.stop();
     await events.stop();
     await freebets.stop();
+    await trial?.stop();
     await tradeFeed?.stop();
     await rankingIngest?.stop();
     await recommendations?.stop();
@@ -96,7 +101,7 @@ async function main() {
     await reports?.stop();
     await paperTelegram?.stop();
     await boss?.stop({ graceful: false });
-    await database.close();
+    await Promise.all([database.close(), collectionDb.close()]);
     telemetry.captureError(error, { stage: 'startup' });
     throw new Error('WORKER_START_FAILED', { cause: error });
   }
@@ -137,11 +142,15 @@ async function main() {
     await accountPurge.stop();
     await events.stop();
     await freebets.stop();
+    await trial?.stop();
     await tradeFeed?.stop();
     await rankingIngest?.stop();
+    await recommendations?.stop();
     await polymarketAlerts.stop();
+    await reports?.stop();
+    await paperTelegram?.stop();
     await boss.stop({ graceful: false });
-    await database.close();
+    await Promise.all([database.close(), collectionDb.close()]);
     telemetry.captureError(error, { stage: 'startup' });
     throw new Error('WORKER_START_FAILED', { cause: error });
   }
@@ -157,6 +166,7 @@ async function main() {
       .then(() => accountPurge.stop())
       .then(() => events.stop())
       .then(() => freebets.stop())
+      .then(() => trial?.stop())
       .then(() => tradeFeed?.stop())
       .then(() => rankingIngest?.stop())
       .then(() => recommendations?.stop())
@@ -165,8 +175,7 @@ async function main() {
       .then(() => paperTelegram?.stop())
       .then(() => boss.stop({ graceful: true, timeout: 10_000 }))
       .finally(async () => {
-        await telemetry.shutdown();
-        await database.close();
+        await Promise.all([telemetry.shutdown(), database.close(), collectionDb.close()]);
       })
       .catch(() => {
         process.exitCode = 1;

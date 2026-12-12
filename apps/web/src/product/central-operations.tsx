@@ -1,6 +1,14 @@
 import { useState } from 'react';
 import type { Workspace } from '@stakeframe/shared';
-import { activeQueue, account, format, pct, stamp, totals } from './central-model.js';
+import {
+  reconciliation,
+  activeQueue,
+  account,
+  format,
+  pct,
+  stamp,
+  totals,
+} from './central-model.js';
 import { ChartCard, Delta, Export, List, Summary, type Context } from './central-ui.js';
 import { BotUptime } from './app-shell.js';
 
@@ -22,7 +30,8 @@ export function Bank({ ctx, workspace }: { ctx: Context; workspace: Workspace })
     value != null && value > 0 && cash != null && cash >= 0 && cash <= value ? cash / value : null;
   const capital = bank?.initial == null ? null : bank.initial + deposits - withdrawals;
   const url = pm ? '#finance?bank=polymarket' : '#finance';
-  const exposure = rows.filter((r) => r.open || r.held);
+  const exposure = rows.filter((r) => r.open);
+  const residual = rows.filter((r) => r.residual);
   const subset = tab === 0 ? exposure : tab === 1 ? rows : rows.filter((r) => r.pm);
   return (
     <>
@@ -177,6 +186,12 @@ export function Bank({ ctx, workspace }: { ctx: Context; workspace: Workspace })
           </>
         ) : (
           <>
+            {pm && tab === 0 && residual.length > 0 && (
+              <button className="sf-line" onClick={() => open('Frações após vendas', residual)}>
+                {residual.length} com saldo residual · {format(totals(residual).held)} incluídos na
+                banca
+              </button>
+            )}
             <Summary rows={subset} coin={coin} open={open} />
             <List rows={subset} detail={detail} />
           </>
@@ -191,7 +206,11 @@ export function BotDesk({ ctx, owner }: { ctx: Context; owner: string }) {
   const { real, settings } = data.state ?? {};
   const queue = activeQueue(data.state);
   const current = rows.filter((r) => r.open);
-  const review = rows.filter((r) => r.pm?.exitPending || (r.open && r.pm?.marketResolvedAt));
+  const { review } = reconciliation(
+    rows,
+    data.portfolio.data?.resolved,
+    data.portfolio.data?.marks,
+  );
   const stale = data.ledger.data?.executor?.lastSeenAt;
   const odd = (n?: number) => (n == null ? '—' : n.toFixed(2).replace('.', ','));
   return (
@@ -199,7 +218,7 @@ export function BotDesk({ ctx, owner }: { ctx: Context; owner: string }) {
       <div className="sf-grid">
         <section>
           <div className="sf-line">
-            <h2>Execução real</h2>
+            <h2>{data.state?.startedAt != null ? 'Simulação em andamento' : 'Execução real'}</h2>
             <BotUptime ownerId={owner} />
           </div>
           <p>
@@ -207,7 +226,15 @@ export function BotDesk({ ctx, owner }: { ctx: Context; owner: string }) {
               ? 'Comunicação com a VPS · ' + stamp(Date.parse(stale))
               : 'Última comunicação não informada'}
           </p>
-          {real?.issue && <p role="alert">{real.issue}</p>}
+          {!!settings?.paperUniverse && (
+            <p>
+              <a href="#pm-bot-results">
+                Teste por tipster · {settings.paperUniverse.toLocaleString('pt-BR')} perfis ·{' '}
+                {format(settings.paperCapital ?? 0)} iniciais por carteira ›
+              </a>
+            </p>
+          )}
+          {real?.requestedAt != null && real.issue && <p role="alert">{real.issue}</p>}
           <dl>
             <div>
               <dt>Posições abertas</dt>
@@ -218,10 +245,12 @@ export function BotDesk({ ctx, owner }: { ctx: Context; owner: string }) {
               <dd>{format(totals(rows).held)}</dd>
             </div>
             <div>
-              <dt>A conferir</dt>
+              <dt>A conferir {data.portfolio.isError && '· leitura parcial'}</dt>
               <dd>
                 <button onClick={() => open('Saídas e resoluções a conferir', review)}>
-                  {review.length} entradas ›
+                  {data.scope.wallet && data.portfolio.isPending
+                    ? 'Conferindo…'
+                    : review.length + ' entradas ›'}
                 </button>
               </dd>
             </div>
