@@ -85,7 +85,9 @@ async function boot(page: Page, bets = richBets()) {
     route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 25 } }),
   );
   await page.route('**/api/v1/calendar?*', (route) =>
-    route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 25 } }),
+    route.fulfill({
+      json: { items: [], total: 0, page: 1, pageSize: 25, distinctBets: 0, pendingSelections: 0 },
+    }),
   );
 }
 
@@ -257,6 +259,9 @@ test('Central web · dados separados, personalização e navegação única', as
     page,
     richBets().map((b) => ({ ...b, channel: 'telegram' })),
   );
+  await page.route('**/api/v1/polymarket/bot-uptime', (route) =>
+    route.fulfill({ json: { status: 'online', minutes: 1563 } }),
+  );
   let central: Record<string, unknown> = { enabled: false };
   let settingsChanges: { at: number; rule: string; before: number; after: number }[] = [];
   await page.route('**/api/v1/account/web-settings', (route) =>
@@ -393,7 +398,9 @@ test('Central web · dados separados, personalização e navegação única', as
   ]) {
     await page.goto('/#' + hash);
     await expect(page.locator('#product-main')).toHaveAttribute('data-screen', hash);
-    await expect(page.locator('.sf-head')).toBeVisible();
+    await expect(page.locator('.sf-head').getByText('1d 2h 3min')).toBeVisible();
+    if (hash === 'calendar')
+      await expect(page.locator('.sf-agenda .sf-game').first()).toBeVisible();
     await expect(page.locator('.product-sidebar')).toHaveCount(0);
     await expect(page.locator('#product-main').getByText(/^Carregando.*[.…]$/)).toHaveCount(0);
     if (

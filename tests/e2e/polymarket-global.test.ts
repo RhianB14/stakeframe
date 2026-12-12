@@ -331,9 +331,11 @@ test('detalhe de tipster não faz requisições externas de posições', async (
 test('a tela não escreve Composite Score, avaliação nem conselho de aposta', async ({ page }) => {
   await openGlobal(page);
   await expect(cards(page)).toHaveCount(6);
-  const rendered = (await page.getByRole('main').innerText())
-    .toLowerCase()
-    .replace('recomendações', '');
+  // Só o link de navegação pode anunciar a seção de Recomendações.
+  const main = page.getByRole('main');
+  const link = main.getByRole('link', { name: 'Recomendações', exact: true });
+  await expect(link).toHaveAttribute('href', '#pm-recommendations');
+  const rendered = (await main.innerText()).replace(await link.innerText(), '').toLowerCase();
   for (const forbidden of [
     'composite',
     'score',

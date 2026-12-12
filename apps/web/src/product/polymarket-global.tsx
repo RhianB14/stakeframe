@@ -563,9 +563,6 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
           >
             Em alta na semana
           </button>
-          <a className="global-chip" href="#pm-recommendations">
-            Recomendações
-          </a>
         </div>
       )}
       {exactWallet && query.isSuccess && (

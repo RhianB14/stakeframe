@@ -220,17 +220,11 @@ test('Composite Score, badge e recomendação NÃO aparecem em lugar nenhum da t
     ranking: rankingPayload(),
     favorites: favoritesPayload(3, true),
   });
-  // A asserção central do card: o termo é procurado no TEXTO RENDERIZADO da
-  // conteúdo de Favoritos, sem a navegação compartilhada. Um score escondido em tooltip, título ou
-  // aria-label apareceria aqui.
-  //
-  // A exceção é deliberada e vem da F2-15: o aviso de baixa amostra diz "sem
-  // interpretação, comparação ou recomendação", que é uma NEGAÇÃO — o produto
-  // BIJANDO que não recomenda. Barrar essa frase faria o produto mentir sobre o
-  // que ele não faz. O que não pode aparecer é o termo como AFIRMAÇÃO, e é o
-  // que o teste mede: nenhuma recomendação de trader, nenhuma linha que
-  // ofereça uma ação além de favoritar e remover.
-  const rendered = (await page.getByRole('main').innerText()).toLowerCase();
+  // Só o link de navegação pode anunciar a seção de Recomendações.
+  const main = page.getByRole('main');
+  const link = main.getByRole('link', { name: 'Recomendações', exact: true });
+  await expect(link).toHaveAttribute('href', '#pm-recommendations');
+  const rendered = (await main.innerText()).replace(await link.innerText(), '').toLowerCase();
   for (const forbidden of [
     'composite',
     'score',
