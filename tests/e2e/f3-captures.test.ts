@@ -64,7 +64,7 @@ function reportWith(profits: string[]): PerformanceReport {
 async function openOverview(page: Page, report: PerformanceReport): Promise<void> {
   await enabledProduct(page);
   await page.route('**/api/v1/reports?*', (route) => route.fulfill({ json: report }));
-  await page.goto('/');
+  await page.goto('/#overview?mensal');
   await expect(page.getByRole('heading', { name: /Resultado acumulado/i })).toBeVisible();
 }
 

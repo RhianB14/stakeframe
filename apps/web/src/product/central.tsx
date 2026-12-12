@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   accountWebSettingsResponseSchema,
@@ -8,8 +8,9 @@ import {
 } from '@stakeframe/shared';
 import { request } from './api.js';
 import { BotUptime } from './app-shell.js';
-import { dateOf, pmEntries, tickets, type Entry } from './central-model.js';
-import { useCentralData } from './central-data.js';
+import { NavGlyph } from './nav-icons.js';
+import { account, format, dateOf, pmEntries, tickets, type Entry } from './central-model.js';
+import { useCentralData, useCentralLedger } from './central-data.js';
 import { Detail, List, Sheet, Summary, type Context, type Save } from './central-ui.js';
 import { updatePolymarketBetAnnotation } from './polymarket-real-summary.js';
 import { Internal, Origins, Reports, Risk } from './central-reports.js';
@@ -17,6 +18,7 @@ import { Layout, Register } from './central-bets.js';
 import { Audit, Watch } from './central-monitor.js';
 import { Home } from './central-home.js';
 import './central.css';
+
 import { Bank, BotDesk } from './central-operations.js';
 export const sections = {
   banca: 'Banca',
@@ -40,10 +42,11 @@ const nav = [
   ['calendar', 'Calendário'],
   ['central/banca', 'Banca'],
   ['central/relatorio', 'Análises'],
+  ['telegram-bilhetes', 'Bilhetes'],
   ['pm-recommendations', 'Tipsters'],
   ['central/bot', 'Bot'],
   ['settings', 'Configurações'],
-];
+] as const;
 const more = [
   ['finance', 'Lançamentos da banca'],
   ['pm-bot-activate', 'Ativação e decisões'],
@@ -58,9 +61,9 @@ const more = [
   ['pm-bot-settings', 'Regras do bot'],
   ['pm-telegram', 'Telegram do bot'],
   ['profile', 'Minha conta'],
-  ['overview?classic', 'Visão geral clássica'],
+  ['overview?mensal', 'Resumo mensal'],
   ['bets/new', 'Nova aposta'],
-];
+] as const;
 export function useCentralPreferences(owner: string) {
   const client = useQueryClient();
   return useMutation({
@@ -74,11 +77,107 @@ export function useCentralPreferences(owner: string) {
       if (!result.central) throw Error('Preferências indisponíveis');
       return result;
     },
-    onSuccess: (result, patch) => {
+    onSuccess: (result) => {
       client.setQueryData(['product', 'account-web-settings', owner], result);
-      if (patch.enabled != null) location.hash = patch.enabled ? 'central/painel' : 'overview';
     },
   });
+}
+const groups = [
+  ['pm-recommendations', 'pm-global', 'pm-favorites', 'pm-simulation'],
+  ['central/bot', 'pm-bot-activate', 'pm-bot-results', 'pm-telegram'],
+  ['settings', 'pm-bot-account', 'pm-bot-settings', 'profile', 'central/personalizar'],
+  [
+    'central/relatorio',
+    'central/ranking',
+    'central/exposicao',
+    'central/origens',
+    'central/conciliacao',
+    'analytics',
+    'overview?mensal',
+  ],
+  ['central/banca', 'finance'],
+  ['central/apostas', 'bets'],
+] as const;
+const choices = [
+  ...nav,
+  ...more,
+  ...Object.entries(sections).map(([key, text]) => ['central/' + key, text] as const),
+] as const;
+const localLabels: Record<string, string> = {
+  'pm-recommendations': 'Recomendações',
+  'central/relatorio': 'Desempenho',
+  'central/bot': 'Atividade',
+  'central/banca': 'Resumo',
+  'central/apostas': 'Histórico',
+  settings: 'Geral',
+  profile: 'Perfil e acessos',
+  'pm-bot-activate': 'Ativação e decisões',
+  'pm-telegram': 'Telegram',
+  'overview?mensal': 'Resumo mensal',
+};
+function pageKey(route: string) {
+  if (route === 'overview?mensal') return route;
+  const key = route.split('?')[0]!;
+  if (key.startsWith('/polymarket/tipster/') || key === 'ranking') return 'pm-global';
+  if (!key || key === 'overview') return 'central/painel';
+  if (key.startsWith('bets/')) return 'bets';
+  return key;
+}
+export function SectionNav({ route }: { route: string }) {
+  const local = pageKey(route);
+  const group = groups.find((items) => items.some((item) => item === local));
+  if (!group) return null;
+  return (
+    <nav className="sf-ui sf-links sf-section-nav" data-group={group[0]} aria-label="Nesta seção">
+      {group.map((id) => (
+        <a key={id} href={'#' + id} aria-current={local === id ? 'page' : undefined}>
+          {group[0] === 'settings' &&
+            (id === 'settings' ? (
+              <MarkIcon icon="gear" />
+            ) : id === 'pm-bot-settings' ? (
+              <MarkIcon icon="sliders" />
+            ) : (
+              <NavGlyph
+                icon={id === 'pm-bot-account' ? 'wallet' : id === 'profile' ? 'actions' : 'panel'}
+                size={16}
+              />
+            ))}
+          {localLabels[id] ?? choices.find((x) => x[0] === id)?.[1]}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
+const paths = {
+  logo: 'M8 3H3v18h5M16 3h5v18h-5M8 16v-3m4 3V8m4 8V5',
+  gear: 'M10 2h4l.7 2.6 2 .9L19 4.2 21.8 7l-1.3 2.3.9 2 2.1.7v3l-2.5.8-.9 1.9 1.1 2-2.6 2.2-2.1-1.3-2 .8L14 23h-4l-.7-2.3-2-.9-2.2 1.1L2.5 18l1.2-2.2-.7-2L1 13v-3l2.3-.8.9-2-1-2L6 3.1l2 1.3 1.5-.5ZM15.6 12a3.6 3.6 0 1 1-7.2 0 3.6 3.6 0 0 1 7.2 0Z',
+  sun: 'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19m0-14-1.5 1.5m-11 11L5 19M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z',
+  moon: 'M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z',
+  bell: 'M4 17h16l-2-3V9a6 6 0 1 0-12 0v5l-2 3Zm6 3a2.2 2.2 0 0 0 4 0',
+  eye: 'M2 12Q12-2 22 12 12 26 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z',
+  hidden: 'M3 3l18 18M3 9l-1 3q6 9 14 5M8 6q8-2 14 6l-2 3',
+  search: 'M17 17l5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z',
+  down: 'm6 9 6 6 6-6',
+  sliders:
+    'M3 6h3m5 0h10M3 18h10m5 0h3M11 6a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0ZM18 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0Z',
+};
+function MarkIcon({ icon }: { icon: keyof typeof paths }) {
+  return (
+    <svg
+      width={icon === 'logo' ? 22 : 16}
+      height={icon === 'logo' ? 22 : 16}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={paths[icon]} />
+    </svg>
+  );
 }
 export function CentralNav({
   owner,
@@ -87,6 +186,12 @@ export function CentralNav({
   save,
   logout,
   route,
+  workspace,
+  light,
+  toggleTheme,
+  signingOut,
+  settingsReady,
+  canCreate,
 }: {
   owner: string;
   name: string;
@@ -94,133 +199,225 @@ export function CentralNav({
   save: Save;
   logout: () => void;
   route: string;
+  workspace: Workspace;
+  light: boolean;
+  toggleTheme: () => void;
+  signingOut: boolean;
+  settingsReady: boolean;
+  canCreate: boolean;
 }) {
   const [search, set] = useState(''),
     [menu, show] = useState(false);
-  const local = route.split('?')[0]!;
-  const group = ['pm-recommendations', 'pm-global', 'pm-simulation', 'pm-favorites'].includes(local)
-    ? ['pm-recommendations', 'pm-global', 'pm-favorites', 'pm-simulation', 'central/ranking']
-    : ['pm-bot-activate', 'pm-bot-results', 'pm-telegram'].includes(local)
-      ? ['central/bot', 'pm-bot-activate', 'pm-bot-results', 'pm-telegram', 'pm-bot-settings']
-      : ['settings', 'pm-bot-settings', 'pm-bot-account', 'profile', 'telegram-bilhetes'].includes(
-            local,
-          )
-        ? [
-            'settings',
-            'pm-bot-account',
-            'pm-bot-settings',
-            'telegram-bilhetes',
-            'pm-telegram',
-            'profile',
-            'central/personalizar',
-          ]
-        : [];
-  const choices = [
-    ...nav,
-    ...more,
-    ...Object.entries(sections).map(([key, text]) => ['central/' + key, text]),
-  ];
-  const options = choices.filter(
-    (a, i) =>
-      a[1]!.toLowerCase().includes(search.toLowerCase()) &&
-      choices.findIndex((x) => x[0] === a[0]) === i,
+  const input = useRef<HTMLInputElement>(null);
+  const local = pageKey(route);
+  const active = groups.find((items) => items.some((item) => item === local))?.[0] ?? local;
+  const ledger = useCentralLedger();
+  const currency = prefs.currency ?? 'USD';
+  const state = ledger.data?.state;
+  const { value, cash, seen } = account(state, workspace, currency, []);
+  const stale = currency === 'USD' && (ledger.isError || !seen || Date.now() - seen > 120000);
+  const amount = (n: number | null) =>
+    !settingsReady || prefs.hidden ? '••••' : format(n, currency);
+  const initials = name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((x) => x[0])
+    .join('')
+    .toUpperCase();
+  const pages = choices.filter(
+    (a, i) => choices.findIndex((x) => x[0] === a[0]) === i && (canCreate || a[0] !== 'bets/new'),
   );
+  const options = pages.filter((a) => a[1].toLowerCase().includes(search.trim().toLowerCase()));
+  useEffect(() => {
+    set('');
+    show(false);
+    const activeLinks = document.querySelectorAll<HTMLElement>(
+      '.sf-primary-nav [aria-current="page"],.sf-section-nav [aria-current="page"]',
+    );
+    for (const selected of activeLinks) {
+      if (
+        selected &&
+        selected.parentElement &&
+        selected.parentElement.scrollWidth > selected.parentElement.clientWidth
+      )
+        selected.parentElement.scrollLeft = Math.max(
+          0,
+          selected.offsetLeft - (selected.parentElement.clientWidth - selected.offsetWidth) / 2,
+        );
+    }
+  }, [route]);
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if (
+        event.key !== '/' ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        menu ||
+        document.querySelector('dialog[open]') ||
+        (event.target instanceof Element &&
+          event.target.closest('input,textarea,select,[contenteditable]'))
+      )
+        return;
+      event.preventDefault();
+      input.current?.focus();
+    }
+    window.addEventListener('keydown', shortcut);
+    return () => window.removeEventListener('keydown', shortcut);
+  }, [menu]);
   return (
-    <header className="sf-head sf-ui">
-      <div>
-        <div className="sf-line">
-          <a className="sf-brand" href="#central/painel">
-            <i>▥</i> StakeFrame
-          </a>
-          <div className="sf-find">
-            <input
-              type="search"
-              placeholder="Buscar páginas, apostas e tipsters"
-              aria-label="Busca global"
-              value={search}
-              onChange={(e) => set(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') set('');
-                if (e.key === 'Enter') {
-                  location.hash =
-                    options[0]?.[0] ?? 'central/apostas?q=' + encodeURIComponent(search);
-                  set('');
-                }
-              }}
-            />
-            {search && (
-              <div>
-                {options.slice(0, 6).map((a) => (
-                  <a href={'#' + a[0]} key={a[0]} onClick={() => set('')}>
-                    {a[1]}
-                  </a>
-                ))}
-                <a
-                  href={'#central/apostas?q=' + encodeURIComponent(search)}
-                  onClick={() => set('')}
-                >
-                  Buscar no histórico →
-                </a>
-              </div>
-            )}
-          </div>
-          <BotUptime ownerId={owner} />
-          <div className="sf-tools">
-            <button onClick={() => save({ hidden: !prefs.hidden })}>
-              {prefs.hidden ? 'Mostrar valores' : 'Ocultar valores'}
-            </button>
-            <a href="#central/avisos">Avisos</a>
-            <button aria-label="Mais opções" onClick={() => show(true)}>
-              ☰
-            </button>
-          </div>
-        </div>
-        <div className="sf-links">
-          {nav.map((a) => (
-            <a key={a[0]} href={'#' + a[0]} aria-current={route === a[0] ? 'page' : undefined}>
-              {a[1]}
-            </a>
-          ))}
-        </div>
-      </div>
-      {group.length > 0 && (
+    <>
+      <header className="sf-head sf-ui">
         <div>
-          <div className="sf-links">
-            {group.map((id) => (
-              <a key={id} href={'#' + id} aria-current={local === id ? 'page' : undefined}>
-                {id === 'pm-recommendations'
-                  ? 'Recomendações'
-                  : id === 'settings'
-                    ? 'Geral'
-                    : choices.find((a) => a[0] === id)?.[1]}
+          <div className="sf-line sf-toolbar">
+            <a className="sf-brand" aria-label="StakeFrame, visão geral" href="#central/painel">
+              <MarkIcon icon="logo" />
+              StakeFrame
+            </a>
+            <BotUptime ownerId={owner} />
+            <div
+              className="sf-find"
+              onBlur={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget)) set('');
+              }}
+            >
+              <MarkIcon icon="search" />
+              <input
+                ref={input}
+                type="search"
+                aria-label="Busca global"
+                placeholder="Buscar mercados, tipsters e páginas"
+                autoComplete="off"
+                value={search}
+                onChange={(e) => set(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') set('');
+                  if (e.key === 'Enter' && search.trim()) {
+                    location.hash =
+                      options[0]?.[0] ?? 'central/apostas?q=' + encodeURIComponent(search);
+                    set('');
+                  }
+                }}
+              />
+              <kbd>/</kbd>
+              {search && (
+                <div>
+                  {options.slice(0, 6).map(([id, label]) => (
+                    <a href={'#' + id} key={id} onClick={() => set('')}>
+                      {label}
+                    </a>
+                  ))}
+                  <a
+                    href={'#central/apostas?q=' + encodeURIComponent(search)}
+                    onClick={() => set('')}
+                  >
+                    Buscar no histórico →
+                  </a>
+                </div>
+              )}
+            </div>
+            <div className="sf-tools sf-user-actions">
+              <select
+                aria-label="Banca exibida"
+                value={currency}
+                disabled={!settingsReady}
+                onChange={(e) => save({ currency: e.target.value === 'BRL' ? 'BRL' : 'USD' })}
+              >
+                <option value="USD">Polymarket</option>
+                <option value="BRL">Outras casas</option>
+              </select>
+              <a
+                className="sf-balance"
+                href="#central/painel"
+                title={stale ? 'Leitura pendente ou desatualizada' : undefined}
+              >
+                Patrimônio<b>{amount(value)}</b>
+              </a>
+              <a
+                className="sf-balance"
+                href="#central/banca"
+                title={stale ? 'Leitura pendente ou desatualizada' : undefined}
+              >
+                Disponível<b>{amount(cash)}</b>
+              </a>
+              <a className="sf-primary" href="#central/bot">
+                Ver bot
+              </a>
+              <button
+                className="sf-icon"
+                aria-label={light ? 'Tema escuro' : 'Tema claro'}
+                title={light ? 'Tema escuro' : 'Tema claro'}
+                onClick={toggleTheme}
+              >
+                <MarkIcon icon={light ? 'moon' : 'sun'} />
+              </button>
+              <button
+                className="sf-icon"
+                aria-label={prefs.hidden ? 'Mostrar valores' : 'Ocultar valores'}
+                disabled={!settingsReady}
+                title={prefs.hidden ? 'Mostrar valores' : 'Ocultar valores'}
+                onClick={() => save({ hidden: !prefs.hidden })}
+              >
+                <MarkIcon icon={prefs.hidden ? 'hidden' : 'eye'} />
+              </button>
+              <a className="sf-icon" aria-label="Avisos" title="Avisos" href="#central/avisos">
+                <MarkIcon icon="bell" />
+              </a>
+              <button
+                className="sf-account"
+                aria-label="Minha conta"
+                title={name}
+                onClick={() => show(true)}
+              >
+                {initials}
+              </button>
+            </div>
+          </div>
+          <nav className="sf-links sf-primary-nav" aria-label="Principal">
+            {nav.map(([id, label]) => (
+              <a key={id} href={'#' + id} aria-current={active === id ? 'page' : undefined}>
+                {id === 'settings' && <MarkIcon icon="gear" />}
+                {label}
               </a>
             ))}
-          </div>
+            <button className="sf-more" aria-label="Mais opções" onClick={() => show(true)}>
+              Mais <MarkIcon icon="down" />
+            </button>
+          </nav>
         </div>
-      )}
+      </header>
+      <nav className="sf-ui sf-mobile-dock" aria-label="Atalhos do celular">
+        {(
+          [
+            ['central/painel', 'overview', 'Painel'],
+            ['central/apostas', 'bets', 'Apostas'],
+            ['calendar', 'calendar', 'Agenda'],
+            ['pm-recommendations', 'ranking', 'Tipsters'],
+            ['central/bot', 'play', 'Bot'],
+          ] as const
+        ).map(([id, icon, label]) => (
+          <a key={id} href={'#' + id} aria-current={active === id ? 'page' : undefined}>
+            <NavGlyph icon={icon} />
+            {label}
+          </a>
+        ))}
+      </nav>
       {menu && (
         <Sheet title={name} close={() => show(false)}>
           <div className="sf-menu">
-            {choices
-              .filter((a, i) => choices.findIndex((x) => x[0] === a[0]) === i)
-              .map(([id, label], i) => (
-                <a href={'#' + id} key={i} onClick={() => show(false)}>
-                  {label}
-                </a>
-              ))}
-            <button
-              onClick={() => {
-                show(false);
-                save({ enabled: false });
-              }}
-            >
-              Voltar à interface clássica
+            {pages.map(([id, label]) => (
+              <a href={'#' + id} key={id} onClick={() => show(false)}>
+                {label}
+              </a>
+            ))}
+            <button disabled={signingOut} onClick={logout}>
+              Sair da conta
             </button>
-            <button onClick={logout}>Sair da conta</button>
           </div>
         </Sheet>
       )}
-    </header>
+    </>
   );
 }
 type Props = {
@@ -313,34 +510,49 @@ export function Central({ owner, workspace, prefs, changes, save, saveArchive, r
     personalizar: <Layout prefs={prefs} save={save} />,
   };
   return (
-    <div className="sf-ui sf-central">
-      <div className="sf-line">
+    <div className={'sf-ui sf-central sf-page-' + tab}>
+      <div className="sf-line sf-page-title">
         <div>
           <h1>{sections[tab] ?? 'Painel'}</h1>
-          <small>{coin === 'USD' ? 'Polymarket · USD' : 'Outras casas · BRL'} · Brasília</small>
+          {tab !== 'painel' && (
+            <small>{coin === 'USD' ? 'Polymarket · USD' : 'Outras casas · BRL'} · Brasília</small>
+          )}
         </div>
         <div className="sf-tools">
-          {!pmOnly && (
-            <div className="sf-tabs">
-              <button aria-pressed={coin === 'USD'} onClick={() => save({ currency: 'USD' })}>
-                Polymarket
-              </button>
-              <button aria-pressed={coin === 'BRL'} onClick={() => save({ currency: 'BRL' })}>
-                Outras casas
-              </button>
-            </div>
+          {tab === 'painel' ? (
+            <>
+              <a href="#central/acompanhar">
+                <NavGlyph icon="trend" size={16} />
+                Acompanhar
+              </a>
+              <a href="#central/exposicao">
+                <NavGlyph icon="analytics" size={16} />
+                Exposição
+              </a>
+              <a href="#central/conciliacao">
+                <NavGlyph icon="pull-request" size={16} />
+                Conferir
+              </a>
+              <a href="#central/relatorio">
+                <NavGlyph icon="reports" size={16} />
+                Relatório
+              </a>
+            </>
+          ) : tab === 'avisos' ? (
+            <a href="#central/conciliacao">Conferir</a>
+          ) : tab === 'apostas' && workspace.initialized ? (
+            <a className="sf-primary" href="#bets/new">
+              + Nova aposta
+            </a>
+          ) : null}
+          {tab !== 'personalizar' && (
+            <a aria-label="Personalizar" title="Personalizar" href="#central/personalizar">
+              <MarkIcon icon="sliders" />
+            </a>
           )}
-          <a href="#central/personalizar">Personalizar</a>
-          <a href="#central/conciliacao">Conferir</a>
         </div>
       </div>
-      <div className="sf-links">
-        {(['relatorio', 'ranking', 'exposicao', 'origens', 'conciliacao'] as const).map((k) => (
-          <a key={k} href={'#central/' + k} aria-current={tab === k ? 'page' : undefined}>
-            {sections[k]}
-          </a>
-        ))}
-      </div>
+      <SectionNav route={route} />
       {ready.isError ||
       old ||
       (coin === 'USD' && portfolio.isError) ||

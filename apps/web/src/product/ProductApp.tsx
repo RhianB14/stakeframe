@@ -1,4 +1,4 @@
-import { Central, CentralNav, useCentralPreferences } from './central.js';
+import { Central, SectionNav, CentralNav, useCentralPreferences } from './central.js';
 import { calendarRows } from './calendar-data.js';
 import { usePolymarketRealEntries } from './polymarket-real-summary.js';
 import {
@@ -87,10 +87,9 @@ import { OnboardingPage } from './onboarding.js';
 import { DotBetAccess } from './dot-bet-access.js';
 import { TelegramLinkPanel } from './telegram-link.js';
 import { NavGlyph, type NavIcon } from './nav-icons.js';
-import { BetTrackSidebar, TopBar } from './app-shell.js';
-import { readSidebarMode, writeSidebarMode, type SidebarMode } from './sidebar-mode.js';
 import { observeUiLanguage } from './ui-translation.js';
 import './product.css';
+import './visual.css';
 const AnalyticsPage = lazy(() => import('./analytics.js'));
 const BetTrackAnalyticsPage = lazy(() =>
   import('./analytics.js').then((module) => ({ default: module.BetTrackAnalyticsPage })),
@@ -741,10 +740,28 @@ function ProductShell({
       void refreshWebSettings({ cancelRefetch: false });
   }, [centralHash, variant, refreshWebSettings]);
   const centralPrefs = accountSettings.data?.central ?? {};
-  const modern = variant === 'web' && centralPrefs.enabled === true;
+  const modern = variant === 'web';
+  const [light, setLight] = useState(() => {
+    try {
+      return modern && localStorage.getItem('stakeframe.theme') === 'light';
+    } catch {
+      return false;
+    }
+  });
+  function toggleTheme() {
+    setLight(!light);
+    try {
+      localStorage.setItem('stakeframe.theme', light ? 'dark' : 'light');
+    } catch {
+      /* Theme remains active for this session. */
+    }
+  }
   const center =
     modern &&
-    (centralHash.startsWith('central/') || centralHash === '' || centralHash === 'overview');
+    (centralHash.startsWith('central/') ||
+      centralHash === '' ||
+      centralHash === 'overview' ||
+      (centralHash.startsWith('overview?') && centralHash !== 'overview?mensal'));
   useLayoutEffect(() => {
     if (!accountSettings.data?.settings) return;
     const { selectedBooks, ...preferences } = accountSettings.data.settings;
@@ -771,6 +788,7 @@ function ProductShell({
     const main = mainRef.current;
     if (variant !== 'web' || !main) return;
     window.scrollTo({ top: 0, behavior: 'instant' });
+    main.removeAttribute('data-skip');
     main.focus({ preventScroll: true });
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     const transition = main.animate([{ opacity: 0.94 }, { opacity: 1 }], {
@@ -781,25 +799,9 @@ function ProductShell({
   }, [route, variant]);
   const [modal, setModal] = useState<Modal | null>(null);
   const [, setPreferencesRevision] = useState(0);
-  // STK-F3-01 — o modo da sidebar é estado do CASCA, não do conteúdo: sobrevive
-  // à troca de página e é lido do storage uma vez, na montagem. A leitura é
-  // preguiçosa de propósito — o valor inicial só importa na primeira
-  // renderização, e reler a cada render faria a sidebar piscar entre o modo
-  // gravado e o padrão enquanto o usuário navega.
-  const [sidebarMode, setSidebarMode] = useState<SidebarMode>(() =>
-    readSidebarMode(typeof window === 'undefined' ? null : window.localStorage),
-  );
-
-  function toggleSidebar() {
-    const next: SidebarMode = sidebarMode === 'expanded' ? 'hover' : 'expanded';
-    writeSidebarMode(window.localStorage, next);
-    setSidebarMode(next);
-  }
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   useEffect(() => {
     return observeUiLanguage(document.body);
   }, []);
-  useEffect(() => setMobileNavOpen(false), [page]);
   const referenceRates = useQuery({
     queryKey: ['product', 'display-currency-rates', 'BRL'],
     queryFn: fetchReferenceRates,
@@ -945,24 +947,18 @@ function ProductShell({
   // modais, formulários e o caminho financeiro com confirmação) é o MESMO
   // componente da web — por isso a troca não pode duplicar regra nenhuma.
   const items = variant === 'mini' ? miniAppNavigation : navigation;
-  /* STK-F3-01 — a classe do shell carrega o MODO, e é dela que a folha tira
-     a largura reservada (`.sidebar-mode-*`). O `metrics` não vai para a
-     marcação: publicá-lo exigiria estilo inline (proibido) ou `attr()`
-     tipado, que ainda não é confiável entre os navegadores do projeto. A
-     folha é dona da largura (`--sidebar-w` em tokens.css, com o override do
-     tema web em product.css); o componente só publica o modo escolhido. */
   const shellClass =
     variant === 'mini'
       ? 'product-shell miniapp-shell'
-      : `product-shell product-web-theme bettrack-theme sidebar-mode-${sidebarMode}`;
+      : 'product-shell product-web-theme bettrack-theme sf-modern';
   return (
     <div
       className={
         shellClass +
-        (modern ? ' sf-modern' : '') +
+        (modern && light ? ' sf-light' : '') +
         (modern && centralPrefs.dense ? ' sf-dense' : '') +
-        (modern && centralPrefs.hidden ? ' sf-hidden' : '') +
-        (center ? ' sf-in-central' : '')
+        (modern && (centralPrefs.hidden || accountSettings.isPending) ? ' sf-hidden' : '') +
+        (center && !onboardingActive ? ' sf-in-central' : '')
       }
     >
       {/*
@@ -978,6 +974,7 @@ function ProductShell({
         onClick={(event) => {
           if (!mainRef.current) return;
           event.preventDefault();
+          mainRef.current.setAttribute('data-skip', '');
           mainRef.current.focus();
         }}
       >
@@ -991,86 +988,41 @@ function ProductShell({
           save={centralSave.mutate}
           logout={() => logout.mutate()}
           route={centralHash}
-        />
-      ) : variant === 'web' ? (
-        <TopBar
-          centralSwitch={
-            <button
-              className="sf-switch"
-              disabled={centralSave.isPending || !accountSettings.data}
-              onClick={() => centralSave.mutate({ enabled: true })}
-            >
-              Nova interface
-            </button>
-          }
-          brand="bettrack"
-          ownerId={owner.id}
-          collapsed={sidebarMode !== 'expanded'}
-          mobileNavOpen={mobileNavOpen}
-          onToggleMobileNav={() => setMobileNavOpen((open) => !open)}
-          ownerName={owner.name}
+          workspace={workspace}
+          light={light}
+          toggleTheme={toggleTheme}
           signingOut={logout.isPending}
-          newBetDisabled={!workspace.initialized || !!actions.pending}
-          onNewBet={() => {
-            window.location.hash = '#bets/new';
-          }}
-          onSignOut={() => logout.mutate()}
-          onToggleSidebar={toggleSidebar}
-        />
-      ) : null}
-      {variant === 'web' && !modern ? (
-        <BetTrackSidebar
-          mode={sidebarMode}
-          onChangeMode={setSidebarMode}
-          page={page}
-          disabled={!workspace.initialized || !!actions.pending}
-          mobileOpen={mobileNavOpen}
-          onNavigate={() => setMobileNavOpen(false)}
-          onNewBet={() => {
-            window.location.hash = '#bets/new';
-          }}
+          settingsReady={!!accountSettings.data}
+          canCreate={workspace.initialized && !actions.pending}
         />
       ) : null}
       <div className="product-content">
-        <header className="product-topbar">
-          <span>
-            {variant === 'mini' ? (
-              'stakeframe'
-            ) : (
-              <>
-                Olá, {owner.name.split(' ')[0]}
-                <span className="greeting-dot">.</span>
-              </>
-            )}
-          </span>
-          <div className="button-row">
-            {/* STK-F2-12: dentro do Telegram não existe "conta" do navegador para
-                encerrar — o vínculo é desfeito no site (F2-04), e a seção
-                "Ajustes" aponta para lá. */}
-            {/* No WEB este CTA vive no TopBar (cabecalho da skin, visivel em
-                todas as larguras): aqui ele fica so para o Mini App, que nao
-                monta o TopBar — assim existe exatamente UM controle com este
-                nome acessivel por tela. */}
-            {variant === 'mini' ? (
+        {variant === 'mini' && (
+          <header className="product-topbar">
+            <span>stakeframe</span>
+            <div className="button-row">
               <Button
                 disabled={!workspace.initialized || !!actions.pending}
                 onClick={() => open({ kind: 'bet' })}
               >
                 + Nova aposta
               </Button>
-            ) : null}
-          </div>
-        </header>
+            </div>
+          </header>
+        )}
         <main
           className={`product-main bettrack-page-${page}${betEditId ? ' bettrack-ticket-edit-page' : ''}${betDetailId ? ' bettrack-ticket-detail-route' : ''}`}
           id="product-main"
           tabIndex={-1}
+          data-screen={center ? centralHash.split('?')[0] : page}
           ref={mainRef}
         >
           {variant === 'web' &&
             (centralSave.isError ||
               centralSave.isPending ||
-              (centralSave.isSuccess && centralHash === 'central/personalizar')) && (
+              (centralSave.isSuccess &&
+                centralSave.variables?.columns &&
+                centralHash === 'central/personalizar')) && (
               <div role="status" className="sf-feedback">
                 {centralSave.isError
                   ? 'Não foi possível salvar. Tente novamente.'
@@ -1079,6 +1031,13 @@ function ProductShell({
                     : 'Preferências salvas na conta.'}
               </div>
             )}
+          {modern && accountSettings.isError && !accountSettings.data && (
+            <div role="status" className="sf-feedback sf-pref-error">
+              Preferências indisponíveis.{' '}
+              <button onClick={() => void refreshWebSettings()}>Recarregar preferências</button>
+            </div>
+          )}
+          {modern && !center && <SectionNav route={centralHash} />}
           {modern && centralPrefs.hidden && (
             <div className="sf-shield">
               Valores e informações pessoais ocultos.{' '}

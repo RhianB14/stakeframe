@@ -113,8 +113,8 @@ async function telegram(page: Page) {
 
 test('STK-UX-01 visao geral', async ({ page }, info) => {
   await boot(page);
-  await page.goto('/#overview');
-  await expect(page.getByRole('heading', { name: 'Visão geral', exact: true })).toBeVisible();
+  await page.goto('/#overview?mensal');
+  await expect(page.getByRole('heading', { name: 'Painel', exact: true })).toBeVisible();
   await expect(page.getByText('R$ 2.480,00', { exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath('01-overview.png'), fullPage: true });
 });
@@ -244,14 +244,12 @@ test('STK-UX-01 estado de erro na visao geral', async ({ page }, info) => {
       },
     }),
   );
-  await page.goto('/#overview');
+  await page.goto('/#overview?mensal');
   await expect(page.getByRole('alert').first()).toBeVisible();
   await page.screenshot({ path: info.outputPath('11-overview-error.png'), fullPage: true });
 });
 
-test('Central web · dados separados, personalização e retorno à interface clássica', async ({
-  page,
-}, info) => {
+test('Central web · dados separados, personalização e navegação única', async ({ page }, info) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
   await page.route('**/api/**', (route) => route.fulfill({ status: 404, json: {} }));
@@ -259,7 +257,7 @@ test('Central web · dados separados, personalização e retorno à interface cl
     page,
     richBets().map((b) => ({ ...b, channel: 'telegram' })),
   );
-  let central: Record<string, unknown> = {};
+  let central: Record<string, unknown> = { enabled: false };
   let settingsChanges: { at: number; rule: string; before: number; after: number }[] = [];
   await page.route('**/api/v1/account/web-settings', (route) =>
     route.fulfill({ json: { settings: null, central, changes: settingsChanges } }),
@@ -305,11 +303,16 @@ test('Central web · dados separados, personalização e retorno à interface cl
     }),
   );
   await page.goto('/#overview');
-  await page.getByRole('button', { name: 'Nova interface' }).click();
+  await expect(page.locator('.product-sidebar')).toHaveCount(0);
   const main = page.locator('.sf-central');
   await expect(main.getByRole('heading', { name: 'Patrimônio', exact: true })).toBeVisible();
   await expect(main.getByText(/152,50/).first()).toBeVisible();
-  await page.screenshot({ path: info.outputPath('painel.png') });
+  await page.screenshot({ scale: 'css', path: info.outputPath('painel.png') });
+  await page.getByRole('button', { name: 'Ocultar valores', exact: true }).click();
+  await expect(page.locator('.sf-shield')).toBeVisible();
+  await expect(page.locator('.sf-head')).not.toContainText('152,50');
+  await page.getByRole('button', { name: 'Mostrar valores', exact: true }).click();
+  await expect(main.getByText(/152,50/).first()).toBeVisible();
   const noOverflow = async () =>
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
@@ -324,6 +327,7 @@ test('Central web · dados separados, personalização e retorno à interface cl
   ] as const) {
     await page.locator('.sf-head').getByRole('link', { name: link, exact: true }).click();
     await expect(main.getByRole('heading', { name: marker, exact: true })).toBeVisible();
+    await page.screenshot({ scale: 'css', path: info.outputPath(link + '.png') });
     await noOverflow();
   }
   settingsChanges = [{ at: now, rule: 'stake', before: 5, after: 6 }];
@@ -333,12 +337,16 @@ test('Central web · dados separados, personalização e retorno à interface cl
   await main.getByRole('link', { name: 'Conferir', exact: true }).click();
   await expect(main.getByText('6 → 7')).toBeVisible();
   await page.locator('.sf-head').getByRole('link', { name: 'Painel', exact: true }).click();
-  await main.getByRole('button', { name: 'Outras casas' }).click();
+  await page.getByLabel('Banca exibida').selectOption('BRL');
   await expect(main.getByText('Contas em reais')).toBeVisible();
   await page.locator('.sf-head').getByRole('link', { name: 'Apostas', exact: true }).click();
   await expect(main.getByRole('heading', { name: 'Histórico' })).toBeVisible();
   await expect(main.getByText(/Telegram · Bilhetes/).first()).toBeVisible();
-  await page.screenshot({ path: info.outputPath('apostas.png') });
+  await main.getByRole('button', { name: 'Filtros', exact: true }).click();
+  await expect(main.locator('#sf-filters')).toBeVisible();
+  await page.screenshot({ scale: 'css', path: info.outputPath('apostas.png') });
+  await main.getByRole('button', { name: 'Filtros', exact: true }).click();
+  await expect(main.locator('#sf-filters')).toBeHidden();
   await noOverflow();
   await main
     .getByRole('button', { name: /Arquivar / })
@@ -357,7 +365,50 @@ test('Central web · dados separados, personalização e retorno à interface cl
   await page.reload();
   await expect(page.locator('.sf-dense')).toBeVisible();
   await page.getByRole('button', { name: 'Mais opções' }).click();
-  await page.getByRole('button', { name: 'Voltar à interface clássica' }).click();
-  await expect(page.getByRole('button', { name: 'Nova interface' })).toBeVisible();
+  await expect(
+    page.getByRole('button', { name: /interface clássica|Nova interface/i }),
+  ).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.goto('/#overview?classic');
+  await expect(main.getByRole('heading', { name: 'Patrimônio', exact: true })).toBeVisible();
+  await expect(page.locator('.product-sidebar')).toHaveCount(0);
+
+  for (const hash of [
+    'calendar',
+    'settings',
+    'finance',
+    'pm-bot-settings',
+    'pm-bot-activate',
+    'pm-bot-results',
+    'pm-bot-account',
+    'pm-telegram',
+    'pm-global',
+    'pm-favorites',
+    'pm-recommendations',
+    'pm-simulation',
+    'telegram-bilhetes',
+    'analytics',
+    'bets',
+    'profile',
+  ]) {
+    await page.goto('/#' + hash);
+    await expect(page.locator('#product-main')).toHaveAttribute('data-screen', hash);
+    await expect(page.locator('.sf-head')).toBeVisible();
+    await expect(page.locator('.product-sidebar')).toHaveCount(0);
+    await expect(page.locator('#product-main').getByText(/^Carregando.*[.…]$/)).toHaveCount(0);
+    if (
+      (page.viewportSize()?.width ?? 0) >= 930 &&
+      ['settings', 'pm-bot-settings', 'pm-bot-account', 'profile'].includes(hash)
+    ) {
+      const navRect = await page.locator('.sf-section-nav').boundingBox();
+      const titleRect = await page.locator('.page-heading h1').boundingBox();
+      expect(
+        navRect && titleRect && navRect.x + navRect.width <= titleRect.x,
+        hash + ' sem sobreposição',
+      ).toBe(true);
+    }
+    await page.screenshot({ path: info.outputPath(hash + '.png'), scale: 'css' });
+    await noOverflow();
+  }
   expect(errors).toEqual([]);
 });

@@ -264,6 +264,13 @@ test('recomendações pesquisa, filtra, compara e pede confirmação para ativar
   await section.getByRole('combobox', { name: 'Liga', exact: true }).selectOption('pgl');
   await section.getByRole('combobox', { name: 'Tipo de mercado' }).selectOption('moneyline');
   await section.getByRole('button', { name: '14 dias', exact: true }).click();
+  const levels = section.getByRole('group', { name: 'Filtrar por indicação nesta página' });
+  await expect(levels.getByRole('button')).toHaveCount(4);
+  const firstLevel = levels.locator('button:enabled').first();
+  await firstLevel.click();
+  await expect(firstLevel).toHaveAttribute('aria-pressed', 'true');
+  await firstLevel.click();
+  await expect(firstLevel).toHaveAttribute('aria-pressed', 'false');
   await section.getByLabel('Comparar Perfil Alpha').check();
   await section.getByLabel('Comparar Perfil Beta').check();
   await section.getByRole('button', { name: 'Comparar 2/3' }).click();

@@ -34,7 +34,8 @@ function uiStyleFiles(directory: string): string[] {
   });
 }
 const productApp = read('../../apps/web/src/product/ProductApp.tsx');
-const appShell = read('../../apps/web/src/product/app-shell.tsx');
+const appShell = read('../../apps/web/src/product/central.tsx');
+const webVisual = read('../../apps/web/src/product/visual.css');
 
 /**
  * STK-F2-18 (Fase 4) — os arquivos JSX da Fase 4 entram na guarda.
@@ -499,23 +500,8 @@ describe('camada de tokens (STK-F2-18)', () => {
       });
     }
 
-    // The sole exception is the collapsed sidebar's icon-only new-bet CTA:
-    // the semantic button label remains in the DOM, while a visible 18px `+`
-    // pseudo-element is its only rendered glyph at that breakpoint.
-    const hiddenText = undersized.filter((entry) => /\(0px\)$/.test(entry));
-    const hasAccessibleCollapsedPlus =
-      hiddenText.length === 1 &&
-      appShell.includes('+ NEW BET') &&
-      /\.product-web-theme\s+\.product-sidebar\[data-mode=['"]collapsed['"]\]\s+\.product-new-bet,[\s\S]*?\.product-new-bet\s*\{[^}]*font-size:\s*0\s*;[^}]*\}/.test(
-        productCss,
-      ) &&
-      /\.product-web-theme\s+\.product-sidebar\[data-mode=['"]collapsed['"]\]\s+\.product-new-bet::before,[\s\S]*?\.product-new-bet::before\s*\{[^}]*content:\s*['"]\+['"];[^}]*font-size:\s*18px;/.test(
-        productCss,
-      );
-    const violations = undersized.filter((entry) => !hiddenText.includes(entry));
-    if (hiddenText.length > 0) expect(hasAccessibleCollapsedPlus).toBe(true);
     expect(unresolved, `font-size sem valor verificável: ${unresolved.join(', ')}`).toEqual([]);
-    expect(violations, `font-size abaixo do piso: ${violations.join(', ')}`).toEqual([]);
+    expect(undersized, `font-size abaixo do piso: ${undersized.join(', ')}`).toEqual([]);
   });
 
   it('history filter controls keep a 44px touch target', () => {
@@ -708,12 +694,12 @@ describe('casca do produto (STK-F2-18)', () => {
   });
 
   it('a navegação declara os três estados de interação', () => {
-    // Antes havia 9 regras :hover em 2.468 linhas e ZERO :active.
-    for (const state of [':hover', ':active', '[aria-current=']) {
-      expect(productCss, `nenhuma regra ${state} na navegação`).toMatch(
-        new RegExp(`product-sidebar nav a${state.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
-      );
+    for (const state of [':hover', ':active', '[aria-current]']) {
+      expect(webVisual, 'Navegação sem ' + state).toContain(state);
     }
+    expect(appShell).toContain('aria-label="Principal"');
+    expect(appShell).not.toMatch(/interface clássica|Nova interface/i);
+    expect(productApp).not.toMatch(/BetTrackSidebar|centralPrefs.enabled/);
   });
 
   it('a lista de navegação e o tipo Page concordam', () => {
@@ -745,8 +731,10 @@ describe('casca do produto (STK-F2-18)', () => {
       'pm-bot-results',
     ];
     for (const id of shellRoutes) {
-      expect(declared, `Page não declara '${id}' (sidebar)`).toContain(id);
-      expect(appShell, `sidebar sem rota '${id}'`).toContain(`['${id}'`);
+      expect(declared, `Page não declara '${id}' (menu)`).toContain(id);
+      expect(appShell, `menu sem rota '${id}'`).toContain(
+        `['${id === 'overview' ? 'central/painel' : id}'`,
+      );
     }
     expect(appShell).not.toContain("['hedge'");
     // `imports` é rota por hash e não aparece no menu — declarada, sem item.

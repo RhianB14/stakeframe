@@ -136,6 +136,9 @@ export function Register({ ctx, archive }: { ctx: Context; archive: (r: Entry) =
       ? { ...reset }
       : { ...reset, ...prefs[filterKey] },
   );
+  const [advanced, toggleAdvanced] = useState(
+    () => !!(filters.house || filters.tipster || filters.sport || filters.from || filters.to),
+  );
   const candidates = rows.filter(
     (r) =>
       (filters.status === 'archived'
@@ -158,7 +161,7 @@ export function Register({ ctx, archive }: { ctx: Context; archive: (r: Entry) =
         return (
           <button className="sf-name" onClick={() => detail(r)}>
             <span>
-              {r.event} · {r.choice}
+              {r.event} · <em>{r.choice}</em>
               <small>
                 {r.sport} · {r.source}
               </small>
@@ -214,6 +217,19 @@ export function Register({ ctx, archive }: { ctx: Context; archive: (r: Entry) =
           <option value="closed">Encerradas</option>
           <option value="archived">Lixeira</option>
         </select>
+        <button
+          type="button"
+          aria-expanded={advanced}
+          aria-controls="sf-filters"
+          onClick={() => toggleAdvanced(!advanced)}
+        >
+          Filtros{' '}
+          {filters.house || filters.tipster || filters.sport || filters.from || filters.to
+            ? '•'
+            : ''}
+        </button>
+      </div>
+      <div id="sf-filters" className="sf-advanced" hidden={!advanced}>
         {(['house', 'tipster', 'sport'] as const).map((field, i) => (
           <select
             key={field}
@@ -251,20 +267,22 @@ export function Register({ ctx, archive }: { ctx: Context; archive: (r: Entry) =
           value={filters.to}
           onChange={(e) => change({ ...filters, to: e.target.value })}
         />
-        <button
-          onClick={() => {
-            set('');
-            change(reset);
-          }}
-        >
-          Limpar
-        </button>
-        <button
-          onClick={persist}
-          disabled={!!filters.to && !!filters.from && filters.from > filters.to}
-        >
-          Salvar filtros
-        </button>
+        <div className="sf-tools">
+          <button
+            onClick={() => {
+              set('');
+              change(reset);
+            }}
+          >
+            Limpar
+          </button>
+          <button
+            onClick={persist}
+            disabled={!!filters.to && !!filters.from && filters.from > filters.to}
+          >
+            Salvar filtros
+          </button>
+        </div>
       </div>
       <Performance rows={candidates} coin={coin} />
       <p>

@@ -347,9 +347,7 @@ test('a tela não escreve Composite Score, avaliação nem conselho de aposta', 
     'vale a pena',
   ])
     expect(rendered).not.toContain(forbidden);
-  expect((await page.locator('.product-sidebar nav').innerText()).toLowerCase()).not.toContain(
-    'score',
-  );
+  expect((await page.locator('.sf-section-nav').innerText()).toLowerCase()).not.toContain('score');
 });
 
 test('atalhos de período do ranking podem ser aplicados e limpos', async ({ page }) => {

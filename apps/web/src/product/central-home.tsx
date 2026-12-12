@@ -24,7 +24,7 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
   const parts = {
     wealth: (
       <div className="sf-grid">
-        <section>
+        <section className="sf-wealth">
           <div className="sf-line">
             <h2>Patrimônio</h2>
             <small>

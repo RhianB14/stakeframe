@@ -1,3 +1,4 @@
+import { Badge } from './central-ui.js';
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -110,7 +111,11 @@ const money = (value: number | null | undefined) => (value == null ? '—' : usd
 const odd = (value: number | null) => (value === null ? '—' : decimal.format(value));
 
 function profileName(row: RecommendationItem) {
-  return row.name.trim().replace(/^@+/, '') || row.wallet.slice(0, 8) + '…' + row.wallet.slice(-4);
+  const name = row.name.trim().replace(/^@+/, '');
+  const address = /^0x[a-f0-9]{40}(?:-\d+)?$/i.test(name) ? name.slice(0, 42) : '';
+  return name && !address
+    ? name
+    : (address || row.wallet).slice(0, 8) + '…' + (address || row.wallet).slice(-4);
 }
 
 function searchParams(filters: object) {
@@ -382,6 +387,7 @@ export default function PolymarketRecommendationsPage() {
   const [draft, setDraft] = useState('');
   const [q, setQuery] = useState('');
   const [page, setPage] = useState(1);
+  const [levelFilter, filterLevel] = useState<keyof typeof levelLabels | null>(null);
   const [selection, setSelection] = useState<RecommendationItem[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
   const [copyDetail, setCopyDetail] = useState<RecommendationItem | null>(null);
@@ -451,6 +457,7 @@ export default function PolymarketRecommendationsPage() {
   });
 
   function apply(next: Partial<typeof settings>) {
+    filterLevel(null);
     setPage(1);
     setSettings((current) => ({ ...current, ...next }));
   }
@@ -460,7 +467,7 @@ export default function PolymarketRecommendationsPage() {
     const term = draft.trim().replace(/^@+/, '').toLowerCase();
     setQuery(term);
     if (term) apply({ view: 'all', minPositions: 0, activeDays: 0 });
-    else setPage(1);
+    else apply({});
     setFeedback('');
   }
 
@@ -476,6 +483,9 @@ export default function PolymarketRecommendationsPage() {
 
   const data = query.data;
   const rows = data?.items ?? [];
+  const visibleRows = levelFilter
+    ? rows.filter((row) => recommendationLevel(row) === levelFilter)
+    : rows;
   const opts = data?.options;
   const pageCount = Math.max(1, Math.ceil((data?.total ?? 0) / settings.limit));
   const exact = /^0x[0-9a-f]{40}$/.test(q);
@@ -489,6 +499,31 @@ export default function PolymarketRecommendationsPage() {
           <p>Encontre perfis, compare resultados e consulte o histórico de execução do seu bot.</p>
         </div>
       </div>
+
+      {rows.length > 0 && (
+        <div className="sf-levels" role="group" aria-label="Filtrar por indicação nesta página">
+          {(Object.keys(levelLabels) as (keyof typeof levelLabels)[]).map((level) => {
+            const count = rows.filter((row) => recommendationLevel(row) === level).length;
+            return (
+              <button
+                type="button"
+                key={level}
+                className={'is-' + level}
+                aria-pressed={levelFilter === level}
+                disabled={!count && levelFilter !== level}
+                onClick={() => filterLevel(levelFilter === level ? null : level)}
+              >
+                <span>
+                  {level === 'insufficient'
+                    ? 'Dados insuficientes'
+                    : 'Indicação ' + levelLabels[level].toLowerCase()}
+                </span>
+                <strong>{count}</strong> <small>nesta página</small>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <div className="recommendation-toolbar">
         <div className="global-filter-group" role="group" aria-label="Lista de tipsters">
@@ -723,7 +758,7 @@ export default function PolymarketRecommendationsPage() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => {
+              {visibleRows.map((row) => {
                 const selected = selection.some((item) => item.wallet === row.wallet);
                 const metrics = row.metrics;
                 const level = recommendationLevel(row);
@@ -738,6 +773,7 @@ export default function PolymarketRecommendationsPage() {
                           aria-label={'Comparar ' + profileName(row)}
                           onChange={() => select(row)}
                         />
+                        <Badge name={profileName(row)} />
                         <ProfileIdentity row={row} />
                       </div>
                     </td>
@@ -849,7 +885,10 @@ export default function PolymarketRecommendationsPage() {
             variant="secondary"
             size="small"
             disabled={page <= 1}
-            onClick={() => setPage((current) => current - 1)}
+            onClick={() => {
+              filterLevel(null);
+              setPage(page - 1);
+            }}
           >
             Anterior
           </Button>
@@ -857,7 +896,10 @@ export default function PolymarketRecommendationsPage() {
             variant="secondary"
             size="small"
             disabled={page >= pageCount}
-            onClick={() => setPage((current) => current + 1)}
+            onClick={() => {
+              filterLevel(null);
+              setPage(page + 1);
+            }}
           >
             Próxima
           </Button>
