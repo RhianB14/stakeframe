@@ -25,6 +25,22 @@ export const polymarketTradeSchema = z.object({
   quantity: amount,
 });
 export type PolymarketTrade = z.infer<typeof polymarketTradeSchema>;
+const tradeWithMarketData = polymarketTradeSchema.extend({
+  fee: z.object({ rate: amount.max(1), exponent: amount.max(10) }).optional(),
+  eventDate: z.iso.date().optional(),
+  timing: z
+    .object({ startsAt: z.iso.datetime(), phase: z.enum(['pregame', 'live', 'unknown']) })
+    .optional(),
+  tags: z.array(z.object({ slug: z.string(), label: z.string() })),
+  exposure: z.object({ multiple: amount, sample: z.number().int().positive() }).nullable(),
+});
+const liquidityWait = z.object({
+  account: z.string().regex(/^0x[\da-f]{40}$/i),
+  trade: tradeWithMarketData.extend({ side: z.literal('BUY') }),
+  queuedAt: amount,
+  expiresAt: amount,
+});
+export type PolymarketLiquidityWait = z.infer<typeof liquidityWait>;
 const paperEntry = z.object({
   id: z.string(),
   token: z.string(),
@@ -105,6 +121,7 @@ const paperSnapshot = z.object({
         .optional(),
       rejected: z.array(paperEntry).optional(),
       blockedSignals: z.array(paperEntry).optional(),
+      liquidityQueue: z.array(liquidityWait).max(250).optional(),
       annotations: z
         .record(
           z.string().min(1).max(160),
@@ -310,19 +327,7 @@ export const polymarketTradeFeedSchema = z.object({
       }),
     )
     .optional(),
-  trades: z
-    .array(
-      polymarketTradeSchema.extend({
-        fee: z.object({ rate: amount.max(1), exponent: amount.max(10) }).optional(),
-        eventDate: z.iso.date().optional(),
-        timing: z
-          .object({ startsAt: z.iso.datetime(), phase: z.enum(['pregame', 'live', 'unknown']) })
-          .optional(),
-        tags: z.array(z.object({ slug: z.string(), label: z.string() })),
-        exposure: z.object({ multiple: amount, sample: z.number().int().positive() }).nullable(),
-      }),
-    )
-    .max(250),
+  trades: z.array(tradeWithMarketData).max(250),
 });
 
 export function polymarketExposureStake(multiple: number): 0.5 | 1 | 1.5 {

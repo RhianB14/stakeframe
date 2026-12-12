@@ -47,6 +47,27 @@ test('connects a partial sale, its receipt and independent blocked signals acros
             entries: [row],
             blockedSignals: [blocked, { ...blocked, id: trade.id }],
             rejected: [],
+            liquidityQueue: [
+              {
+                account: trade.wallet,
+                queuedAt: at,
+                expiresAt: at + 15 * 60_000,
+                trade: {
+                  id: 'liquidity-wait',
+                  wallet: trade.wallet,
+                  timestamp: Math.floor(at / 1000),
+                  market: 'Aurora × Norte',
+                  eventSlug: 'aurora-norte',
+                  tokenId: '124',
+                  outcome: 'Aurora',
+                  side: 'BUY',
+                  price: 0.5,
+                  quantity: 10,
+                  tags: [],
+                  exposure: null,
+                },
+              },
+            ],
           },
         },
       },
@@ -85,6 +106,11 @@ test('connects a partial sale, its receipt and independent blocked signals acros
   ).toBeVisible();
   await page.getByText('Saldo e autorização · 1', { exact: true }).click();
   await expect(page.getByText(blocked.reason, { exact: true })).toBeVisible();
+  await expect(
+    page.locator('.paper-metric').filter({ hasText: 'Aguardando liquidez' }),
+  ).toContainText('1');
+  await page.getByRole('button', { name: 'Log de decisões' }).click();
+  await expect(page.getByText('Entrada aguardando liquidez', { exact: true })).toBeVisible();
 });
 
 test('uses the game day in the calendar, keeps unscheduled bot bets pending and shows the start on the web', async ({

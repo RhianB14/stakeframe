@@ -435,6 +435,27 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     const recorded = {
       blockedSignals: [signal],
       rejected: [{ ...signal, id: 's2', reason: 'Odd fora da faixa' }],
+      liquidityQueue: [
+        {
+          account: wallet(12),
+          trade: {
+            id: 'queued',
+            wallet: signal.wallet,
+            timestamp: 20,
+            market: signal.market,
+            eventSlug: 'a-vs-b',
+            tokenId: signal.token,
+            outcome: signal.side,
+            side: 'BUY' as const,
+            price: 0.5,
+            quantity: 10,
+            tags: [],
+            exposure: null,
+          },
+          queuedAt: 21_000,
+          expiresAt: 920_000,
+        },
+      ],
     };
     await service.paperState(
       owner,
@@ -449,6 +470,16 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       saved: true,
       state: { settings: { stake: 8 }, real: recorded },
     });
+    const forged = await service.paperState(owner, {
+      revision: 2,
+      state: { ...state, real: { ...state.real, liquidityQueue: [] } },
+    });
+    expect(forged.state?.real?.liquidityQueue).toEqual(recorded.liquidityQueue);
+    const paused = await service.paperState(owner, {
+      revision: 3,
+      state: { ...state, real: { ...state.real, requestedAt: null } },
+    });
+    expect(paused.state?.real?.liquidityQueue).toBeUndefined();
   });
 
   it('apenas o executor pode gravar o histórico financeiro sincronizado', async () => {

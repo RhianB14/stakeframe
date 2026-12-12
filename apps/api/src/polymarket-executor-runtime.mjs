@@ -25,6 +25,11 @@ import {
   readTradingBalances,
 } from './polymarket-executor-wallet.mjs';
 
+const liquidityWindow = 15 * 60_000;
+const liquidityQueueLimit = 250;
+const insufficientLiquidity = 'Liquidez insuficiente dentro da odd permitida.';
+const missingBook = 'Livro de ofertas indisponível para esta seleção.';
+
 const pendingOrderIssue =
   'Há ordens aguardando confirmação. Só as seleções afetadas estão bloqueadas.';
 const previousPendingOrderIssues = new Set([
@@ -111,6 +116,7 @@ export async function createTradingExecutor(credentialFile, journal) {
     else console.warn(code);
   }
   return {
+    wallet: client.account.wallet.toLowerCase(),
     balances: (checkedAt) => readTradingBalances(client, { checkedAt }),
     syncBankroll: (bankroll, window) => syncBankrollMovements(client, bankroll, window),
     async reconcileEntryCosts(entries) {
@@ -267,6 +273,8 @@ export async function copyPositions({
   state,
   trades,
   traders,
+  feedTrades = [],
+  favoritesAvailable = true,
   books = new Map(),
   profiles,
   resolutions = new Map(),
@@ -456,12 +464,65 @@ export async function copyPositions({
     }
   }
 
+  const rejected = new Map((real.rejected ?? []).map((row) => [row.id, row]));
+  const queue = new Map((real.liquidityQueue ?? []).map((item) => [item.trade.id, item]));
+  const decided = new Set([...entries, ...pendingBuys].map((entry) => entry.id));
+  const copied = new Set(entries.map((entry) => entry.wallet.toLowerCase() + ':' + entry.token));
+  const selectionOf = (trade) => trade.wallet.toLowerCase() + ':' + trade.tokenId;
+  const lastSale = new Map();
+  for (const trade of feedTrades) {
+    if (trade.side !== 'SELL') continue;
+    const selection = selectionOf(trade);
+    lastSale.set(selection, Math.max(lastSale.get(selection) ?? -1, trade.timestamp));
+  }
+  const signalWasSold = (trade) => (lastSale.get(selectionOf(trade)) ?? -1) >= trade.timestamp;
+  const now = Date.now();
+  const ruleAtDecision = decisionRules(state.settings);
+  const rejectWaiting = (trade, reason, decisionAt = now) => {
+    rejected.set(
+      trade.id,
+      signalDecision(trade, traders, state.settings.stake, reason, decisionAt, ruleAtDecision),
+    );
+    queue.delete(trade.id);
+  };
+  for (const { trade, account, expiresAt } of queue.values()) {
+    const trader = traders.get(trade.wallet.toLowerCase());
+    if (
+      real.requestedAt === null ||
+      state.startedAt !== null ||
+      decided.has(trade.id) ||
+      rejected.has(trade.id) ||
+      copied.has(selectionOf(trade))
+    ) {
+      queue.delete(trade.id);
+    } else if (account !== executor.wallet) {
+      rejectWaiting(trade, 'A carteira mudou enquanto o sinal aguardava liquidez.');
+    } else if (expiresAt <= now) {
+      rejectWaiting(trade, 'Prazo para aguardar liquidez encerrado.');
+    } else if (signalWasSold(trade) || resolutions.has(trade.tokenId)) {
+      rejectWaiting(trade, 'Sinal deixou de ser válido enquanto aguardava liquidez.');
+    } else if (
+      trade.timestamp * 1000 < Math.max(real.requestedAt, trader?.copyEnabledAt ?? 0) ||
+      (favoritesAvailable && !trader)
+    ) {
+      rejectWaiting(trade, 'A cópia deste sinal foi desativada enquanto aguardava liquidez.');
+    }
+  }
+  const queueState = () =>
+    queue.size || real.liquidityQueue ? { liquidityQueue: [...queue.values()] } : {};
+
   if (!allowBuy || real.requestedAt === null) {
     await reconcileCosts();
     const issue = previousPendingOrderIssues.has(real.issue) ? '' : real.issue;
     return {
       ...state,
-      real: { ...real, entries, issue: pendingAssets.size ? pendingOrderIssue : issue },
+      real: {
+        ...real,
+        entries,
+        issue: pendingAssets.size ? pendingOrderIssue : issue,
+        ...queueState(),
+        ...(real.rejected || rejected.size ? { rejected: [...rejected.values()].slice(-500) } : {}),
+      },
     };
   }
 
@@ -475,20 +536,40 @@ export async function copyPositions({
     reinforcementPending: {},
     log: [],
   };
-  const eligible = trades.filter((trade) => !pendingAssets.has(trade.tokenId.toLowerCase()));
+  const eligible = trades.filter(
+    (trade) =>
+      !pendingAssets.has(trade.tokenId.toLowerCase()) &&
+      !rejected.has(trade.id) &&
+      !resolutions.has(trade.tokenId),
+  );
+  const signals = new Map(eligible.map((trade) => [trade.id, trade]));
   const candidates = selectEntries(copyState, eligible, traders, books);
-  const rejected = new Map((real.rejected ?? []).map((row) => [row.id, row]));
-  const known = new Set(entries.map((entry) => entry.id));
-  const ruleAtDecision = decisionRules(state.settings);
   let issue = '';
   for (const entry of candidates.entries) {
-    if (
-      known.has(entry.id) ||
-      rejected.has(entry.id) ||
-      pendingAssets.has(entry.token.toLowerCase())
-    )
+    const signal = signals.get(entry.id);
+    if (!signal || decided.has(entry.id) || pendingAssets.has(entry.token.toLowerCase())) continue;
+    const waiting = queue.get(entry.id);
+    const decisionAt = Date.now();
+    if (waiting && waiting.expiresAt <= decisionAt) {
+      rejectWaiting(signal, 'Prazo para aguardar liquidez encerrado.', decisionAt);
       continue;
+    }
     if (entry.reason) {
+      if (waiting && entry.reason === missingBook) continue;
+      if (entry.reason === insufficientLiquidity && executor.wallet && !signalWasSold(signal)) {
+        const expiresAt = Math.min(signal.timestamp * 1000, decisionAt) + liquidityWindow;
+        if (waiting || (decisionAt < expiresAt && queue.size < liquidityQueueLimit)) {
+          if (!waiting)
+            queue.set(entry.id, {
+              account: executor.wallet,
+              trade: signal,
+              queuedAt: decisionAt,
+              expiresAt,
+            });
+          continue;
+        }
+      }
+      queue.delete(entry.id);
       rejected.set(entry.id, {
         ...entry,
         decisionAt: Date.now(),
@@ -497,8 +578,7 @@ export async function copyPositions({
       });
       continue;
     }
-    const signal = eligible.find((trade) => trade.id === entry.id);
-    if (!signal) continue;
+    queue.delete(entry.id);
     const price =
       1 /
       Math.max(
@@ -542,6 +622,7 @@ export async function copyPositions({
       entries,
       issue: pendingAssets.size ? pendingOrderIssue : issue,
       rejected: [...rejected.values()].slice(-500),
+      ...queueState(),
     },
   };
 }
@@ -552,6 +633,24 @@ function decisionRules(settings) {
   return Object.values(rule).every((value) => Number.isFinite(value) && value >= 0)
     ? rule
     : undefined;
+}
+
+function signalDecision(trade, traders, stake, reason, at, ruleAtDecision) {
+  return {
+    id: trade.id,
+    wallet: trade.wallet,
+    token: trade.tokenId,
+    market: trade.market,
+    side: trade.outcome,
+    trader: traders.get(trade.wallet.toLowerCase())?.userName || trade.wallet,
+    at: trade.timestamp * 1000,
+    stake,
+    odd: 1 / trade.price,
+    reason,
+    decisionAt: at,
+    executionAttempts: 0,
+    ruleAtDecision,
+  };
 }
 
 // A wallet-level pause is observational. These IDs must never enter the terminal rejection set.
@@ -565,21 +664,7 @@ export function observeBlockedSignals(real, trades, traders, settings, reason, n
   for (const t of trades) {
     if (seen.has(t.id)) continue;
     seen.add(t.id);
-    added.push({
-      id: t.id,
-      wallet: t.wallet,
-      token: t.tokenId,
-      market: t.market,
-      side: t.outcome,
-      trader: traders.get(t.wallet.toLowerCase())?.userName || t.wallet,
-      at: t.timestamp * 1000,
-      stake: settings.stake,
-      odd: 1 / t.price,
-      reason,
-      decisionAt: now,
-      executionAttempts: 0,
-      ruleAtDecision: decisionRules(settings),
-    });
+    added.push(signalDecision(t, traders, settings.stake, reason, now, decisionRules(settings)));
   }
   return added.length
     ? [...(real.blockedSignals ?? []), ...added].slice(-500)

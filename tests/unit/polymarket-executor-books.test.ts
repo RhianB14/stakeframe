@@ -6,7 +6,7 @@ import { expect, it } from 'vitest';
 
 // Run the deployed entry point with an isolated engine, wallet and HTTP transport.
 // Nothing from the real trading runtime or the local credentials is loaded.
-function cycle(failingBatch = 0, includeRejected = false) {
+function cycle(failingBatch = 0, includeRejected = false, includeQueued = false) {
   const dir = mkdtempSync(join(tmpdir(), 'stakeframe-books-'));
   try {
     copyFileSync('scripts/deployment/polymarket-paper-executor.mjs', join(dir, 'executor.mjs'));
@@ -24,6 +24,7 @@ function cycle(failingBatch = 0, includeRejected = false) {
       'polymarket-executor-runtime.mjs',
       `
       export const createTradingExecutor = () => ({
+        wallet: '0x' + '1'.repeat(40),
         check: async () => ({balance: 50, allowance: 50, closedOnly: false}),
         balances: async () => ({available: 50}),
       });
@@ -31,7 +32,7 @@ function cycle(failingBatch = 0, includeRejected = false) {
         const quoted = trades.filter(t => books.has(t.tokenId));
         console.log('RESULT', JSON.stringify({
           trades: trades.length, quoted: quoted.length, books: books.size,
-          signalIds: trades.filter(t => t.id).map(t => t.id),
+          signalIds: trades.filter(t => !t.id.startsWith('feed-')).map(t => t.id),
           first: books.has(state.real.entries[0].token), last: books.has(state.real.entries.at(-1).token),
           resolutions: resolutions.size, ...globalThis.calls,
         }));
@@ -52,16 +53,20 @@ function cycle(failingBatch = 0, includeRejected = false) {
         {id: 'fresh', tokenId: '42', wallet, timestamp: Date.now()/1000 + 1},
         {id: 'other', tokenId: '42', wallet: '0x' + '2'.repeat(40), timestamp: 2},
       ] : [];
+      const liquidityQueue = ${includeQueued} ? [
+        {account: wallet, expiresAt: Date.now() + 600_000, trade: {id: 'queued-now', tokenId: '129', wallet}},
+        {account: wallet, expiresAt: Date.now() - 1000, trade: {id: 'expired', tokenId: '130', wallet}},
+      ] : [];
       const calls = globalThis.calls = { groups: [], sizes: [], settlementGroups: [] };
       globalThis.fetch = async (url, init) => {
         const path = new URL(url).pathname.split('/').at(-1);
         const body = init.body && JSON.parse(init.body);
         const ok = value => ({ok: true, json: async () => value});
         if (path === 'paper-state') return ok(init.method === 'PUT' ? {saved:true} : {
-          executor: true, state: {settings: {stake: 5}, startedAt: null, entries: [], real: {requestedAt: 1, entries, rejected}}
+          executor: true, state: {settings: {stake: 5}, startedAt: null, entries: [], real: {requestedAt: 1, entries, rejected, liquidityQueue}}
         });
         if (path === 'favorites') return ok({favorites: [{proxyWallet:wallet}]});
-        if (path === 'feed') return ok({trades: [...tokens.map(tokenId => ({tokenId, wallet})), ...signals]});
+        if (path === 'feed') return ok({trades: [...tokens.map(tokenId => ({id: 'feed-' + tokenId, tokenId, wallet})), ...signals]});
         if (path === 'positions') return ok({positions: []});
         if (path === 'paper-books' || path === 'paper-resolutions') {
           calls.sizes.push(Buffer.byteLength(init.body));
@@ -110,6 +115,15 @@ it('deduplicates 212 overlapping buy and exit tokens within the 16 KiB API limit
 
 it('allows fresh follow-ups without replaying rejected trades or stale follow-ups on restart', () => {
   expect(cycle(0, true).signalIds).toEqual(['fresh', 'other']);
+});
+
+it('quotes queued signals outside the rolling feed and excludes expired signals', () => {
+  expect(cycle(0, false, true)).toMatchObject({
+    signalIds: ['queued-now'],
+    trades: 213,
+    quoted: 213,
+    resolutions: 213,
+  });
 });
 
 it('preserves both healthy batches and defers only signals from the failed batch', () => {
