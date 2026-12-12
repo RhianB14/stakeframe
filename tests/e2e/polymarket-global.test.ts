@@ -130,8 +130,13 @@ test('a tela Global renderiza os cards do ranking persistido e suas métricas of
     return grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 0;
   });
   const width = page.viewportSize()?.width ?? 0;
-  if (width >= 1200) expect(columns).toBeGreaterThan(1);
-  else expect(columns).toBe(1);
+  if (width >= 1200) {
+    expect(columns).toBe(3);
+    const fourth = cards(page).nth(3);
+    const gridBox = await page.getByTestId('global-grid').boundingBox();
+    expect((await fourth.boundingBox())?.width).toBeCloseTo(gridBox!.width, 0);
+    expect((await first.boundingBox())!.width).toBeLessThan(gridBox!.width / 2);
+  } else if (width <= 540) expect(columns).toBe(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({
     path: testInfo.outputPath('polymarket-global-cards.png'),

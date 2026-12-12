@@ -48,6 +48,7 @@ import {
   type GlobalCardView,
   type GlobalMetricView,
 } from './polymarket-global-view.js';
+import { Badge, short } from './central-ui.js';
 import { ApiFailure, request } from './api.js';
 
 import { ProductErrorIcon } from './product-error-icon.js';
@@ -853,7 +854,10 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
               ? trader.profileImage
               : undefined;
             return (
-              <li key={trader.proxyWallet}>
+              <li
+                key={trader.proxyWallet}
+                className={firstIndex + index < 3 ? undefined : 'sf-ranking-row'}
+              >
                 <article
                   className="global-card global-card-ranking"
                   data-testid="global-card"
@@ -867,6 +871,7 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
                   >
                     <header className="global-card-head">
                       <span className="global-avatar" aria-hidden="true">
+                        <Badge name={name} />
                         {avatar && (
                           <img
                             key={avatar}
@@ -889,7 +894,9 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
                               #{sort === 'ROI' ? firstIndex + index + 1 : trader.rank}
                             </span>
                           )}
-                          <span className="global-card-name">{name}</span>
+                          <span className="global-card-name" title={name}>
+                            {short(name)}
+                          </span>
                         </span>
                         <span className="global-card-scope" title={trader.proxyWallet}>
                           {trader.proxyWallet.slice(0, 6)}…{trader.proxyWallet.slice(-4)}

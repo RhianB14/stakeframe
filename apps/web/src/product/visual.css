@@ -1182,6 +1182,13 @@
   background: color-mix(in srgb, var(--sf-warn) 13%, transparent);
   color: var(--sf-warn);
 }
+.sf-modern #product-main .ranking-advanced-filters label:first-child {
+  flex-basis: 196px;
+  min-width: min(100%, 196px);
+}
+.sf-modern #product-main .ranking-advanced-filters label:last-child {
+  flex-basis: 158px;
+}
 .sf-modern #product-main .global-grid-ranking {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
@@ -1224,18 +1231,45 @@
 .sf-modern #product-main [data-tint='4'] {
   background: linear-gradient(135deg, #be5d66, #7c3647);
 }
-.sf-modern #product-main .global-grid-ranking .global-card:nth-child(n + 4) {
-  grid-column: 1/-1;
+.sf-modern #product-main .global-card-ranking .global-avatar > * {
+  grid-area: 1 / 1;
+}
+.sf-modern #product-main .global-card-ranking .global-avatar img {
+  min-width: 0;
+  max-height: 34px;
+}
+.sf-modern #product-main .global-card-ranking .pm-gain {
+  color: var(--sf-positive);
+}
+.sf-modern #product-main .global-card-ranking .pm-loss {
+  color: var(--sf-negative);
+}
+.sf-modern #product-main .global-favorite-star.is-favorite {
+  color: var(--sf-warn);
 }
 @media (min-width: 801px) {
-  .sf-modern #product-main .global-grid-ranking .global-card:nth-child(n + 4) .global-card-link {
+  .sf-modern #product-main .sf-ranking-row {
+    grid-column: 1/-1;
+  }
+  .sf-modern #product-main .sf-ranking-row .global-card {
+    border-radius: 10px;
+    border-color: transparent;
+  }
+  .sf-modern #product-main .sf-ranking-row:nth-child(even) .global-card {
+    background: var(--sf-zebra);
+  }
+  .sf-modern #product-main .sf-ranking-row .global-card:hover {
+    background: var(--sf-hover);
+  }
+  .sf-modern #product-main .sf-ranking-row .global-card-link {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
     gap: 20px;
     align-items: center;
     padding: 12px 52px 12px 16px;
   }
-  .sf-modern #product-main .global-grid-ranking .global-card:nth-child(n + 4) .global-metrics {
+  .sf-modern #product-main .sf-ranking-row .global-metrics {
+    text-align: right;
     margin: 0;
     padding: 0;
     border: 0;
@@ -1244,9 +1278,6 @@
 @media (max-width: 800px) {
   .sf-modern #product-main :is(.sf-levels, .global-grid-ranking) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .sf-modern #product-main .global-grid-ranking .global-card:nth-child(n + 4) {
-    grid-column: auto;
   }
   .sf-modern #product-main .recommendation-search {
     width: 100%;
