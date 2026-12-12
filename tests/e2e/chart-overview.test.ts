@@ -71,10 +71,10 @@ async function openOverview(page: Page, report: PerformanceReport): Promise<void
      versão não achava o painel: o fixture vazio do helper respondia antes. */
   await enabledProduct(page);
   await page.route('**/api/v1/reports?*', (route) => route.fulfill({ json: report }));
-  /* O painel do mês é da VISÃO GERAL (`#overview`); em `#analytics` a tela
+  /* O painel do mês é da VISÃO GERAL (`#overview?mensal`); em `#analytics` a tela
      traz a evolução e os splits, e o cabeçalho deste nunca aparece — foi o
      que fez a primeira versão esperar 15s por um elemento inexistente. */
-  await page.goto('/#overview');
+  await page.goto('/#overview?mensal');
   await expect(page.getByRole('heading', { name: 'Resultado acumulado' })).toBeVisible();
 }
 

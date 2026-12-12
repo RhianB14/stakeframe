@@ -130,8 +130,13 @@ test('a tela Global renderiza os cards do ranking persistido e suas métricas of
     return grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').length : 0;
   });
   const width = page.viewportSize()?.width ?? 0;
-  if (width >= 1200) expect(columns).toBeGreaterThan(1);
-  else expect(columns).toBe(1);
+  if (width >= 1200) {
+    expect(columns).toBe(3);
+    const fourth = cards(page).nth(3);
+    const gridBox = await page.getByTestId('global-grid').boundingBox();
+    expect((await fourth.boundingBox())?.width).toBeCloseTo(gridBox!.width, 0);
+    expect((await first.boundingBox())!.width).toBeLessThan(gridBox!.width / 2);
+  } else if (width <= 540) expect(columns).toBe(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({
     path: testInfo.outputPath('polymarket-global-cards.png'),
@@ -331,9 +336,11 @@ test('detalhe de tipster não faz requisições externas de posições', async (
 test('a tela não escreve Composite Score, avaliação nem conselho de aposta', async ({ page }) => {
   await openGlobal(page);
   await expect(cards(page)).toHaveCount(6);
-  const rendered = (await page.getByRole('main').innerText())
-    .toLowerCase()
-    .replace('recomendações', '');
+  // Só o link de navegação pode anunciar a seção de Recomendações.
+  const main = page.getByRole('main');
+  const link = main.getByRole('link', { name: 'Recomendações', exact: true });
+  await expect(link).toHaveAttribute('href', '#pm-recommendations');
+  const rendered = (await main.innerText()).replace(await link.innerText(), '').toLowerCase();
   for (const forbidden of [
     'composite',
     'score',
@@ -347,9 +354,7 @@ test('a tela não escreve Composite Score, avaliação nem conselho de aposta', 
     'vale a pena',
   ])
     expect(rendered).not.toContain(forbidden);
-  expect((await page.locator('.product-sidebar nav').innerText()).toLowerCase()).not.toContain(
-    'score',
-  );
+  expect((await page.locator('.sf-section-nav').innerText()).toLowerCase()).not.toContain('score');
 });
 
 test('atalhos de período do ranking podem ser aplicados e limpos', async ({ page }) => {

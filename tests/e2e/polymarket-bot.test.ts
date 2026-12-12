@@ -64,7 +64,7 @@ test('keeps real entries, residuals and fee-inclusive costs consistent across th
       },
     }),
   );
-  await page.goto('/#overview');
+  await page.goto('/#overview?mensal');
   await expect(page.locator('.bettrack-open-bet-row')).toHaveCount(2);
   await expect(page.locator('.overview-dashboard-metrics section').nth(1)).toContainText(
     /2 apostas abertas.*1 com saldo residual/,

@@ -315,10 +315,12 @@ async function enabledProduct(
     route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 25 } }),
   );
 }
-async function openMobileProductNavigation(page: Page) {
-  if ((page.viewportSize()?.width ?? 0) <= 760) {
-    await page.getByRole('button', { name: 'Abrir navegação', exact: true }).click();
-  }
+async function openProductSection(page: Page, name: 'Banca' | 'Apostas') {
+  await page.locator('.sf-primary-nav').getByRole('link', { name, exact: true }).click();
+  await page
+    .locator('.sf-section-nav')
+    .getByRole('link', { name: name === 'Apostas' ? 'Gestão de bilhetes' : 'Lançamentos da banca' })
+    .click();
 }
 
 test('centers web pages in the available space', async ({ page, isMobile }) => {
@@ -356,7 +358,7 @@ test('centers web pages in the available space', async ({ page, isMobile }) => {
           paddingRight: style.paddingRight,
         };
       });
-      expect(layout.contentLeft).toBe(isMobile ? 0 : 220);
+      expect(layout.contentLeft).toBe(0);
       expect(Math.abs(layout.leftGap - layout.rightGap)).toBeLessThan(1);
       expect(layout.paddingLeft).toBe(layout.paddingRight);
     });
@@ -391,8 +393,7 @@ test('web navigation starts at the top and settings preserves sportsbook names',
   await expect(stakeBook).toHaveAttribute('aria-pressed', 'false');
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
-  await openMobileProductNavigation(page);
-  await page.getByRole('link', { name: 'Banca', exact: true }).click();
+  await openProductSection(page, 'Banca');
   const main = page.locator('#product-main');
   await expect(main).toHaveClass(/\bbettrack-page-finance\b/);
   await expect(main).toBeFocused();
@@ -417,8 +418,8 @@ test('saved web preferences load after clearing browser storage', async ({ page 
 });
 
 async function exerciseShowAmountsToggle(page: Page) {
-  await page.getByRole('button', { name: 'Ocultar valores', exact: true }).click();
-  await page.getByRole('button', { name: 'Mostrar valores', exact: true }).click();
+  await page.locator('main').getByRole('button', { name: 'Ocultar valores', exact: true }).click();
+  await page.locator('main').getByRole('button', { name: 'Mostrar valores', exact: true }).click();
 }
 for (const scenario of [
   {
@@ -514,10 +515,9 @@ for (const scenario of [
         JSON.stringify({ language: 'pt-BR', currency: 'BRL' }),
       ),
     );
-    await page.goto('/');
+    await page.goto('/#overview?mensal');
     await exerciseShowAmountsToggle(page);
-    await openMobileProductNavigation(page);
-    await page.getByRole('link', { name: 'Apostas', exact: true }).click();
+    await openProductSection(page, 'Apostas');
     await page.getByRole('button', { name: '$', exact: true }).click();
     const row = page.locator('.bets-history-table tbody tr').first();
     const realizedReturn = row.locator('.bets-history-column-return');
@@ -659,8 +659,7 @@ test('bets page exposes game, market, ticket kind and result details responsivel
     await page.setViewportSize({ width: 1024, height: 900 });
   }
   await page.goto('/');
-  await openMobileProductNavigation(page);
-  await page.getByRole('link', { name: 'Apostas', exact: true }).click();
+  await openProductSection(page, 'Apostas');
 
   await page.getByRole('button', { name: '$', exact: true }).click();
   const table = page.getByRole('region', { name: 'Tabela de apostas' });
@@ -713,7 +712,7 @@ test('bets table sorts by the proposed columns on desktop', async ({ page }) => 
   ];
   await enabledProduct(page, fixture(), sortedBets, sortedBets[0]!);
   await page.goto('/');
-  await page.getByRole('link', { name: 'Apostas', exact: true }).click();
+  await openProductSection(page, 'Apostas');
 
   const firstTicket = page.locator('.bets-history-table tbody tr .bets-history-column-id').first();
   await page.locator('#bets-history-sort').selectOption('amount');
@@ -778,8 +777,7 @@ test('bet-history filters stay as drafts until applied and active chips can be r
     });
   });
   await page.goto('/');
-  await openMobileProductNavigation(page);
-  await page.getByRole('link', { name: 'Apostas', exact: true }).click();
+  await openProductSection(page, 'Apostas');
   await expect(page.getByRole('heading', { name: 'Apostas' })).toBeVisible();
   await expect.poll(() => historyRequests.length).toBeGreaterThan(0);
   const historyTable = page.locator('.bets-history-table');
@@ -927,8 +925,7 @@ test('history accepts a custom market type not present on the first page', async
     });
   });
   await page.goto('/');
-  await openMobileProductNavigation(page);
-  await page.getByRole('link', { name: 'Apostas', exact: true }).click();
+  await openProductSection(page, 'Apostas');
   await expect(page.getByRole('heading', { name: 'Apostas' })).toBeVisible();
   const marketType = page.getByRole('combobox', { name: 'Tipo de mercado' });
   await expect(
@@ -951,8 +948,9 @@ test('empty display preferences start in Portuguese and expose only translated l
   await enabledProduct(page, fixture(), [bet], bet, null);
   await page.goto('/');
   await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
-  await openMobileProductNavigation(page);
-  await expect(page.getByRole('link', { name: 'Apostas', exact: true })).toBeVisible();
+  await expect(
+    page.locator('.sf-primary-nav').getByRole('link', { name: 'Apostas', exact: true }),
+  ).toBeVisible();
   await page.getByRole('link', { name: 'Configurações', exact: true }).click();
   const language = page.getByRole('combobox', { name: 'Idioma' });
   await expect(language).toHaveValue('pt-BR');
@@ -966,8 +964,9 @@ test('unsupported stored language falls back to the supported Portuguese interfa
   await enabledProduct(page, fixture(), [bet], bet, 'es');
   await page.goto('/');
   await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
-  await openMobileProductNavigation(page);
-  await expect(page.getByRole('link', { name: 'Apostas', exact: true })).toBeVisible();
+  await expect(
+    page.locator('.sf-primary-nav').getByRole('link', { name: 'Apostas', exact: true }),
+  ).toBeVisible();
 });
 test('private workspace renders real fixture amounts, usable navigation and responsive layouts', async ({
   page,
@@ -980,7 +979,7 @@ test('private workspace renders real fixture amounts, usable navigation and resp
       JSON.stringify({ language: 'pt-BR', currency: 'BRL' }),
     ),
   );
-  await page.goto('/');
+  await page.goto('/#overview?mensal');
   await exerciseShowAmountsToggle(page);
   await expect(page.getByRole('heading', { name: 'Painel', exact: true })).toBeVisible();
   await expect(
@@ -1028,8 +1027,7 @@ test('private workspace renders real fixture amounts, usable navigation and resp
     ),
   ).toBe(true);
   await page.screenshot({ path: info.outputPath('product-overview.png'), fullPage: true });
-  await openMobileProductNavigation(page);
-  await page.getByRole('link', { name: 'Apostas', exact: true }).click();
+  await openProductSection(page, 'Apostas');
   await expect(page.getByRole('group', { name: /Filtrar histórico por resultado/i })).toBeVisible();
   await page.getByRole('button', { name: 'Ver aposta Aurora × Central' }).click();
   await expect(page).toHaveURL(new RegExp('#bets/' + currentBet.id + '$'));
@@ -1038,17 +1036,12 @@ test('private workspace renders real fixture amounts, usable navigation and resp
   await page.screenshot({ path: info.outputPath('product-detail.png'), fullPage: true });
   await page.goto('/#bets');
   if ((page.viewportSize()?.width ?? 0) <= 760) {
-    await openMobileProductNavigation(page);
-    const nav = page.locator('.product-sidebar nav');
+    const nav = page.locator('.sf-mobile-dock');
     const configLabel = page.getByRole('link', { name: 'Configurações', exact: true });
     const navLayout = await nav.evaluate((element) => ({
       width: element.clientWidth,
       scrollWidth: element.scrollWidth,
     }));
-    // Só alvos VISÍVEIS: a skin esconde o link #profile no mobile (product.css,
-    // @media max-width 760px) porque o perfil é alcançado pelo avatar do
-    // cabeçalho — e um link com `display: none` mede 0px sem ser alvo de
-    // toque. O piso de 44px continua exigido de todos os que aparecem.
     const navTargets = await nav.locator('a:visible').evaluateAll((links) =>
       links.map((link) => ({
         texto: (link.textContent ?? '').trim().slice(0, 24),
@@ -1076,42 +1069,26 @@ test('private workspace renders real fixture amounts, usable navigation and resp
   await expect(page.getByRole('heading', { name: 'Configurações', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
-test('controle da barra lateral recolhe, expande ao passar o cursor e fixa aberto', async ({
-  page,
-}, info) => {
-  test.skip((page.viewportSize()?.width ?? 0) <= 760, 'Controle da barra lateral de desktop');
+test('navegação única preserva acesso direto e alternância de tema', async ({ page }) => {
   await enabledProduct(page);
-  await page.goto('/#overview');
-
-  const sidebar = page.getByRole('complementary', { name: 'StakeFrame' });
-  const navigation = sidebar.getByRole('navigation');
-  const control = sidebar.getByRole('button', { name: 'Controle da barra lateral' });
-  const labels = navigation.getByText('Apostas', { exact: true });
-
-  await control.click();
-  await expect(sidebar.getByRole('group', { name: 'Modo da barra lateral' })).toBeVisible();
-  await page.screenshot({ path: info.outputPath('stakeframe-controle-menu.png') });
-  await sidebar.getByRole('button', { name: 'Fixar recolhida' }).click();
-  await expect(navigation.getByRole('link', { name: 'Apostas' })).toBeVisible();
-  await expect(labels).toBeHidden();
-  await expect(sidebar).toHaveCSS('width', '56px');
-  await page.screenshot({ path: info.outputPath('stakeframe-menu-recolhido.png') });
-
-  await control.click();
-  await sidebar.getByRole('button', { name: 'Expandir ao passar o cursor' }).click();
-  await page.mouse.move(400, 150);
-  await expect(labels).toBeHidden();
-  await control.hover();
-  await expect(labels).toBeVisible();
-  const content = page.locator('.product-content');
-  expect(await content.evaluate((element) => element.getBoundingClientRect().left)).toBe(56);
-
-  await control.click();
-  await sidebar.getByRole('button', { name: 'Fixar expandida' }).click();
-  await page.mouse.move(400, 150);
-  await expect(labels).toBeVisible();
+  await page.goto('/#overview?classic');
+  await expect(page.locator('.product-sidebar')).toHaveCount(0);
+  await expect(page.locator('.sf-primary-nav a[aria-current=page]')).toHaveText('Painel');
+  await page.getByRole('button', { name: 'Tema claro' }).click();
   await page.reload();
-  await expect(labels).toBeVisible();
+  await expect(page.locator('.sf-modern.sf-light')).toBeVisible();
+  await page.getByRole('button', { name: 'Tema escuro' }).click();
+  await page.getByRole('button', { name: 'Mais opções' }).click();
+  await expect(
+    page.getByRole('dialog').getByRole('link', { name: 'Ranking global' }),
+  ).toBeVisible();
+  await expect(page.getByText(/interface clássica|Nova interface/i)).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('/');
+  await expect(page.getByLabel('Busca global')).toBeFocused();
+  await page.getByLabel('Busca global').fill('Calendário');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Calendário', exact: true })).toBeVisible();
 });
 
 test('lista apostas manuais e do bot juntas e mantém o arquivamento após recarregar', async ({
@@ -1212,7 +1189,7 @@ test('first use requires explicit balance confirmation and preserves decimal str
     workspace.version++;
     return route.fulfill({ json: { id: 'initial', version: workspace.version } });
   });
-  await page.goto('/');
+  await page.goto('/#overview?mensal');
   const dashboardBetEntry = page.locator(
     '.bettrack-dashboard-widget .bettrack-dashboard-empty button',
   );
@@ -1290,8 +1267,7 @@ test('partial cashout sends closed principal independently from received money',
     return route.fulfill({ json: { id: betId, version: 2 } });
   });
   await page.goto('/');
-  await openMobileProductNavigation(page);
-  await page.getByRole('link', { name: 'Apostas', exact: true }).click();
+  await openProductSection(page, 'Apostas');
   const cashoutBet = page.getByRole('button', { name: 'Ver aposta Aurora × Central', exact: true });
   await expect(cashoutBet).toBeVisible();
   await cashoutBet.click();
@@ -1317,15 +1293,14 @@ test('an expired API session removes cached private records', async ({ page }) =
       JSON.stringify({ language: 'pt-BR', currency: 'BRL' }),
     ),
   );
-  await page.goto('/');
+  await page.goto('/#overview?mensal');
   await exerciseShowAmountsToggle(page);
   await expect(
     page.locator('.overview-dashboard-metrics').getByText('R$ 1.000,00', { exact: true }),
   ).toBeVisible();
   await page.route('**/api/v1/me', (route) => route.fulfill({ status: 401, json: {} }));
   await page.route('**/api/v1/journal?*', (route) => route.fulfill({ status: 401, json: {} }));
-  await openMobileProductNavigation(page);
-  await page.getByRole('link', { name: 'Banca', exact: true }).click();
+  await openProductSection(page, 'Banca');
   await expect(page.getByRole('button', { name: 'Entrar com Google' })).toBeVisible();
   await expect(page.getByText('R$ 1.000,00', { exact: true })).toHaveCount(0);
 });
@@ -1958,7 +1933,7 @@ test('includes the real portfolio, remaining exposure and Polymarket result on t
     }),
   );
   await calendarRoutes(page);
-  await page.goto('/#overview');
+  await page.goto('/#overview?mensal');
   const cards = page.locator('.overview-dashboard-metrics section');
   await expect(cards.nth(0).locator('strong').first()).toHaveText(/1.500,00/);
   await expect(cards.nth(1).locator('strong').first()).toHaveText(/50,00/);
@@ -2091,7 +2066,7 @@ test('overview and analytics expose their intended metric grids', async ({ page 
   await page.route('**/api/v1/dashboard?*', (route) =>
     route.fulfill({ json: dashboardFixture(report.metrics) }),
   );
-  await page.goto('/');
+  await page.goto('/#overview?mensal');
   await expect(page.locator('.bettrack-page-overview > .metric-grid')).toBeHidden();
   await expect(page.locator('.bettrack-page-overview .overview-dashboard-metrics')).toBeVisible();
   await page.goto('/#analytics');

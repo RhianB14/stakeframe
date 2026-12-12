@@ -52,7 +52,7 @@ test('Painel e Resultados compartilham o Profit/Loss, sem alterar resultado patr
     });
   });
   const card = page.getByRole('region', { name: 'Profit/Loss da carteira Polymarket' });
-  await page.goto('/#overview');
+  await page.goto('/#overview?mensal');
   await expect(card.getByRole('button', { name: '1M', exact: true })).toHaveAttribute(
     'aria-pressed',
     'true',

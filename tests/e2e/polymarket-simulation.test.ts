@@ -292,18 +292,24 @@ test('a página cabe na tela e mantém os dois destinos do Telegram', async ({ p
   await openSimulation(page, refused());
   await expect(page.getByTestId('simulacao-resultado')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  const nav = page.locator('.product-sidebar nav');
-  const botNav = nav.locator('section[aria-label="Bot Polymarket"]');
-  await expect(botNav.locator('a')).toHaveText([
-    /Conta Polymarket/i,
-    /Configuração/i,
-    /Ativação/i,
-    /Resultados/i,
-    /^Telegram$/i,
-  ]);
-  await expect(nav.locator('a[href="#pm-recommendations"]')).toHaveText(/Recomendações/i);
-  await expect(nav.locator('a[href="#telegram-bilhetes"]')).toHaveText(/Telegram · Bilhetes/i);
-  await expect(nav.locator('a[href="#pm-telegram"]')).toHaveText(/^Telegram$/i);
+  await expect(page.locator('.sf-section-nav a[href="#pm-recommendations"]')).toHaveText(
+    /Recomendações/i,
+  );
+  await expect(page.locator('.sf-primary-nav a[href="#telegram-bilhetes"]')).toHaveText(
+    /Bilhetes/i,
+  );
+  await page.getByRole('button', { name: 'Mais opções' }).click();
+  const nav = page.locator('.sf-menu');
+  for (const route of [
+    'pm-bot-account',
+    'pm-bot-settings',
+    'pm-bot-activate',
+    'pm-bot-results',
+    'pm-telegram',
+  ]) {
+    await expect(nav.locator('a[href="#' + route + '"]')).toBeVisible();
+  }
+  await page.keyboard.press('Escape');
   // E a janela é mostrada em TEXTO, e é a janela padrão do produto.
   //
   // STK-F3-04: `getByText(/Janela:/)` virou AMBÍGUO. A tela passou a

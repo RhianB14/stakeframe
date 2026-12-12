@@ -106,8 +106,7 @@
 .sf-modern .sf-ui a:hover {
   color: var(--sf-ink);
 }
-.sf-modern .sf-ui :where(button, select, input:not([type='checkbox']), .sf-primary),
-.product-shell .sf-switch {
+.sf-modern .sf-ui :where(button, select, input:not([type='checkbox']), .sf-primary) {
   font-size: 13px;
   font-weight: 560;
   cursor: pointer;
@@ -138,8 +137,7 @@
   height: 16px;
   vertical-align: middle;
 }
-.sf-modern .sf-ui button:hover:not(:disabled),
-.product-shell .sf-switch:hover {
+.sf-modern .sf-ui button:hover:not(:disabled) {
   background: var(--sf-hover);
   border-color: var(--sf-tone);
 }
@@ -151,8 +149,7 @@
   cursor: default;
   opacity: 0.5;
 }
-.sf-modern .sf-ui .sf-primary,
-.product-shell .sf-switch {
+.sf-modern .sf-ui .sf-primary {
   background: var(--sf-blue);
   color: var(--sf-ink);
   border-color: transparent;
@@ -529,6 +526,9 @@
 }
 .sf-modern .sf-message {
   white-space: pre-line;
+}
+.sf-feedback:not(.sf-pref-error) {
+  pointer-events: none;
 }
 .sf-feedback {
   position: fixed;

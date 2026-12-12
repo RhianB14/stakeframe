@@ -72,14 +72,17 @@ async function profiles(signal: AbortSignal) {
   }
   return out;
 }
-export function useCentralData(owner: string, workspace: Workspace, tab: string, pm: boolean) {
-  const ledger = useQuery({
+export function useCentralLedger() {
+  return useQuery({
     queryKey: ['product', 'polymarket-real-entries'],
     queryFn: ({ signal }) =>
       request('/api/v1/polymarket/paper-state', polymarketPaperStateSchema, { signal }),
     refetchInterval: 15000,
     retry: 1,
   });
+}
+export function useCentralData(owner: string, workspace: Workspace, tab: string, pm: boolean) {
+  const ledger = useCentralLedger();
   const state = ledger.data?.state;
   const scope = walletWindow(state);
   const bets = useQuery({

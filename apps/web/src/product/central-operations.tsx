@@ -18,6 +18,8 @@ export function Bank({ ctx, workspace }: { ctx: Context; workspace: Workspace })
   const movements = [...(bank?.movements ?? [])].sort((a, b) => b.at - a.at);
   const deposits = movements.reduce((n, m) => n + (m.kind === 'deposit' ? m.amount : 0), 0);
   const withdrawals = movements.reduce((n, m) => n + (m.kind === 'withdrawal' ? m.amount : 0), 0);
+  const ratio =
+    value != null && value > 0 && cash != null && cash >= 0 && cash <= value ? cash / value : null;
   const capital = bank?.initial == null ? null : bank.initial + deposits - withdrawals;
   const url = pm ? '#finance?bank=polymarket' : '#finance';
   const exposure = rows.filter((r) => r.open || r.held);
@@ -30,9 +32,31 @@ export function Bank({ ctx, workspace }: { ctx: Context; workspace: Workspace })
             <h2>Patrimônio total</h2>
             <small>{seen ? stamp(seen) : pm ? 'Sem leitura' : 'Banca geral'}</small>
           </div>
-          <strong className="sf-money">{format(value, coin)}</strong>
-          <Delta v={profit} coin={coin} />
-          <small>{pm ? 'Em relação ao capital líquido' : 'Resultado dos bilhetes'}</small>
+          <div className="sf-allocation">
+            <div>
+              <strong className="sf-money">{format(value, coin)}</strong>
+              <Delta v={profit} coin={coin} />
+              <small>{pm ? 'Em relação ao capital líquido' : 'Resultado dos bilhetes'}</small>
+            </div>
+            {ratio != null && (
+              <div className="sf-ring">
+                <svg viewBox="0 0 100 100" aria-hidden="true" fill="none" strokeWidth="9">
+                  <circle cx="50" cy="50" r="44" stroke="var(--sf-brand)" />
+                  <circle
+                    cx="50"
+                    cy="50"
+                    r="44"
+                    stroke="var(--sf-positive)"
+                    pathLength="100"
+                    strokeDasharray={ratio * 100 + ' 100'}
+                    transform="rotate(-90 50 50)"
+                  />
+                </svg>
+                <b>{pct(ratio)}</b>
+                <small>em caixa</small>
+              </div>
+            )}
+          </div>
           <dl>
             <div>
               <dt>Disponível</dt>
@@ -41,10 +65,6 @@ export function Bank({ ctx, workspace }: { ctx: Context; workspace: Workspace })
             <div>
               <dt>{pm ? 'Posições a mercado' : 'Em jogo'}</dt>
               <dd>{format(positions, coin)}</dd>
-            </div>
-            <div>
-              <dt>Em caixa</dt>
-              <dd>{pct(value && cash != null ? cash / value : null)}</dd>
             </div>
           </dl>
           <div className="sf-tools">

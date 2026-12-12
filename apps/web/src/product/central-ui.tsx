@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useId, useEffect, useRef, useState, type ReactNode } from 'react';
 import { botPositionHref, positionBalance, type CentralPreferences } from '@stakeframe/shared';
 import { PositionTimeline } from './polymarket-position-timeline.js';
 import { dateOf, format, pct, stamp, totals, type Entry, type Currency } from './central-model.js';
@@ -58,6 +58,7 @@ export function ActionIcon({ action }: { action: 'view' | 'edit' | 'trash' | 'un
   );
 }
 export function Chart({ series, label }: { series: number[]; label: string }) {
+  const shade = useId();
   if (series.length < 2) return <p>Sem resultados neste período.</p>;
   let lo = series[0]!,
     hi = lo;
@@ -82,7 +83,19 @@ export function Chart({ series, label }: { series: number[]; label: string }) {
       viewBox="0 0 600 140"
       preserveAspectRatio="none"
     >
-      <path d={d + ' L600 140H0Z'} fill="currentColor" opacity=".1" />
+      <defs>
+        <linearGradient id={shade} x1="0" x2="0" y1="0" y2="1">
+          <stop stopColor="currentColor" stopOpacity=".28" />
+          <stop offset="1" stopColor="currentColor" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M0 36H600M0 70H600M0 104H600"
+        stroke="currentColor"
+        opacity=".22"
+        strokeDasharray="4 5"
+      />
+      <path d={d + ' L600 140H0Z'} fill={'url(#' + shade + ')'} />
       <path
         d={d}
         fill="none"
@@ -305,7 +318,7 @@ export function ChartCard({
     </>
   );
   return (
-    <section>
+    <section className="sf-curve">
       {body}
       {expanded && (
         <Sheet big title={label} close={() => setExpanded(false)}>
