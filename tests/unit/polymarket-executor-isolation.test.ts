@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error The executor is an ESM module run directly on the VPS.
 import * as copy from '../../apps/api/src/polymarket-executor-copy.mjs';
 // @ts-expect-error The executor is an ESM module run directly on the VPS.
@@ -22,6 +22,8 @@ const timestamp = 1_780_000_000;
 const bids = [{ price: '0.5', size: '100' }];
 const asks = [{ price: '0.5', size: '100' }];
 const pending = { status: 'pending-reconciliation' };
+
+afterEach(() => vi.restoreAllMocks());
 
 function entry(id: string, token: string): Entry {
   return {
@@ -122,6 +124,145 @@ it('records a wallet block once and still copies the signal once funding is rest
   expect(result.real.entries).toEqual([
     expect.objectContaining({ id: 'recoverable', orderId: 'after-funding' }),
   ]);
+});
+
+describe('real liquidity queue', () => {
+  async function queueSignal() {
+    const options = setup();
+    const signal = trade('waiting', '42');
+    const now = vi.spyOn(Date, 'now').mockReturnValue(timestamp * 1000 + 2000);
+    const execute = vi.fn().mockResolvedValue({
+      status: 'confirmed',
+      orderId: 'after-liquidity',
+      shares: 10,
+      collateral: 5,
+    });
+    const executor = { wallet, execute, recover: () => [] };
+    const thin = new Map(options.books);
+    thin.set('42', { ...thin.get('42')!, asks: [{ price: '0.5', size: '1' }] });
+    const state: State = await copyPositions({
+      ...options,
+      executor,
+      books: thin,
+      trades: [signal],
+    });
+    expect(execute).not.toHaveBeenCalled();
+    expect(state.real?.rejected).toEqual([]);
+    expect(state.real?.liquidityQueue).toEqual([
+      {
+        account: wallet,
+        trade: signal,
+        queuedAt: timestamp * 1000 + 2000,
+        expiresAt: timestamp * 1000 + 900_000,
+      },
+    ]);
+    return { options, signal, now, execute, executor, thin, state };
+  }
+
+  it('retains a signal when data is briefly unavailable and submits once when the fresh book fills the stake', async () => {
+    const { options, now, execute, executor, state } = await queueSignal();
+    now.mockReturnValue(timestamp * 1000 + 60_000);
+    const retained: State = await copyPositions({
+      ...options,
+      executor,
+      state,
+      trades: [],
+    });
+    expect(retained.real?.liquidityQueue).toEqual(state.real?.liquidityQueue);
+    const [waiting] = retained.real!.liquidityQueue!;
+    const filled: State = await copyPositions({
+      ...options,
+      executor,
+      state: retained,
+      trades: [waiting!.trade],
+    });
+    await copyPositions({ ...options, executor, state: filled, trades: [waiting!.trade] });
+    expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'buy:waiting' }));
+    expect(filled.real?.entries[0]?.orderId).toBe('after-liquidity');
+    expect(filled.real?.liquidityQueue).toEqual([]);
+  });
+
+  it('expires at fifteen minutes from the signal without renewing the deadline', async () => {
+    const { options, signal, now, execute, executor, thin, state } = await queueSignal();
+    now.mockReturnValue(timestamp * 1000 + 895_000);
+    const retained: State = await copyPositions({
+      ...options,
+      executor,
+      books: thin,
+      state,
+      trades: [signal],
+    });
+    expect(retained.real?.liquidityQueue).toEqual(state.real?.liquidityQueue);
+    now.mockReturnValue(timestamp * 1000 + 900_000);
+    const expired: State = await copyPositions({
+      ...options,
+      executor,
+      state: retained,
+      trades: [signal],
+    });
+    expect(execute).not.toHaveBeenCalled();
+    expect(expired.real?.liquidityQueue).toEqual([]);
+    expect(expired.real?.rejected?.[0]).toMatchObject({
+      id: 'waiting',
+      reason: 'Prazo para aguardar liquidez encerrado.',
+      executionAttempts: 0,
+    });
+  });
+
+  it('cancels a queued purchase when the tipster sells before liquidity returns', async () => {
+    const { options, signal, execute, executor, state } = await queueSignal();
+    const result: State = await copyPositions({
+      ...options,
+      executor,
+      state,
+      trades: [signal],
+      feedTrades: [{ ...signal, id: 'sold', side: 'SELL', timestamp: signal.timestamp + 1 }],
+    });
+    expect(execute).not.toHaveBeenCalled();
+    expect(result.real?.liquidityQueue).toEqual([]);
+    expect(result.real?.rejected?.[0]?.reason).toContain('deixou de ser válido');
+  });
+
+  it('drops waiting signals from the previous trading wallet', async () => {
+    const { options, execute, executor, state, signal } = await queueSignal();
+    const changed: State = await copyPositions({
+      ...options,
+      executor: { ...executor, wallet: otherWallet },
+      state,
+      trades: [signal],
+    });
+    expect(changed.real?.liquidityQueue).toEqual([]);
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('clears the queue on a pause and leaves an uncertain order to the order journal', async () => {
+    const { options, signal, execute, executor, state } = await queueSignal();
+    const paused: State = await copyPositions({
+      ...options,
+      executor,
+      state: { ...state, real: { ...state.real!, requestedAt: null } },
+      trades: [signal],
+    });
+    expect(paused.real?.liquidityQueue).toEqual([]);
+    expect(execute).not.toHaveBeenCalled();
+    execute.mockResolvedValueOnce(pending);
+    const awaiting: State = await copyPositions({
+      ...options,
+      executor,
+      state,
+      trades: [signal],
+    });
+    const intent = execute.mock.calls[0]![0];
+    await copyPositions({
+      ...options,
+      executor: { execute, recover: () => [{ intent, result: pending }] },
+      state: awaiting,
+      trades: [signal],
+    });
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(awaiting.real?.liquidityQueue).toEqual([]);
+    expect(awaiting.real?.issue).toContain('seleções afetadas');
+  });
 });
 
 const recoveredOrder = {

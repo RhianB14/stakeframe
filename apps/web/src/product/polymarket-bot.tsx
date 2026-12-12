@@ -1124,6 +1124,10 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
     })),
   ];
 
+  const waitingLiquidity =
+    mode === 'real' && realActive
+      ? (state.real?.liquidityQueue ?? []).filter(({ expiresAt }) => expiresAt > Date.now())
+      : [];
   const logEvents = showLog
     ? [
         ...(state.log ?? []).filter((event) => {
@@ -1131,12 +1135,24 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
             event.title === 'Monitoramento real' || event.title === 'Feed real indisponível';
           return mode === 'real' ? realMonitor : !realMonitor;
         }),
+        ...waitingLiquidity.map(({ trade, queuedAt, expiresAt }): LogEvent => ({
+          at: queuedAt,
+          title: 'Entrada aguardando liquidez',
+          detail:
+            followed.find(
+              (tipster) => tipster.proxyWallet.toLowerCase() === trade.wallet.toLowerCase(),
+            )?.userName || shortTipster(trade.wallet),
+          lines: [
+            trade.market + ' · ' + trade.outcome,
+            'Prazo até ' + logTime.format(expiresAt) + ' (Brasília)',
+          ],
+        })),
         ...history.flatMap((row): LogEvent[] => {
           const selection = row.side + ' · Odd ' + odds.format(row.odd);
           const events: LogEvent[] = [
             row.reason
               ? {
-                  at: row.at,
+                  at: row.decisionAt ?? row.at,
                   title: 'Entrada descartada',
                   detail: row.trader,
                   lines: [row.market + ' · ' + selection, row.reason],
@@ -1842,6 +1858,9 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                       : ''
                   }
                 />
+                {mode === 'real' && (
+                  <Metric label="Aguardando liquidez" value={String(waitingLiquidity.length)} />
+                )}
                 <Metric label="Resultado de hoje" value={currency.format(realizedToday)} />
               </div>
             </section>

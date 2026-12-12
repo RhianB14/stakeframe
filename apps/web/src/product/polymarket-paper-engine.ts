@@ -2,6 +2,7 @@ import type {
   polymarketTradeFeedSchema,
   polymarketPaperBooksSchema,
   RealBankroll,
+  PolymarketLiquidityWait,
   RealPosition,
 } from '@stakeframe/shared';
 import { paperBookFill, paperBookExit, type PaperFee } from './polymarket-paper-fill.js';
@@ -80,6 +81,7 @@ export type State = {
     };
     rejected?: Entry[];
     blockedSignals?: Entry[];
+    liquidityQueue?: PolymarketLiquidityWait[];
     annotations?: Record<
       string,
       { label: string; sport: string; note: string; startsAt?: string | null | undefined }

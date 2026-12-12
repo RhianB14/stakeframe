@@ -216,7 +216,21 @@ async function tick(token) {
           reinforcementSeen: [],
         };
         const monitoring = current.startedAt === null && realState.requestedAt !== null;
-        const watched = monitoring ? eligiblePaperTrades(copyState, feedTrades, traders) : [];
+        const queue = realState.liquidityQueue ?? [];
+        const queuedIds = new Set(queue.map(({ trade }) => trade.id));
+        // The feed can roll over before the queue expires. Use the stored signal
+        // when the current feed is available and no longer includes it.
+        const signals = new Map(
+          queue.flatMap(({ trade, account, expiresAt }) =>
+            feed && account === tradingExecutor.wallet && expiresAt > now
+              ? [[trade.id, trade]]
+              : [],
+          ),
+        );
+        for (const trade of feedTrades) signals.set(trade.id, trade);
+        const watched = monitoring
+          ? eligiblePaperTrades(copyState, [...signals.values()], traders)
+          : [];
         // A previously rejected trade must not create a simulated position that
         // shadows a different, newer signal from the same trader on that token.
         const rejected = realState.rejected ?? [];
@@ -230,7 +244,9 @@ async function tick(token) {
               // Do not catch up on old follow-ups when the service restarts.
               const selection = trade.wallet.toLowerCase() + ':' + trade.tokenId;
               return (
-                !rejectedSelections.has(selection) || trade.timestamp * 1000 >= executorStartedAt
+                queuedIds.has(trade.id) ||
+                !rejectedSelections.has(selection) ||
+                trade.timestamp * 1000 >= executorStartedAt
               );
             })
           : [];
@@ -266,7 +282,12 @@ async function tick(token) {
           ),
           Promise.allSettled(
             batches(
-              [...new Set(open.map((row) => row.token))].filter((id) => tokenPattern.test(id)),
+              [
+                ...new Set([
+                  ...open.map((row) => row.token),
+                  ...eligible.filter((row) => queuedIds.has(row.id)).map((row) => row.tokenId),
+                ]),
+              ].filter((id) => tokenPattern.test(id)),
             ).map((tokens) => request('/paper-resolutions', token, { tokens })),
           ),
         ]);
@@ -274,9 +295,10 @@ async function tick(token) {
           executor: tradingExecutor,
           state,
           // A failed HTTP request is not a permanent rejection of the signal.
-          // Only reconsider it if it is still eligible in a subsequent live feed.
           trades: eligible.filter((trade) => !failed.has(trade.tokenId)),
           traders,
+          feedTrades,
+          favoritesAvailable: Boolean(favorites),
           books,
           profiles,
           resolutions: new Map(
@@ -299,7 +321,7 @@ async function tick(token) {
             const openCount = state.real.entries.filter((row) => row.pnl === undefined).length;
             const detail =
               favorites && feed
-                ? `Executor VPS online · Feed consultado · ${traders.size} tipsters ativos · ${openCount} posições abertas · ${feedTrades.length} operações no feed.`
+                ? `Executor VPS online · Feed consultado · ${traders.size} tipsters ativos · ${openCount} posições abertas · ${feedTrades.length} operações no feed · ${state.real.liquidityQueue?.length ?? 0} aguardando liquidez.`
                 : 'Executor VPS online · Consulta ao feed ou aos favoritos falhou.';
             state = { ...state, log: [...log, { at, title, detail }].slice(-500) };
           }

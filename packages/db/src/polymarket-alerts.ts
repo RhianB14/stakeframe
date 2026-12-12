@@ -249,11 +249,13 @@ export function createPolymarketAlertsService(database: Database) {
             executor_entries: RealState['entries'] | null;
             rejected: RealState['rejected'] | null;
             blocked: RealState['blockedSignals'] | null;
+            liquidity_queue: RealState['liquidityQueue'] | null;
           }>(
             `select polymarket_paper_state#>'{state,real,balances}' as balances,
                     case when executor.user_id is not null then polymarket_paper_state#>'{state,real,entries}' end as executor_entries,
                     polymarket_paper_state#>'{state,real,rejected}' as rejected,
-                    polymarket_paper_state#>'{state,real,blockedSignals}' as blocked
+                    polymarket_paper_state#>'{state,real,blockedSignals}' as blocked,
+                    polymarket_paper_state#>'{state,real,liquidityQueue}' as liquidity_queue
                from core.onboarding_state as account
                left join integration.polymarket_paper_executor as executor on executor.user_id=account.user_id
               where account.user_id=$1 and account.organization_id=$2
@@ -262,7 +264,14 @@ export function createPolymarketAlertsService(database: Database) {
           );
           state.real = { ...state.real };
           delete state.real.balances;
-          const { balances, executor_entries: entries, rejected, blocked } = snapshot.rows[0] ?? {};
+          delete state.real.liquidityQueue;
+          const {
+            balances,
+            executor_entries: entries,
+            rejected,
+            blocked,
+            liquidity_queue,
+          } = snapshot.rows[0] ?? {};
           if (balances) state.real.balances = balances;
           if (entries) {
             state.real.entries = entries;
@@ -270,6 +279,8 @@ export function createPolymarketAlertsService(database: Database) {
             delete state.real.blockedSignals;
             if (rejected) state.real.rejected = rejected;
             if (blocked) state.real.blockedSignals = blocked;
+            if (liquidity_queue && state.real.requestedAt !== null)
+              state.real.liquidityQueue = liquidity_queue;
           }
         }
         const written = await client.query(
