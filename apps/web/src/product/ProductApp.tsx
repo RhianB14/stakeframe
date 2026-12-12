@@ -1,3 +1,4 @@
+import { Central, CentralNav, useCentralPreferences } from './central.js';
 import { calendarRows } from './calendar-data.js';
 import { usePolymarketRealEntries } from './polymarket-real-summary.js';
 import {
@@ -723,14 +724,21 @@ function ProductShell({
 }) {
   const releaseLabel = release && release.version !== 'unversioned' ? ` · v${release.version}` : '';
   const [page, setPage] = useState(currentPage);
+  const [centralHash, setCentralHash] = useState(() => location.hash.slice(1));
+  const centralSave = useCentralPreferences(owner.id);
   const accountSettingsKey = ['product', 'account-web-settings', owner.id] as const;
   const accountSettings = useQuery({
     queryKey: accountSettingsKey,
     enabled: variant === 'web',
     retry: false,
-    refetchOnWindowFocus: false,
+    refetchOnWindowFocus: true,
     queryFn: () => request('/api/v1/account/web-settings', accountWebSettingsResponseSchema),
   });
+  const centralPrefs = accountSettings.data?.central ?? {};
+  const modern = variant === 'web' && centralPrefs.enabled === true;
+  const center =
+    modern &&
+    (centralHash.startsWith('central/') || centralHash === '' || centralHash === 'overview');
   useLayoutEffect(() => {
     if (!accountSettings.data?.settings) return;
     const { selectedBooks, ...preferences } = accountSettings.data.settings;
@@ -749,7 +757,7 @@ function ProductShell({
   const [flowStep, setFlowStep] = useState(0);
   const [tipsterWallet, setTipsterWallet] = useState(currentTipsterWallet);
   const mainRef = useRef<HTMLElement>(null);
-  const route = `${page}:${betEditId}:${betDetailId}:${tipsterWallet}`;
+  const route = `${page}:${betEditId}:${betDetailId}:${tipsterWallet}:${center ? centralHash : ''}`;
   const previousRoute = useRef(route);
   useLayoutEffect(() => {
     if (previousRoute.current === route) return;
@@ -818,18 +826,18 @@ function ProductShell({
   const dashboardToday = saoPauloDate(new Date());
   const dashboardMonth = dashboardToday.slice(0, 7);
   const botPositions = usePolymarketRealEntries(
-    variant === 'web' && (page === 'overview' || page === 'analytics'),
+    variant === 'web' && !center && (page === 'overview' || page === 'analytics'),
   );
   const dashboardBets = useQuery({
     queryKey: ['product', 'overview-open-bets', workspace.version],
     queryFn: ({ signal }) => overviewOpenBets(signal),
-    enabled: variant === 'web' && page === 'overview',
+    enabled: variant === 'web' && !center && page === 'overview',
   });
   const dashboardReport = useQuery({
     queryKey: ['product', 'overview-report', dashboardMonth, workspace.version],
     queryFn: () =>
       request(`/api/v1/reports?from=${dashboardMonth}-01&to=${dashboardToday}`, reportSchema),
-    enabled: variant === 'web' && (page === 'overview' || page === 'analytics'),
+    enabled: variant === 'web' && !center && (page === 'overview' || page === 'analytics'),
   });
   const [dashboardMode, setDashboardMode] = useState<'money' | 'units'>(() =>
     new URLSearchParams(window.location.search).get('mode') === 'units' ? 'units' : 'money',
@@ -865,6 +873,7 @@ function ProductShell({
   });
   useEffect(() => {
     const changed = () => {
+      setCentralHash(location.hash.slice(1));
       setPage(currentPage());
       setAnalyticsDetail(false);
       setBetEditId(currentBetEditId());
@@ -885,7 +894,8 @@ function ProductShell({
     // daqui seria a mesma falha que motivou a marcação das outras três.
     setSensitiveSurface(
       'product-app',
-      page === 'bets' ||
+      modern ||
+        page === 'bets' ||
         page === 'new-bet' ||
         page === 'hedge' ||
         page === 'finance' ||
@@ -900,7 +910,7 @@ function ProductShell({
         modal !== null,
     );
     return () => setSensitiveSurface('product-app', false);
-  }, [page, modal]);
+  }, [page, modal, modern]);
   // Funil (opt-in): apenas a mudança de página gera evento; telas sensíveis
   // são excluídas dentro de capturePageView.
   useEffect(() => {
@@ -940,7 +950,15 @@ function ProductShell({
       ? 'product-shell miniapp-shell'
       : `product-shell product-web-theme bettrack-theme sidebar-mode-${sidebarMode}`;
   return (
-    <div className={shellClass}>
+    <div
+      className={
+        shellClass +
+        (modern ? ' sf-modern' : '') +
+        (modern && centralPrefs.dense ? ' sf-dense' : '') +
+        (modern && centralPrefs.hidden ? ' sf-hidden' : '') +
+        (center ? ' sf-in-central' : '')
+      }
+    >
       {/*
         STK-F2-18: skip link. O alvo (`#product-main`) já existia no código
         desde antes desta fase e nada apontava para ele — a navegação por
@@ -959,8 +977,26 @@ function ProductShell({
       >
         Pular para o conteúdo
       </a>
-      {variant === 'web' ? (
+      {modern ? (
+        <CentralNav
+          owner={owner.id}
+          name={owner.name}
+          prefs={centralPrefs}
+          save={centralSave.mutate}
+          logout={() => logout.mutate()}
+          route={centralHash}
+        />
+      ) : variant === 'web' ? (
         <TopBar
+          centralSwitch={
+            <button
+              className="sf-switch"
+              disabled={centralSave.isPending || !accountSettings.data}
+              onClick={() => centralSave.mutate({ enabled: true })}
+            >
+              Nova interface
+            </button>
+          }
           brand="bettrack"
           ownerId={owner.id}
           collapsed={sidebarMode !== 'expanded'}
@@ -976,7 +1012,7 @@ function ProductShell({
           onToggleSidebar={toggleSidebar}
         />
       ) : null}
-      {variant === 'web' ? (
+      {variant === 'web' && !modern ? (
         <BetTrackSidebar
           mode={sidebarMode}
           onChangeMode={setSidebarMode}
@@ -1025,6 +1061,24 @@ function ProductShell({
           tabIndex={-1}
           ref={mainRef}
         >
+          {variant === 'web' &&
+            (centralSave.isError ||
+              centralSave.isPending ||
+              (centralSave.isSuccess && centralHash === 'central/personalizar')) && (
+              <div role="status" className="sf-feedback">
+                {centralSave.isError
+                  ? 'Não foi possível salvar. Tente novamente.'
+                  : centralSave.isPending
+                    ? 'Salvando…'
+                    : 'Preferências salvas na conta.'}
+              </div>
+            )}
+          {modern && centralPrefs.hidden && (
+            <div className="sf-shield">
+              Valores e informações pessoais ocultos.{' '}
+              <button onClick={() => centralSave.mutate({ hidden: false })}>Mostrar painel</button>
+            </div>
+          )}
           <div
             className={`page-heading${page === 'bets' ? ' bets-page-heading' : ''}${page === 'finance' ? ' finance-page-heading' : ''}${page === 'analytics' ? ' analytics-page-heading' : ''}${page === 'settings' ? ' settings-page-heading' : ''}${page === 'new-bet' ? ' new-bet-page-heading' : ''}${page === 'hedge' ? ' hedge-page-heading' : ''}`}
           >
@@ -1162,6 +1216,17 @@ function ProductShell({
           ) : null}
           {onboardingActive ? (
             <OnboardingPage workspace={workspace} open={open} />
+          ) : center ? (
+            <Central
+              key={centralHash + (centralPrefs.currency ?? 'USD')}
+              owner={owner.id}
+              prefs={centralPrefs}
+              route={centralHash}
+              changes={accountSettings.data?.changes ?? []}
+              save={centralSave.mutate}
+              saveArchive={centralSave.mutateAsync}
+              workspace={workspace}
+            />
           ) : page === 'overview' ? (
             <>
               <Overview
@@ -1267,7 +1332,9 @@ function ProductShell({
               workspace={workspace}
               open={open}
               savedSettings={accountSettings.data?.settings}
-              onSettingsSaved={(settings) => client.setQueryData(accountSettingsKey, { settings })}
+              onSettingsSaved={(settings) =>
+                client.setQueryData(accountSettingsKey, { ...accountSettings.data, settings })
+              }
             />
           ) : (
             <SettingsPage workspace={workspace} open={open} />

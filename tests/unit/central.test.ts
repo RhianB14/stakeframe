@@ -1,0 +1,156 @@
+import { describe, expect, it } from 'vitest';
+import {
+  type RealPosition,
+  positionBalance,
+  positionRealized,
+  portfolioResult,
+} from '../../packages/shared/src/index.js';
+import { richBets, richWorkspace } from '../ux-capture/fixtures.js';
+import {
+  account,
+  activeQueue,
+  by,
+  overlap,
+  pmEntries,
+  rangeRows,
+  shift,
+  tickets,
+  totals,
+  walletWindow,
+  type Snapshot,
+} from '../../apps/web/src/product/central-model.js';
+
+const at = Date.parse('2026-12-11T23:00:00Z');
+const wallet = '0x' + 'a'.repeat(40);
+const row: RealPosition = {
+  at,
+  orderId: 'first',
+  id: 'a',
+  wallet: '0x' + 'b'.repeat(40),
+  token: '1',
+  market: 'Aurora × Central',
+  side: 'Aurora',
+  trader: 'Teste',
+  odd: 2,
+  stake: 5,
+  shares: 10,
+  entryFees: 0.1,
+  timing: { startsAt: '2026-12-12T00:00:00Z', phase: 'pregame' },
+};
+function state(entries: RealPosition[] = [row]): Snapshot {
+  return {
+    startedAt: null,
+    settings: {},
+    entries: [],
+    bankroll: { initial: 50, sync: { wallet, from: at }, movements: [] },
+    real: {
+      requestedAt: null,
+      entries,
+      balances: { checkedAt: at, available: 50, positionsValue: 3, portfolio: 53 },
+    },
+  };
+}
+describe('central web', () => {
+  it('usa a data de início em Brasília, mesmo quando a liquidação foi no dia seguinte', () => {
+    const s = state([{ ...row, pnl: 4.9, settledAt: Date.parse('2026-12-12T04:00:00Z') }]);
+    const list = pmEntries(s);
+    expect(list[0]?.day).toBe('2026-12-11');
+    expect(totals(rangeRows(list, '2026-12-11', '2026-12-11')).net).toBe(4.9);
+    expect(rangeRows(list, '2026-12-12', '2026-12-12')).toHaveLength(0);
+    s.real!.annotations = {
+      first: {
+        startsAt: '2026-12-12T04:01:00Z',
+        label: '',
+        sport: 'Futebol',
+        note: '',
+        archived: true,
+      },
+    };
+    expect(pmEntries(s)[0]).toMatchObject({
+      day: '2026-12-12',
+      sport: 'Futebol',
+      archived: true,
+      net: 4.9,
+    });
+    expect(shift('2024-03-01', -1)).toBe('2024-02-29');
+  });
+  it('preserva a exposição e o resultado de uma venda parcial, deduplicando ordens', () => {
+    const partial = { ...row, exit: { filled: 4, proceeds: 2.7, fingerprint: '1' } };
+    const list = pmEntries(
+      state([partial, partial, { ...row, orderId: 'ignored', reason: 'unused' }]),
+    );
+    const result = totals(list);
+    expect(list).toHaveLength(1);
+    expect(result.held).toBeCloseTo(positionBalance(partial).cost);
+    expect(result.net).toBeCloseTo(positionRealized(partial)!);
+    expect(result.roi).toBeCloseTo(0.66 / 2.04);
+    expect(result.fees?.total).toBeCloseTo(0.1);
+    expect(result.open).toBe(1);
+  });
+  it('isola o período de carteira, bloqueia a troca pendente e não confunde tipster com titular', () => {
+    const s = state([{ ...row, at: at - 1, orderId: 'old' }, row]);
+    expect(walletWindow(s).wallet).toBe(wallet);
+    expect(pmEntries(s)).toHaveLength(1);
+    const report = account(s, richWorkspace(), 'USD', pmEntries(s));
+    expect(report.profit).toBe(portfolioResult(s.bankroll, 53));
+    expect(report.float).toBe(3);
+    s.bankroll!.sync!.issue = 'wallet-changed';
+    expect(pmEntries(s)).toEqual([]);
+    expect(account(s, richWorkspace(), 'USD', [])).toMatchObject({
+      value: null,
+      cash: null,
+      profit: null,
+      positions: null,
+    });
+  });
+  it('conta na fila apenas sinais vigentes da carteira ativa', () => {
+    const s = state();
+    const trade = {
+      wallet: row.wallet,
+      id: '1',
+      eventSlug: 'demo',
+      tokenId: '1',
+      timestamp: at,
+      side: 'BUY' as const,
+      price: 0.5,
+      quantity: 5,
+      outcome: 'Aurora',
+      market: row.market,
+      tags: [],
+      exposure: null,
+    };
+    const q = { trade, account: wallet, queuedAt: at, expiresAt: at + 60000 };
+    s.real!.liquidityQueue = [
+      q,
+      { ...q, account: row.wallet },
+      { ...q, expiresAt: at },
+      { ...q, queuedAt: at - 100 },
+    ];
+    expect(activeQueue(s, at)).toEqual([q]);
+    expect(activeQueue(s, at + 60000)).toEqual([]);
+  });
+  it('distingue compras, posições e seleções opostas', () => {
+    const list = pmEntries(
+      state([row, { ...row, orderId: 'second', trader: 'B', wallet: '0x' + 'd'.repeat(40) }]),
+    );
+    expect(totals(list).open).toBe(2);
+    expect(by(list, (r) => r.pm!.token)).toHaveLength(1);
+    expect(overlap(list)[0]?.opposite).toBe(false);
+    list[1]!.choice = 'Central';
+    expect(overlap(list)[0]?.opposite).toBe(true);
+  });
+  it('bilhete do Telegram permanece em reais e arquivar preserva o valor', () => {
+    const input = { ...richBets()[0]!, channel: 'telegram' as const };
+    const list = tickets([input], richWorkspace(), [input.id]);
+    expect(list[0]).toMatchObject({
+      coin: 'BRL',
+      archived: true,
+      source: 'Telegram · Bilhetes',
+      cost: 100,
+      held: 100,
+      net: null,
+    });
+    expect(totals(list).volume).toBe(100);
+    expect(() => totals([...pmEntries(state()), ...list])).toThrow(/moedas/);
+  });
+});

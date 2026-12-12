@@ -1,5 +1,6 @@
 import type { PolymarketTipCategory } from '@stakeframe/shared';
 import {
+  trackedBotRules,
   ALERT_LATENCY_TARGET_MS,
   ALERT_WINDOW_MINUTES,
   POLYMARKET_FAVORITES_LIMIT,
@@ -235,6 +236,15 @@ export function createPolymarketAlertsService(database: Database) {
       let saved = false;
       if (update) {
         const state = { ...update.state };
+        // Only log an accepted web revision. Never capture credentials, wallet or Telegram IDs.
+        const prior = fromExecutor
+          ? undefined
+          : (
+              await client.query<{ settings: Record<string, number> | null }>(
+                "select polymarket_paper_state#>'{state,settings}' as settings from core.onboarding_state where user_id=$1 and organization_id=$2 and (polymarket_paper_state->>'revision')::integer=$3",
+                [context.userId, context.organizationId, update.revision],
+              )
+            ).rows[0]?.settings;
         if (!fromExecutor && state.bankroll) {
           const { initial, movements } = state.bankroll;
           state.bankroll = {
@@ -327,6 +337,24 @@ export function createPolymarketAlertsService(database: Database) {
           ],
         );
         saved = written.rowCount === 1;
+        if (saved && prior) {
+          const at = Date.now();
+          const changes = trackedBotRules
+            .filter((rule) => prior[rule] !== state.settings[rule])
+            .map((rule) => ({
+              rule,
+              at,
+              before: prior[rule] ?? null,
+              after: state.settings[rule] ?? null,
+            }));
+          if (changes.length)
+            await client.query(
+              `update core.onboarding_state set web_settings=jsonb_set(coalesce(web_settings,'{}'::jsonb),'{changes}',(
+           select jsonb_agg(item order by idx) from jsonb_array_elements($3::jsonb || coalesce(web_settings->'changes','[]'::jsonb)) with ordinality t(item,idx) where idx<=100
+           )) where user_id=$1 and organization_id=$2`,
+              [context.userId, context.organizationId, JSON.stringify(changes)],
+            );
+        }
       }
       const result = await client.query<{
         snapshot: { revision: number; state: PolymarketPaperStateUpdate['state'] | null };

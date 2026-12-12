@@ -1,0 +1,131 @@
+import { useQuery } from '@tanstack/react-query';
+import {
+  betPageSchema,
+  polymarketProfileSchema,
+  polymarketPaperStateSchema,
+  telegramReceiptPageSchema,
+  recommendationListSchema,
+  type Bet,
+  type TelegramReceipt,
+  type RecommendationItem,
+  type Workspace,
+} from '@stakeframe/shared';
+import { request } from './api.js';
+import { positions, walletWindow, type Mark } from './central-model.js';
+
+async function readBets(signal: AbortSignal) {
+  const items = new Map<string, Bet>();
+  for (let page = 1; ; page++) {
+    const data = await request('/api/v1/bets?page=' + page + '&pageSize=100', betPageSchema, {
+      signal,
+    });
+    for (const bet of data.items) items.set(bet.id, bet);
+    if (items.size === data.total) return [...items.values()];
+    if (!data.items.length || page * 100 >= data.total)
+      throw new Error('O histórico mudou durante a leitura. Atualize a página.');
+  }
+}
+async function readMarks(wallet: string, signal: AbortSignal) {
+  const marks = new Map<string, Mark>(),
+    resolved = new Set<string>(),
+    cursors = new Set<string>();
+  let cursor: string | null = null;
+  do {
+    const url: string =
+      '/api/v1/polymarket/traders/' +
+      wallet +
+      '/positions?status=OPEN' +
+      (cursor ? '&cursor=' + encodeURIComponent(cursor) : '');
+    const data = await request(url, polymarketProfileSchema, { signal });
+    for (const p of data.positions) marks.set(p.tokenId, p);
+    for (const p of data.resolvedPositions ?? []) resolved.add(p.tokenId);
+    cursor = data.nextCursor;
+    if (cursor && cursors.has(cursor)) throw new Error('Paginação incompleta');
+    if (cursor) cursors.add(cursor);
+  } while (cursor);
+  return { marks, resolved };
+}
+async function receipts(signal: AbortSignal) {
+  const list = new Map<string, TelegramReceipt>();
+  for (let page = 1; page <= 5; page++) {
+    const data = await request(
+      '/api/v1/polymarket/telegram-receipts?page=' + page,
+      telegramReceiptPageSchema,
+      { signal },
+    );
+    for (const r of data.items) list.set(r.key, r);
+    if (!data.more) break;
+  }
+  return [...list.values()];
+}
+async function profiles(signal: AbortSignal) {
+  const out = new Map<string, RecommendationItem>();
+  for (let page = 1; ; page++) {
+    const result = await request(
+      '/api/v1/polymarket/recommendations?view=following&minPositions=0&limit=100&days=30&page=' +
+        page,
+      recommendationListSchema,
+      { signal },
+    );
+    for (const row of result.items) out.set(row.wallet.toLowerCase(), row);
+    if (page * 100 >= result.total || !result.items.length) break;
+  }
+  return out;
+}
+export function useCentralData(owner: string, workspace: Workspace, tab: string, pm: boolean) {
+  const ledger = useQuery({
+    queryKey: ['product', 'polymarket-real-entries'],
+    queryFn: ({ signal }) =>
+      request('/api/v1/polymarket/paper-state', polymarketPaperStateSchema, { signal }),
+    refetchInterval: 15000,
+    retry: 1,
+  });
+  const state = ledger.data?.state;
+  const scope = walletWindow(state);
+  const bets = useQuery({
+    queryKey: ['product', 'central', 'bets', owner, workspace.version],
+    queryFn: ({ signal }) => readBets(signal),
+    enabled: !pm,
+    staleTime: 30000,
+    refetchInterval: 60000,
+    retry: 1,
+  });
+  const delivery = useQuery({
+    queryKey: ['product', 'central', 'receipts', owner, scope.wallet, scope.from],
+    queryFn: ({ signal }) => receipts(signal),
+    enabled: pm && !scope.blocked && ['avisos', 'conciliacao', 'relatorio'].includes(tab),
+    staleTime: 20000,
+    refetchInterval: 60000,
+    retry: 1,
+  });
+  const portfolio = useQuery({
+    queryKey: ['product', 'central', 'marks', owner, scope.wallet, scope.from],
+    queryFn: ({ signal }) => readMarks(scope.wallet!, signal),
+    enabled:
+      pm &&
+      !!scope.wallet &&
+      ['acompanhar', 'conciliacao', 'exposicao', 'painel', 'banca'].includes(tab),
+    staleTime: 30000,
+    refetchInterval: 60000,
+    retry: 1,
+  });
+  const ranking = useQuery({
+    queryKey: ['product', 'central', 'profiles', owner],
+    queryFn: ({ signal }) => profiles(signal),
+    enabled: pm && tab === 'ranking',
+    staleTime: 120000,
+    retry: 1,
+  });
+  const orders = new Set(positions(state).map((r) => r.orderId));
+  const messages =
+    !pm || scope.blocked
+      ? undefined
+      : delivery.data?.filter(
+          (x) =>
+            Date.parse(x.createdAt) >= scope.from &&
+            (!x.orderId || orders.has(x.orderId)) &&
+            x.kind !== 'test',
+        );
+  return { ledger, state, scope, bets, portfolio, ranking, delivery, messages };
+}
+export type CentralData = ReturnType<typeof useCentralData>;
