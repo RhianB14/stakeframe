@@ -248,3 +248,108 @@ test('STK-UX-01 estado de erro na visao geral', async ({ page }, info) => {
   await expect(page.getByRole('alert').first()).toBeVisible();
   await page.screenshot({ path: info.outputPath('11-overview-error.png'), fullPage: true });
 });
+
+test('Central web · dados separados, personalização e retorno à interface clássica', async ({
+  page,
+}, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.route('**/api/**', (route) => route.fulfill({ status: 404, json: {} }));
+  await boot(
+    page,
+    richBets().map((b) => ({ ...b, channel: 'telegram' })),
+  );
+  let central: Record<string, unknown> = {};
+  await page.route('**/api/v1/account/web-settings', (route) =>
+    route.fulfill({ json: { settings: null, central } }),
+  );
+  await page.route('**/api/v1/account/central', (route) => {
+    central = { ...central, ...route.request().postDataJSON() };
+    return route.fulfill({ json: { settings: null, central } });
+  });
+  const now = Date.now();
+  const entry = {
+    id: 'entry',
+    market: 'Atlético × Central',
+    side: 'Central',
+    token: '12',
+    wallet: '0x' + 'a'.repeat(40),
+    trader: 'Aurora',
+    at: now,
+    odd: 2,
+    stake: 5,
+    shares: 10,
+    entryFees: 0,
+    timing: { startsAt: new Date(now).toISOString(), phase: 'pregame' },
+  };
+  await page.route('**/api/v1/polymarket/paper-state', (route) =>
+    route.fulfill({
+      json: {
+        revision: 1,
+        state: {
+          settings: {},
+          startedAt: null,
+          entries: [],
+          bankroll: { initial: 150, movements: [] },
+          real: {
+            requestedAt: null,
+            balances: { portfolio: 152.5, available: 147, positionsValue: 5.5, checkedAt: now },
+            entries: [
+              { ...entry, orderId: 'one' },
+              { ...entry, orderId: 'two', pnl: 2, settledAt: now },
+            ],
+          },
+        },
+      },
+    }),
+  );
+  await page.goto('/#overview');
+  await page.getByRole('button', { name: 'Nova interface' }).click();
+  const main = page.locator('.sf-central');
+  await expect(main.getByRole('heading', { name: 'Patrimônio', exact: true })).toBeVisible();
+  await expect(main.getByText(/152,50/).first()).toBeVisible();
+  await page.screenshot({ path: info.outputPath('painel.png') });
+  const noOverflow = async () =>
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1),
+    ).toBe(true);
+  await noOverflow();
+  for (const [link, marker] of [
+    ['Banca', 'Patrimônio total'],
+    ['Bot', 'Execução real'],
+    ['Acompanhar', '1 posição · 1 entrada aberta'],
+    ['Análises', 'Comparar períodos'],
+    ['Painel', 'Patrimônio'],
+  ] as const) {
+    await page.locator('.sf-head').getByRole('link', { name: link, exact: true }).click();
+    await expect(main.getByRole('heading', { name: marker, exact: true })).toBeVisible();
+    await noOverflow();
+  }
+  await main.getByRole('button', { name: 'Outras casas' }).click();
+  await expect(main.getByText('Contas em reais')).toBeVisible();
+  await page.locator('.sf-head').getByRole('link', { name: 'Apostas', exact: true }).click();
+  await expect(main.getByRole('heading', { name: 'Histórico' })).toBeVisible();
+  await expect(main.getByText(/Telegram · Bilhetes/).first()).toBeVisible();
+  await page.screenshot({ path: info.outputPath('apostas.png') });
+  await noOverflow();
+  await main
+    .getByRole('button', { name: /Arquivar / })
+    .first()
+    .click();
+  await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
+  await main.getByLabel('Situação').selectOption('archived');
+  await expect(main.getByRole('button', { name: /Restaurar / })).toHaveCount(1);
+  await main.getByRole('button', { name: /Restaurar / }).click();
+  await page.getByRole('button', { name: 'Confirmar', exact: true }).click();
+  await expect(main.getByText('Nenhuma entrada neste filtro.')).toBeVisible();
+  await main.getByRole('link', { name: 'Personalizar' }).click();
+  await main.getByLabel('Tabelas compactas').check();
+  await main.getByRole('button', { name: 'Salvar na conta' }).click();
+  await expect(page.locator('.sf-dense')).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.sf-dense')).toBeVisible();
+  await page.getByRole('button', { name: 'Mais opções' }).click();
+  await page.getByRole('button', { name: 'Voltar à interface clássica' }).click();
+  await expect(page.getByRole('button', { name: 'Nova interface' })).toBeVisible();
+  expect(errors).toEqual([]);
+});

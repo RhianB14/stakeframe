@@ -577,6 +577,39 @@ describe('onboarding with PostgreSQL', () => {
     } as const;
     await onboardingService.webSettings(owner.userId, { ...settings, selectedBooks: [] });
     expect(await onboardingService.webSettings(owner.userId)).toEqual({ settings });
+    await onboardingService.webSettings(owner.userId, undefined, {
+      enabled: true,
+      columns: ['event', 'net'],
+    });
+    await onboardingService.webSettings(owner.userId, undefined, { dense: true });
+    await onboardingService.webSettings(owner.userId, { ...settings, selectedBooks: [] });
+    expect(await onboardingService.webSettings(owner.userId)).toEqual({
+      settings,
+      central: { enabled: true, dense: true, columns: ['event', 'net'] },
+    });
+    const patch = (payload: Record<string, unknown>, origin = config.origin) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/account/central',
+        remoteAddress: nextIp(),
+        headers: { cookie: owner.cookie, origin },
+        payload,
+      });
+    expect((await patch({ columns: ['stake'] })).statusCode).toBe(400);
+    expect((await patch({ changes: [] })).statusCode).toBe(400);
+    expect((await patch({ enabled: false }, 'https://outra-origem.example')).statusCode).toBe(403);
+    expect((await patch({ filtersBRL: { house: 'Casa A' } })).statusCode).toBe(200);
+    const result = await patch({ filtersUSD: { status: 'open' } });
+    expect(result.statusCode, result.body).toBe(200);
+    expect(result.json()).toMatchObject({
+      settings,
+      central: {
+        enabled: true,
+        dense: true,
+        filtersUSD: { status: 'open' },
+        filtersBRL: { house: 'Casa A' },
+      },
+    });
     expect(await onboardingService.webSettings(other.userId)).toEqual({ settings: null });
   });
 
