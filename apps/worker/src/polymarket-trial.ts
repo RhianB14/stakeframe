@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import { type Database, readPolymarketProfile } from '@stakeframe/db';
@@ -26,6 +27,9 @@ type Rules = {
 };
 type Participant = { wallet: string; userName: string; groups: string[] };
 type Trade = {
+  transaction_hash?: string;
+  size?: number | string;
+  id?: string;
   proxy_wallet: string;
   token_id: string;
   timestamp: number;
@@ -45,6 +49,8 @@ export type PickRow = {
   category: string;
   slug: string;
   signal: number;
+  signalId?: string;
+  waitReason?: string;
   price: number;
   fee?: PaperFee;
   entryFee?: number;
@@ -61,9 +67,21 @@ export type PickRow = {
   settled?: number;
   reason?: string;
   start?: string;
+  exitQuote?: { at: number; proceeds: number; price: number };
 };
 type Book = ReturnType<typeof polymarketPaperBooksSchema.parse>[number];
+// Indicative full exit only. Never reuse a bid that funded a partial sale.
+function markTrial(p: PickRow, book: Book | undefined, at: number) {
+  delete p.exitQuote;
+  if (!book?.bids || !p.at || !p.fee || !p.stake || !p.odd || p.settled || p.filled) return;
+  const shares = p.stake * p.odd;
+  const quote = paperBookExit(book.bids, shares, Number(book.min_order_size), 0, p.fee);
+  if (quote && quote.filled + 1e-9 >= shares)
+    p.exitQuote = { at, proceeds: quote.proceeds, price: quote.proceeds / shares };
+}
 const waits = 900000;
+const queueLimit = 250;
+const liquidityReason = 'Liquidez insuficiente dentro da odd permitida.';
 const id = (p: PickRow) => p.wallet + ':' + p.token;
 const epoch = (time: number) => Math.floor(time / 1000);
 export function classifyTrial(slug: string, title: string) {
@@ -98,15 +116,26 @@ export function tryEntry(
     r.maxOddDrop > 0 ? 1 / p.price - r.maxOddDrop : 0,
     fee,
   );
-  if (!fill.odd) return;
+  if (!fill.odd) {
+    p.waitReason = fill.reason ?? 'Sem execução no livro';
+    return;
+  }
   const fees = fill.fees ?? 0,
     cost = r.stake + fees;
   if (
     cost > account.cash + 1e-9 ||
     (r.maxOpen > 0 && account.open >= r.maxOpen) ||
     (r.maxExposure > 0 && account.exposure + cost > r.maxExposure + 1e-9)
-  )
+  ) {
+    p.waitReason =
+      cost > account.cash + 1e-9
+        ? 'Saldo virtual insuficiente'
+        : r.maxOpen > 0 && account.open >= r.maxOpen
+          ? 'Limite de posições'
+          : 'Limite de exposição';
     return;
+  }
+  delete p.waitReason;
   account.cash -= cost;
   account.open++;
   account.exposure += cost;
@@ -343,6 +372,19 @@ export async function trialTick(
         [uid],
       )
     ).rows[0]!.roster;
+    // A previous worker may have accepted entries after the schema migration
+    // and before this version started. Reconcile that deployment window once.
+    await db.pool.query(
+      `insert into integration.polymarket_trial_signal as s(user_id,wallet,token,signal_at,signal_id,stage,detail)
+       select user_id,wallet,token,(data->>'signal')::bigint,data->>'signal','entered',
+         jsonb_build_object('market',data->>'market','side',data->>'side','price',data->'price',
+           'category',data->>'category','at',data->'at','odd',data->'odd','legacy',true)
+       from integration.polymarket_trial_pick
+       where user_id=$1 and stage<>'queue' and data->>'signal' is not null and not (data?'signalId')
+       on conflict(user_id,wallet,token,signal_id) do update set stage='entered',detail=excluded.detail
+       where s.stage='queued'`,
+      [uid],
+    );
     cache.roster = new Map(roster.map((t) => [t.wallet.toLowerCase(), t]));
     cache.version = created.getTime();
   }
@@ -364,6 +406,43 @@ export async function trialTick(
   const feed = await collect(roster, from, now, signal);
   const picks = new Map<string, PickRow>(),
     sales = new Map<string, number>();
+  const observations = new Map<
+    string,
+    {
+      wallet: string;
+      token: string;
+      signal: number;
+      id: string;
+      stage: string;
+      detail: Record<string, unknown>;
+    }
+  >();
+  function observe(
+    p: PickRow,
+    stage: 'repeat' | 'queued' | 'skipped' | 'entered',
+    reason?: string,
+  ) {
+    const key = p.signalId ?? String(p.signal);
+    const idKey = id(p) + ':' + key;
+    if (stage === 'repeat' && observations.has(idKey)) return;
+    observations.set(idKey, {
+      wallet: p.wallet,
+      token: p.token,
+      signal: p.signal,
+      id: key,
+      stage,
+      detail: {
+        market: p.market,
+        category: p.category,
+        side: p.side,
+        price: p.price,
+        at: p.at,
+        odd: p.odd,
+        reason,
+      },
+    });
+  }
+  const buys: PickRow[] = [];
   for (const t of feed.rows) {
     const wallet = t.proxy_wallet.toLowerCase(),
       token = t.token_id;
@@ -373,7 +452,6 @@ export async function trialTick(
       continue;
     }
     if (
-      picks.has(key) ||
       t.timestamp * 1000 < started ||
       1 / t.price > rules.maxOdd + 1e-9 ||
       1 / t.price < rules.minOdd - 1e-9
@@ -381,7 +459,7 @@ export async function trialTick(
       continue;
     const slug = t.event_slug ?? '',
       market = t.title ?? slug;
-    picks.set(key, {
+    const candidate: PickRow = {
       wallet,
       token,
       market,
@@ -391,7 +469,30 @@ export async function trialTick(
       category: classifyTrial(slug, market),
       signal: t.timestamp * 1000,
       price: t.price,
-    });
+      signalId: createHash('sha256')
+        .update(JSON.stringify([t.timestamp, t.price, t.size, t.id, t.transaction_hash]))
+        .digest('hex'),
+    };
+    buys.push(candidate);
+  }
+  // Overlapping feed windows are deliberate. A rejected trade must never
+  // become a fresh opportunity if balances or quotes change in the meantime.
+  if (buys.length) {
+    const known = await db.pool.query<{ wallet: string; token: string; signal_id: string }>(
+      `select s.wallet,s.token,s.signal_id from integration.polymarket_trial_signal s
+       join unnest($2::text[],$3::text[],$4::text[]) b(w,t,k)
+         on s.wallet=b.w and s.token=b.t and s.signal_id=b.k where s.user_id=$1`,
+      [uid, buys.map((p) => p.wallet), buys.map((p) => p.token), buys.map((p) => p.signalId)],
+    );
+    const seenSignals = new Set(
+      known.rows.map((s) => s.wallet + ':' + s.token + ':' + s.signal_id),
+    );
+    for (const candidate of buys) {
+      const key = id(candidate);
+      if (seenSignals.has(key + ':' + candidate.signalId)) continue;
+      observe(candidate, 'repeat', 'Seleção já acompanhada nesta carteira');
+      if (!picks.has(key)) picks.set(key, candidate);
+    }
   }
   const keys = [...new Set([...picks.keys(), ...sales.keys()])];
   const existing = (
@@ -404,7 +505,14 @@ export async function trialTick(
       [uid, keys],
     )
   ).rows;
+  const waiting = new Set<string>();
   for (const row of existing) {
+    if (row.stage === 'queue') waiting.add(id(row.data));
+    if (!row.data.signalId) {
+      const candidate = picks.get(id(row.data));
+      if (candidate?.signal === row.data.signal && candidate.signalId)
+        observations.delete(id(candidate) + ':' + candidate.signalId);
+    }
     if (row.stage === 'closed') picks.delete(id(row.data));
     else picks.set(id(row.data), row.data);
   }
@@ -412,11 +520,39 @@ export async function trialTick(
   for (const [key, p] of picks) {
     const sell = sales.get(key);
     if (!p.at && (now - p.signal >= waits || (sell && sell >= p.signal) || p.signal < started)) {
+      observe(
+        p,
+        'skipped',
+        sell && sell >= p.signal
+          ? 'Tipster vendeu antes da entrada'
+          : 'Prazo encerrado · ' + (p.waitReason ?? 'sem execução'),
+      );
       expired.push(key);
       picks.delete(key);
       continue;
     }
     if (p.at && sell && sell >= p.at - 999) p.lastSell = sell;
+  }
+  const queuedCount = new Map<string, number>();
+  const walletQueue = await db.pool.query<{ wallet: string; n: number }>(
+    `select wallet,count(*)::int n from integration.polymarket_trial_pick
+    where user_id=$1 and stage='queue' and not (wallet||':'||token=any($2::text[])) group by wallet`,
+    [uid, expired],
+  );
+  for (const row of walletQueue.rows) queuedCount.set(row.wallet, row.n);
+  function decline(p: PickRow, reason: string) {
+    observe(p, 'skipped', reason);
+    const key = id(p);
+    if (waiting.has(key)) {
+      expired.push(key);
+      queuedCount.set(p.wallet, (queuedCount.get(p.wallet) ?? 1) - 1);
+    }
+    picks.delete(key);
+  }
+  function unavailable(p: PickRow, reason: string) {
+    if (!waiting.has(id(p))) return decline(p, reason);
+    p.waitReason = reason;
+    observe(p, 'queued', reason);
   }
   const wallets = [...new Set([...picks.values()].filter((p) => !p.at).map((p) => p.wallet))];
   const balances = new Map<string, Account>();
@@ -450,23 +586,50 @@ export async function trialTick(
   for (const p of [...picks.values()].sort((a, b) => a.signal - b.signal)) {
     const m = markets.get(p.token),
       book = books.get(p.token);
-    if (!m) continue;
+    if (m?.start) p.start = m.start;
+    if (!p.at && at - p.signal >= waits) {
+      decline(p, 'Prazo encerrado · ' + (p.waitReason ?? 'sem execução'));
+      continue;
+    }
+    if (!m) {
+      delete p.exitQuote;
+      if (!p.at) unavailable(p, 'Dados do mercado indisponíveis');
+      continue;
+    }
     if (p.at) {
       if (m.payout !== undefined) closeTrial(p, at, m.payout);
       else if (!m.closed && book && (p.exit || rules.autoSell999 === 1))
         closeTrial(p, at, undefined, book, p.exit ? rules.minExitPrice : 0.999);
+      markTrial(p, m.closed ? undefined : book, at);
       continue;
     }
-    if (m.closed || at - p.signal >= waits) {
-      expired.push(id(p));
-      picks.delete(id(p));
+    if (m.closed) {
+      decline(p, 'Mercado encerrado');
       continue;
     }
-    if (!book || !m.fee) continue;
+    if (!book || !m.fee) {
+      unavailable(p, !book ? 'Livro de ofertas indisponível' : 'Taxa não confirmada');
+      continue;
+    }
     const a = balances.get(p.wallet) ?? { cash: rules.paperCapital, exposure: 0, open: 0 };
     balances.set(p.wallet, a);
-    if (m.start) p.start = m.start;
     tryEntry(p, rules, a, book, m.fee, at);
+    const inQueue = waiting.has(id(p)),
+      n = queuedCount.get(p.wallet) ?? 0;
+    if (p.at) {
+      if (inQueue) queuedCount.set(p.wallet, n - 1);
+      markTrial(p, book, at);
+      observe(p, 'entered');
+    } else if (p.waitReason === liquidityReason && (inQueue || n < queueLimit)) {
+      if (!inQueue) queuedCount.set(p.wallet, n + 1);
+      observe(p, 'queued', p.waitReason);
+    } else
+      decline(
+        p,
+        p.waitReason === liquidityReason
+          ? 'Fila de liquidez cheia'
+          : (p.waitReason ?? 'Fora das regras de entrada'),
+      );
   }
   if (signal.aborted) return;
   const client = await db.pool.connect();
@@ -497,6 +660,19 @@ export async function trialTick(
   on conflict(user_id,wallet,token)do update set data=excluded.data,stage=excluded.stage,opened_at=excluded.opened_at,settled_at=excluded.settled_at,checked_at=now()
   where integration.polymarket_trial_pick.stage<>'closed'`,
         [uid, JSON.stringify([...picks.values()])],
+      );
+    // A replay of the feed must never downgrade an entered or expired signal.
+    if (observations.size)
+      await client.query(
+        `insert into integration.polymarket_trial_signal as previous
+         (user_id,wallet,token,signal_at,signal_id,stage,detail)
+       select $1,x.wallet,x.token,x.signal,x.id,x.stage,x.detail
+       from jsonb_to_recordset($2::jsonb)x(wallet text,token text,signal bigint,id text,stage text,detail jsonb)
+       on conflict(user_id,wallet,token,signal_id)do update set
+         stage=excluded.stage,detail=excluded.detail
+       where previous.stage='queued' and excluded.stage<>'repeat' and
+         (previous.stage,previous.detail) is distinct from (excluded.stage,excluded.detail)`,
+        [uid, JSON.stringify([...observations.values()])],
       );
     const gap = !feed.complete || (seen > 0 && seen < epoch(now) - 900);
     await client.query(

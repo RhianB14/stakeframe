@@ -1,0 +1,237 @@
+import { TRIAL_PAGE_SIZE, type TrialQuery, type TrialReport } from '@stakeframe/shared';
+import type { PoolClient } from 'pg';
+
+type Bucket = NonNullable<TrialReport['categories']>[number];
+type Summary = TrialReport['results'][number];
+
+function empty() {
+  return {
+    net: 0,
+    cost: 0,
+    fees: 0,
+    open: 0,
+    closed: 0,
+    wins: 0,
+    losses: 0,
+    invested: 0,
+    exposure: 0,
+    queued: 0,
+    oddsSum: 0,
+    btc: 0,
+    last: null,
+  };
+}
+function add(target: Summary | Bucket, row: Bucket) {
+  for (const field of [
+    'net',
+    'cost',
+    'fees',
+    'open',
+    'closed',
+    'wins',
+    'losses',
+    'invested',
+    'exposure',
+    'queued',
+    'oddsSum',
+    'btc',
+  ] as const)
+    target[field] = (target[field] ?? 0) + (row[field] ?? 0);
+  target.last = Math.max(target.last ?? 0, row.last ?? 0) || null;
+}
+
+// All reads share one tenant-scoped, repeatable-read snapshot. Only aggregate
+// data and one page of entries ever leave Postgres, even for long trials.
+export async function readTrialReport(
+  client: PoolClient,
+  userId: string,
+  org: string,
+  query: TrialQuery,
+): Promise<TrialReport> {
+  const wallet = query.wallet?.toLowerCase() ?? null;
+  const category = query.category ?? null;
+  const none = { seen: null, gaps: 0, queued: 0, total: 0, results: [], latest: [] };
+  const {
+    rows: [session],
+  } = await client.query<{
+    heartbeat: Date | null;
+    created_at: Date;
+    missed_windows: number;
+    capital: number;
+    roster: { wallet: string; userName?: string; groups?: string[] }[];
+  }>(
+    `select t.heartbeat,t.created_at,t.missed_windows,t.roster,
+       (c.polymarket_paper_state#>>'{state,settings,paperCapital}')::float8 capital
+     from integration.polymarket_trial t join core.onboarding_state c using(user_id)
+     where t.user_id=$1 and c.organization_id=$2`,
+    [userId, org],
+  );
+  if (!session) return none;
+  const members = session.roster
+    .filter((m) => !wallet || m.wallet === wallet)
+    .map((m) => ({ wallet: m.wallet, name: m.userName || m.wallet, groups: m.groups ?? [] }));
+  if (wallet && !members.length) return none;
+  const { rows } = await client.query<
+    Bucket & { wallet: string; name: string; delta: number; priced: number; proceeds: number }
+  >(
+    `select wallet, data->>'category' category, max(data->>'name') name,
+       coalesce(sum((data->>'pnl')::numeric),0)::float8 net,
+       count(*) filter(where stage='open' and (data#>>'{exitQuote,at}')::bigint>extract(epoch from now())*1000-300000)::int priced,
+       coalesce(sum((data#>>'{exitQuote,proceeds}')::numeric)filter(where stage='open' and (data#>>'{exitQuote,at}')::bigint>extract(epoch from now())*1000-300000),0)::float8 proceeds,
+       coalesce(sum((data->>'stake')::numeric+(data->>'entryFee')::numeric) filter(where stage='closed'),0)::float8 cost,
+       coalesce(sum((data->>'stake')::numeric+(data->>'entryFee')::numeric) filter(where stage='open'),0)::float8 exposure,
+       coalesce(sum((data->>'stake')::numeric),0)::float8 invested,
+       coalesce(sum((data->>'fees')::numeric),0)::float8 fees,
+       coalesce(sum((data->>'odd')::numeric),0)::float8 as "oddsSum",
+       coalesce(sum(coalesce((data->>'received')::numeric,0)-(data->>'stake')::numeric-(data->>'fees')::numeric),0)::float8 delta,
+       count(*)filter(where stage='open')::int open,count(*)filter(where stage='closed')::int closed,
+       count(*)filter(where stage='queue')::int queued,
+       count(*)filter(where (data->>'pnl')::numeric>0)::int wins,
+       count(*)filter(where (data->>'pnl')::numeric<0)::int losses,
+       count(*)filter(where stage<>'queue' and data->>'category'='Bitcoin · 5 min')::int btc,
+       max((data->>'at')::bigint)::float8 last
+     from integration.polymarket_trial_pick where user_id=$1 and ($2::text is null or wallet=$2)
+     group by wallet,data->>'category' order by wallet,category`,
+    [userId, wallet],
+  );
+  const results = new Map<string, Summary>();
+  const categories = new Map<string, Bucket>();
+  let queued = 0,
+    priced = 0,
+    proceeds = 0,
+    open = 0;
+  for (const row of rows) {
+    priced += row.priced;
+    proceeds += row.proceeds;
+    open += row.open;
+    const bucket = categories.get(row.category) ?? { ...empty(), category: row.category };
+    add(bucket, row);
+    categories.set(row.category, bucket);
+    const r = results.get(row.wallet) ?? {
+      ...empty(),
+      name: row.name,
+      wallet: row.wallet,
+      cash: session.capital,
+    };
+    // A category never receives a new bankroll. Cash always includes every
+    // category and any partial proceeds for this wallet.
+    r.cash += row.delta;
+    if (!category || row.category === category) {
+      add(r, row);
+      queued += row.queued ?? 0;
+    }
+    results.set(row.wallet, r);
+  }
+  const filter = `user_id=$1 and ($2::text is null or wallet=$2) and ($3::text is null or data->>'category'=$3)`;
+  const elapsed = Date.now() - session.created_at.getTime();
+  const curve = await client.query<{ at: number; net: number; closed: number }>(
+    `
+    select (extract(epoch from max(settled_at))*1000)::float8 as at,
+      sum((data->>'pnl')::numeric)::float8 as net,count(*)::int closed
+    from integration.polymarket_trial_pick where ${filter} and stage='closed' group by date_bin($4::interval,settled_at,timestamptz '2000-01-01 00:00:00-03') order by 1`,
+    [
+      userId,
+      wallet,
+      category,
+      elapsed <= 6 * 3600000 ? '5 minutes' : elapsed <= 72 * 3600000 ? '1 hour' : '1 day',
+    ],
+  );
+  const stage = query.stage ?? null;
+  const offset = ((query.page ?? 1) - 1) * TRIAL_PAGE_SIZE;
+  const dateExpr = `to_char(coalesce((data->>'start')::timestamptz,opened_at) at time zone 'America/Sao_Paulo','YYYY-MM-DD')`;
+  const calendar = query.calendar
+    ? await client.query(
+        `select ${dateExpr} as day,count(*)::int entries,
+    count(*)filter(where stage='closed')::int closed,coalesce(sum((data->>'pnl')::numeric),0)::float8 net,
+    sum((data->>'fees')::numeric)::float8 fees,count(*)filter(where data->>'start' is null)::int fallback
+    from integration.polymarket_trial_pick where ${filter} and stage<>'queue' group by 1 order by 1`,
+        [userId, wallet, category],
+      )
+    : null;
+  const showSignals =
+    stage === 'signals' || stage === 'skipped' || stage === 'repeat' || stage === 'entered';
+  const signalWhere = `user_id=$1 and ($2::text is null or wallet=$2) and ($3::text is null or detail->>'category'=$3)`;
+  const signalCategories =
+    wallet || showSignals
+      ? await client.query(
+          `select distinct detail->>'category' category from integration.polymarket_trial_signal where user_id=$1 and ($2::text is null or wallet=$2) and detail->>'category' is not null`,
+          [userId, wallet],
+        )
+      : null;
+  const decisions =
+    wallet || showSignals
+      ? await client.query(
+          `select count(*)filter(where stage='entered')::int entered,
+    count(*)filter(where stage='queued')::int queued,count(*)filter(where stage='skipped')::int skipped,
+    count(*)filter(where stage='repeat')::int repeat from integration.polymarket_trial_signal where ${signalWhere}`,
+          [userId, wallet, category],
+        )
+      : null;
+  const signals = showSignals
+    ? await client.query(
+        `select count(*)over()::int matched,wallet,token,signal_at::float8 signal,signal_id id,stage,detail
+    from integration.polymarket_trial_signal where ${signalWhere} and ($4::text='signals' or stage=$4)
+    and ($7::text is null or strpos(lower(concat_ws(' ',detail->>'market',detail->>'side',detail->>'category',detail->>'reason',wallet)),lower($7))>0)
+    order by signal_at desc,wallet,token,signal_id limit $5 offset $6`,
+        [userId, wallet, category, stage, TRIAL_PAGE_SIZE, offset, query.search ?? null],
+      )
+    : null;
+  const entries = showSignals
+    ? { rows: [] }
+    : await client.query(
+        `select data,count(*)over()::int matched from integration.polymarket_trial_pick
+    where ${filter} and (case when $4::text is null then stage<>'queue' else stage=$4 end)
+    and ($7::text is null or ${dateExpr}=$7)
+    and ($8::text is null or strpos(lower(concat_ws(' ',data->>'market',data->>'side',data->>'category',data->>'name',wallet)),lower($8))>0)
+    order by opened_at desc,(data->>'signal')::bigint desc,wallet,token limit $5 offset $6`,
+        [
+          userId,
+          wallet,
+          category,
+          stage,
+          TRIAL_PAGE_SIZE,
+          offset,
+          query.day ?? null,
+          query.search ?? null,
+        ],
+      );
+  return {
+    seen: session.heartbeat?.toISOString() ?? null,
+    started: session.created_at.toISOString(),
+    gaps: session.missed_windows,
+    total: session.roster.length,
+    queued,
+    members,
+    curve: curve.rows,
+    matched: showSignals ? (signals?.rows[0]?.matched ?? 0) : (entries.rows[0]?.matched ?? 0),
+    signalCategories: signalCategories?.rows.map((r) => r.category),
+    bank: {
+      open,
+      priced,
+      proceeds,
+      free:
+        session.capital * members.length +
+        [...results.values()].reduce((sum, r) => sum + r.cash - session.capital, 0),
+      min: [...results.values()].reduce(
+        (min, r) => Math.min(min, r.cash),
+        results.size < members.length ? session.capital : Number.MAX_VALUE,
+      ),
+    },
+    days: calendar?.rows,
+    decisions: decisions?.rows[0],
+    signals: signals?.rows.map(({ detail, ...row }) => ({ ...detail, ...row })),
+    categories: [...categories.values()].sort(
+      (a, b) => b.open + b.closed - a.open - a.closed || a.category.localeCompare(b.category),
+    ),
+    results: [...results.values()]
+      .filter((r) => wallet || r.open + r.closed > 0)
+      .sort(
+        (a, b) =>
+          Number(b.closed > 0) - Number(a.closed > 0) ||
+          b.net - a.net ||
+          a.wallet.localeCompare(b.wallet),
+      ),
+    latest: stage === 'queue' ? [] : entries.rows.map((r) => r.data),
+    pending: stage === 'queue' ? entries.rows.map((r) => r.data) : [],
+  };
+}

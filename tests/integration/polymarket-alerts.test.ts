@@ -315,6 +315,9 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     };
     const signal = new AbortController().signal;
     let closed = false;
+    let asset = '123',
+      size = '100',
+      minimum = '1';
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const url = String(input);
       if (url.startsWith('https://data-api.polymarket.com/v2/trades?'))
@@ -322,7 +325,7 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
           pagination: { next_cursor: null },
           data: roster.map((p) => ({
             proxy_wallet: p.wallet,
-            token_id: '123',
+            token_id: asset,
             timestamp: Math.floor(start / 1000) + 1,
             title: 'BTC',
             event_slug: 'btc-updown-5m-123',
@@ -335,7 +338,7 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
         return Response.json([
           {
             closed,
-            clobTokenIds: '["123","456"]',
+            clobTokenIds: JSON.stringify([asset, '456']),
             feeSchedule: { rate: 0.04, exponent: 1 },
             resolutionStatus: closed ? 'resolved' : 'proposed',
             outcomePrices: '["0","1"]',
@@ -343,7 +346,12 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
         ]);
       if (url === 'https://clob.polymarket.com/books')
         return Response.json([
-          { asset_id: '123', min_order_size: '1', asks: [{ size: '100', price: '0.5' }], bids: [] },
+          {
+            asset_id: asset,
+            min_order_size: minimum,
+            asks: [{ size, price: '0.5' }],
+            bids: [{ size: '12', price: '0.5' }],
+          },
         ]);
       throw Error('UNEXPECTED_REQUEST');
     });
@@ -351,6 +359,8 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       await trialTick(database, config, signal);
       const first = await service.trialReport(account);
       expect(first.results).toHaveLength(2);
+      expect(first.bank).toMatchObject({ priced: 2, open: 2, proceeds: 9.8 });
+      expect(first.latest[0]?.exitQuote?.proceeds).toBeCloseTo(4.9);
       expect(first.results[0]).toMatchObject({
         cash: 994.9,
         open: 1,
@@ -385,6 +395,92 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       );
       expect(queued.rows.map((r) => r.event_kind)).toEqual(['daily', 'entry', 'hourly']);
       expect(queued.rows[0]?.message_text).toContain('10,20');
+      const wallet = roster[0]!.wallet;
+      const scope = { wallet, category: 'Bitcoin · 5 min' };
+      const audit = await service.trialReport(account, { ...scope, stage: 'signals' });
+      expect(audit.decisions).toEqual({ entered: 1, queued: 0, repeat: 0, skipped: 0 });
+      expect(audit.signals).toHaveLength(1);
+      expect(audit.signals?.[0]).toMatchObject({ wallet, stage: 'entered', odd: 2 });
+      expect(audit.results).toMatchObject([{ wallet, net: -5.1, cash: 994.9 }]);
+      expect(
+        (await service.trialReport(otherContext, { ...scope, stage: 'signals' })).signals ?? [],
+      ).toEqual([]);
+      expect((await service.trialReport(account, { wallet, category: 'Futebol' })).latest).toEqual(
+        [],
+      );
+      // An expired queue item must survive in the audit, even with no picks in its category.
+      const lost = {
+        wallet,
+        token: '555',
+        name: 'Tester 1',
+        category: 'Tênis',
+        market: 'Teste',
+        side: 'Y',
+        price: 0.5,
+        signal: Date.now() - 901000,
+        waitReason: 'Sem oferta',
+      };
+      await database.pool.query(
+        "insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage)values($1,$2,'555',$3,'queue')",
+        [uid, wallet, JSON.stringify(lost)],
+      );
+      await trialTick(database, config, signal);
+      const skipped = await service.trialReport(account, {
+        wallet,
+        stage: 'skipped',
+        search: 'oferta',
+      });
+      expect(skipped.signals).toMatchObject([
+        { wallet, token: '555', reason: 'Prazo encerrado · Sem oferta' },
+      ]);
+      expect(skipped.signalCategories).toContain('Tênis');
+      expect(skipped.queued).toBe(0);
+      await database.pool.query(
+        `insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage,opened_at)
+        select user_id,wallet,i::text,(data-'pnl'-'reason'-'settled'-'received')||jsonb_build_object('token',i::text,'category','Futebol','start','2026-12-14T02:00:00Z'),'open',opened_at
+        from integration.polymarket_trial_pick cross join generate_series(1000,1050)i where user_id=$1 and wallet=$2 and token='123'`,
+        [uid, wallet],
+      );
+      const next = await service.trialReport(account, {
+        wallet,
+        category: 'Futebol',
+        page: 2,
+        calendar: '1',
+        day: '2026-12-13',
+      });
+      expect(next.latest).toHaveLength(1);
+      expect(next.matched).toBe(51);
+      expect(next.days).toMatchObject([{ day: '2026-12-13', entries: 51, fallback: 0 }]);
+      expect(next.results[0]).toMatchObject({ open: 51, closed: 0, net: 0 });
+      expect(next.results[0]?.cash).toBeCloseTo(734.8);
+      const filtered = await service.trialReport(account, scope);
+      expect(filtered.results[0]?.cash).toBeCloseTo(734.8);
+      expect(filtered.results[0]?.net).toBeCloseTo(-5.1);
+      expect(
+        (await service.trialReport(account, { wallet: roster[1]!.wallet })).results[0]?.cash,
+      ).toBeCloseTo(994.9);
+      closed = false;
+      asset = '781';
+      minimum = '20';
+      await trialTick(database, config, signal);
+      expect(
+        (await service.trialReport(account, { ...scope, stage: 'skipped' })).signals,
+      ).toMatchObject([{ token: '781', reason: 'Quantidade abaixo do mínimo do mercado.' }]);
+      minimum = '1';
+      await trialTick(database, config, signal);
+      expect((await service.trialReport(account, scope)).results[0]?.open).toBe(0);
+      asset = '782';
+      size = '2';
+      await trialTick(database, config, signal);
+      const waiting = await service.trialReport(account, { ...scope, stage: 'queue' });
+      expect(waiting.pending).toMatchObject([
+        { token: '782', waitReason: 'Liquidez insuficiente dentro da odd permitida.' },
+      ]);
+      size = '100';
+      await trialTick(database, config, signal);
+      const filled = await service.trialReport(account, { ...scope, stage: 'signals' });
+      expect(filled.decisions).toEqual({ entered: 2, queued: 0, repeat: 0, skipped: 1 });
+      expect(filled.results[0]?.open).toBe(1);
       expect(fetchMock.mock.calls.every(([url]) => !/order\b/.test(String(url)))).toBe(true);
     } finally {
       fetchMock.mockRestore();

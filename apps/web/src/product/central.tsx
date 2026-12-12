@@ -192,7 +192,11 @@ export function CentralNav({
   signingOut,
   settingsReady,
   canCreate,
+  trial,
+  changeView,
 }: {
+  trial?: boolean;
+  changeView?: ((test: boolean) => void) | undefined;
   owner: string;
   name: string;
   prefs: CentralPreferences;
@@ -318,29 +322,55 @@ export function CentralNav({
               )}
             </div>
             <div className="sf-tools sf-user-actions">
-              <select
-                aria-label="Banca exibida"
-                value={currency}
-                disabled={!settingsReady}
-                onChange={(e) => save({ currency: e.target.value === 'BRL' ? 'BRL' : 'USD' })}
-              >
-                <option value="USD">Polymarket</option>
-                <option value="BRL">Outras casas</option>
-              </select>
-              <a
-                className="sf-balance"
-                href="#central/painel"
-                title={stale ? 'Leitura pendente ou desatualizada' : undefined}
-              >
-                Patrimônio<b>{amount(value)}</b>
-              </a>
-              <a
-                className="sf-balance"
-                href="#central/banca"
-                title={stale ? 'Leitura pendente ou desatualizada' : undefined}
-              >
-                Disponível<b>{amount(cash)}</b>
-              </a>
+              {changeView && (
+                <div
+                  className="tr-switch"
+                  role="group"
+                  aria-label="Dados exibidos"
+                  title="Muda a visualização sem alterar a execução do bot"
+                >
+                  <button type="button" aria-pressed={!trial} onClick={() => changeView(false)}>
+                    Real
+                  </button>
+                  <button type="button" aria-pressed={!!trial} onClick={() => changeView(true)}>
+                    Teste
+                  </button>
+                </div>
+              )}
+              {trial ? (
+                <a className="sf-balance" href="#central/banca">
+                  Por tipster
+                  <b>
+                    {prefs.hidden ? '••••' : format(state?.settings.paperCapital ?? null, 'USD')}
+                  </b>
+                </a>
+              ) : (
+                <>
+                  <select
+                    aria-label="Banca exibida"
+                    value={currency}
+                    disabled={!settingsReady}
+                    onChange={(e) => save({ currency: e.target.value === 'BRL' ? 'BRL' : 'USD' })}
+                  >
+                    <option value="USD">Polymarket</option>
+                    <option value="BRL">Outras casas</option>
+                  </select>
+                  <a
+                    className="sf-balance"
+                    href="#central/painel"
+                    title={stale ? 'Leitura pendente ou desatualizada' : undefined}
+                  >
+                    Patrimônio<b>{amount(value)}</b>
+                  </a>
+                  <a
+                    className="sf-balance"
+                    href="#central/banca"
+                    title={stale ? 'Leitura pendente ou desatualizada' : undefined}
+                  >
+                    Disponível<b>{amount(cash)}</b>
+                  </a>
+                </>
+              )}
               <a className="sf-primary" href="#central/bot">
                 Ver bot
               </a>

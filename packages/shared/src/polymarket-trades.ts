@@ -295,25 +295,97 @@ export const polymarketBotUptimeSchema = z.object({
   minutes: z.number().int().nonnegative().nullable(),
 });
 
+export const trialQuerySchema = z.strictObject({
+  wallet: z
+    .string()
+    .regex(/^0x[0-9a-f]{40}$/i)
+    .optional(),
+  category: z.string().trim().min(1).max(100).optional(),
+  stage: z.enum(['open', 'closed', 'queue', 'signals', 'skipped', 'repeat', 'entered']).optional(),
+  day: z.iso.date().optional(),
+  calendar: z.literal('1').optional(),
+  search: z.string().trim().min(1).max(120).optional(),
+  page: z.coerce.number().int().min(1).max(100000).optional(),
+});
+export type TrialQuery = z.infer<typeof trialQuerySchema>;
+const trialTotals = z.object({
+  net: z.number(),
+  cost: z.number(),
+  fees: z.number(),
+  open: z.number(),
+  closed: z.number(),
+  wins: z.number(),
+  losses: z.number().optional(),
+  invested: z.number().optional(),
+  exposure: z.number().optional(),
+  queued: z.number().optional(),
+  oddsSum: z.number().optional(),
+  btc: z.number(),
+  last: z.number().nullable().optional(),
+});
 export const trialReportSchema = z.object({
   seen: z.string().nullable(),
+  started: z.string().optional(),
   gaps: z.number(),
   queued: z.number(),
   total: z.number(),
+  members: z
+    .array(z.object({ wallet: z.string(), name: z.string(), groups: z.array(z.string()) }))
+    .optional(),
+  categories: z.array(trialTotals.extend({ category: z.string() })).optional(),
+  curve: z.array(z.object({ at: z.number(), net: z.number(), closed: z.number() })).optional(),
   results: z.array(
-    z.object({
+    trialTotals.extend({
       wallet: z.string(),
       name: z.string(),
-      net: z.number(),
-      cost: z.number(),
-      fees: z.number(),
       cash: z.number(),
-      open: z.number(),
-      closed: z.number(),
-      wins: z.number(),
-      btc: z.number(),
     }),
   ),
+  bank: z
+    .object({
+      free: z.number(),
+      min: z.number(),
+      priced: z.number().optional(),
+      open: z.number().optional(),
+      proceeds: z.number().optional(),
+    })
+    .optional(),
+  signalCategories: z.array(z.string()).optional(),
+  days: z
+    .array(
+      z.object({
+        day: z.string(),
+        entries: z.number(),
+        closed: z.number(),
+        net: z.number(),
+        fees: z.number(),
+        fallback: z.number(),
+      }),
+    )
+    .optional(),
+  matched: z.number().optional(),
+  decisions: z
+    .object({ entered: z.number(), skipped: z.number(), queued: z.number(), repeat: z.number() })
+    .optional(),
+  signals: z
+    .array(
+      z.object({
+        wallet: z.string(),
+        token: z.string(),
+        signal: z.number(),
+        id: z.string(),
+        market: z.string(),
+        side: z.string(),
+        category: z.string(),
+        price: z.number(),
+        stage: z.enum(['entered', 'queued', 'skipped', 'repeat']),
+        reason: z.string().nullish(),
+        at: z.number().nullish(),
+        odd: z.number().nullish(),
+        legacy: z.boolean().optional(),
+      }),
+    )
+    .optional(),
   latest: z.array(
     z.object({
       name: z.string(),
@@ -325,9 +397,38 @@ export const trialReportSchema = z.object({
       stake: z.number(),
       entryFee: z.number(),
       pnl: z.number().optional(),
+      wallet: z.string().optional(),
+      token: z.string().optional(),
+      signal: z.number().optional(),
+      price: z.number().optional(),
+      fees: z.number().optional(),
+      received: z.number().optional(),
+      settled: z.number().optional(),
+      start: z.string().optional(),
+      reason: z.string().optional(),
+      filled: z.number().optional(),
+      exitQuote: z.object({ at: z.number(), price: z.number(), proceeds: z.number() }).optional(),
     }),
   ),
+  pending: z
+    .array(
+      z.object({
+        wallet: z.string(),
+        token: z.string(),
+        name: z.string(),
+        market: z.string(),
+        side: z.string(),
+        category: z.string(),
+        signal: z.number(),
+        price: z.number(),
+        start: z.string().optional(),
+        waitReason: z.string().optional(),
+      }),
+    )
+    .optional(),
 });
+export type TrialReport = z.infer<typeof trialReportSchema>;
+export const TRIAL_PAGE_SIZE = 50;
 export const polymarketPaperStateSchema = z.object({
   revision: z.number().int().nonnegative(),
   saved: z.boolean().optional(),

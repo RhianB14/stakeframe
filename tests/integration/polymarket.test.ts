@@ -764,6 +764,7 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
         'polymarket_trader',
         'polymarket_trial',
         'polymarket_trial_pick',
+        'polymarket_trial_signal',
       ]);
       // E o que a F2-17 NAO pode ter criado: nenhuma tabela de ordem, aposta,
       // execucao ou wallet — `execute` entrou na lista de termos proibidos

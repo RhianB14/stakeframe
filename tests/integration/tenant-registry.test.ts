@@ -45,7 +45,7 @@ async function dropCurrentDatabase() {
  */
 async function reopenCoreMigration() {
   await database.pool.query(
-    'drop table if exists integration.polymarket_trial_pick, integration.polymarket_trial',
+    'drop table if exists integration.polymarket_trial_signal, integration.polymarket_trial_pick, integration.polymarket_trial',
   );
   await database.pool.query('DROP TABLE IF EXISTS integration.dot_bet_access');
   await database.pool.query('DROP SCHEMA "core" CASCADE');

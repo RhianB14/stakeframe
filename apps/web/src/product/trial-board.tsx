@@ -1,0 +1,490 @@
+import { useEffect, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { TRIAL_PAGE_SIZE, type TrialQuery } from '@stakeframe/shared';
+import { Badge } from './central-ui.js';
+import { shortTipster, odds, type defaults } from './polymarket-paper-engine.js';
+import { Entries } from './trial-entries.js';
+import { Ranking, Pager } from './trial-ranking.js';
+import { CalendarTrial, Decisions, TrialSection } from './trial-sections.js';
+import { TrialSummary } from './trial-summary.js';
+import {
+  cash,
+  count,
+  downloadTable,
+  emptyStat,
+  groups,
+  linkTo,
+  numberBR,
+  stamp,
+  summarize,
+  trialRead,
+} from './trial-model.js';
+import './trial.css';
+
+function current() {
+  const params = new URLSearchParams(location.hash.split('?')[1]);
+  const wallet = params.get('tipster')?.toLowerCase() ?? '';
+  const category = params.get('categoria') ?? '';
+  return {
+    wallet: /^0x[0-9a-f]{40}$/.test(wallet) ? wallet : '',
+    category: category.length <= 100 ? category : '',
+  };
+}
+type Tab =
+  'ranking' | 'all' | 'queue' | 'closed' | 'open' | 'signals' | 'skipped' | 'entered' | 'repeat';
+export function TrialBoard({
+  owner,
+  settings,
+  active,
+  section = 'Resultados',
+}: {
+  owner: string;
+  settings: typeof defaults;
+  active: boolean;
+  section?: string;
+}) {
+  const [scope, setScope] = useState(current);
+  const { wallet, category } = scope;
+  const calendar = section === 'Calendário';
+  const initial: Tab =
+    section === 'Acompanhar'
+      ? 'open'
+      : section === 'Decisões'
+        ? 'signals'
+        : section === 'Conciliação'
+          ? 'closed'
+          : calendar || section === 'Apostas' || section === 'Bilhetes' || section === 'Lançamentos'
+            ? 'all'
+            : 'ranking';
+  const [tab, setTab] = useState<Tab>(wallet ? 'all' : initial);
+  const [day, selectDay] = useState('');
+  const [term, search] = useState(
+    () => new URLSearchParams(location.hash.split('?')[1]).get('q')?.slice(0, 120) ?? '',
+  );
+  const [keyword, apply] = useState(term);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      apply(term.trim());
+      setPage(1);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [term]);
+  const auditing = ['signals', 'skipped', 'repeat', 'entered'].includes(tab);
+  const [page, setPage] = useState(1);
+  const [time, setTime] = useState(Date.now);
+  useEffect(() => {
+    function changed() {
+      const next = current();
+      if (next.wallet !== wallet) {
+        setTab(next.wallet ? 'all' : 'ranking');
+        window.scrollTo({ top: 0 });
+      }
+      setScope(next);
+      setPage(1);
+    }
+    const id = setInterval(() => setTime(Date.now()), 15000);
+    window.addEventListener('hashchange', changed);
+    return () => {
+      clearInterval(id);
+      window.removeEventListener('hashchange', changed);
+    };
+  }, [wallet]);
+  const query: TrialQuery = {};
+  if (wallet) query.wallet = wallet;
+  if (category) query.category = category;
+  if (tab !== 'ranking' && tab !== 'all') query.stage = tab;
+  if (page > 1) query.page = page;
+  if (calendar) {
+    query.calendar = '1';
+    if (day && tab !== 'queue') query.day = day;
+  }
+  if (tab !== 'ranking' && keyword) query.search = keyword;
+  const { data, error, refetch, isFetching, isPlaceholderData } = useQuery({
+    ...trialRead(owner, query, active),
+    placeholderData: (previous, source) => {
+      if (!source || source.queryKey[2] !== owner) return;
+      const previousScope = new URLSearchParams(String(source.queryKey[3]));
+      if (
+        ['wallet', 'category', 'day', 'stage', 'calendar'].every(
+          (key) => (previousScope.get(key) ?? '') === (query[key as keyof TrialQuery] ?? ''),
+        )
+      )
+        return previous;
+    },
+  });
+  function choose(value: string) {
+    const h = location.hash.split('?')[0] || '#central/painel';
+    const url = linkTo(wallet, value);
+    location.hash = h + (url.includes('?') ? '?' + url.split('?')[1] : '');
+  }
+  if (!data)
+    return (
+      <div className="tr-view tr-blank" role="status">
+        {error ? 'Não foi possível ler o teste.' : 'Consultando a simulação…'}
+        {error && (
+          <button type="button" onClick={() => void refetch()}>
+            Tentar novamente
+          </button>
+        )}
+      </div>
+    );
+  const member = wallet ? data.members?.find((m) => m.wallet === wallet) : undefined;
+  if (wallet && !member)
+    return (
+      <div className="tr-view tr-blank">
+        Este perfil não está no teste atual. <a href={linkTo('', '')}>Voltar ao ranking</a>
+      </div>
+    );
+  const capital = settings.paperCapital;
+  const profile = member
+    ? (data.results.find((r) => r.wallet === wallet) ?? {
+        ...emptyStat(),
+        wallet,
+        name: member.name,
+        cash: capital,
+      })
+    : undefined;
+  const fresh = !error && data.seen && time - Date.parse(data.seen) < 120000;
+  const stats = summarize(data.results);
+  const tabs: [Tab, string, number][] = [
+    ['all', 'Entradas', count(stats)],
+    ['open', 'Abertas', stats.open],
+    ['closed', 'Encerradas', stats.closed],
+    ['queue', 'Em avaliação', data.queued],
+  ];
+  const decisions = data.decisions;
+  if ((wallet || section === 'Decisões') && decisions) {
+    tabs.push(
+      [
+        'signals',
+        'Sinais vistos',
+        decisions.entered + decisions.queued + decisions.skipped + decisions.repeat,
+      ],
+      ['skipped', 'Não executadas', decisions.skipped],
+      ['repeat', 'Repetições', decisions.repeat],
+    );
+  } else if (section === 'Decisões') tabs.push(['signals', 'Sinais vistos', 0]);
+  if (calendar) {
+    tabs.splice(3);
+    if (day) {
+      const selected = data.days?.find((item) => item.day === day);
+      const entries = selected?.entries ?? 0,
+        closed = selected?.closed ?? 0;
+      tabs[0]![2] = entries;
+      tabs[1]![2] = entries - closed;
+      tabs[2]![2] = closed;
+    }
+  }
+  if (!wallet && !calendar && section !== 'Decisões')
+    tabs.unshift(['ranking', 'Tipsters', data.results.length]);
+  const categories = [
+    ...new Set([
+      ...(data.categories ?? []).map((c) => c.category),
+      ...(data.signalCategories ?? []),
+    ]),
+  ];
+  const total = data.matched ?? tabs.find(([key]) => key === tab)?.[2] ?? 0;
+  const caption = member
+    ? shortTipster(member.name)
+    : section === 'Resultados'
+      ? 'Teste por tipster'
+      : section + ' · Teste';
+  function exportPage() {
+    if (!data) return;
+    if (auditing)
+      return downloadTable('teste-sinais-pagina-' + page, [
+        [
+          'Carteira',
+          'Categoria',
+          'Mercado',
+          'Seleção',
+          'Sinal UTC',
+          'Odd do sinal',
+          'Odd de entrada',
+          'Situação',
+          'Motivo',
+          'ID do sinal',
+          'ID seleção',
+        ],
+        ...(data.signals ?? []).map((s) => [
+          s.wallet,
+          s.category,
+          s.market,
+          s.side,
+          new Date(s.signal).toISOString(),
+          1 / s.price,
+          s.odd,
+          s.stage,
+          s.reason ?? '',
+          s.id,
+          "'" + s.token,
+        ]),
+      ]);
+    downloadTable('teste-entradas-pagina-' + page, [
+      [
+        'Tipster',
+        'Carteira',
+        'Categoria',
+        'Mercado',
+        'Seleção',
+        'Sinal UTC',
+        'Entrada UTC',
+        'Tempo em segundos',
+        'Odd sinal',
+        'Odd de entrada',
+        'Valor USD',
+        'Taxa de entrada USD',
+        'Taxa de saída USD',
+        'Retorno bruto USD',
+        'Líquido USD',
+        'Encerramento UTC',
+        'Saída',
+        'ID seleção',
+      ],
+      ...data.latest.map((r) => [
+        r.name,
+        r.wallet,
+        r.category,
+        r.market,
+        r.side,
+        r.signal ? new Date(r.signal).toISOString() : '',
+        new Date(r.at).toISOString(),
+        r.signal ? (r.at - r.signal) / 1000 : null,
+        r.price ? 1 / r.price : null,
+        r.odd,
+        r.stake,
+        r.entryFee,
+        (r.fees ?? r.entryFee) - r.entryFee,
+        r.received,
+        r.pnl,
+        r.settled ? new Date(r.settled).toISOString() : '',
+        r.reason ?? 'Em aberto',
+        r.token ? "'" + r.token : '',
+      ]),
+    ]);
+  }
+  return (
+    <div className="tr-view">
+      {member && (
+        <a className="tr-back" href={linkTo('', category)}>
+          ← Teste por tipster
+        </a>
+      )}
+      <div className="tr-header">
+        <div className="tr-id">
+          {member && <Badge name={member.name} />}
+          <div>
+            <div className="tr-title">
+              <h2 title={member?.name}>{caption}</h2>
+              <span role="status" className={'tr-status ' + (active && fresh ? 'up' : '')}>
+                {!active ? 'Pausado' : fresh ? 'Monitorando' : 'Aguardando coleta'}
+              </span>
+            </div>
+            {member ? (
+              <small>
+                {wallet} · {member.groups.map((g) => groups[g] ?? g).join(' · ')}{' '}
+                <a href={'#/polymarket/tipster/' + wallet}>Perfil público ↗</a>
+              </small>
+            ) : (
+              <small>
+                Dinheiro virtual · {cash(capital)} por carteira
+                {data.started ? ' · Desde ' + stamp(Date.parse(data.started)) : ''}
+              </small>
+            )}
+          </div>
+        </div>
+        <div className="tr-control">
+          <label>
+            Categoria
+            <select
+              aria-label="Categoria do teste"
+              value={category}
+              onChange={(e) => choose(e.target.value)}
+            >
+              <option value="">Todas as categorias</option>
+              {category && !categories.includes(category) && (
+                <option value={category}>{category}</option>
+              )}
+              {categories
+                .sort((a, b) => a.localeCompare(b, 'pt-BR'))
+                .map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="tr-reload"
+            onClick={() => void refetch()}
+            disabled={isFetching}
+            title="Atualizar relatório"
+            aria-label="Atualizar relatório"
+          >
+            <svg
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden
+            >
+              <path d="M20 4v6h-6M4 20v-6h6M20 10a8 8 0 0 0-14-3m-2 7a8 8 0 0 0 14 3" />
+            </svg>
+          </button>
+        </div>
+      </div>
+      {(error || data.gaps > 0 || (active && !fresh)) && (
+        <div role="alert" className="tr-alert">
+          {error
+            ? 'Atualização indisponível. Exibindo a última consulta. '
+            : active && !fresh
+              ? 'Sem confirmação recente da coleta. '
+              : ''}
+          {data.gaps > 0 &&
+            numberBR(data.gaps) +
+              ' janelas de coleta incompletas desde o início. Os resultados podem ser parciais.'}
+        </div>
+      )}
+      {!member && (
+        <TrialSection
+          section={section}
+          data={data}
+          stats={stats}
+          capital={capital}
+          category={category}
+        />
+      )}
+      {calendar && (
+        <CalendarTrial
+          unit={settings.stake}
+          data={data}
+          value={day}
+          set={(v) => {
+            selectDay(v);
+            setPage(1);
+          }}
+        />
+      )}
+      {(![
+        'Apostas',
+        'Acompanhar',
+        'Calendário',
+        'Decisões',
+        'Conciliação',
+        'Avisos',
+        'Bilhetes',
+        'Lançamentos',
+      ].includes(section) ||
+        member) && (
+        <TrialSummary
+          report={data}
+          stats={stats}
+          profile={profile}
+          category={category}
+          capital={capital}
+          choose={choose}
+        />
+      )}
+      <div className="tr-line tr-meta">
+        <small>
+          Último ciclo {data.seen ? stamp(Date.parse(data.seen), true) + ' BRT' : 'a confirmar'} ·{' '}
+          {cash(settings.stake)} por entrada · Odds {odds.format(settings.minOdd)} a{' '}
+          {odds.format(settings.maxOdd)} · Queda máx. {odds.format(settings.maxOddDrop)}
+        </small>
+        {category && (
+          <button type="button" onClick={() => choose('')}>
+            Limpar categoria ×
+          </button>
+        )}
+      </div>
+      <section className="tr-data">
+        <div className="tr-line tr-data-title">
+          <h3>
+            {member
+              ? 'Histórico individual'
+              : calendar && day
+                ? 'Entradas de ' + day.split('-').reverse().join('/')
+                : section === 'Decisões'
+                  ? 'Histórico de decisões'
+                  : 'Desempenho desde o início'}
+          </h3>
+          {tab !== 'ranking' &&
+            tab !== 'queue' &&
+            (auditing ? (data.signals?.length ?? 0) : data.latest.length) > 0 && (
+              <button type="button" disabled={isPlaceholderData} onClick={exportPage}>
+                ↓ CSV da página
+              </button>
+            )}
+        </div>
+        {member && decisions && (
+          <div className="tr-line tr-note">
+            <small>
+              {numberBR(decisions.entered + decisions.skipped + decisions.queued)} sinais únicos na
+              faixa de odds · {numberBR(decisions.entered)} simulados · {decisions.queued} em
+              avaliação · {numberBR(decisions.skipped)} não executados
+            </small>
+            <small>{decisions.repeat} compras repetidas</small>
+          </div>
+        )}
+        <div role="group" aria-label="Visualização do teste" className="tr-tabs">
+          {tabs.map(([id, label, n]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={tab === id}
+              onClick={() => {
+                setPage(1);
+                setTab(id);
+              }}
+            >
+              {label} <b>{numberBR(n)}</b>
+            </button>
+          ))}
+        </div>
+        {tab === 'ranking' ? (
+          <Ranking key={category} report={data} category={category} capital={capital} />
+        ) : (
+          <>
+            <div className="tr-line tr-note">
+              <input
+                type="search"
+                placeholder={
+                  auditing ? 'Mercado, seleção, motivo ou carteira' : 'Mercado, seleção ou tipster'
+                }
+                value={term}
+                maxLength={120}
+                aria-label="Pesquisar nas entradas"
+                onChange={(e) => search(e.target.value)}
+              />
+              <small>
+                {isPlaceholderData ? 'Atualizando…' : numberBR(total) + ' registros'}{' '}
+                {day ? '· ' + day.split('-').reverse().join('/') : ''} · Horário de Brasília
+              </small>
+            </div>
+            {auditing ? (
+              <Decisions data={data} category={category} />
+            ) : (
+              <Entries
+                report={data}
+                waiting={tab === 'queue'}
+                individual={!!profile}
+                category={category}
+              />
+            )}
+            <Pager page={page} pages={Math.ceil(total / TRIAL_PAGE_SIZE)} select={setPage} />
+          </>
+        )}
+      </section>
+      <small>
+        Simulação independente por carteira. A curva acompanha o encerramento. O calendário segue o
+        dia do evento em Brasília. Poucas apostas encerradas ainda não permitem avaliar a
+        consistência de um tipster.
+      </small>
+    </div>
+  );
+}

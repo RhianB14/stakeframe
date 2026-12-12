@@ -87,8 +87,9 @@ async function profiles(signal: AbortSignal) {
   }
   return out;
 }
-export function useCentralLedger() {
+export function useCentralLedger(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: ['product', 'polymarket-real-entries'],
     queryFn: ({ signal }) =>
       request('/api/v1/polymarket/paper-state', polymarketPaperStateSchema, { signal }),

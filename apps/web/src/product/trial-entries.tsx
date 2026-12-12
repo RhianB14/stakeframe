@@ -1,0 +1,192 @@
+import { type TrialReport } from '@stakeframe/shared';
+import { odds, shortTipster } from './polymarket-paper-engine.js';
+import { cash, linkTo, signed, stamp, tone, type Entry } from './trial-model.js';
+
+const precise = (n: number) =>
+  n.toLocaleString('pt-BR', {
+    style: 'currency',
+    currency: 'USD',
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 5,
+  });
+function RecordDetails({ entry: r }: { entry: Entry }) {
+  const closed = r.pnl != null;
+  const gross = r.received ?? 0;
+  const fees = r.fees ?? r.entryFee;
+  const diff = gross - r.stake - fees;
+  const ref = r.price ? 1 / r.price : null;
+  const check = closed && r.received != null && Math.abs(diff - r.pnl!) <= 0.00001;
+  const delta = ref !== null ? r.odd - ref : undefined;
+  return (
+    <div className="tr-record">
+      <dl>
+        <div>
+          <dt>Sinal · Brasília</dt>
+          <dd>{r.signal ? stamp(r.signal, true) : '—'}</dd>
+        </div>
+        <div>
+          <dt>Entrada · Brasília</dt>
+          <dd>{stamp(r.at, true)}</dd>
+        </div>
+        <div>
+          <dt>Tempo de espera</dt>
+          <dd>{r.signal != null ? odds.format((r.at - r.signal) / 1000) + ' s' : '—'}</dd>
+        </div>
+        <div>
+          <dt>Horário do evento</dt>
+          <dd>
+            {r.start && Number.isFinite(Date.parse(r.start))
+              ? stamp(Date.parse(r.start))
+              : 'Sem confirmação'}
+          </dd>
+        </div>
+        <div>
+          <dt>Odd do sinal</dt>
+          <dd>{ref ? odds.format(ref) : '—'}</dd>
+        </div>
+        <div>
+          <dt>Odd de entrada</dt>
+          <dd>
+            {odds.format(r.odd)}{' '}
+            {delta != null && (
+              <small>
+                ({delta > 0 ? '+' : ''}
+                {odds.format(delta)})
+              </small>
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>Cotas compradas</dt>
+          <dd>{(r.stake * r.odd).toLocaleString('pt-BR', { maximumFractionDigits: 5 })}</dd>
+        </div>
+        <div>
+          <dt>Saída</dt>
+          <dd>
+            {r.reason ?? (r.filled ? 'Venda parcial' : 'Em aberto')}{' '}
+            {r.settled && <small>{stamp(r.settled, true)}</small>}
+          </dd>
+        </div>
+      </dl>
+      <div className="tr-equation">
+        <span>
+          Retorno bruto<b>{r.received != null ? precise(gross) : '—'}</b>
+        </span>
+        <span>
+          Valor apostado<b>{cash(r.stake)}</b>
+        </span>
+        <span>
+          Taxa de entrada<b>{precise(r.entryFee)}</b>
+        </span>
+        <span>
+          Taxa de saída<b>{precise(Math.max(0, fees - r.entryFee))}</b>
+        </span>
+        <span>
+          Líquido<b className={tone(r.pnl ?? 0)}>{closed ? precise(r.pnl!) : '—'}</b>
+        </span>
+      </div>
+      {closed ? (
+        <small className={check ? 'up' : 'down'}>
+          {check
+            ? '✓ Resultado conferido com o retorno bruto, a entrada e as duas taxas.'
+            : 'Revisar a diferença entre retorno, custo e taxas.'}
+        </small>
+      ) : (
+        <small>
+          {r.filled ? odds.format(r.filled) + ' cotas vendidas. ' : ''}O líquido só é contabilizado
+          quando a posição é encerrada.
+        </small>
+      )}
+      {!closed && (
+        <small>
+          {r.exitQuote && Date.now() - r.exitQuote.at < 300000
+            ? 'Saída estimada após taxa ' +
+              precise(r.exitQuote.proceeds) +
+              ' · Resultado estimado ' +
+              precise(r.exitQuote.proceeds - r.stake - fees) +
+              ' · Livro às ' +
+              stamp(r.exitQuote.at, true)
+            : 'Sem cotação recente para venda integral.'}
+        </small>
+      )}
+      {r.token && <small className="tr-token">ID da seleção · {r.token}</small>}
+    </div>
+  );
+}
+export function Entries({
+  report,
+  waiting,
+  category,
+  individual,
+}: {
+  report: TrialReport;
+  waiting: boolean;
+  category: string;
+  individual: boolean;
+}) {
+  if (waiting)
+    return (
+      <div className="tr-entries">
+        <p>Sinais aguardando avaliação por até 15 minutos. Eles ainda não comprometem o saldo.</p>
+        {report.pending?.map((r) => (
+          <div className="tr-wait" key={r.wallet + r.token}>
+            <span>
+              {r.market} <b>· {r.side}</b>
+              <small>
+                {r.category} · <a href={linkTo(r.wallet, category)}>{shortTipster(r.name)}</a>
+              </small>
+            </span>
+            <span>
+              Odd {odds.format(1 / r.price)}
+              <small>Sinal às {stamp(r.signal, true).slice(-8)}</small>
+            </span>
+            <span>
+              Até {stamp(r.signal + 900000, true).slice(-8)}
+              <small>{r.waitReason ?? 'Horário de Brasília'}</small>
+            </span>
+          </div>
+        ))}
+        {!report.pending?.length && <div className="tr-blank">Nenhum sinal nesta fila.</div>}
+      </div>
+    );
+  return (
+    <div className="tr-entries">
+      {report.latest.map((r, i) => (
+        <details key={[r.wallet, r.token, r.at, r.token ? '' : i].join('-')}>
+          <summary>
+            <span>
+              <b>
+                {r.market} <em>· {r.side}</em>
+              </b>
+              <small>
+                {stamp(r.at)} · {r.category}
+                {!individual && ' · ' + shortTipster(r.name)}
+              </small>
+            </span>
+            <span>
+              {cash(r.stake)}
+              <small>Odd {odds.format(r.odd)}</small>
+            </span>
+            <span className={tone(r.pnl ?? 0)}>
+              {r.pnl != null ? signed(r.pnl) : 'Em aberto'}
+              <small>
+                {r.reason ??
+                  (r.filled
+                    ? 'Venda parcial'
+                    : r.exitQuote && Date.now() - r.exitQuote.at < 300000
+                      ? 'Venda est. ' + cash(r.exitQuote.proceeds)
+                      : 'Simulação')}
+              </small>
+            </span>
+            <i aria-hidden="true">⌄</i>
+          </summary>
+          <RecordDetails entry={r} />
+          {!individual && r.wallet && (
+            <a href={linkTo(r.wallet, category)}>Auditar {shortTipster(r.name)} →</a>
+          )}
+        </details>
+      ))}
+      {!report.latest.length && <div className="tr-blank">Nenhuma entrada neste recorte.</div>}
+    </div>
+  );
+}
