@@ -118,7 +118,7 @@
   border-color: var(--sf-tone);
 }
 .tr-calendar button b {
-  font-size: clamp(10px, 2vw, 14px);
+  font-size: clamp(12px, 2vw, 14px);
   overflow-wrap: anywhere;
 }
 .tr-segment {
@@ -138,7 +138,7 @@
     gap: 2px;
   }
   #product-main .tr-view .tr-calendar button {
-    font-size: 11px;
+    font-size: 12px;
   }
 }
 /* The simulation workspace shares the Central palette but has its own dense ledger. */
@@ -576,7 +576,7 @@
 }
 .tr-tabs b {
   border-radius: 5px;
-  font-size: 11px;
+  font-size: 12px;
   padding: 3px 6px;
   background: var(--sf-hover);
   margin-left: 4px;
@@ -893,7 +893,7 @@
   .tr-table td::before {
     display: block;
     color: var(--sf-dim);
-    font-size: 11px;
+    font-size: 12px;
   }
   .tr-table td:nth-child(2)::before {
     content: 'Entradas';
@@ -925,7 +925,7 @@
   #product-main .tr-view .tr-table .sf-avatar {
     width: 25px;
     height: 25px;
-    font-size: 10px;
+    font-size: 12px;
   }
   #product-main .tr-view .tr-control select {
     min-width: 0;

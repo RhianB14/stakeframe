@@ -120,7 +120,7 @@ export function TrialSummary({
                     }
                     tickLine={false}
                     axisLine={false}
-                    tick={{ fontSize: 11, fill: 'var(--sf-dim)' }}
+                    tick={{ fontSize: 12, fill: 'var(--sf-dim)' }}
                     minTickGap={26}
                     height={22}
                     interval="preserveStartEnd"
@@ -135,7 +135,7 @@ export function TrialSummary({
                         maximumFractionDigits: 1,
                       })
                     }
-                    tick={{ fontSize: 11, fill: 'var(--sf-dim)' }}
+                    tick={{ fontSize: 12, fill: 'var(--sf-dim)' }}
                   />
                   <ReferenceLine y={0} stroke="var(--sf-dim)" strokeDasharray="3 4" />
                   <Tooltip
