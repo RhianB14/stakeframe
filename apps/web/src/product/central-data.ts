@@ -54,9 +54,24 @@ async function receipts(signal: AbortSignal) {
       { signal },
     );
     for (const r of data.items) list.set(r.key, r);
-    if (!data.more) break;
+    if (!data.more) return [...list.values()];
   }
-  return [...list.values()];
+  // Include older delivery problems without paging through the entire sent history.
+  const seenPages = new Set<string>();
+  for (let page = 1; ; page++) {
+    const data = await request(
+      '/api/v1/polymarket/telegram-receipts?issues=1&page=' + page,
+      telegramReceiptPageSchema,
+      { signal },
+    );
+    for (const r of data.items) list.set(r.key, r);
+    if (!data.more) break;
+    const first = data.items[0]?.key;
+    if (!first || seenPages.has(first) || page >= 100000)
+      throw new Error('Consulta de recibos incompleta.');
+    seenPages.add(first);
+  }
+  return [...list.values()].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
 }
 async function profiles(signal: AbortSignal) {
   const out = new Map<string, RecommendationItem>();
@@ -107,7 +122,7 @@ export function useCentralData(owner: string, workspace: Workspace, tab: string,
     enabled:
       pm &&
       !!scope.wallet &&
-      ['acompanhar', 'conciliacao', 'exposicao', 'painel', 'banca'].includes(tab),
+      ['bot', 'acompanhar', 'conciliacao', 'exposicao', 'painel', 'banca'].includes(tab),
     staleTime: 30000,
     refetchInterval: 60000,
     retry: 1,

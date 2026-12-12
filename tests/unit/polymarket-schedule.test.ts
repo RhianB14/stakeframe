@@ -35,7 +35,13 @@ it('matches exact outcome tokens, including closed markets, and skips uncertain 
 
 it('warms once without blocking the executor and leaves known start times untouched', async () => {
   const fetchMarkets = vi.fn(async () =>
-    Response.json([{ clobTokenIds: '["42","43"]', gameStartTime: '2026-12-10 09:00:00+00' }]),
+    Response.json([
+      {
+        clobTokenIds: '["42","43"]',
+        events: [{ slug: 'cs2-g2-nip' }],
+        gameStartTime: '2026-12-10 09:00:00+00',
+      },
+    ]),
   );
   vi.stubGlobal('fetch', fetchMarkets);
   const schedule = createGameSchedule();
@@ -56,7 +62,7 @@ it('warms once without blocking the executor and leaves known start times untouc
   const entries = [
     row,
     { ...row, orderId: 'b', token: '0x2a' },
-    { ...row, orderId: 'c', timing: previous },
+    { ...row, orderId: 'c', timing: previous, sport: 'Esporte manual' },
   ];
   schedule(entries);
   schedule(entries);
@@ -65,6 +71,8 @@ it('warms once without blocking the executor and leaves known start times untouc
     schedule(entries);
     expect(row.timing).toEqual({ startsAt: '2026-12-10T09:00:00.000Z', phase: 'pregame' });
   });
+  expect(row.sport).toBe('Counter-Strike 2');
+  expect(entries[2]?.sport).toBe('Esporte manual');
   expect(entries[1]?.timing).toEqual(row.timing);
   expect(entries[2]?.timing).toEqual(previous);
   expect(fetchMarkets).toHaveBeenCalledTimes(1);

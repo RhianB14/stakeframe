@@ -37,6 +37,7 @@ import {
   telegramReceiptPageSchema,
   telegramReceiptRetrySchema,
   polymarketPaperStateSchema,
+  trialReportSchema,
   polymarketBotUptimeSchema,
   polymarketProfitQuerySchema,
   polymarketProfitSchema,
@@ -447,7 +448,23 @@ export function registerPolymarketAlertsRoutes(
     },
   );
 
+  app.get(
+    '/api/v1/polymarket/paper-trial',
+    {
+      onRequest: authorize,
+      schema: {
+        ...common,
+        operationId: 'getPaperTrial',
+        response: { 200: trialReportSchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      return trialReportSchema.parse(await service!.trialReport(contexts.get(request)!));
+    },
+  );
   const receiptsQuery = z.object({
+    issues: z.enum(['1']).optional(),
     page: z.coerce.number().int().min(1).max(100000).default(1),
     orderId: z.string().min(1).max(256).optional(),
   });
@@ -464,8 +481,8 @@ export function registerPolymarketAlertsRoutes(
     },
     async (request, reply) => {
       reply.header('Cache-Control', 'no-store');
-      const { page, orderId } = receiptsQuery.parse(request.query);
-      return service!.telegramReceipts(contexts.get(request)!, page, orderId);
+      const { page, orderId, issues } = receiptsQuery.parse(request.query);
+      return service!.telegramReceipts(contexts.get(request)!, page, orderId, issues === '1');
     },
   );
   const receiptKey = z.object({ key: z.string().regex(/^[a-f0-9]{64}$/) });
@@ -568,6 +585,7 @@ export function registerPolymarketAlertsRoutes(
   const marketResolution = z.object({
     closed: z.boolean().nullish(),
     umaResolutionStatus: z.string().nullish(),
+    resolutionStatus: z.string().nullish(),
     clobTokenIds: z.string(),
     outcomePrices: z.string(),
     closedTime: z.string().nullish(),
@@ -605,11 +623,7 @@ export function registerPolymarketAlertsRoutes(
           const payouts: z.infer<typeof polymarketPaperResolutionsSchema> = [];
           for (const row of rows) {
             const parsed = marketResolution.safeParse(row);
-            if (
-              !parsed.success ||
-              !parsed.data.closed ||
-              parsed.data.umaResolutionStatus?.toLowerCase() !== 'resolved'
-            )
+            if (!parsed.success || !parsed.data.closed || !hasFinalResolution(parsed.data))
               continue;
             const { clobTokenIds, outcomePrices, closedTime } = parsed.data;
             try {
@@ -619,6 +633,8 @@ export function registerPolymarketAlertsRoutes(
                 .parse(JSON.parse(outcomePrices))
                 .map(Number);
               if (
+                ids.length < 2 ||
+                new Set(ids).size !== ids.length ||
                 ids.length !== prices.length ||
                 prices.some((price) => price < 0 || price > 1) ||
                 Math.abs(prices.reduce((sum, price) => sum + price, 0) - 1) > 0.000001
@@ -955,5 +971,21 @@ export function registerPolymarketAlertsRoutes(
         windowMinutes: ALERT_WINDOW_MINUTES,
         defaultThreshold: ALERT_DEFAULT_THRESHOLD,
       }),
+  );
+}
+
+/** Oracle markets can omit UMA. Never settle from an indicative price or conflicting signals. */
+export function hasFinalResolution(market: {
+  closed?: boolean | null | undefined;
+  resolutionStatus?: string | null | undefined;
+  umaResolutionStatus?: string | null | undefined;
+}) {
+  const statuses = [market.resolutionStatus, market.umaResolutionStatus].filter(
+    (s): s is string => s != null && s.trim() !== '',
+  );
+  return (
+    market.closed === true &&
+    statuses.length > 0 &&
+    statuses.every((s) => s.trim().toLowerCase() === 'resolved')
   );
 }

@@ -44,6 +44,9 @@ async function dropCurrentDatabase() {
  * migration runner still sees a contiguous prefix and can replay the complete chain.
  */
 async function reopenCoreMigration() {
+  await database.pool.query(
+    'drop table if exists integration.polymarket_trial_pick, integration.polymarket_trial',
+  );
   await database.pool.query('DROP TABLE IF EXISTS integration.dot_bet_access');
   await database.pool.query('DROP SCHEMA "core" CASCADE');
   await database.pool.query(
@@ -51,7 +54,7 @@ async function reopenCoreMigration() {
   );
   await database.pool.query('ALTER TABLE finance.bet DROP COLUMN IF EXISTS ticket_number');
   await database.pool.query(
-    'ALTER TABLE finance.settings DROP COLUMN IF EXISTS next_ticket_number',
+    'ALTER TABLE finance.settings DROP COLUMN IF EXISTS next_ticket_number, DROP COLUMN IF EXISTS daily_limit_percent',
   );
   await database.pool.query(
     `DELETE FROM drizzle.__drizzle_migrations

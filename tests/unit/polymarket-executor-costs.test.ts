@@ -162,7 +162,7 @@ it('counts each bet once, separates sale residues and uses the same cost and Sã
   expect(positionBalance(partial)).toMatchObject({ residual: false, cost: 3 });
   expect(positionBalance(paid)).toEqual({ residual: false, remaining: 0, cost: 0 });
   const exposure = openPolymarketExposure([partial, residual, paid]);
-  expect(exposure).toMatchObject({ count: 2, residual: 1 });
+  expect(exposure).toMatchObject({ count: 1, residual: 1 });
   expect(exposure.cost).toBeCloseTo(3.0025, 8);
   const day = settledPolymarket([partial, residual, paid], '2026-12-09');
   expect(day).toEqual({ count: 1, profit: -0.98115 });

@@ -13,6 +13,9 @@ type Book = ReturnType<typeof polymarketPaperBooksSchema.parse>[number];
 type Trader = { userName: string; copyEnabledAt?: number | undefined };
 
 export const defaults = {
+  // Zero keeps legacy paper sessions unlimited. Real execution never draws from this balance.
+  paperCapital: 0,
+  paperUniverse: 0,
   stake: 5,
   minOdd: 1.15,
   maxOdd: 3,
@@ -156,12 +159,66 @@ export function eligiblePaperTrades(
     });
 }
 
+export function paperBalance(state: Pick<State, 'settings' | 'entries'>) {
+  const initial = state.settings.paperCapital ?? 0;
+  let cash = initial;
+  for (const entry of state.entries) {
+    if (entry.reason) continue;
+    cash += entry.pnl ?? (entry.exit?.proceeds ?? 0) - entry.stake - (entry.entryFees ?? 0);
+  }
+  return { initial, cash: Math.round(cash * 1e8) / 1e8 };
+}
+
+export function paperStats(entries: Entry[]) {
+  const data = new Map<
+    string,
+    {
+      wallet: string;
+      name: string;
+      open: number;
+      closed: number;
+      net: number;
+      cost: number;
+      wins: number;
+    }
+  >();
+  for (const row of entries) {
+    if (row.reason) continue;
+    const wallet = row.wallet.toLowerCase();
+    const item = data.get(wallet) ?? {
+      wallet,
+      name: row.trader,
+      open: 0,
+      closed: 0,
+      net: 0,
+      cost: 0,
+      wins: 0,
+    };
+    if (row.pnl === undefined) item.open++;
+    else {
+      item.cost += row.stake + (row.entryFees ?? 0);
+      item.closed++;
+      if (row.pnl > 0) item.wins++;
+      item.net += row.pnl;
+    }
+    data.set(wallet, item);
+  }
+  return [...data.values()].sort(
+    (a, b) =>
+      Number(!a.closed) - Number(!b.closed) ||
+      b.net - a.net ||
+      b.closed - a.closed ||
+      a.wallet.localeCompare(b.wallet),
+  );
+}
+
 export function applyPaperEntries(
   current: State,
   trades: Trade[],
   traders: ReadonlyMap<string, Trader>,
   books: ReadonlyMap<string, Book>,
 ): State {
+  const balance = paperBalance(current);
   const entries = [...current.entries];
   const seen = new Set(entries.map((entry) => entry.id));
   const reinforcementSeen = new Set(current.reinforcementSeen ?? []);
@@ -225,6 +282,8 @@ export function applyPaperEntries(
       : { reason: 'Livro de ofertas indisponível para esta seleção.' };
     const stakeCents = Math.round((stake + (fill.fees ?? 0)) * 100);
     let reason = fill.reason;
+    if (!reason && balance.initial > 0 && stake + (fill.fees ?? 0) > balance.cash + 1e-9)
+      reason = 'Saldo simulado insuficiente.';
     if (!reason && !prior && maxOpen > 0 && open >= maxOpen)
       reason = 'Limite de posições abertas atingido.';
     if (!reason && maxExposure > 0 && exposure + stakeCents > Math.round(maxExposure * 100)) {
@@ -276,7 +335,10 @@ export function applyPaperEntries(
         open += 1;
       }
     }
-    if (!reason) exposure += stakeCents;
+    if (!reason) {
+      exposure += stakeCents;
+      balance.cash -= stake + (fill.fees ?? 0);
+    }
   }
   return changed
     ? {

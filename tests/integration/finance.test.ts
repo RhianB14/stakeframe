@@ -7,7 +7,7 @@ import {
   type Database,
   type FinanceService,
   type OrganizationContext,
-} from '../../packages/db/src/index.js';
+} from '../../packages/db/dist/index.js';
 import { migrateLocalDatabase } from '../../packages/db/src/migrate.js';
 import {
   saoPauloDate,
@@ -112,6 +112,56 @@ afterEach(async () => {
 afterAll(async () => admin.close());
 
 describe('financial core with PostgreSQL', () => {
+  it('reads, edits, checks versions and clears the general bankroll daily threshold', async () => {
+    const { bookmakerId } = await initialized();
+    await createBet(bookmakerId);
+    const ownerAuth = {
+      origin: 'http://127.0.0.1:8088',
+      getOwner: async () => ({
+        user: { id: 'fixture-owner', name: 'Fixture Owner' },
+        expiresAt: new Date(Date.now() + 60000).toISOString(),
+      }),
+    } as unknown as OwnerAuth;
+    const app = createApp({ checkDatabase: database.check, ownerAuth, finance: service });
+    const url = '/api/v1/bankroll/rules';
+    try {
+      const initial = await app.inject(url);
+      expect(initial.statusCode).toBe(200);
+      expect(initial.json()).toMatchObject({
+        dailyLimit: null,
+        remainingToday: null,
+        usedToday: '100.00',
+      });
+      const version = initial.json().version;
+      const put = (
+        dailyLimitPercent: string | null,
+        expectedVersion: number,
+        origin = ownerAuth.origin,
+      ) =>
+        app.inject({
+          url,
+          method: 'PUT',
+          headers: { origin },
+          payload: { dailyLimitPercent, expectedVersion },
+        });
+      expect((await put('10', version, 'https://other.test')).statusCode).toBe(403);
+      expect((await put('101', version)).statusCode).toBe(400);
+      const saved = await put('12.5', version);
+      expect(saved.statusCode).toBe(200);
+      expect((await app.inject(url)).json()).toMatchObject({
+        dailyLimit: '125.00',
+        dailyLimitPercent: '12.50',
+        remainingToday: '25.00',
+      });
+      expect((await put('1', version)).statusCode).toBe(409);
+      expect((await put(null, saved.json().version)).json()).toMatchObject({
+        dailyLimit: null,
+        remainingToday: null,
+      });
+    } finally {
+      await app.close();
+    }
+  });
   it('freezes the São Paulo rollover once and excludes late backdated cash from its base', async () => {
     const month = saoPauloDate(new Date()).slice(0, 7);
     const boundary = new Date(`${month}-01T00:00:00-03:00`);

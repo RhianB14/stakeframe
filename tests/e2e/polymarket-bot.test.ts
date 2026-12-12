@@ -1,6 +1,59 @@
 import { expect, test } from '@playwright/test';
 import { bet, enabledProduct, fixture } from './product-fixtures.js';
 
+test('shows separate cash per trial wallet and blocks activation of real orders', async ({
+  page,
+}) => {
+  await enabledProduct(page);
+  const now = Date.now();
+  await page.route('**/api/v1/polymarket/paper-state', (route) =>
+    route.fulfill({
+      json: {
+        revision: 1,
+        executor: { lastSeenAt: new Date().toISOString() },
+        state: {
+          startedAt: now,
+          settings: { paperCapital: 1000, paperUniverse: 2 },
+          entries: [],
+          real: { requestedAt: null, entries: [], buyingPower: 100, checkedAt: now },
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/polymarket/paper-trial', (route) =>
+    route.fulfill({
+      json: {
+        seen: new Date().toISOString(),
+        gaps: 0,
+        queued: 1,
+        total: 2,
+        latest: [],
+        results: [
+          {
+            wallet: '0x' + 'a'.repeat(40),
+            name: 'tipster-demo',
+            net: 0,
+            cost: 0,
+            fees: 0.1,
+            cash: 994.9,
+            open: 1,
+            closed: 0,
+            wins: 0,
+            btc: 1,
+          },
+        ],
+      },
+    }),
+  );
+  await page.goto('/#pm-bot-results');
+  await expect(page.getByText('Teste por tipster', { exact: true })).toBeVisible();
+  await expect(page.getByText('994,90', { exact: false })).toBeVisible();
+  await page.goto('/#pm-bot-activate');
+  await expect(page.getByText('Desempenho desde o início')).toBeVisible();
+  await expect(page.locator('.paper-activation-controls select')).toHaveValue('test');
+  await expect(page.locator('.paper-activation-controls select')).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Desativar bot', exact: true })).toBeEnabled();
+});
 test('keeps real entries, residuals and fee-inclusive costs consistent across the dashboard, activity, bets and results', async ({
   page,
 }) => {
@@ -65,9 +118,9 @@ test('keeps real entries, residuals and fee-inclusive costs consistent across th
     }),
   );
   await page.goto('/#overview?mensal');
-  await expect(page.locator('.bettrack-open-bet-row')).toHaveCount(2);
+  await expect(page.locator('.bettrack-open-bet-row')).toHaveCount(1);
   await expect(page.locator('.overview-dashboard-metrics section').nth(1)).toContainText(
-    /2 apostas abertas.*1 com saldo residual/,
+    /1 aposta aberta.*1 com saldo residual/,
   );
   await page.goto('/#pm-bot-activate');
   const activity = page.getByRole('region', { name: 'Atividade do bot' });
@@ -82,7 +135,7 @@ test('keeps real entries, residuals and fee-inclusive costs consistent across th
   await page.goto('/#pm-bot-results');
   await expect(
     page.locator('.paper-metric').filter({ hasText: 'Valor apostado em aberto' }),
-  ).toContainText(/5,00.*2 abertas agora.*1 com saldo residual/);
+  ).toContainText(/5,00.*1 aberta agora.*1 com saldo residual/);
   await expect(
     page.locator('.paper-metric').filter({ hasText: 'Resultado realizado' }),
   ).toContainText(/US\$\s*3,00/);

@@ -128,10 +128,18 @@ export function startPolymarketRecommendations(database: Database) {
   const running = (async () => {
     let seedAt = 0;
     while (!signal.aborted) {
+      const began = Date.now();
       try {
         if (Date.now() >= seedAt) {
-          await store.seed();
-          seedAt = Date.now() + rescanMs;
+          try {
+            await store.seed();
+            seedAt = Date.now() + rescanMs;
+          } catch {
+            // A slow ranking scan must not prevent refresh of already known wallets.
+            seedAt = Date.now() + 60_000;
+            console.warn('POLYMARKET_RECOMMENDATION_SEED_FAILED');
+          }
+          if (signal.aborted) break;
         }
         const claims = await store.claim(profilesPerCycle);
         await Promise.allSettled(
@@ -150,7 +158,9 @@ export function startPolymarketRecommendations(database: Database) {
       } catch {
         if (!signal.aborted) console.warn('POLYMARKET_RECOMMENDATION_WORKER_UNAVAILABLE');
       }
-      await delay(pollMs, undefined, { signal }).catch(() => undefined);
+      await delay(Math.max(1000, pollMs - (Date.now() - began)), undefined, { signal }).catch(
+        () => undefined,
+      );
     }
   })();
 

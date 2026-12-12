@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { type CentralPreferences } from '@stakeframe/shared';
-import { format, stamp, type Entry } from './central-model.js';
+import { entryStatus, format, type Entry } from './central-model.js';
 import {
   ActionIcon,
+  eventLabel,
   Badge,
   Delta,
   Export,
   Performance,
-  dayName,
   short,
   type Context,
   type Save,
@@ -143,7 +143,11 @@ export function Register({ ctx, archive }: { ctx: Context; archive: (r: Entry) =
     (r) =>
       (filters.status === 'archived'
         ? r.archived
-        : !r.archived && (filters.status === 'all' || (filters.status === 'open') === r.open)) &&
+        : !r.archived &&
+          (filters.status === 'all' ||
+            (filters.status === 'residual'
+              ? r.residual
+              : !r.residual && (filters.status === 'open') === r.open))) &&
       (!filters.house || filters.house === r.house) &&
       (!filters.tipster || filters.tipster === r.name) &&
       (!filters.sport || filters.sport === r.sport) &&
@@ -169,7 +173,7 @@ export function Register({ ctx, archive }: { ctx: Context; archive: (r: Entry) =
           </button>
         );
       case 'date':
-        return r.time ? stamp(r.time) : dayName(r.day);
+        return eventLabel(r);
       case 'tipster':
         return (
           <span className="sf-name">
@@ -186,7 +190,7 @@ export function Register({ ctx, archive }: { ctx: Context; archive: (r: Entry) =
       case 'net':
         return <Delta v={r.net} coin={coin} />;
       case 'status':
-        return r.open ? 'Aberta' : 'Encerrada';
+        return entryStatus(r);
     }
   };
   function persist() {
@@ -215,6 +219,7 @@ export function Register({ ctx, archive }: { ctx: Context; archive: (r: Entry) =
           <option value="all">Todas</option>
           <option value="open">Abertas</option>
           <option value="closed">Encerradas</option>
+          {coin === 'USD' && <option value="residual">Saldo residual</option>}
           <option value="archived">Lixeira</option>
         </select>
         <button

@@ -15,11 +15,15 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
     bank = data.state?.bankroll;
   const days = Array.from({ length: 7 }, (_, i) => shift(today, i - 4));
   const weekday = (new Date(today + 'T12:00:00Z').getUTCDay() + 6) % 7;
+  const undated = rows.filter((r) => !r.day && r.net !== null);
+  const future = rows.filter(
+    (r) => r.day > today && r.day.slice(0, 7) === today.slice(0, 7) && r.net !== null,
+  );
   const measures = [
     ['Hoje', today, today],
     ['Ontem', shift(today, -1), shift(today, -1)],
     ['Semana', shift(today, -weekday), today],
-    ['Mês', today.slice(0, 7) + '-01', today],
+    ['Mês até hoje', today.slice(0, 7) + '-01', today],
   ] as const;
   const parts = {
     wealth: (
@@ -133,6 +137,22 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
           Maiores sequências por data de jogo · {sum.winRun} ganhos · {sum.lossRun} perdas · Queda
           máxima {format(sum.dip, coin)}
         </p>
+        {future.length > 0 && (
+          <button
+            className="sf-line"
+            onClick={() => open('Resultados já realizados em eventos futuros deste mês', future)}
+          >
+            Eventos futuros do mês · {format(totals(future).net, coin)}
+          </button>
+        )}
+        {undated.length > 0 && (
+          <button
+            className="sf-line"
+            onClick={() => open('Resultados fora dos períodos por data', undated)}
+          >
+            Sem data do evento · {format(totals(undated).net, coin)} no histórico
+          </button>
+        )}
         <Summary rows={rows} coin={coin} open={open} />
         {pm && <PolymarketProfit sync={bank?.sync} />}
       </section>

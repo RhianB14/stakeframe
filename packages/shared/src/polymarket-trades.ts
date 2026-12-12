@@ -241,6 +241,11 @@ export function positionBalance(row: PositionBalance) {
   };
 }
 
+export function positionState(row: PositionBalance) {
+  const { remaining, residual } = positionBalance(row);
+  return !remaining ? 'settled' : residual ? 'residual' : 'open';
+}
+
 export function displayedGameTime(timing: RealPosition['timing'], startsAt?: string | null) {
   return startsAt && startsAt !== timing?.startsAt
     ? { startsAt, phase: 'unknown' as const }
@@ -290,6 +295,39 @@ export const polymarketBotUptimeSchema = z.object({
   minutes: z.number().int().nonnegative().nullable(),
 });
 
+export const trialReportSchema = z.object({
+  seen: z.string().nullable(),
+  gaps: z.number(),
+  queued: z.number(),
+  total: z.number(),
+  results: z.array(
+    z.object({
+      wallet: z.string(),
+      name: z.string(),
+      net: z.number(),
+      cost: z.number(),
+      fees: z.number(),
+      cash: z.number(),
+      open: z.number(),
+      closed: z.number(),
+      wins: z.number(),
+      btc: z.number(),
+    }),
+  ),
+  latest: z.array(
+    z.object({
+      name: z.string(),
+      market: z.string(),
+      side: z.string(),
+      category: z.string(),
+      at: z.number(),
+      odd: z.number(),
+      stake: z.number(),
+      entryFee: z.number(),
+      pnl: z.number().optional(),
+    }),
+  ),
+});
 export const polymarketPaperStateSchema = z.object({
   revision: z.number().int().nonnegative(),
   saved: z.boolean().optional(),

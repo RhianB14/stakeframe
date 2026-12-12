@@ -185,7 +185,12 @@ export function createPolymarketAlertsService(database: Database) {
     });
   }
 
-  async function telegramReceipts(context: OrganizationContext, page: number, orderId?: string) {
+  async function telegramReceipts(
+    context: OrganizationContext,
+    page: number,
+    orderId?: string,
+    issues = false,
+  ) {
     const size = 30;
     return read(context, async (client) => {
       const values: (string | number)[] = [context.userId, (page - 1) * size, size + 1];
@@ -199,6 +204,7 @@ export function createPolymarketAlertsService(database: Database) {
            (delivery_state='failed' and message_text is not null and event_kind is not null) as "canRetry"
          from integration.polymarket_paper_telegram_delivery
          where user_id=$1 ${orderId ? 'and position_order_id=$4' : ''}
+         ${issues ? "and delivery_state in ('failed','unconfirmed')" : ''}
          order by claimed_at desc,event_key desc limit $3 offset $2`,
         values,
       );
@@ -364,6 +370,48 @@ export function createPolymarketAlertsService(database: Database) {
       );
       return { ...(result.rows[0]?.snapshot ?? { revision: 0, state: null }), saved };
     });
+  }
+
+  async function trialReport(context: OrganizationContext) {
+    const {
+      rows: [summary],
+    } = await database.pool.query<{
+      heartbeat: Date | null;
+      missed_windows: number;
+      total: number;
+      queued: number;
+      capital: number;
+    }>(
+      `select heartbeat,missed_windows,jsonb_array_length(roster) total,(polymarket_paper_state#>>'{state,settings,paperCapital}')::float8 capital,
+   (select count(*)::int from integration.polymarket_trial_pick where user_id=t.user_id and stage='queue') queued
+   from integration.polymarket_trial t join core.onboarding_state c using(user_id) where user_id=$1 and organization_id=$2`,
+      [context.userId, context.organizationId],
+    );
+    if (!summary) return { seen: null, gaps: 0, queued: 0, total: 0, results: [], latest: [] };
+    const result = await database.pool.query(
+      `select wallet,max(data->>'name') name,
+     coalesce(sum((data->>'pnl')::numeric),0)::float8 net,
+     coalesce(sum((data->>'stake')::numeric+(data->>'entryFee')::numeric)filter(where stage='closed'),0)::float8 cost,
+     sum((data->>'fees')::numeric)::float8 fees,
+     ($2::numeric+sum(coalesce((data->>'received')::numeric,0)-(data->>'stake')::numeric-(data->>'fees')::numeric))::float8 cash,
+     count(*)filter(where stage='open')::int open,count(*)filter(where stage='closed')::int closed,count(*)filter(where (data->>'pnl')::numeric>0)::int wins,
+     count(*)filter(where data->>'category'='Bitcoin · 5 min')::int btc
+     from integration.polymarket_trial_pick where user_id=$1 and stage<>'queue' group by wallet
+     order by count(*)filter(where stage='closed')>0 desc,net desc,wallet`,
+      [context.userId, summary.capital],
+    );
+    const latest = await database.pool.query(
+      `select data from integration.polymarket_trial_pick where user_id=$1 and opened_at is not null order by opened_at desc,wallet,token limit 50`,
+      [context.userId],
+    );
+    return {
+      seen: summary.heartbeat?.toISOString() ?? null,
+      gaps: summary.missed_windows,
+      total: summary.total,
+      queued: summary.queued,
+      results: result.rows,
+      latest: latest.rows.map((r) => r.data),
+    };
   }
 
   async function listFavorites(
@@ -882,6 +930,7 @@ export function createPolymarketAlertsService(database: Database) {
     telegramReceipts,
     retryTelegramReceipt,
     paperState,
+    trialReport,
     authenticatePaperExecutor,
     paperExecutorStatus,
     botUptime,

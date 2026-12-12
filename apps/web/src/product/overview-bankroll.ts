@@ -30,7 +30,7 @@ export function openPolymarketExposure(positions: RealPosition[]) {
     const { remaining, cost: remainingCost, residual: isResidual } = positionBalance(position);
     if (remaining === 0) continue;
     if (isResidual) residual++;
-    count++;
+    else count++;
     cost += remainingCost;
     potentialProfit += remaining - remainingCost;
   }

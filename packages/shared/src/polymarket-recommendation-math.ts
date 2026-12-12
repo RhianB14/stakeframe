@@ -14,14 +14,15 @@ const sports = [
     id: 'football',
     label: 'Futebol',
     pattern:
-      /^(?:football|soccer|epl|ucl|uel|mls|lal|bun|lig1|sea|itsb|bra|por|chi1|col1|fif|tur|spl|mex|arg|uec)$/,
+      /^(?:football|soccer|epl|ucl|uel|mls|lal|bun|lig1|sea|itsb|bra|por|chi1|col1|fif|tur|spl|mex|arg|uec|col|el1|el2|bl2|elc|aseanc|aus|jap|tur2|bol1|pol|es3|ja2|es2|cze1|fl1|isp|aut|bel1|fr2|scop|sclc|ned2|rou1|aze2|ecu1|egy1|idn1)$/,
   },
   {
     id: 'basketball',
     label: 'Basquete',
-    pattern: /^(?:basketball|nba|wnba|ncaab|ncaawb|cbb|euroleague|cba)$/,
+    pattern:
+      /^(?:basketball|nba|wnba|ncaab|ncaawb|cbb|euroleague|cba|bkcba|bkkbl|bknbl|bkplk|bkkls|bkligend|cwbb|bkjpn|bknbb|bkfr1)$/,
   },
-  { id: 'tennis', label: 'Tênis', pattern: /^(?:tennis|atp|wta|itf|challenger)$/ },
+  { id: 'tennis', label: 'Tênis', pattern: /^(?:tennis|atp|wta|itf|challenger|utr)$/ },
   {
     id: 'american-football',
     label: 'Futebol americano',
@@ -30,18 +31,23 @@ const sports = [
   { id: 'hockey', label: 'Hóquei', pattern: /^(?:hockey|nhl|ahl|khl)$/ },
   { id: 'baseball', label: 'Beisebol', pattern: /^(?:baseball|mlb|npb|kbo)$/ },
   { id: 'mma', label: 'MMA', pattern: /^(?:ufc|mma|pfl|bellator)$/ },
+  { id: 'boxing', label: 'Boxe', pattern: /^(?:zuffa|boxing)$/ },
+  { id: 'cricket', label: 'Críquete', pattern: /^(?:crint|cricket)$/ },
+  { id: 'rugby', label: 'Rúgbi', pattern: /^(?:rugby|rueuchamp)$/ },
+  { id: 'chess', label: 'Xadrez', pattern: /^chess$/ },
+  { id: 'darts', label: 'Dardos', pattern: /^(?:modus|darts)$/ },
   { id: 'motorsport', label: 'Automobilismo', pattern: /^(?:motorsport|f1|nascar|motogp)$/ },
 ] as const;
 
 const esports = [
-  { id: 'cs2', label: 'Counter-Strike 2', pattern: /^(?:counter-strike(?:-2)?|csgo|cs2)$/ },
+  { id: 'cs2', label: 'Counter-Strike 2', pattern: /^(?:counter-strike(?:-2)?|csgo|cs2|pgl)$/ },
   { id: 'dota', label: 'Dota 2', pattern: /^(?:dota-?2|dota)$/ },
   { id: 'lol', label: 'League of Legends', pattern: /^(?:league-of-legends|lol)$/ },
   { id: 'valorant', label: 'Valorant', pattern: /^(?:val|valorant)$/ },
   {
     id: 'other-esports',
     label: 'Outros e-sports',
-    pattern: /^(?:overwatch|ow2|r6|rl|rocket-league|sc2|cod|mlbb|hok)$/,
+    pattern: /^(?:overwatch|ow2|r6|rl|rocket-league|sc2|cod|codmw|mlbb|hok)$/,
   },
 ] as const;
 

@@ -445,7 +445,7 @@ export function PolymarketRealSummary({
       <dl className="paper-metrics">
         <div>
           <dt>Apostas abertas</dt>
-          <dd>{open.length}</dd>
+          <dd>{open.length - residual}</dd>
           {residual > 0 && (
             <small>
               {open.length - residual} ativas · {residual} com saldo residual

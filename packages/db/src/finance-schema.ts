@@ -50,10 +50,17 @@ export const settings = finance.table(
     version: integer('version').notNull().default(1),
     nextTicketNumber: integer('next_ticket_number').notNull().default(1),
     initialized: boolean('initialized').notNull().default(false),
+    dailyLimitPercent: numeric('daily_limit_percent', { precision: 5, scale: 2 }),
     unitPercent: numeric('unit_percent', { precision: 6, scale: 2 }).notNull().default('1.00'),
     openedAt: instant('opened_at'),
   },
-  (t) => [check('settings_percent_range', sql`${t.unitPercent}>0 and ${t.unitPercent}<=100`)],
+  (t) => [
+    check(
+      'settings_daily_limit_range',
+      sql`${t.dailyLimitPercent}>0 and ${t.dailyLimitPercent}<=100`,
+    ),
+    check('settings_percent_range', sql`${t.unitPercent}>0 and ${t.unitPercent}<=100`),
+  ],
 );
 
 export const catalog = finance.table(

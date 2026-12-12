@@ -2,7 +2,7 @@ import { useId, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   botPositionHref,
-  positionBalance,
+  positionState,
   positionEventDate,
   positionRealized,
   roundedDivide,
@@ -94,6 +94,7 @@ const filters = [
   ['', 'Todas'],
   ['open', 'Abertas'],
   ['settled', 'Liquidadas'],
+  ['residual', 'Saldo residual'],
   ['cancelled', 'Canceladas'],
 ] as const;
 const pageSize = 25;
@@ -149,19 +150,22 @@ function Game({
   const botCount = distinctBets(items.filter((item) => item.orderId));
   const opened = distinctBets(items.filter((item) => item.betState === 'open'));
   const cancelled = distinctBets(items.filter((item) => item.betState === 'cancelled'));
+  const residualCount = distinctBets(items.filter((item) => item.residual));
   const status = opened
     ? opened === total
       ? 'Em aberto'
       : opened + ' em aberto'
-    : cancelled
-      ? cancelled === total
-        ? total === 1
-          ? 'Cancelada'
-          : 'Canceladas'
-        : cancelled + ' cancelada' + (cancelled > 1 ? 's' : '')
-      : total === 1
-        ? 'Liquidada'
-        : 'Liquidadas';
+    : residualCount
+      ? residualCount + ' com saldo residual'
+      : cancelled
+        ? cancelled === total
+          ? total === 1
+            ? 'Cancelada'
+            : 'Canceladas'
+          : cancelled + ' cancelada' + (cancelled > 1 ? 's' : '')
+        : total === 1
+          ? 'Liquidada'
+          : 'Liquidadas';
   return (
     <article className="sf-game">
       <button
@@ -175,7 +179,13 @@ function Game({
           {first.eventAt ? (
             <time dateTime={first.eventAt}>{timeValue(first.eventAt).slice(0, 5)}</time>
           ) : (
-            <span className="sf-muted">{first.eventDate ? 'Hora a definir' : 'Sem data'}</span>
+            <span className="sf-muted">
+              {first.eventDate
+                ? 'Hora a definir'
+                : /\bMVP\b/i.test(first.event)
+                  ? 'Prêmio sem horário de jogo'
+                  : 'Sem data'}
+            </span>
           )}
           {withDate && first.eventDate && (
             <small>{first.eventDate.slice(5).split('-').reverse().join('/')}</small>
@@ -331,8 +341,8 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
           return {
             betId: row.orderId,
             orderId: row.orderId,
-            betState: row.pnl === undefined ? 'open' : 'settled',
-            residual: positionBalance(row).residual,
+            betState: positionState(row) === 'settled' ? 'settled' : 'open',
+            residual: positionState(row) === 'residual',
             bookmaker: 'Polymarket',
             betReference: row.trader,
             scheduleStatus: 'scheduled',
@@ -370,7 +380,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
       ? [...byDay.values()].flat()
       : (byDay.get(day) ?? []);
   const filtered = (items: AgendaItem[], filter = state) =>
-    items.filter((item) => !filter || item.betState === filter);
+    items.filter((item) => !filter || (item.residual ? 'residual' : item.betState) === filter);
   const agenda = filtered(all).sort(agendaOrder);
   const groups = groupGames(agenda);
   const resultsByDay = new Map(
@@ -634,7 +644,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
                 </output>
               </span>
               <span>
-                Polymarket · Mês{' '}
+                Polymarket · Mês inteiro{' '}
                 <output
                   aria-label="Resultado Polymarket no mês"
                   className={'sf-net ' + tone(botResults.total)}
@@ -703,7 +713,9 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
             >
               {filters.map(([key, label]) => {
                 const count = distinctBets(filtered(all, key));
-                return key === 'cancelled' && !count && state !== key ? null : (
+                return (key === 'cancelled' || key === 'residual') &&
+                  !count &&
+                  state !== key ? null : (
                   <button
                     type="button"
                     key={key}

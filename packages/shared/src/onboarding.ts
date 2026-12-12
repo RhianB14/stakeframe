@@ -61,7 +61,7 @@ export const centralWidgetSchema = z.enum([
   'positions',
 ]);
 const centralFiltersSchema = z.strictObject({
-  status: z.enum(['all', 'open', 'closed', 'archived']).optional(),
+  status: z.enum(['all', 'open', 'closed', 'residual', 'archived']).optional(),
   house: z.string().max(120).optional(),
   sport: z.string().max(120).optional(),
   tipster: z.string().max(160).optional(),

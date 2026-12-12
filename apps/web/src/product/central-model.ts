@@ -3,6 +3,7 @@ import {
   cents,
   displayedGameTime,
   positionBalance,
+  positionState,
   positionCost,
   positionEntryTime,
   positionEventDate,
@@ -38,6 +39,7 @@ export interface Entry {
   net: number | null;
   fee: number | null;
   open: boolean;
+  residual?: boolean;
   archived: boolean;
   game: string;
   pm?: RealPosition;
@@ -146,7 +148,8 @@ export function pmEntries(
         held: bal.cost,
         net: positionRealized(r) ?? null,
         fee: tradingFees([r]).total,
-        open: r.pnl === undefined && bal.remaining > 0 && !bal.residual,
+        open: positionState(r) === 'open',
+        residual: bal.residual,
         archived: !!annotation?.archived,
         game: game + '|' + day,
       },
@@ -280,7 +283,7 @@ export function totals(rows: Entry[]) {
     peak = Math.max(peak, net);
     dip = Math.max(dip, peak - net);
     series.push(net);
-    if (r.open) continue;
+    if (r.open || r.residual) continue;
     if (r.net! > 0) wins++;
     if (r.net! < 0) losses++;
     w = r.net! > 0 ? w + 1 : 0;
@@ -298,6 +301,7 @@ export function totals(rows: Entry[]) {
     lossRun,
     winRun,
     open,
+    residual: rows.filter((r) => r.residual).length,
     used,
     missing,
     volume,
@@ -349,4 +353,32 @@ export function overlap(rows: Entry[]) {
         ([, a]) => new Set(a.map((r) => r.choice)).size > 1,
       ),
     }));
+}
+
+export function entryStatus(r: Entry) {
+  return r.residual ? 'Saldo residual' : r.open ? 'Aberta' : 'Encerrada';
+}
+
+export function reconciliation(rows: Entry[], resolved?: Set<string>, marks?: Map<string, Mark>) {
+  const pending = rows.filter(
+    ({ pm }) =>
+      pm &&
+      pm.pnl === undefined &&
+      (pm.exitPending ||
+        pm.saleChecks?.some(
+          (c) => c.status === 'pending' && !pm.sales?.some((s) => s.orderId === c.orderId),
+        )),
+  );
+  const closing = rows.filter(
+    (r) => r.open && r.pm && (r.pm.marketResolvedAt || resolved?.has(r.pm.token)),
+  );
+  const untracked = rows.filter(
+    (r) =>
+      r.open && r.pm && marks && resolved && !marks.has(r.pm.token) && !resolved.has(r.pm.token),
+  );
+  const redeem = rows.filter(
+    (r) => r.pm && r.pm.pnl === undefined && resolved?.has(r.pm.token) && !r.pm.redemptionTx,
+  );
+  const review = [...new Set([...closing, ...pending, ...untracked, ...redeem])];
+  return { closing, pending, untracked, redeem, review };
 }

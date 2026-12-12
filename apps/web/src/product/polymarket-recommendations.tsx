@@ -158,7 +158,10 @@ function ProfileIdentity({ row }: { row: RecommendationItem }) {
         {coverageLabels[row.coverage]}
       </small>
       {row.updatedAt && (
-        <time dateTime={row.updatedAt}>Atualizado {dateTime.format(new Date(row.updatedAt))}</time>
+        <time dateTime={row.updatedAt}>
+          Atualizado {dateTime.format(new Date(row.updatedAt))}
+          {Date.now() - Date.parse(row.updatedAt) > 12 * 3600000 ? ' · há mais de 12 h' : ''}
+        </time>
       )}
       {row.coverage === 'partial' && row.coveredFrom !== null && (
         <small>Posição mais antiga coletada {date.format(row.coveredFrom * 1000)}</small>

@@ -1,7 +1,16 @@
 import { useId, useEffect, useRef, useState, type ReactNode } from 'react';
 import { botPositionHref, positionBalance, type CentralPreferences } from '@stakeframe/shared';
 import { PositionTimeline } from './polymarket-position-timeline.js';
-import { dateOf, format, pct, stamp, totals, type Entry, type Currency } from './central-model.js';
+import {
+  entryStatus,
+  dateOf,
+  format,
+  pct,
+  stamp,
+  totals,
+  type Entry,
+  type Currency,
+} from './central-model.js';
 import type { CentralData } from './central-data.js';
 export type Open = (name: string, rows: Entry[], note?: string) => void;
 export type Save = (patch: CentralPreferences) => void;
@@ -17,6 +26,12 @@ export type Context = {
 };
 export const short = (s: string) =>
   /^0x[\da-f]{40}/i.test(s) ? s.slice(0, 8) + '…' + s.slice(38, 42) : s;
+export const eventLabel = (r: Entry) =>
+  r.time
+    ? stamp(r.time)
+    : !r.day && r.pm && /\bMVP\b/i.test(r.pm.market)
+      ? 'Prêmio sem horário de jogo'
+      : dayName(r.day);
 export const dayName = (s: string) => (s ? s.split('-').reverse().join('/') : 'Sem data');
 export function Delta({ v, coin }: { v: number | null; coin: Currency }) {
   return (
@@ -146,7 +161,11 @@ export function Summary({ rows, coin, open }: { rows: Entry[]; coin: Currency; o
     <div className="sf-tiles">
       {[
         ['Volume', format(s.volume, coin), rows],
-        ['Em aberto', format(s.held, coin), rows.filter((x) => x.open || !!x.held)],
+        [
+          s.residual ? 'Custo restante' : 'Em aberto',
+          format(s.held, coin),
+          rows.filter((x) => x.open || !!x.held),
+        ],
         ['Realizado', <Delta coin={coin} v={s.net} />, s.used],
         ['Taxas incluídas', format(s.fees?.total, coin), rows],
       ].map(([name, value, items]) => (
@@ -219,14 +238,14 @@ export function Detail({
       </p>
       <dl>
         {[
-          ['Jogo', r.time ? stamp(r.time) : dayName(r.day)],
+          ['Jogo', eventLabel(r)],
           ['Entrada', stamp(r.entered)],
           ['Valor', format(r.cost, r.coin)],
           ['Odd de entrada', r.odd?.toFixed(2)],
           ['Custo restante', format(r.held, r.coin)],
           ['Taxas', format(r.fee, r.coin)],
           ['Realizado', format(r.net, r.coin)],
-          ['Situação', r.open ? 'Em aberto' : 'Encerrada'],
+          ['Situação', r.open ? 'Em aberto' : entryStatus(r)],
         ].map(([k, v]) => (
           <div key={k}>
             <dt>{k}</dt>
@@ -367,7 +386,7 @@ export function downloadReport(rows: Entry[], coin: Currency) {
       r.held,
       r.net,
       r.fee,
-      r.open ? 'Aberta' : 'Encerrada',
+      entryStatus(r),
     ]),
   ];
   const file =
@@ -456,7 +475,9 @@ export function Performance({ rows, coin }: { rows: Entry[]; coin: Currency }) {
   const s = totals(rows);
   return (
     <p>
-      {rows.length} entradas · {s.open} abertas · ROI {pct(s.roi)} · Acerto {pct(s.hit)}
+      {rows.length} entradas · {s.open} abertas · {rows.length - s.open - s.residual} encerradas{' '}
+      {s.residual > 0 && '· ' + s.residual + ' com saldo residual '}· ROI {pct(s.roi)} · Acerto{' '}
+      {pct(s.hit)}
       {s.missing ? ' · Valores incompletos' : ''}
       {s.fees?.pending ? ' · Taxas parciais' : ''} · {format(s.net, coin)} realizados
     </p>

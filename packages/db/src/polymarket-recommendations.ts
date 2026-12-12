@@ -121,7 +121,10 @@ export function createPolymarketRecommendationStore(database: Database) {
         where category in ('OVERALL','SPORTS','ESPORTS') and time_period in ('WEEK','MONTH','ALL')
       ), candidates as (
         select t.proxy_wallet wallet, t.user_name, (w.priority*10000+t.rank::int) priority
-        from windows w join integration.polymarket_trader t using(source_key)
+        from windows w cross join lateral (
+          select proxy_wallet, user_name, rank from integration.polymarket_trader
+          where source_key=w.source_key limit 1
+        ) t
         where t.rank::int <= case w.priority when 3 then 300 else 1000 end
         union all
         select proxy_wallet, user_name, 0 from integration.polymarket_favorite
@@ -208,8 +211,10 @@ export function createPolymarketRecommendationStore(database: Database) {
           'delete from integration.polymarket_recommendation_metric where wallet=$1',
           [task.wallet],
         );
-        await client.query(
-          `insert into integration.polymarket_recommendation_metric
+        // Bound JSON parsing and statement time, keeping every metric in the same transaction.
+        for (let offset = 0; offset < data.metrics.length; offset += 250) {
+          await client.query(
+            `insert into integration.polymarket_recommendation_metric
              (wallet,days,category,sport,league,market,sport_label,league_label,market_label,
               complete,sample,last_activity,metrics)
            select $1, days, category, sport, league, market, "sportLabel", "leagueLabel", "marketLabel",
@@ -217,8 +222,9 @@ export function createPolymarketRecommendationStore(database: Database) {
            from jsonb_to_recordset($2::jsonb) as x(days int, category text, sport text, league text,
                  market text, "sportLabel" text, "leagueLabel" text, "marketLabel" text,
                  complete boolean, metrics jsonb)`,
-          [task.wallet, JSON.stringify(data.metrics)],
-        );
+            [task.wallet, JSON.stringify(data.metrics.slice(offset, offset + 250))],
+          );
+        }
         await client.query(
           `insert into integration.polymarket_recommendation_market (token,classification)
            select token, classification
