@@ -1,5 +1,6 @@
 import { recommendationSportOf } from './polymarket-sports.js';
 import {
+  cents,
   displayedGameTime,
   positionBalance,
   positionCost,
@@ -41,6 +42,7 @@ export interface Entry {
   game: string;
   pm?: RealPosition;
   bet?: Bet;
+  funding?: 'cash' | 'promo' | 'hybrid' | 'unknown';
 }
 export const channels = [
   'Bot automatizado',
@@ -154,6 +156,7 @@ export function pmEntries(
 export function tickets(bets: Bet[], workspace: Workspace, trash: string[] = []): Entry[] {
   const labels = new Map(workspace.catalog.map((c) => [c.id, c.name]));
   const bin = new Set(trash);
+  const credits = new Map(workspace.freebets.map((f) => [f.id, f.amount]));
   return bets
     .filter((b) => b.state !== 'cancelled')
     .map((b) => {
@@ -170,6 +173,15 @@ export function tickets(bets: Bet[], workspace: Workspace, trash: string[] = [])
       const s = first?.choice ?? b.selections[0];
       const open = b.state === 'open';
       const cost = b.stake == null ? null : Number(b.stake);
+      // Match finance-transaction: only a full promotional credit has zero cash at risk.
+      const credit = b.freebetId ? credits.get(b.freebetId) : undefined;
+      const funding: Entry['funding'] = !b.freebetId
+        ? 'cash'
+        : credit == null || b.stake == null
+          ? 'unknown'
+          : cents(credit) === cents(b.stake)
+            ? 'promo'
+            : 'hybrid';
       const partial =
         open &&
         (Number(b.returnAmount) !== 0 ||
@@ -200,7 +212,15 @@ export function tickets(bets: Bet[], workspace: Workspace, trash: string[] = [])
                 : 'Origem pendente',
         odd: b.odds === null ? null : Number(b.odds),
         cost,
-        held: open ? (b.remaining === null ? cost : Number(b.remaining)) : 0,
+        funding,
+        held:
+          !open || funding === 'promo'
+            ? 0
+            : funding === 'unknown'
+              ? null
+              : b.remaining === null
+                ? cost
+                : Number(b.remaining),
         net: open && !partial ? null : Number(b.profit),
         fee: null,
         open,
@@ -236,6 +256,7 @@ export function totals(rows: Entry[]) {
     losses = 0,
     winRun = 0,
     lossRun = 0,
+    cashNet = 0,
     cost = 0,
     held = 0,
     volume = 0,
@@ -244,7 +265,7 @@ export function totals(rows: Entry[]) {
   const units = new Set(rows.map((r) => r.coin));
   if (units.size > 1) throw Error('Separe as moedas antes de calcular os totais.');
   for (const r of rows) {
-    if (r.cost === null || r.held === null) missing = true;
+    if (r.cost === null || r.held === null || r.funding === 'unknown') missing = true;
     volume += r.cost ?? 0;
     held += r.held ?? 0;
     if (r.open) open++;
@@ -252,7 +273,10 @@ export function totals(rows: Entry[]) {
   const series = [0];
   for (const r of used) {
     net += r.net!;
-    cost += (r.cost ?? 0) - (r.held ?? 0);
+    if (r.funding !== 'promo') {
+      cashNet += r.net!;
+      cost += (r.cost ?? 0) - (r.held ?? 0);
+    }
     peak = Math.max(peak, net);
     dip = Math.max(dip, peak - net);
     series.push(net);
@@ -278,7 +302,7 @@ export function totals(rows: Entry[]) {
     missing,
     volume,
     held,
-    roi: !missing && cost > 0 ? net / cost : null,
+    roi: !missing && cost > 0 ? cashNet / cost : null,
     hit: wins + losses ? wins / (wins + losses) : null,
     fees,
   };

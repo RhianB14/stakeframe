@@ -139,6 +139,38 @@ describe('central web', () => {
     list[1]!.choice = 'Central';
     expect(overlap(list)[0]?.opposite).toBe(true);
   });
+  it('separa crédito integral, híbrido e dinheiro na exposição e no ROI', () => {
+    const w = richWorkspace();
+    const promo = {
+      ...richBets()[0]!,
+      freebetId: w.freebets[0]!.id,
+      stake: '40.00',
+      remaining: '40.00',
+    };
+    const hybrid = {
+      ...promo,
+      id: richBets()[1]!.id,
+      stake: '100.00',
+      remaining: '60.00',
+      profit: '5.00',
+      returnAmount: '45.00',
+    };
+    const pure = tickets([promo], w);
+    expect(pure[0]).toMatchObject({ funding: 'promo', held: 0, open: true, cost: 40, net: null });
+    expect(totals(pure)).toMatchObject({ open: 1, held: 0, volume: 40, roi: null });
+    const mixed = tickets(
+      [
+        { ...promo, state: 'settled', remaining: '0.00', profit: '20.00', returnAmount: '20.00' },
+        hybrid,
+      ],
+      w,
+    );
+    expect(mixed[1]).toMatchObject({ funding: 'hybrid', held: 60, open: true });
+    expect(totals(mixed)).toMatchObject({ net: 25, held: 60, roi: 0.125 });
+    const unavailable = tickets([promo], { ...w, freebets: [] });
+    expect(unavailable[0]?.held).toBeNull();
+    expect(totals(unavailable).missing).toBe(true);
+  });
   it('bilhete do Telegram permanece em reais e arquivar preserva o valor', () => {
     const input = { ...richBets()[0]!, channel: 'telegram' as const };
     const list = tickets([input], richWorkspace(), [input.id]);

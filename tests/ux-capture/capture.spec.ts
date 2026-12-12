@@ -260,8 +260,9 @@ test('Central web · dados separados, personalização e retorno à interface cl
     richBets().map((b) => ({ ...b, channel: 'telegram' })),
   );
   let central: Record<string, unknown> = {};
+  let settingsChanges: { at: number; rule: string; before: number; after: number }[] = [];
   await page.route('**/api/v1/account/web-settings', (route) =>
-    route.fulfill({ json: { settings: null, central } }),
+    route.fulfill({ json: { settings: null, central, changes: settingsChanges } }),
   );
   await page.route('**/api/v1/account/central', (route) => {
     central = { ...central, ...route.request().postDataJSON() };
@@ -325,6 +326,13 @@ test('Central web · dados separados, personalização e retorno à interface cl
     await expect(main.getByRole('heading', { name: marker, exact: true })).toBeVisible();
     await noOverflow();
   }
+  settingsChanges = [{ at: now, rule: 'stake', before: 5, after: 6 }];
+  await page.locator('.sf-head').getByRole('link', { name: 'Avisos', exact: true }).click();
+  await expect(main.getByText('5 → 6')).toBeVisible();
+  settingsChanges = [{ at: now, rule: 'stake', before: 6, after: 7 }];
+  await main.getByRole('link', { name: 'Conferir', exact: true }).click();
+  await expect(main.getByText('6 → 7')).toBeVisible();
+  await page.locator('.sf-head').getByRole('link', { name: 'Painel', exact: true }).click();
   await main.getByRole('button', { name: 'Outras casas' }).click();
   await expect(main.getByText('Contas em reais')).toBeVisible();
   await page.locator('.sf-head').getByRole('link', { name: 'Apostas', exact: true }).click();

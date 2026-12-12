@@ -734,6 +734,12 @@ function ProductShell({
     refetchOnWindowFocus: true,
     queryFn: () => request('/api/v1/account/web-settings', accountWebSettingsResponseSchema),
   });
+  // Rule changes are written alongside the bot state, outside the settings query.
+  const refreshWebSettings = accountSettings.refetch;
+  useEffect(() => {
+    if (variant === 'web' && /^central\/(avisos|conciliacao)(?:\?|$)/.test(centralHash))
+      void refreshWebSettings({ cancelRefetch: false });
+  }, [centralHash, variant, refreshWebSettings]);
   const centralPrefs = accountSettings.data?.central ?? {};
   const modern = variant === 'web' && centralPrefs.enabled === true;
   const center =

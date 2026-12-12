@@ -195,6 +195,14 @@ export function Detail({
       </h3>
       <p>
         {r.house} · {r.source} · {short(r.name)}
+        {r.funding &&
+          ' · ' +
+            {
+              cash: 'Dinheiro real',
+              promo: 'Freebet',
+              hybrid: 'Híbrida',
+              unknown: 'Crédito a conferir',
+            }[r.funding]}
       </p>
       <dl>
         {[
