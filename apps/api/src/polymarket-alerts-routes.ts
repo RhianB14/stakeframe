@@ -38,6 +38,7 @@ import {
   telegramReceiptRetrySchema,
   polymarketPaperStateSchema,
   trialReportSchema,
+  trialQuerySchema,
   polymarketBotUptimeSchema,
   polymarketProfitQuerySchema,
   polymarketProfitSchema,
@@ -455,12 +456,15 @@ export function registerPolymarketAlertsRoutes(
       schema: {
         ...common,
         operationId: 'getPaperTrial',
+        querystring: trialQuerySchema,
         response: { 200: trialReportSchema, ...errors },
       },
     },
     async (request, reply) => {
       reply.header('Cache-Control', 'no-store');
-      return trialReportSchema.parse(await service!.trialReport(contexts.get(request)!));
+      return trialReportSchema.parse(
+        await service!.trialReport(contexts.get(request)!, trialQuerySchema.parse(request.query)),
+      );
     },
   );
   const receiptsQuery = z.object({

@@ -1,0 +1,195 @@
+import { test, expect } from '@playwright/test';
+import { enabledProduct } from './product-fixtures.js';
+
+test('audits a trial tipster, preserving the category, global cash and virtual-only controls', async ({
+  page,
+}) => {
+  const a = '0x' + '1'.repeat(40),
+    b = '0x' + '2'.repeat(40);
+  const now = Date.now(),
+    btc = 'Bitcoin · 5 min';
+  await enabledProduct(page);
+  await page.route('**/api/v1/polymarket/paper-state', (r) =>
+    r.fulfill({
+      json: {
+        revision: 1,
+        executor: { lastSeenAt: new Date(now).toISOString() },
+        state: {
+          startedAt: now - 2500000,
+          settings: { paperCapital: 1000, paperUniverse: 2, maxOdd: 3.5, maxOddDrop: 0.15 },
+          entries: [],
+          real: { requestedAt: null, entries: [] },
+        },
+      },
+    }),
+  );
+  const trader = {
+    wallet: a,
+    name: 'Esporte Clube',
+    cash: 999.8,
+    net: 4.9,
+    cost: 5.1,
+    fees: 0.1,
+    open: 0,
+    closed: 1,
+    wins: 1,
+    losses: 0,
+    btc: 1,
+    invested: 5,
+    oddsSum: 2,
+    exposure: 0,
+  };
+  const football = {
+    ...trader,
+    category: 'Futebol',
+    open: 1,
+    closed: 0,
+    wins: 0,
+    net: 0,
+    cost: 0,
+    btc: 0,
+    exposure: 5.1,
+  };
+  const picks = [
+    {
+      wallet: a,
+      token: '123',
+      category: btc,
+      market: 'Bitcoin Up or Down',
+      side: 'Up',
+      at: now - 380000,
+      signal: now - 397000,
+      stake: 5,
+      entryFee: 0.1,
+      fees: 0.1,
+      odd: 2,
+      price: 0.5,
+      settled: now - 200000,
+      received: 10,
+      pnl: 4.9,
+      reason: 'Resultado oficial',
+      name: trader.name,
+    },
+  ];
+  const roster = [
+    { wallet: a, name: trader.name, groups: ['global', 'favoritos'] },
+    { wallet: b, name: 'Outro perfil', groups: ['recomendacoes'] },
+  ];
+  const requests: string[] = [];
+  page.on('request', (r) => {
+    if (r.url().includes('/api/v1/polymarket/') && r.method() !== 'GET') requests.push(r.method());
+  });
+  await page.route('**/api/v1/polymarket/paper-trial*', (r) => {
+    const params = new URL(r.request().url()).searchParams;
+    requests.push(r.request().method());
+    const cat = params.get('category'),
+      w = params.get('wallet'),
+      empty = w === b;
+    return r.fulfill({
+      json: {
+        seen: new Date(now).toISOString(),
+        started: new Date(now - 2500000).toISOString(),
+        gaps: 0,
+        total: 2,
+        queued: 0,
+        members: roster.filter((x) => !w || w === x.wallet),
+        decisions: { entered: 1, skipped: 1, repeat: 0, queued: 0 },
+        signals:
+          params.get('stage') === 'skipped'
+            ? [
+                {
+                  wallet: a,
+                  category: btc,
+                  market: 'BTC',
+                  side: 'Yes',
+                  signal: now - 300000,
+                  id: 'lost',
+                  token: '456',
+                  stage: 'skipped',
+                  price: 0.5,
+                  reason: 'Prazo encerrado · Sem oferta',
+                },
+              ]
+            : [],
+        categories: empty ? [] : [{ ...trader, category: btc }, football],
+        results: empty
+          ? []
+          : cat === btc
+            ? [trader]
+            : cat === 'Futebol'
+              ? [football]
+              : [{ ...trader, invested: 10, fees: 0.2, open: 1, exposure: 5.1, oddsSum: 4 }],
+        curve: cat === 'Futebol' || empty ? [] : [{ at: now - 200000, net: 4.9, closed: 1 }],
+        latest: cat === 'Futebol' || empty ? [] : picks,
+      },
+    });
+  });
+  await page.goto('/#pm-bot-activate');
+  const view = page.locator('.tr-view');
+  await expect(view.getByText('Teste por tipster', { exact: true })).toBeVisible();
+  await view.getByLabel('Categoria do teste').selectOption(btc);
+  await expect(view.locator('.tr-metrics')).toContainText('0 abertas');
+  await expect(view.locator('.tr-table')).toContainText('96,08%');
+  await view
+    .getByRole('link', { name: /Esporte Clube/ })
+    .first()
+    .click();
+  await expect(page).toHaveURL(/#pm-bot-results\?tipster=0x1+&categoria=/);
+  await expect(view.getByLabel('Categoria do teste')).toHaveValue(btc);
+  await expect(view.locator('.tr-metrics')).toContainText('999,80');
+  await view.locator('summary').first().click();
+  await expect(view.getByText(/Resultado conferido/)).toBeVisible();
+  await expect(view.locator('.tr-record')).toContainText('17,00 s');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
+    true,
+  );
+  await page.reload();
+  await expect(view.getByText('Histórico individual')).toBeVisible();
+  const url = page.url();
+  await view.getByRole('button', { name: /Não executadas/ }).click();
+  await expect(view.getByText(/Prazo encerrado · Sem oferta/)).toBeVisible();
+  await view.getByRole('button', { name: /Limpar categoria/ }).click();
+  await view.getByText(/← Teste por tipster/).click();
+  await view.getByLabel('Buscar tipster ou carteira').fill('Outro');
+  await view
+    .getByRole('link', { name: /Outro perfil/ })
+    .first()
+    .click();
+  await expect(view.getByText(/Nenhuma entrada neste recorte/)).toBeVisible();
+  const switcher = page.getByRole('group', { name: 'Dados exibidos' });
+  for (const [route, title] of [
+    ['central/painel', 'Painel'],
+    ['central/apostas', 'Apostas'],
+    ['central/acompanhar', 'Acompanhar'],
+    ['calendar', 'Calendário'],
+    ['central/banca', 'Banca'],
+    ['central/relatorio', 'Análises'],
+    ['telegram-bilhetes', 'Bilhetes'],
+    ['central/bot', 'Atividade do bot'],
+  ] as const) {
+    await page.goto('/#' + route);
+    await expect(view.locator('h2')).toHaveText(title + ' · Teste');
+    await expect(switcher.getByRole('button', { name: 'Teste' })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
+      true,
+    );
+  }
+  await page.goto('/#pm-bot-activate');
+  await switcher.getByRole('button', { name: 'Real' }).click();
+  await expect(view).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Ativar bot', exact: true })).toBeDisabled();
+  await page.reload();
+  await expect(switcher.getByRole('button', { name: 'Real' })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await page.goto(url);
+  await expect(view.getByText('Histórico individual')).toBeVisible();
+  await switcher.getByRole('button', { name: 'Teste' }).click();
+  await page.goto('/#central/banca');
+  await expect(view.getByText('Bancas virtuais independentes')).toBeVisible();
+  expect(requests.every((m) => m === 'GET')).toBe(true);
+});

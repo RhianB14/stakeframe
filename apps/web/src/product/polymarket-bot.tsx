@@ -48,7 +48,6 @@ import {
   polymarketPaperBooksSchema,
   polymarketPaperResolutionsSchema,
   polymarketPaperStateSchema,
-  trialReportSchema,
   polymarketPaperTokenPattern,
   polymarketRegionCheckSchema,
   polymarketWalletVerificationSchema,
@@ -57,6 +56,7 @@ import {
 import { Button } from '../components/ui/button.js';
 import { request } from './api.js';
 import './polymarket-bot.css';
+import { TrialBoard } from './trial-board.js';
 
 export type BotPage =
   'pm-bot-account' | 'pm-bot-settings' | 'pm-bot-activate' | 'pm-bot-results' | 'pm-telegram';
@@ -582,139 +582,17 @@ function summarize(rows: Entry[], movements: { pnl: number; cost: number }[]) {
   };
 }
 
-function TrialBoard({
+export function PolymarketBot({
+  page,
   owner,
-  capital,
-  active,
+  view,
+  changeView,
 }: {
+  page: BotPage;
   owner: string;
-  capital: number;
-  active: boolean;
+  view?: 'real' | 'test' | undefined;
+  changeView?: (test: boolean) => void;
 }) {
-  const [search, setSearch] = useState('');
-  const [take, setTake] = useState(30);
-  const { data, error } = useQuery({
-    queryKey: ['polymarket', 'paper-trial', owner],
-    queryFn: ({ signal }) =>
-      request('/api/v1/polymarket/paper-trial', trialReportSchema, { signal }),
-    refetchInterval: active ? 30000 : false,
-  });
-  if (!data)
-    return (
-      <p role="status">{error ? 'Não foi possível ler o teste.' : 'Consultando a simulação…'}</p>
-    );
-  const results = data.results.filter((r) =>
-    (r.name + ' ' + r.wallet).toLowerCase().includes(search.toLowerCase()),
-  );
-  const fresh = !error && data.seen && Date.now() - Date.parse(data.seen) < 120000;
-  return (
-    <section className="panel paper-panel">
-      <h2>Teste por tipster</h2>
-      <p role="status">
-        {!active ? 'Pausado' : fresh ? 'Monitorando' : 'Aguardando confirmação da coleta'} ·{' '}
-        {data.seen
-          ? 'Último ciclo ' +
-            new Date(data.seen).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) +
-            ' BRT'
-          : 'Sem ciclo confirmado'}
-        {data.gaps > 0 ? ' · ' + data.gaps + ' janelas com coleta parcial' : ''}
-      </p>
-      <div className="paper-metrics">
-        <Metric
-          label="Banca inicial por tipster"
-          value={currency.format(capital)}
-          detail="Dinheiro virtual"
-        />
-        <Metric
-          label="Perfis incluídos"
-          value={data.total.toLocaleString('pt-BR')}
-          detail={data.results.length + ' com entradas'}
-        />
-        <Metric
-          label="Entradas simuladas"
-          value={String(data.results.reduce((sum, r) => sum + r.open + r.closed, 0))}
-          detail={data.queued + ' em avaliação'}
-        />
-        <Metric
-          label="Bitcoin · 5 min"
-          value={String(data.results.reduce((sum, r) => sum + r.btc, 0))}
-          detail="Entradas simuladas"
-        />
-      </div>
-      <h3>Desempenho desde o início</h3>
-      <p>
-        Resultado líquido nas posições encerradas. O saldo disponível inclui saídas parciais e
-        desconta os custos das apostas em aberto.
-      </p>
-      <label>
-        Buscar tipster ou carteira{' '}
-        <input
-          type="search"
-          value={search}
-          onChange={(event) => {
-            setSearch(event.target.value);
-            setTake(30);
-          }}
-        />
-      </label>
-      <div style={{ overflowX: 'auto' }}>
-        <table className="product-table">
-          <thead>
-            <tr>
-              {[
-                'Tipster',
-                'Saldo livre',
-                'Abertas',
-                'Encerradas',
-                'BTC 5 min',
-                'Taxas',
-                'Líquido',
-                'ROI',
-                'Acerto',
-              ].map((h) => (
-                <th key={h}>{h}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {results.slice(0, take).map((r) => (
-              <tr key={r.wallet}>
-                <td>
-                  <a href={'#/polymarket/tipster/' + r.wallet} title={r.wallet}>
-                    {shortTipster(r.name)}
-                  </a>
-                </td>
-                <td>{currency.format(r.cash)}</td>
-                <td>{r.open}</td>
-                <td>{r.closed}</td>
-                <td>{r.btc}</td>
-                <td>{currency.format(r.fees)}</td>
-                <td>{currency.format(r.net)}</td>
-                <td>{r.cost ? ((r.net / r.cost) * 100).toFixed(2) + '%' : '—'}</td>
-                <td>{r.closed ? ((r.wins / r.closed) * 100).toFixed(1) + '%' : '—'}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {!results.length && <p>Nenhum tipster com entradas neste filtro.</p>}
-      {results.length > take && (
-        <button type="button" onClick={() => setTake(take + 50)}>
-          Mostrar mais
-        </button>
-      )}
-      <h3>Últimas entradas</h3>
-      {data.latest.map((r, i) => (
-        <p key={r.at + '-' + i}>
-          {new Date(r.at).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' })} ·{' '}
-          {shortTipster(r.name)} · {r.category} · {r.market} · <strong>{r.side}</strong> · Odd{' '}
-          {odds.format(r.odd)} · {currency.format(r.stake)} + {currency.format(r.entryFee)} de taxa
-        </p>
-      ))}
-    </section>
-  );
-}
-export function PolymarketBot({ page, owner }: { page: BotPage; owner: string }) {
   const key = 'stakeframe.paper-bot.v1.' + owner;
   const [state, setState] = useState(() => readState(key));
   const [activityFilter, setActivityFilter] = useSavedFilter<
@@ -735,7 +613,8 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
     'pm-bot.results.' + owner,
     'all',
   );
-  const [mode, setMode] = useState<'test' | 'real'>('test');
+  const [localMode, setMode] = useState<'test' | 'real'>('test');
+  const mode = view ?? localMode;
   const [showLog, setShowLog] = useState(false);
   const [logFilter, setLogFilter] = useState('all');
   const [logSearch, setLogSearch] = useState('');
@@ -1645,31 +1524,42 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
               Enviar mensagem de teste
             </Button>
           )}
-          <div className="paper-telegram-options">
-            {(
-              [
-                ['telegramEntry', 'Apostas abertas'],
-                ['telegramClose', 'Apostas encerradas'],
-                ['telegramHourly', 'Relatório a cada hora'],
-                ['telegramMidnight', 'Resumo diário por tipster à meia-noite de São Paulo'],
-              ] as const
-            ).map(([key, label]) => (
-              <label key={key}>
-                <input
-                  type="checkbox"
-                  checked={state.settings[key] !== 0}
-                  onChange={(event) => {
-                    const enabled = event.currentTarget.checked;
-                    setState((old) => ({
-                      ...old,
-                      settings: { ...old.settings, [key]: enabled ? 1 : 0 },
-                    }));
-                  }}
-                />
-                {label}
-              </label>
-            ))}
-          </div>
+          {massTest ? (
+            <div className="tr-shared">
+              <b>Relatórios do teste</b>
+              <p>
+                Entradas agrupadas a cada 5 minutos, relatório a cada hora e balanço diário à
+                meia-noite de Brasília. Os envios usam a identificação SIMULAÇÃO.
+              </p>
+              <small>Os recibos abaixo incluem todos os modos da conta.</small>
+            </div>
+          ) : (
+            <div className="paper-telegram-options">
+              {(
+                [
+                  ['telegramEntry', 'Apostas abertas'],
+                  ['telegramClose', 'Apostas encerradas'],
+                  ['telegramHourly', 'Relatório a cada hora'],
+                  ['telegramMidnight', 'Resumo diário por tipster à meia-noite de São Paulo'],
+                ] as const
+              ).map(([key, label]) => (
+                <label key={key}>
+                  <input
+                    type="checkbox"
+                    checked={state.settings[key] !== 0}
+                    onChange={(event) => {
+                      const enabled = event.currentTarget.checked;
+                      setState((old) => ({
+                        ...old,
+                        settings: { ...old.settings, [key]: enabled ? 1 : 0 },
+                      }));
+                    }}
+                  />
+                  {label}
+                </label>
+              ))}
+            </div>
+          )}
           <small>O token do bot Polymarket fica no servidor.</small>
           <DeliveryReceipts />
         </section>
@@ -1896,7 +1786,11 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                 <select
                   value={mode}
                   disabled={active || realActive}
-                  onChange={(event) => setMode(event.target.value === 'real' ? 'real' : 'test')}
+                  onChange={(event) =>
+                    view && changeView
+                      ? changeView(event.target.value === 'test')
+                      : setMode(event.target.value === 'real' ? 'real' : 'test')
+                  }
                 >
                   <option value="test">Teste</option>
                   <option value="real">Dinheiro real</option>
@@ -1945,7 +1839,7 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
             </div>
           </div>
           {!showLog && massTest && (
-            <TrialBoard owner={owner} capital={state.settings.paperCapital} active={active} />
+            <TrialBoard owner={owner} settings={state.settings} active={active} />
           )}
           {!showLog && !massTest && (
             <section className="panel paper-panel">
@@ -2024,7 +1918,15 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
             </p>
           )}
           {mode === 'real' && <DeclinedSignals real={state.real} syncStatus={syncStatus} />}
-          {showLog ? (
+          {showLog && massTest ? (
+            <TrialBoard
+              key="log"
+              owner={owner}
+              settings={state.settings}
+              active={active}
+              section="Decisões"
+            />
+          ) : showLog ? (
             <section aria-labelledby="paper-log-title">
               <h2 id="paper-log-title">
                 Log de decisões · {mode === 'real' ? 'Dinheiro real' : 'Modo teste'}
@@ -2185,12 +2087,15 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
         <>
           <label className="paper-select">
             Modo
-            <select value={mode} onChange={() => setMode('real')}>
+            <select
+              value={mode}
+              onChange={() => (view && changeView ? changeView(false) : setMode('real'))}
+            >
               <option value="test">Teste</option>
               <option value="real">Dinheiro real</option>
             </select>
           </label>
-          <TrialBoard owner={owner} capital={state.settings.paperCapital} active={active} />
+          <TrialBoard owner={owner} settings={state.settings} active={active} />
         </>
       ) : (
         <section className="panel paper-panel">
@@ -2208,7 +2113,11 @@ export function PolymarketBot({ page, owner }: { page: BotPage; owner: string })
                 Modo
                 <select
                   value={mode}
-                  onChange={(event) => setMode(event.target.value === 'real' ? 'real' : 'test')}
+                  onChange={(event) =>
+                    view && changeView
+                      ? changeView(event.target.value === 'test')
+                      : setMode(event.target.value === 'real' ? 'real' : 'test')
+                  }
                 >
                   <option value="test">Teste</option>
                   <option value="real">Dinheiro real</option>

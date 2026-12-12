@@ -1,3 +1,7 @@
+import { useCentralLedger } from './central-data.js';
+import { TrialBoard } from './trial-board.js';
+import { trialPage } from './trial-sections.js';
+import { defaults as trialDefaults } from './polymarket-paper-engine.js';
 import { Central, SectionNav, CentralNav, useCentralPreferences } from './central.js';
 import { calendarRows } from './calendar-data.js';
 import { usePolymarketRealEntries } from './polymarket-real-summary.js';
@@ -741,6 +745,40 @@ function ProductShell({
   }, [centralHash, variant, refreshWebSettings]);
   const centralPrefs = accountSettings.data?.central ?? {};
   const modern = variant === 'web';
+  const simulation = useCentralLedger(modern);
+  const trialState = simulation.data?.state;
+  const viewKey = 'stakeframe.trial.view.' + owner.id;
+  const [preferredView, prefer] = useState(() => {
+    try {
+      return localStorage.getItem(viewKey);
+    } catch {
+      return null;
+    }
+  });
+  const available = modern && !!trialState?.settings.paperUniverse;
+  const trialLink = /^pm-bot-results\?.*\btipster=0x[\da-f]{40}(?:&|$)/i.test(centralHash);
+  const trialView =
+    available &&
+    (trialLink ||
+      (preferredView
+        ? preferredView === 'test'
+        : trialState?.startedAt != null && trialState.real?.requestedAt == null));
+  const trialSection = trialView ? trialPage(centralHash) : undefined;
+  useEffect(() => {
+    if (trialLink && available) prefer('test');
+  }, [trialLink, available]);
+  const changeView = (test: boolean) => {
+    const key = test ? 'test' : 'real';
+    prefer(key);
+    try {
+      localStorage.setItem(viewKey, key);
+    } catch {
+      /* Remains selected until the tab closes. */
+    }
+    if (!test && trialLink) location.hash = '#pm-bot-results';
+    if (test && (centralHash.startsWith('bets/') || page === 'hedge' || page === 'imports'))
+      location.hash = '#central/apostas';
+  };
   const [light, setLight] = useState(() => {
     try {
       return modern && localStorage.getItem('stakeframe.theme') === 'light';
@@ -993,7 +1031,9 @@ function ProductShell({
           toggleTheme={toggleTheme}
           signingOut={logout.isPending}
           settingsReady={!!accountSettings.data}
-          canCreate={workspace.initialized && !actions.pending}
+          trial={trialView}
+          changeView={available ? changeView : undefined}
+          canCreate={workspace.initialized && !actions.pending && !trialView}
         />
       ) : null}
       <div className="product-content">
@@ -1037,7 +1077,14 @@ function ProductShell({
               <button onClick={() => void refreshWebSettings()}>Recarregar preferências</button>
             </div>
           )}
-          {modern && !center && <SectionNav route={centralHash} />}
+          {modern && (!center || trialSection) && <SectionNav route={centralHash} />}
+          {trialView && !trialSection && page !== 'pm-bot-activate' && (
+            <div className="tr-shared" role="note">
+              <b>Teste</b> Esta área é compartilhada com a conta. Alterações em favoritos,
+              configurações e integrações também valem fora da simulação.{' '}
+              <a href="#pm-bot-results">Auditar tipsters →</a>
+            </div>
+          )}
           {modern && centralPrefs.hidden && (
             <div className="sf-shield">
               Valores e informações pessoais ocultos.{' '}
@@ -1045,6 +1092,7 @@ function ProductShell({
             </div>
           )}
           <div
+            hidden={!!trialSection}
             className={`page-heading${page === 'bets' ? ' bets-page-heading' : ''}${page === 'finance' ? ' finance-page-heading' : ''}${page === 'analytics' ? ' analytics-page-heading' : ''}${page === 'settings' ? ' settings-page-heading' : ''}${page === 'new-bet' ? ' new-bet-page-heading' : ''}${page === 'hedge' ? ' hedge-page-heading' : ''}`}
           >
             <div>
@@ -1162,7 +1210,7 @@ function ProductShell({
               ×
             </button>
           ) : null}
-          {workspace.warnings.includes('NEGATIVE_BALANCE') && (
+          {!trialView && workspace.warnings.includes('NEGATIVE_BALANCE') && (
             <div role="status" className="notice warning">
               Há saldo negativo. Confira os lançamentos e a conciliação da casa.
             </div>
@@ -1179,8 +1227,27 @@ function ProductShell({
               <Button onClick={() => open({ kind: 'initialize' })}>Conferir saldos iniciais</Button>
             </div>
           ) : null}
-          {onboardingActive ? (
+          {modern &&
+          !simulation.data &&
+          (preferredView === 'test' || trialLink) &&
+          trialPage(centralHash) ? (
+            <div role="status" className="tr-shared">
+              {simulation.isError
+                ? 'Simulação indisponível. Confira a conexão.'
+                : 'Consultando o teste…'}
+            </div>
+          ) : onboardingActive ? (
             <OnboardingPage workspace={workspace} open={open} />
+          ) : trialSection && trialState ? (
+            <TrialBoard
+              key={
+                trialSection + '-' + (new URLSearchParams(centralHash.split('?')[1]).get('q') ?? '')
+              }
+              section={trialSection}
+              owner={owner.id}
+              settings={{ ...trialDefaults, ...trialState.settings }}
+              active={trialState.startedAt != null && trialState.real?.requestedAt == null}
+            />
           ) : center ? (
             <Central
               key={centralHash + (centralPrefs.currency ?? 'USD')}
@@ -1260,7 +1327,13 @@ function ProductShell({
                 page === 'pm-bot-activate' ||
                 page === 'pm-bot-results' ||
                 page === 'pm-telegram' ? (
-                <PolymarketBot key={owner.id} page={page} owner={owner.id} />
+                <PolymarketBot
+                  key={owner.id}
+                  page={page}
+                  owner={owner.id}
+                  view={available ? (trialView ? 'test' : 'real') : undefined}
+                  changeView={changeView}
+                />
               ) : page === 'pm-simulation' ? (
                 <PolymarketSimulationPage
                   key={location.hash}

@@ -23881,6 +23881,57 @@
       "get": {
         "operationId": "getPaperTrial",
         "tags": ["Integrações"],
+        "parameters": [
+          {
+            "schema": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" },
+            "in": "query",
+            "name": "wallet",
+            "required": false
+          },
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "in": "query",
+            "name": "category",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["open", "closed", "queue", "signals", "skipped", "repeat", "entered"]
+            },
+            "in": "query",
+            "name": "stage",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            },
+            "in": "query",
+            "name": "day",
+            "required": false
+          },
+          {
+            "schema": { "type": "string", "enum": ["1"] },
+            "in": "query",
+            "name": "calendar",
+            "required": false
+          },
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "in": "query",
+            "name": "search",
+            "required": false
+          },
+          {
+            "schema": { "type": "integer", "minimum": 1, "maximum": 100000 },
+            "in": "query",
+            "name": "page",
+            "required": false
+          }
+        ],
         "security": [{ "localOwnerSession": [] }, { "secureOwnerSession": [] }],
         "responses": {
           "200": {
@@ -23891,36 +23942,179 @@
                   "type": "object",
                   "properties": {
                     "seen": { "nullable": true, "type": "string" },
+                    "started": { "type": "string" },
                     "gaps": { "type": "number" },
                     "queued": { "type": "number" },
                     "total": { "type": "number" },
-                    "results": {
+                    "members": {
                       "type": "array",
                       "items": {
                         "type": "object",
                         "properties": {
                           "wallet": { "type": "string" },
                           "name": { "type": "string" },
+                          "groups": { "type": "array", "items": { "type": "string" } }
+                        },
+                        "required": ["wallet", "name", "groups"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "categories": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
                           "net": { "type": "number" },
                           "cost": { "type": "number" },
                           "fees": { "type": "number" },
-                          "cash": { "type": "number" },
                           "open": { "type": "number" },
                           "closed": { "type": "number" },
                           "wins": { "type": "number" },
-                          "btc": { "type": "number" }
+                          "losses": { "type": "number" },
+                          "invested": { "type": "number" },
+                          "exposure": { "type": "number" },
+                          "queued": { "type": "number" },
+                          "oddsSum": { "type": "number" },
+                          "btc": { "type": "number" },
+                          "last": { "nullable": true, "type": "number" },
+                          "category": { "type": "string" }
                         },
                         "required": [
-                          "wallet",
-                          "name",
                           "net",
                           "cost",
                           "fees",
-                          "cash",
                           "open",
                           "closed",
                           "wins",
-                          "btc"
+                          "btc",
+                          "category"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "curve": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "at": { "type": "number" },
+                          "net": { "type": "number" },
+                          "closed": { "type": "number" }
+                        },
+                        "required": ["at", "net", "closed"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "results": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "net": { "type": "number" },
+                          "cost": { "type": "number" },
+                          "fees": { "type": "number" },
+                          "open": { "type": "number" },
+                          "closed": { "type": "number" },
+                          "wins": { "type": "number" },
+                          "losses": { "type": "number" },
+                          "invested": { "type": "number" },
+                          "exposure": { "type": "number" },
+                          "queued": { "type": "number" },
+                          "oddsSum": { "type": "number" },
+                          "btc": { "type": "number" },
+                          "last": { "nullable": true, "type": "number" },
+                          "wallet": { "type": "string" },
+                          "name": { "type": "string" },
+                          "cash": { "type": "number" }
+                        },
+                        "required": [
+                          "net",
+                          "cost",
+                          "fees",
+                          "open",
+                          "closed",
+                          "wins",
+                          "btc",
+                          "wallet",
+                          "name",
+                          "cash"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "bank": {
+                      "type": "object",
+                      "properties": {
+                        "free": { "type": "number" },
+                        "min": { "type": "number" },
+                        "priced": { "type": "number" },
+                        "open": { "type": "number" },
+                        "proceeds": { "type": "number" }
+                      },
+                      "required": ["free", "min"],
+                      "additionalProperties": false
+                    },
+                    "signalCategories": { "type": "array", "items": { "type": "string" } },
+                    "days": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "day": { "type": "string" },
+                          "entries": { "type": "number" },
+                          "closed": { "type": "number" },
+                          "net": { "type": "number" },
+                          "fees": { "type": "number" },
+                          "fallback": { "type": "number" }
+                        },
+                        "required": ["day", "entries", "closed", "net", "fees", "fallback"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "matched": { "type": "number" },
+                    "decisions": {
+                      "type": "object",
+                      "properties": {
+                        "entered": { "type": "number" },
+                        "skipped": { "type": "number" },
+                        "queued": { "type": "number" },
+                        "repeat": { "type": "number" }
+                      },
+                      "required": ["entered", "skipped", "queued", "repeat"],
+                      "additionalProperties": false
+                    },
+                    "signals": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "wallet": { "type": "string" },
+                          "token": { "type": "string" },
+                          "signal": { "type": "number" },
+                          "id": { "type": "string" },
+                          "market": { "type": "string" },
+                          "side": { "type": "string" },
+                          "category": { "type": "string" },
+                          "price": { "type": "number" },
+                          "stage": {
+                            "type": "string",
+                            "enum": ["entered", "queued", "skipped", "repeat"]
+                          },
+                          "reason": { "nullable": true, "type": "string" },
+                          "at": { "nullable": true, "type": "number" },
+                          "odd": { "nullable": true, "type": "number" },
+                          "legacy": { "type": "boolean" }
+                        },
+                        "required": [
+                          "wallet",
+                          "token",
+                          "signal",
+                          "id",
+                          "market",
+                          "side",
+                          "category",
+                          "price",
+                          "stage"
                         ],
                         "additionalProperties": false
                       }
@@ -23938,7 +24132,27 @@
                           "odd": { "type": "number" },
                           "stake": { "type": "number" },
                           "entryFee": { "type": "number" },
-                          "pnl": { "type": "number" }
+                          "pnl": { "type": "number" },
+                          "wallet": { "type": "string" },
+                          "token": { "type": "string" },
+                          "signal": { "type": "number" },
+                          "price": { "type": "number" },
+                          "fees": { "type": "number" },
+                          "received": { "type": "number" },
+                          "settled": { "type": "number" },
+                          "start": { "type": "string" },
+                          "reason": { "type": "string" },
+                          "filled": { "type": "number" },
+                          "exitQuote": {
+                            "type": "object",
+                            "properties": {
+                              "at": { "type": "number" },
+                              "price": { "type": "number" },
+                              "proceeds": { "type": "number" }
+                            },
+                            "required": ["at", "price", "proceeds"],
+                            "additionalProperties": false
+                          }
                         },
                         "required": [
                           "name",
@@ -23949,6 +24163,35 @@
                           "odd",
                           "stake",
                           "entryFee"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "pending": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "wallet": { "type": "string" },
+                          "token": { "type": "string" },
+                          "name": { "type": "string" },
+                          "market": { "type": "string" },
+                          "side": { "type": "string" },
+                          "category": { "type": "string" },
+                          "signal": { "type": "number" },
+                          "price": { "type": "number" },
+                          "start": { "type": "string" },
+                          "waitReason": { "type": "string" }
+                        },
+                        "required": [
+                          "wallet",
+                          "token",
+                          "name",
+                          "market",
+                          "side",
+                          "category",
+                          "signal",
+                          "price"
                         ],
                         "additionalProperties": false
                       }
