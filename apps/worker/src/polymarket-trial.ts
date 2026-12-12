@@ -277,6 +277,51 @@ async function collect(
 }
 type Session = { started: number; rules: Rules; seen: number; last: number; created: Date };
 type Cursor = { roster?: Map<string, Participant>; version?: number };
+export async function confirmTrialExits(
+  wallet: string,
+  rows: PickRow[],
+  now: number,
+  signal: AbortSignal,
+  fetchImpl: typeof fetch = fetch,
+) {
+  const pending = rows.filter((p) => p.wallet === wallet && p.at && p.lastSell && !p.exit);
+  if (!pending.length) return;
+  const from = Math.min(...pending.map((p) => epoch(p.lastSell!)));
+  const budget = AbortSignal.any([signal, AbortSignal.timeout(6000)]);
+  const readPage: typeof fetch = (input, init) =>
+    fetchImpl(input, {
+      ...init,
+      signal: AbortSignal.any([budget, ...(init?.signal ? [init.signal] : [])]),
+    });
+  const seen = new Set<string>();
+  let cursor: string | undefined;
+  // Keep the signal for the next cycle if a page fails or pagination stalls.
+  while (!budget.aborted) {
+    const closed = await readPolymarketProfile(wallet, 'CLOSED', cursor, readPage, from).catch(
+      () => null,
+    );
+    if (!closed || budget.aborted) return;
+    for (const p of pending) {
+      if (
+        closed.positions.some(
+          (t) =>
+            t.tokenId === p.token &&
+            t.activityAt !== null &&
+            t.activityAt >= epoch(Math.max(p.at!, p.lastSell!)),
+        )
+      )
+        p.exit = true;
+    }
+    if (pending.every((p) => p.exit)) return;
+    if (!closed.nextCursor) {
+      for (const p of pending) if (!p.exit && now - p.lastSell! > 120000) delete p.lastSell;
+      return;
+    }
+    cursor = closed.nextCursor;
+    if (seen.has(cursor)) return;
+    seen.add(cursor);
+  }
+}
 export async function trialTick(
   db: Database,
   config: PolymarketTelegramConfig,
@@ -315,6 +360,7 @@ export async function trialTick(
     roster.size,
   );
   const from = Math.max(Math.ceil(started / 1000), seen - 6, epoch(now) - 900);
+  if (from > epoch(now)) return;
   const feed = await collect(roster, from, now, signal);
   const picks = new Map<string, PickRow>(),
     sales = new Map<string, number>();
@@ -393,21 +439,7 @@ export async function trialTick(
   ].slice(0, 10);
   await Promise.all(
     checks.map(async (wallet) => {
-      const closed = await readPolymarketProfile(wallet, 'CLOSED', undefined).catch(() => null);
-      if (!closed) return;
-      for (const p of picks.values())
-        if (p.wallet === wallet && p.at && p.lastSell) {
-          if (
-            closed.positions.some(
-              (t) =>
-                t.tokenId === p.token &&
-                t.activityAt !== null &&
-                t.activityAt * 1000 >= p.at! - 999,
-            )
-          )
-            p.exit = true;
-          else if (now - p.lastSell > 120000) delete p.lastSell;
-        }
+      await confirmTrialExits(wallet, [...picks.values()], now, signal);
     }),
   );
   const { markets, books } = await marketData(

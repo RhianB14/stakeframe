@@ -1,6 +1,7 @@
 import { trialDigest } from '../../apps/worker/src/trial-reports.js';
 import {
   classifyTrial,
+  confirmTrialExits,
   closeTrial,
   tryEntry,
   type PickRow,
@@ -140,6 +141,46 @@ it('identifies Bitcoin five minute markets only from the specific slug and accou
   expect(row.pnl).toBeCloseTo(1.816);
   closeTrial(row, 3000, 0);
   expect(row.pnl).toBeCloseTo(1.816);
+});
+it('follows a later page of closures, preserving unconfirmed exits on incomplete reads', async () => {
+  const pick: PickRow = {
+    wallet: 'abc',
+    name: 'A',
+    token: '51',
+    market: 'M',
+    side: 'yes',
+    category: 'Test',
+    slug: 'm',
+    signal: 1000,
+    price: 0.5,
+    at: 2100,
+    lastSell: 4200,
+  };
+  const pending = { ...pick, token: '52' };
+  const signal = new AbortController().signal;
+  const cursors: (string | null)[] = [];
+  const readPage: typeof fetch = async (input) => {
+    const params = new URL(String(input)).searchParams;
+    const cursor = params.get('cursor');
+    cursors.push(cursor);
+    const data = cursor
+      ? [{ proxy_wallet: 'abc', token_id: '51', last_event_at: 4 }]
+      : Array.from({ length: 50 }, (_, i) => ({
+          proxy_wallet: 'abc',
+          token_id: String(i + 1),
+          last_event_at: 5,
+        }));
+    return Response.json({ data, pagination: { next_cursor: 'next' } });
+  };
+  await confirmTrialExits('abc', [pick, pending], 130000, signal, readPage);
+  expect(cursors).toEqual([null, 'next']);
+  expect(pick.exit).toBe(true);
+  expect(pending.lastSell).toBe(4200);
+  await confirmTrialExits('abc', [pending], 130000, signal, async () =>
+    Response.json({ data: [], pagination: { next_cursor: null } }),
+  );
+  expect(pending.lastSell).toBeUndefined();
+  expect(pending.exit).toBeUndefined();
 });
 it('splits Telegram batches, excludes the next boundary and labels midnight in Brasília', () => {
   const end = Date.parse('2026-12-13T03:00:00Z');

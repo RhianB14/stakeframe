@@ -145,7 +145,10 @@ async function main() {
     await trial?.stop();
     await tradeFeed?.stop();
     await rankingIngest?.stop();
+    await recommendations?.stop();
     await polymarketAlerts.stop();
+    await reports?.stop();
+    await paperTelegram?.stop();
     await boss.stop({ graceful: false });
     await Promise.all([database.close(), collectionDb.close()]);
     telemetry.captureError(error, { stage: 'startup' });
@@ -163,6 +166,7 @@ async function main() {
       .then(() => accountPurge.stop())
       .then(() => events.stop())
       .then(() => freebets.stop())
+      .then(() => trial?.stop())
       .then(() => tradeFeed?.stop())
       .then(() => rankingIngest?.stop())
       .then(() => recommendations?.stop())
@@ -171,8 +175,7 @@ async function main() {
       .then(() => paperTelegram?.stop())
       .then(() => boss.stop({ graceful: true, timeout: 10_000 }))
       .finally(async () => {
-        await telemetry.shutdown();
-        await database.close();
+        await Promise.all([telemetry.shutdown(), database.close(), collectionDb.close()]);
       })
       .catch(() => {
         process.exitCode = 1;
