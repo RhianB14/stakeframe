@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { enabledProduct } from './product-fixtures.js';
+import { enabledProduct, fixture, todayBet } from './product-fixtures.js';
 
 async function enabledAuth(page: Page, version = '0.1.0-beta.1', database = 'available') {
   await page.route('**/api/v1/system/status', (route) =>
@@ -220,10 +220,66 @@ test('the signed-in shell keeps the current page visible while offline', async (
   await page.goto('/#bets');
   const header = page.locator('.sf-head');
   await expect(header).toBeVisible();
+  const search = page.getByLabel('Busca global');
+  await search.fill('Calendário');
   await context.setOffline(true);
   await expect(page.locator('.sf-reconnect')).toContainText('Sem conexão');
   await expect(header).toBeVisible();
+  const checked = page.waitForResponse('**/api/v1/me');
   await context.setOffline(false);
+  await checked;
   await expect(page.locator('.sf-reconnect')).toHaveCount(0);
+  await expect(search).toHaveValue('Calendário');
   await expect(page).toHaveURL(/#bets$/);
 });
+
+for (const change of ['account', 'organization', 'role'] as const) {
+  test(`reconnecting to a different ${change} discards the previous workspace`, async ({
+    page,
+    context,
+  }) => {
+    await enabledProduct(page, fixture(), [todayBet()]);
+    await page.goto('/#bets');
+    const previous = page.getByText('Aurora × Central: Mais de 2,5');
+    await expect(previous).toBeVisible();
+    await context.setOffline(true);
+    await expect(page.locator('.sf-reconnect')).toBeVisible();
+    await page.route('**/api/v1/me', (route) =>
+      route.fulfill({
+        json: {
+          user: { id: change === 'account' ? 'second-owner' : 'fixture-owner', name: 'New Owner' },
+          organization: {
+            id:
+              change === 'organization'
+                ? '00000000-0000-4000-8000-000000000002'
+                : '00000000-0000-4000-8000-000000000001',
+            role: change === 'role' ? 'superadmin' : 'owner',
+          },
+          expiresAt: '2099-09-01T00:00:00Z',
+        },
+      }),
+    );
+    await page.route('**/api/v1/bets?*', (route) =>
+      route.fulfill({ json: { items: [], total: 0, page: 1, pageSize: 25 } }),
+    );
+    let release!: () => void;
+    const hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route('**/api/v1/workspace', async (route) => {
+      await hold;
+      await route.fulfill({ json: fixture() });
+    });
+    try {
+      await context.setOffline(false);
+      await expect(page.getByText('Carregando seus registros…')).toBeVisible({ timeout: 4000 });
+      await expect(previous).toHaveCount(0);
+    } finally {
+      release();
+    }
+    await expect(page.locator('.sf-head')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Minha conta' })).toHaveText('NO');
+    await expect(previous).toHaveCount(0);
+    await expect(page).toHaveURL(/#bets$/);
+  });
+}

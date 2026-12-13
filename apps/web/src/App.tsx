@@ -122,14 +122,6 @@ function PrimaryApp() {
     window.addEventListener('stakeframe:session-suspected', suspected);
     return () => window.removeEventListener('stakeframe:session-suspected', suspected);
   }, [miniApp, owner]);
-  // STK-F2-12 — e o cache do produto nunca é descartado por causa da sessão do
-  // navegador nessa tela: a identidade vem do vínculo do Telegram, e um 401 de
-  // cookie (que não existe ali) não significa sessão de produto perdida.
-  useEffect(() => {
-    if (miniApp) return;
-    if (owner.isError || owner.data === null || owner.data === 'consent-required')
-      clearPrivateData(client);
-  }, [client, miniApp, owner.isError, owner.data]);
   const session =
     status.data?.authentication === 'google' &&
     !owner.isError &&
@@ -137,6 +129,22 @@ function PrimaryApp() {
     owner.data !== 'consent-required'
       ? owner.data
       : null;
+  // Outra aba pode ter trocado a conta enquanto esta estava offline. Algumas
+  // consultas do produto usam chaves compartilhadas. Desmonte a tela anterior
+  // antes de limpar seus dados e só então abra o novo espaço.
+  const scope = session
+    ? JSON.stringify([session.user.id, session.organization.id, session.organization.role])
+    : null;
+  const [cacheScope, setCacheScope] = useState<string | null>(null);
+  useEffect(() => {
+    // O Mini App tem identidade própria, independente do cookie do navegador.
+    if (miniApp || scope === cacheScope) return;
+    if (cacheScope !== null) {
+      clearPrivateData(client);
+      client.getMutationCache().clear();
+    }
+    setCacheScope(scope);
+  }, [cacheScope, client, miniApp, scope]);
   // STK-G0-19-R5 — o editor de importação continua no seu endereço: o botão da
   // mensagem do Telegram abre `#miniapp?import=<uuid>`, e essa tela é a de UMA
   // importação específica.
@@ -153,6 +161,7 @@ function PrimaryApp() {
     if (deepLink.includes('import=')) return <MiniAppPage />;
     return <MiniApp />;
   }
+  if (session && scope !== cacheScope) return <BootScreen label="Verificando acesso privado…" />;
   // STK-F2-11 — o painel interno é uma superfície separada e só é montada para
   // uma sessão `superadmin`. Qualquer outro papel segue o fluxo normal: sem tela
   // de acesso negado, sem URLs adivinháveis que confirmem a existência do painel.
