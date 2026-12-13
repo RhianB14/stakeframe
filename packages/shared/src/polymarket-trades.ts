@@ -295,8 +295,10 @@ export const polymarketBotUptimeSchema = z.object({
   minutes: z.number().int().nonnegative().nullable(),
 });
 
+import { trialLabSchema, entryAuditSchema } from './trial-lab.js';
 import { clutchReportSchema } from './clutch-trial.js';
 export const trialQuerySchema = z.strictObject({
+  lab: z.enum(['day', 'week', 'run']).optional(),
   clutch: z.enum(['all', 'ai', 'smart', 'both']).optional(),
   wallet: z
     .string()
@@ -327,6 +329,7 @@ const trialTotals = z.object({
 });
 export const trialReportSchema = z.object({
   clutch: clutchReportSchema.optional(),
+  experiment: trialLabSchema.optional(),
   seen: z.string().nullable(),
   started: z.string().optional(),
   gaps: z.number(),
@@ -351,6 +354,9 @@ export const trialReportSchema = z.object({
       wallet: z.string(),
       name: z.string(),
       cash: z.number(),
+      copyCost: z.number().optional(),
+      copyCount: z.number().optional(),
+      delaySum: z.number().optional(),
     }),
   ),
   bank: z
@@ -395,6 +401,9 @@ export const trialReportSchema = z.object({
         at: z.number().nullish(),
         odd: z.number().nullish(),
         legacy: z.boolean().optional(),
+        seen: z.number().optional(),
+        attempts: z.number().optional(),
+        queuedAt: z.number().optional(),
       }),
     )
     .optional(),
@@ -408,6 +417,7 @@ export const trialReportSchema = z.object({
       odd: z.number(),
       stake: z.number(),
       entryFee: z.number(),
+      lab: entryAuditSchema.optional(),
       pnl: z.number().optional(),
       wallet: z.string().optional(),
       token: z.string().optional(),

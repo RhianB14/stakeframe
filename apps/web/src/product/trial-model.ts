@@ -100,6 +100,8 @@ export function linkTo(wallet: string, category: string) {
 }
 export const sortOptions = {
   net: 'Resultado líquido',
+  drag: 'Custo extra por cota',
+  delay: 'Atraso médio',
   roi: 'ROI',
   count: 'Entradas',
   closed: 'Encerradas',
@@ -114,6 +116,10 @@ export function ranked(rows: Row[], sort: Sort, asc: boolean) {
     switch (sort) {
       case 'count':
         return count(r);
+      case 'drag':
+        return r.copyCount ? (r.copyCost ?? 0) / r.copyCount : null;
+      case 'delay':
+        return r.copyCount ? (r.delaySum ?? 0) / r.copyCount : null;
       case 'net':
         return r.closed ? r.net : null;
       case 'roi':

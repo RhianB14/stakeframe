@@ -23888,6 +23888,12 @@
         "tags": ["Integrações"],
         "parameters": [
           {
+            "schema": { "type": "string", "enum": ["day", "week", "run"] },
+            "in": "query",
+            "name": "lab",
+            "required": false
+          },
+          {
             "schema": { "type": "string", "enum": ["all", "ai", "smart", "both"] },
             "in": "query",
             "name": "clutch",
@@ -24001,6 +24007,42 @@
                             "additionalProperties": false
                           }
                         },
+                        "comparison": {
+                          "type": "object",
+                          "properties": {
+                            "paired": { "type": "number" },
+                            "ai": { "type": "number" },
+                            "smart": { "type": "number" },
+                            "both": { "type": "number" },
+                            "forecasts": { "type": "number" },
+                            "brier": { "nullable": true, "type": "number" },
+                            "market": { "nullable": true, "type": "number" },
+                            "bins": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "n": { "type": "number" },
+                                  "forecast": { "type": "number" },
+                                  "observed": { "type": "number" }
+                                },
+                                "required": ["n", "forecast", "observed"],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "paired",
+                            "ai",
+                            "smart",
+                            "both",
+                            "forecasts",
+                            "brier",
+                            "market",
+                            "bins"
+                          ],
+                          "additionalProperties": false
+                        },
                         "matched": { "type": "number" },
                         "rows": {
                           "type": "array",
@@ -24080,6 +24122,217 @@
                         "totals",
                         "matched",
                         "rows"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "experiment": {
+                      "type": "object",
+                      "properties": {
+                        "from": { "type": "number" },
+                        "until": { "type": "number" },
+                        "capital": { "type": "number" },
+                        "categories": { "type": "array", "items": { "type": "string" } },
+                        "gaps": { "type": "number" },
+                        "total": { "type": "number" },
+                        "wallets": { "type": "number" },
+                        "tokens": { "type": "number" },
+                        "monitored": { "type": "number" },
+                        "neighbors": { "type": "number" },
+                        "prior": { "type": "number" },
+                        "crowded": { "type": "number" },
+                        "maxFollowers": { "type": "number" },
+                        "median": { "nullable": true, "type": "number" },
+                        "p90": { "nullable": true, "type": "number" },
+                        "drag": { "nullable": true, "type": "number" },
+                        "fee": { "type": "number" },
+                        "volume": { "type": "number" },
+                        "scenarios": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "entries": { "type": "number" },
+                              "closed": { "type": "number" },
+                              "net": { "type": "number" },
+                              "cost": { "type": "number" },
+                              "fees": { "type": "number" },
+                              "name": {
+                                "type": "string",
+                                "enum": ["pool", "unique", "confirm", "instant", "control"]
+                              },
+                              "cash": { "type": "number" },
+                              "peak": { "type": "number" },
+                              "drawdown": { "type": "number" },
+                              "rejectedCash": { "type": "number" },
+                              "rejectedBook": { "type": "number" },
+                              "excluded": { "type": "number" },
+                              "missing": { "type": "number" }
+                            },
+                            "required": [
+                              "entries",
+                              "closed",
+                              "net",
+                              "cost",
+                              "fees",
+                              "name",
+                              "cash",
+                              "peak",
+                              "drawdown",
+                              "rejectedCash",
+                              "rejectedBook",
+                              "excluded",
+                              "missing"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "base": {
+                          "type": "object",
+                          "properties": {
+                            "entries": { "type": "number" },
+                            "closed": { "type": "number" },
+                            "net": { "type": "number" },
+                            "cost": { "type": "number" },
+                            "fees": { "type": "number" }
+                          },
+                          "required": ["entries", "closed", "net", "cost", "fees"],
+                          "additionalProperties": false
+                        },
+                        "concentration": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "market": { "type": "string" },
+                              "side": { "type": "string" },
+                              "token": { "type": "string" },
+                              "entries": { "type": "number" },
+                              "cost": { "type": "number" },
+                              "net": { "type": "number" },
+                              "closed": { "type": "number" },
+                              "wallet": { "type": "string" }
+                            },
+                            "required": [
+                              "market",
+                              "side",
+                              "token",
+                              "entries",
+                              "cost",
+                              "net",
+                              "closed",
+                              "wallet"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "bitcoin": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "entries": { "type": "number" },
+                              "closed": { "type": "number" },
+                              "net": { "type": "number" },
+                              "cost": { "type": "number" },
+                              "fees": { "type": "number" },
+                              "label": { "type": "string" },
+                              "rounds": { "type": "number" }
+                            },
+                            "required": [
+                              "entries",
+                              "closed",
+                              "net",
+                              "cost",
+                              "fees",
+                              "label",
+                              "rounds"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "btcRoundCount": { "type": "number" },
+                        "btcMatched": { "type": "number" },
+                        "delays": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "seconds": { "type": "number" },
+                              "due": { "type": "number" },
+                              "observed": { "type": "number" },
+                              "filled": { "type": "number" },
+                              "drift": { "nullable": true, "type": "number" },
+                              "late": { "type": "number" }
+                            },
+                            "required": ["seconds", "due", "observed", "filled", "drift", "late"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "exits": {
+                          "type": "object",
+                          "properties": {
+                            "paired": { "type": "number" },
+                            "hold": { "type": "number" },
+                            "follow": { "type": "number" },
+                            "target": { "type": "number" },
+                            "actual": { "type": "number" },
+                            "missing": { "type": "number" }
+                          },
+                          "required": ["paired", "hold", "follow", "target", "actual", "missing"],
+                          "additionalProperties": false
+                        },
+                        "signals": {
+                          "type": "object",
+                          "properties": {
+                            "queued": { "type": "number" },
+                            "skipped": { "type": "number" },
+                            "entered": { "type": "number" },
+                            "repeat": { "type": "number" },
+                            "reasons": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "reason": { "type": "string" },
+                                  "count": { "type": "number" }
+                                },
+                                "required": ["reason", "count"],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": ["queued", "skipped", "entered", "repeat", "reasons"],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "until",
+                        "capital",
+                        "categories",
+                        "gaps",
+                        "total",
+                        "wallets",
+                        "tokens",
+                        "monitored",
+                        "neighbors",
+                        "prior",
+                        "crowded",
+                        "maxFollowers",
+                        "median",
+                        "p90",
+                        "drag",
+                        "fee",
+                        "volume",
+                        "scenarios",
+                        "base",
+                        "concentration",
+                        "bitcoin",
+                        "btcRoundCount",
+                        "btcMatched",
+                        "delays",
+                        "exits",
+                        "signals"
                       ],
                       "additionalProperties": false
                     },
@@ -24182,7 +24435,10 @@
                           "last": { "nullable": true, "type": "number" },
                           "wallet": { "type": "string" },
                           "name": { "type": "string" },
-                          "cash": { "type": "number" }
+                          "cash": { "type": "number" },
+                          "copyCost": { "type": "number" },
+                          "copyCount": { "type": "number" },
+                          "delaySum": { "type": "number" }
                         },
                         "required": [
                           "net",
@@ -24260,7 +24516,10 @@
                           "reason": { "nullable": true, "type": "string" },
                           "at": { "nullable": true, "type": "number" },
                           "odd": { "nullable": true, "type": "number" },
-                          "legacy": { "type": "boolean" }
+                          "legacy": { "type": "boolean" },
+                          "seen": { "type": "number" },
+                          "attempts": { "type": "number" },
+                          "queuedAt": { "type": "number" }
                         },
                         "required": [
                           "wallet",
@@ -24289,6 +24548,67 @@
                           "odd": { "type": "number" },
                           "stake": { "type": "number" },
                           "entryFee": { "type": "number" },
+                          "lab": {
+                            "type": "object",
+                            "properties": {
+                              "seen": { "type": "number" },
+                              "firstBook": { "type": "number" },
+                              "queuedAt": { "type": "number" },
+                              "attempts": { "type": "number" },
+                              "lastReason": { "type": "string" },
+                              "bookAt": { "type": "number" },
+                              "capacity": { "type": "number" },
+                              "minOdd": { "type": "number" },
+                              "maxOdd": { "type": "number" },
+                              "drop": { "type": "number" },
+                              "round": { "type": "number" },
+                              "payout": { "type": "number" },
+                              "officialAt": { "type": "number" },
+                              "quotes": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "seconds": { "type": "number" },
+                                    "at": { "type": "number" },
+                                    "cost": { "type": "number" },
+                                    "reason": { "type": "string" }
+                                  },
+                                  "required": ["seconds", "at"],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "credits": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "at": { "type": "number" },
+                                    "gross": { "type": "number" },
+                                    "fee": { "type": "number" },
+                                    "shares": { "type": "number" },
+                                    "kind": { "type": "string" }
+                                  },
+                                  "required": ["at", "gross", "fee", "shares", "kind"],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "followNet": { "type": "number" },
+                              "targetNet": { "type": "number" },
+                              "holdNet": { "type": "number" },
+                              "incomplete": { "type": "boolean" }
+                            },
+                            "required": [
+                              "seen",
+                              "attempts",
+                              "minOdd",
+                              "maxOdd",
+                              "drop",
+                              "quotes",
+                              "credits"
+                            ],
+                            "additionalProperties": false
+                          },
                           "pnl": { "type": "number" },
                           "wallet": { "type": "string" },
                           "token": { "type": "string" },

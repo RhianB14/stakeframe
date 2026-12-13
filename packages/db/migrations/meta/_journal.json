@@ -351,6 +351,13 @@
       "when": 1790900000049,
       "tag": "0049_clutch_trial",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1790900000050,
+      "tag": "0050_trial_lab",
+      "breakpoints": true
     }
   ]
 }

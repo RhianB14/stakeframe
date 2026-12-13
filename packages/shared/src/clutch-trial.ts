@@ -53,6 +53,18 @@ export const clutchReportSchema = z.object({
       fees: z.number(),
     }),
   ),
+  comparison: z
+    .object({
+      paired: z.number(),
+      ai: z.number(),
+      smart: z.number(),
+      both: z.number(),
+      forecasts: z.number(),
+      brier: z.number().nullable(),
+      market: z.number().nullable(),
+      bins: z.array(z.object({ n: z.number(), forecast: z.number(), observed: z.number() })),
+    })
+    .optional(),
   matched: z.number(),
   rows: z.array(
     z.object({

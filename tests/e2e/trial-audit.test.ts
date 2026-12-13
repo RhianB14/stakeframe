@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { trialReplay } from '../../packages/db/src/trial-replay.js';
 import { enabledProduct } from './product-fixtures.js';
 
 test('audits a trial tipster, preserving the category, global cash and virtual-only controls', async ({
@@ -85,8 +86,36 @@ test('audits a trial tipster, preserving the category, global cash and virtual-o
     const cat = params.get('category'),
       w = params.get('wallet'),
       empty = w === b;
+    const replay = trialReplay(now - 24 * 3600000, now, 1000);
+    replay.push({
+      ...picks[0]!,
+      round: now - 410000,
+      lab: {
+        seen: now - 390000,
+        attempts: 1,
+        quotes: [],
+        credits: [],
+        minOdd: 1.2,
+        maxOdd: 3.5,
+        drop: 0.15,
+      },
+    });
     return r.fulfill({
       json: {
+        ...(params.has('lab') && {
+          experiment: {
+            ...replay.finish(),
+            categories: [btc],
+            gaps: 0,
+            signals: {
+              entered: 1,
+              skipped: 1,
+              queued: 0,
+              repeat: 0,
+              reasons: [{ reason: 'Sem oferta', count: 1 }],
+            },
+          },
+        }),
         seen: new Date(now).toISOString(),
         ...(params.has('clutch') && {
           clutch: {
@@ -95,6 +124,16 @@ test('audits a trial tipster, preserving the category, global cash and virtual-o
             sampled: now,
             gaps: 0,
             wallets: 100,
+            comparison: {
+              paired: 0,
+              forecasts: 0,
+              brier: null,
+              market: null,
+              ai: 0,
+              both: 0,
+              smart: 0,
+              bins: [],
+            },
             matched: 1,
             totals: ['ai', 'smart', 'both'].map((strategy) => ({
               strategy,
@@ -173,7 +212,26 @@ test('audits a trial tipster, preserving the category, global cash and virtual-o
   await page.goto('/#pm-bot-activate');
   const view = page.locator('.tr-view');
   await expect(view.getByText('Teste por tipster', { exact: true })).toBeVisible();
+  await view.getByRole('button', { name: 'Laboratório' }).click();
+  const lab = view.locator('.lab-layout');
+  await expect(lab.getByText('Banca compartilhada', { exact: true })).toBeVisible();
+  await expect(lab.getByText('Bancas individuais · referência')).toBeVisible();
+  await lab.getByLabel('Período do laboratório').selectOption('week');
+  await lab.getByLabel('Categoria do laboratório').selectOption(btc);
+  await expect(lab.getByText('Banca compartilhada', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
+    true,
+  );
+  await lab.getByRole('button', { name: 'Execução' }).click();
+  await expect(lab.getByText('+60 s')).toBeVisible();
+  await lab.getByRole('button', { name: 'Bitcoin 5 min' }).click();
+  await expect(lab.getByText('Primeiro minuto')).toBeVisible();
+  await lab.getByRole('button', { name: 'Saídas' }).click();
+  await expect(lab.getByText('Esperar a resolução')).toBeVisible();
+  await lab.getByRole('button', { name: 'Decisões' }).click();
+  await expect(lab.getByText('Sem oferta', { exact: true })).toBeVisible();
   await view.getByRole('button', { name: 'Estratégias CLUTCH' }).click();
+  await expect(view.getByText(/Comparação pareada · 0/)).toBeVisible();
   await expect(view.locator('.cl-cards button')).toHaveCount(3);
   await view.getByRole('button', { name: /Concordância/ }).click();
   await expect(view.getByLabel('Estratégia CLUTCH')).toHaveValue('both');

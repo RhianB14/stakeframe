@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { TRIAL_PAGE_SIZE, type TrialQuery } from '@stakeframe/shared';
 import { Badge } from './central-ui.js';
@@ -22,6 +22,10 @@ import {
 import './trial.css';
 import { ClutchTrial } from './clutch-trial.js';
 
+const TrialLaboratory = lazy(() =>
+  import('./trial-lab.js').then(({ TrialLaboratory }) => ({ default: TrialLaboratory })),
+);
+
 function current() {
   const params = new URLSearchParams(location.hash.split('?')[1]);
   const wallet = params.get('tipster')?.toLowerCase() ?? '';
@@ -44,7 +48,9 @@ export function TrialBoard({
   active: boolean;
   section?: string;
 }) {
-  const [lab, showLab] = useState(false);
+  const [lab, showLab] = useState<'regular' | 'clutch' | 'lab'>(() =>
+    new URLSearchParams(location.hash.split('?')[1]).has('lab') ? 'lab' : 'regular',
+  );
   const [scope, setScope] = useState(current);
   const { wallet, category } = scope;
   const canCompare =
@@ -61,11 +67,21 @@ export function TrialBoard({
     ].includes(section);
   const toggle = canCompare && (
     <div className="tr-tabs" role="group" aria-label="Área de teste">
-      <button type="button" aria-pressed={!lab} onClick={() => showLab(false)}>
+      <button
+        type="button"
+        aria-pressed={lab === 'regular'}
+        onClick={() => {
+          showLab('regular');
+          if (location.hash.includes('lab=')) location.hash = '#pm-bot-results';
+        }}
+      >
         Por tipster
       </button>
-      <button type="button" aria-pressed={lab} onClick={() => showLab(true)}>
+      <button type="button" aria-pressed={lab === 'clutch'} onClick={() => showLab('clutch')}>
         Estratégias CLUTCH
+      </button>
+      <button type="button" aria-pressed={lab === 'lab'} onClick={() => showLab('lab')}>
+        Laboratório
       </button>
     </div>
   );
@@ -99,6 +115,8 @@ export function TrialBoard({
   useEffect(() => {
     function changed() {
       const next = current();
+      if (next.wallet) showLab('regular');
+      else if (new URLSearchParams(location.hash.split('?')[1]).has('lab')) showLab('lab');
       if (next.wallet !== wallet) {
         setTab(next.wallet ? 'all' : 'ranking');
         window.scrollTo({ top: 0 });
@@ -125,7 +143,7 @@ export function TrialBoard({
   if (tab !== 'ranking' && keyword) query.search = keyword;
   const { data, error, refetch, isFetching, isPlaceholderData } = useQuery({
     ...trialRead(owner, query, active),
-    enabled: !lab || !canCompare,
+    enabled: lab === 'regular' || !canCompare,
     placeholderData: (previous, source) => {
       if (!source || source.queryKey[2] !== owner) return;
       const previousScope = new URLSearchParams(String(source.queryKey[3]));
@@ -142,7 +160,16 @@ export function TrialBoard({
     const url = linkTo(wallet, value);
     location.hash = h + (url.includes('?') ? '?' + url.split('?')[1] : '');
   }
-  if (lab && canCompare)
+  if (lab === 'lab' && canCompare)
+    return (
+      <div className="tr-view">
+        {toggle}
+        <Suspense fallback={<p role="status">Carregando o laboratório…</p>}>
+          <TrialLaboratory key={owner} owner={owner} active={active} initial={category} />
+        </Suspense>
+      </div>
+    );
+  if (lab === 'clutch' && canCompare)
     return (
       <div className="tr-view">
         {toggle}
@@ -241,6 +268,9 @@ export function TrialBoard({
           'Odd de entrada',
           'Situação',
           'Motivo',
+          'Coleta UTC',
+          'Tentativas',
+          'Início da fila UTC',
           'ID do sinal',
           'ID seleção',
         ],
@@ -254,6 +284,9 @@ export function TrialBoard({
           s.odd,
           s.stage,
           s.reason ?? '',
+          s.seen ? new Date(s.seen).toISOString() : '',
+          s.attempts,
+          s.queuedAt ? new Date(s.queuedAt).toISOString() : '',
           s.id,
           "'" + s.token,
         ]),
@@ -277,6 +310,9 @@ export function TrialBoard({
         'Líquido USD',
         'Encerramento UTC',
         'Saída',
+        'Coleta UTC',
+        'Tentativas',
+        'Custo extra com taxa por cota em centavos',
         'ID seleção',
       ],
       ...data.latest.map((r) => [
@@ -297,6 +333,9 @@ export function TrialBoard({
         r.pnl,
         r.settled ? new Date(r.settled).toISOString() : '',
         r.reason ?? 'Em aberto',
+        r.lab ? new Date(r.lab.seen).toISOString() : '',
+        r.lab?.attempts,
+        r.price ? 100 * ((r.stake + r.entryFee) / (r.stake * r.odd) - r.price) : null,
         r.token ? "'" + r.token : '',
       ]),
     ]);

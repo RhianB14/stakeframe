@@ -83,6 +83,8 @@ export function Ranking({
         'Acerto %',
         'Volume USD',
         'Taxas USD',
+        'Custo extra por cota em centavos',
+        'Atraso médio em segundos',
         'Líquido USD',
         'ROI %',
         'Saldo livre global USD',
@@ -101,6 +103,8 @@ export function Ranking({
         ratio(r.wins, r.closed),
         r.invested,
         r.fees,
+        r.copyCount ? (r.copyCost ?? 0) / r.copyCount : null,
+        r.copyCount ? (r.delaySum ?? 0) / r.copyCount : null,
         r.net,
         ratio(r.net, r.cost),
         r.cash,
@@ -202,6 +206,8 @@ export function Ranking({
                 {head('closed', 'Encerradas')}
                 {head('wins', 'Acerto')}
                 {head('fees', 'Taxas')}
+                {head('drag', 'Custo extra')}
+                {head('delay', 'Atraso')}
                 {head('cash', 'Saldo livre')}
                 {head('net', 'Líquido')}
                 {head('roi', 'ROI')}
@@ -232,6 +238,16 @@ export function Ranking({
                     <span>{percent(r.wins, r.closed)}</span>
                   </td>
                   <td>{cash(r.fees)}</td>
+                  <td title="Diferença média por cota em relação ao sinal, com a taxa de entrada">
+                    {r.copyCount
+                      ? numberBR(Number(((r.copyCost ?? 0) / r.copyCount).toFixed(3))) + '¢'
+                      : '—'}
+                  </td>
+                  <td>
+                    {r.copyCount
+                      ? numberBR(Number(((r.delaySum ?? 0) / r.copyCount).toFixed(1))) + ' s'
+                      : '—'}
+                  </td>
                   <td>{cash(r.cash)}</td>
                   <td>
                     <b className={tone(r.net)}>{r.closed ? signed(r.net) : '—'}</b>

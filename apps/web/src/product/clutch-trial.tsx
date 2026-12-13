@@ -117,6 +117,44 @@ export function ClutchTrial({
               );
             })}
           </div>
+          {report.comparison && (
+            <section className="lab-card" aria-label="Comparação pareada">
+              <h3>Comparação pareada · {numberBR(report.comparison.paired)} seleções</h3>
+              <small>
+                Considera as três estratégias encerradas no mesmo lado, com o mesmo valor de entrada
+                e motivo de saída. Horários e preços podem variar. Totais de todo o teste.
+              </small>
+              <div className="lab-figures">
+                {(['ai', 'smart', 'both'] as const).map((k) => (
+                  <div key={k}>
+                    <small>{names[k]}</small>
+                    <strong className={tone(report.comparison![k])}>
+                      {report.comparison!.paired ? signed(report.comparison![k]) : '—'}
+                    </strong>
+                  </div>
+                ))}
+              </div>
+              <details className="lab-trace">
+                <summary>
+                  Precisão da IA · {report.comparison.forecasts} previsões com resultado binário
+                </summary>
+                <p>
+                  Erro de Brier da IA <b>{report.comparison.brier?.toFixed(4) ?? '—'}</b> · Preço
+                  informado no alerta <b>{report.comparison.market?.toFixed(4) ?? '—'}</b>
+                </p>
+                <small>
+                  Quanto menor o erro, melhor. Só entram as cópias da IA com resultado oficial
+                  conhecido. As saídas antecipadas sem resolução ficam de fora.
+                </small>
+                {report.comparison.bins.map((b) => (
+                  <p key={b.forecast}>
+                    Previsão média {percent(b.forecast, 1)} · Frequência observada{' '}
+                    {percent(b.observed, 1)} · {b.n} seleções
+                  </p>
+                ))}
+              </details>
+            </section>
+          )}
           <details className="cl-info">
             <summary>Como comparar os resultados</summary>
             <p>

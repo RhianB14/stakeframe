@@ -1,5 +1,6 @@
 import { TRIAL_PAGE_SIZE, type TrialQuery, type TrialReport } from '@stakeframe/shared';
 import type { PoolClient } from 'pg';
+import { readLab, trialPicks, trialSignals } from './trial-lab.js';
 import { clutchReport } from './clutch-trial.js';
 
 type Bucket = NonNullable<TrialReport['categories']>[number];
@@ -42,7 +43,8 @@ function add(target: Summary | Bucket, row: Bucket) {
 }
 
 // All reads share one tenant-scoped, repeatable-read snapshot. Only aggregate
-// data and one page of entries ever leave Postgres, even for long trials.
+// data and one page of entries reach the browser. Laboratory replays stream
+// the filtered positions in bounded batches on the server.
 export async function readTrialReport(
   client: PoolClient,
   userId: string,
@@ -74,6 +76,12 @@ export async function readTrialReport(
     .filter((m) => !wallet || m.wallet === wallet)
     .map((m) => ({ wallet: m.wallet, name: m.userName || m.wallet, groups: m.groups ?? [] }));
   if (wallet && !members.length) return none;
+  if (query.lab)
+    return {
+      ...none,
+      seen: session.heartbeat?.toISOString() ?? null,
+      experiment: await readLab(client, userId, query, session),
+    };
   const { rows } = await client.query<
     Bucket & {
       wallet: string;
@@ -83,11 +91,18 @@ export async function readTrialReport(
       proceeds: number;
       markedNet: number;
       closedFees: number;
+      copyCost: number;
+      copyCount: number;
+      delaySum: number;
     }
   >(
     `select wallet, data->>'category' category, max(data->>'name') name,
        coalesce(sum((data->>'pnl')::numeric),0)::float8 net,
        count(q.proceeds)::int priced,
+       count(*)filter(where stage<>'queue' and (data->>'price')::numeric>0 and (data->>'odd')::numeric>0)::int "copyCount",
+       coalesce(sum(100*(((data->>'stake')::numeric+(data->>'entryFee')::numeric)/
+       nullif((data->>'stake')::numeric*(data->>'odd')::numeric,0)-(data->>'price')::numeric))filter(where stage<>'queue' and (data->>'price')::numeric>0),0)::float8 "copyCost",
+       coalesce(sum(((data->>'at')::bigint-(data->>'signal')::bigint)/1000.0)filter(where stage<>'queue' and (data->>'price')::numeric>0),0)::float8 "delaySum",
        coalesce(sum(q.proceeds),0)::float8 proceeds,
        coalesce(sum(q.proceeds + d.delta),0)::float8 as "markedNet",
        coalesce(sum((data->>'fees')::numeric) filter(where stage='closed'),0)::float8 as "closedFees",
@@ -103,7 +118,7 @@ export async function readTrialReport(
        count(*)filter(where (data->>'pnl')::numeric<0)::int losses,
        count(*)filter(where stage<>'queue' and data->>'category'='Bitcoin · 5 min')::int btc,
        max((data->>'at')::bigint)::float8 last
-     from integration.polymarket_trial_pick
+     from ${trialPicks}
      cross join lateral (select coalesce((data->>'received')::numeric,0)-(data->>'stake')::numeric-(data->>'fees')::numeric as delta) d
      cross join lateral (select case when stage='open'
        and (data#>>'{exitQuote,at}')::bigint > extract(epoch from now())*1000-300000
@@ -142,6 +157,9 @@ export async function readTrialReport(
       valuation.openNet += row.markedNet;
       valuation.closedFees += row.closedFees;
       add(r, row);
+      r.copyCount = (r.copyCount ?? 0) + row.copyCount;
+      r.copyCost = (r.copyCost ?? 0) + row.copyCost;
+      r.delaySum = (r.delaySum ?? 0) + row.delaySum;
       queued += row.queued ?? 0;
     }
     results.set(row.wallet, r);
@@ -152,7 +170,7 @@ export async function readTrialReport(
     `
     select (extract(epoch from max(settled_at))*1000)::float8 as at,
       sum((data->>'pnl')::numeric)::float8 as net,count(*)::int closed
-    from integration.polymarket_trial_pick where ${filter} and stage='closed' group by date_bin($4::interval,settled_at,timestamptz '2000-01-01 00:00:00-03') order by 1`,
+    from ${trialPicks} where ${filter} and stage='closed' group by date_bin($4::interval,settled_at,timestamptz '2000-01-01 00:00:00-03') order by 1`,
     [
       userId,
       wallet,
@@ -168,7 +186,7 @@ export async function readTrialReport(
         `select ${dateExpr} as day,count(*)::int entries,
     count(*)filter(where stage='closed')::int closed,coalesce(sum((data->>'pnl')::numeric),0)::float8 net,
     sum((data->>'fees')::numeric)::float8 fees,count(*)filter(where data->>'start' is null)::int fallback
-    from integration.polymarket_trial_pick where ${filter} and stage<>'queue' group by 1 order by 1`,
+    from ${trialPicks} where ${filter} and stage<>'queue' group by 1 order by 1`,
         [userId, wallet, category],
       )
     : null;
@@ -178,7 +196,7 @@ export async function readTrialReport(
   const signalCategories =
     wallet || showSignals
       ? await client.query(
-          `select distinct detail->>'category' category from integration.polymarket_trial_signal where user_id=$1 and ($2::text is null or wallet=$2) and detail->>'category' is not null`,
+          `select distinct detail->>'category' category from ${trialSignals} where user_id=$1 and ($2::text is null or wallet=$2) and detail->>'category' is not null`,
           [userId, wallet],
         )
       : null;
@@ -187,14 +205,14 @@ export async function readTrialReport(
       ? await client.query(
           `select count(*)filter(where stage='entered')::int entered,
     count(*)filter(where stage='queued')::int queued,count(*)filter(where stage='skipped')::int skipped,
-    count(*)filter(where stage='repeat')::int repeat from integration.polymarket_trial_signal where ${signalWhere}`,
+    count(*)filter(where stage='repeat')::int repeat from ${trialSignals} where ${signalWhere}`,
           [userId, wallet, category],
         )
       : null;
   const signals = showSignals
     ? await client.query(
         `select count(*)over()::int matched,wallet,token,signal_at::float8 signal,signal_id id,stage,detail
-    from integration.polymarket_trial_signal where ${signalWhere} and ($4::text='signals' or stage=$4)
+    from ${trialSignals} where ${signalWhere} and ($4::text='signals' or stage=$4)
     and ($7::text is null or strpos(lower(concat_ws(' ',detail->>'market',detail->>'side',detail->>'category',detail->>'reason',wallet)),lower($7))>0)
     order by signal_at desc,wallet,token,signal_id limit $5 offset $6`,
         [userId, wallet, category, stage, TRIAL_PAGE_SIZE, offset, query.search ?? null],
@@ -203,7 +221,8 @@ export async function readTrialReport(
   const entries = showSignals
     ? { rows: [] }
     : await client.query(
-        `select data,count(*)over()::int matched from integration.polymarket_trial_pick
+        `select data #- '{lab,leader}' #- '{lab,follow}' #- '{lab,target}' #- '{lab,snapshot}' as data,
+      count(*)over()::int matched from ${trialPicks}
     where ${filter} and (case when $4::text is null then stage<>'queue' else stage=$4 end)
     and ($7::text is null or ${dateExpr}=$7)
     and ($8::text is null or strpos(lower(concat_ws(' ',data->>'market',data->>'side',data->>'category',data->>'name',wallet)),lower($8))>0)

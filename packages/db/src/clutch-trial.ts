@@ -96,6 +96,50 @@ export async function clutchReport(
  left join integration.polymarket_trial_clutch p on p.user_id=$1 and p.strategy=k.strategy group by k.strategy`,
     [uid, run.capital],
   );
+  // Compare realised copies only on a common token with equal stake and
+  // exit rule. Score the original alert price on explicit binary payouts.
+  const paired = await client.query(
+    `
+    with t as (
+      select token,strategy,data->>'reason' reason,(data->>'stake')::numeric stake,(data->>'pnl')::numeric net
+      from integration.polymarket_trial_clutch where user_id=$1 and stage='closed' and token<>'' and data?'pnl'
+    ), matches as (
+      select token,max(net)filter(where strategy='ai') ai,max(net)filter(where strategy='smart') smart,
+        max(net)filter(where strategy='both') as "both" from t
+      group by token having count(distinct strategy)=3 and count(distinct stake)=1 and count(distinct reason)=1 and count(reason)=3
+    )
+    select count(*)::int paired,coalesce(sum(ai),0)::float8 ai,coalesce(sum(smart),0)::float8 smart,coalesce(sum("both"),0)::float8 as "both" from matches`,
+    [uid],
+  );
+  const scores = await client.query<{
+    n: number;
+    forecast: number;
+    observed: number;
+    brier: number;
+    market: number;
+  }>(
+    `
+    with s as (
+      select (data->>'probability')::float8 prob,(data->>'price')::float8 ref,
+      coalesce((data->>'payout')::float8,case when data->>'reason'='Resultado oficial' and coalesce((data->>'filled')::numeric,0)=0
+        then (data->>'received')::float8/nullif((data->>'stake')::float8*(data->>'odd')::float8,0) end) y
+      from integration.polymarket_trial_clutch where user_id=$1 and stage='closed' and strategy='ai'
+    )
+    select count(*)::int n,avg(prob) forecast,avg(y) observed,sum(power(prob-y,2)) brier,sum(power(ref-y,2)) market
+    from s where y in (0,1) and prob between 0 and 1 and ref between 0 and 1
+    group by least(4,floor(prob*5)) order by 2`,
+    [uid],
+  );
+  const forecasts = scores.rows.reduce((n, r) => n + r.n, 0);
+  const mean = (key: 'brier' | 'market') =>
+    forecasts ? scores.rows.reduce((n, r) => n + r[key], 0) / forecasts : null;
+  const comparison = {
+    ...paired.rows[0],
+    forecasts,
+    brier: mean('brier'),
+    market: mean('market'),
+    bins: scores.rows.map(({ n, forecast, observed }) => ({ n, forecast, observed })),
+  };
   const rows = await client.query(
     `select data,stage,count(*) over()::int matched from integration.polymarket_trial_clutch
  where user_id=$1 and ($2='all' or strategy=$2) and ($3::text is null or stage=$3)
@@ -109,6 +153,7 @@ export async function clutchReport(
     gaps,
     wallets: wallets.length,
     totals: totals.rows,
+    comparison,
     matched: rows.rows[0]?.matched ?? 0,
     rows: rows.rows.map(({ data, stage }) => ({
       ...data,

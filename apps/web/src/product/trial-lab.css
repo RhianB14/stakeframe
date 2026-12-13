@@ -1,0 +1,186 @@
+.lab-layout,
+.lab-card,
+.lab-trace[open] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.lab-card,
+.lab-figures > div {
+  background: var(--sf-card);
+  border-radius: 15px;
+  border: 1px solid var(--sf-line);
+  padding: 18px;
+}
+.lab-figures,
+.lab-split {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+}
+.lab-split {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.lab-card {
+  align-content: start;
+}
+.lab-figures > div {
+  display: grid;
+  align-content: center;
+  gap: 5px;
+}
+.lab-figures strong {
+  font-size: clamp(19px, 2vw, 25px);
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.lab-card .lab-figures > div {
+  background: var(--sf-base);
+  border-radius: 11px;
+}
+.lab-line,
+.lab-base {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+}
+.lab-line a {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lab-line b {
+  flex-shrink: 0;
+}
+.lab-base {
+  padding: 13px 15px;
+  border-radius: 10px;
+  background: var(--sf-hover);
+  flex-wrap: wrap;
+}
+.lab-scroll {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--sf-line) transparent;
+  padding-bottom: 6px;
+}
+#product-main .tr-view .lab-scroll table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  white-space: nowrap;
+}
+#product-main .tr-view .lab-scroll :is(td, th) {
+  padding: 13px 11px;
+  text-align: right;
+  border-bottom: 1px solid var(--sf-line);
+  background: var(--sf-card);
+}
+#product-main .tr-view .lab-scroll th {
+  font-weight: 530;
+  font-size: 12px;
+  color: var(--sf-dim);
+}
+#product-main .tr-view .lab-scroll :is(td, th):first-child {
+  text-align: left;
+  position: sticky;
+  left: 0;
+  padding-left: 0;
+  box-shadow: 1px 0 var(--sf-line);
+}
+#product-main .tr-view .lab-scroll td small {
+  margin-top: 3px;
+  white-space: normal;
+  min-width: 148px;
+}
+.lab-bar {
+  display: block;
+  width: 100%;
+  margin-top: 5px;
+  background: var(--sf-line);
+  height: 5px;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.lab-bar i {
+  height: 100%;
+  display: block;
+  background: var(--sf-tone);
+  border-radius: 10px;
+}
+.lab-trace {
+  color: var(--sf-dim);
+  font-size: 13px;
+  border-top: 1px solid var(--sf-line);
+  padding-top: 12px;
+  overflow-wrap: anywhere;
+}
+.lab-trace summary {
+  color: var(--sf-tone);
+  cursor: pointer;
+  font-weight: 550;
+}
+#product-main .tr-view .lab-layout .tr-control {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.lab-swipe {
+  display: none;
+}
+@media (max-width: 740px) {
+  #product-main .tr-view .lab-swipe {
+    display: block;
+    color: var(--sf-dim);
+    font-size: 12px;
+  }
+  #product-main .tr-view .tr-tabs[aria-label='Área de teste'],
+  #product-main .tr-view .lab-layout .tr-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0 6px;
+    padding: 0;
+  }
+  #product-main .tr-view .lab-layout .tr-tabs button {
+    flex: 1 0 auto;
+    justify-content: center;
+  }
+  .lab-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lab-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .lab-card,
+  .lab-figures > div {
+    padding: 13px;
+  }
+  .lab-line,
+  .lab-base {
+    gap: 8px;
+    font-size: 13px;
+  }
+  #product-main .tr-view .lab-scroll :is(td, th):first-child {
+    max-width: 142px;
+    white-space: normal;
+  }
+  #product-main .tr-view .lab-scroll td small {
+    min-width: 105px;
+  }
+  #product-main .tr-view .lab-layout .tr-control {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  #product-main .tr-view .lab-layout .tr-control select {
+    width: 100%;
+    max-width: none;
+  }
+  #product-main .tr-view .lab-layout .tr-control button {
+    grid-column: 2;
+    grid-row: 1 / 3;
+    align-self: center;
+  }
+}
