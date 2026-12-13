@@ -140,7 +140,9 @@ export function ClutchTrial({
                 </summary>
                 <p>
                   Erro de Brier da IA <b>{report.comparison.brier?.toFixed(4) ?? '—'}</b> · Preço
-                  informado no alerta <b>{report.comparison.market?.toFixed(4) ?? '—'}</b>
+                  informado no alerta <b>{report.comparison.market?.toFixed(4) ?? '—'}</b> · Preço
+                  executável no livro antes das taxas{' '}
+                  <b>{report.comparison.execution?.toFixed(4) ?? '—'}</b>
                 </p>
                 <small>
                   Quanto menor o erro, melhor. Só entram as cópias da IA com resultado oficial

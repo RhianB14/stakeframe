@@ -62,6 +62,7 @@ export const clutchReportSchema = z.object({
       forecasts: z.number(),
       brier: z.number().nullable(),
       market: z.number().nullable(),
+      execution: z.number().nullable().optional(),
       bins: z.array(z.object({ n: z.number(), forecast: z.number(), observed: z.number() })),
     })
     .optional(),

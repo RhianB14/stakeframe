@@ -24,12 +24,17 @@ export async function readLab(
   q: TrialQuery,
   session: { snapshot: Date; created_at: Date; capital: number; missed_windows: number },
 ): Promise<TrialLab> {
-  const until = session.snapshot.getTime(),
+  const calendarStart =
+    q.lab === 'day' && q.day ? Date.parse(q.day + 'T00:00:00-03:00') : undefined;
+  const until = Math.min(
+      session.snapshot.getTime(),
+      calendarStart === undefined ? Infinity : calendarStart + 86400000 - 1,
+    ),
     from = Math.max(
       session.created_at.getTime(),
-      q.lab === 'run' ? 0 : until - (q.lab === 'day' ? 1 : 7) * 86400000,
+      calendarStart ?? (q.lab === 'run' ? 0 : until - (q.lab === 'day' ? 1 : 7) * 86400000),
     );
-  const replay = trialReplay(from, until, session.capital);
+  const replay = trialReplay(from, until, session.capital, q.compare?.toLowerCase());
   const args = [uid, from, until, q.category ?? null, q.wallet?.toLowerCase() ?? null];
   // Stream compact rows in a repeatable-read transaction. Even a long run
   // cannot send the whole ledger (or full observed trades) to the browser.

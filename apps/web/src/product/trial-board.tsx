@@ -26,6 +26,10 @@ const TrialLaboratory = lazy(() =>
   import('./trial-lab.js').then(({ TrialLaboratory }) => ({ default: TrialLaboratory })),
 );
 
+const WalletImpact = lazy(() =>
+  import('./trial-lab.js').then(({ WalletImpact }) => ({ default: WalletImpact })),
+);
+
 function current() {
   const params = new URLSearchParams(location.hash.split('?')[1]);
   const wallet = params.get('tipster')?.toLowerCase() ?? '';
@@ -53,6 +57,7 @@ export function TrialBoard({
   );
   const [scope, setScope] = useState(current);
   const { wallet, category } = scope;
+  const [impact, compare] = useState('');
   const canCompare =
     !wallet &&
     [
@@ -428,6 +433,26 @@ export function TrialBoard({
               ' janelas de coleta incompletas desde o início. Os resultados podem ser parciais.'}
         </div>
       )}
+      {member &&
+        (impact === wallet ? (
+          <>
+            <button type="button" onClick={() => compare('')}>
+              Ocultar comparação
+            </button>
+            <Suspense fallback={<p role="status">Carregando comparação…</p>}>
+              <WalletImpact
+                key={owner + wallet + category}
+                owner={owner}
+                wallet={wallet}
+                category={category}
+              />
+            </Suspense>
+          </>
+        ) : (
+          <button type="button" onClick={() => compare(wallet)}>
+            Comparar a banca com e sem este tipster
+          </button>
+        ))}
       {!member && (
         <TrialSection
           section={section}

@@ -76,6 +76,8 @@ export async function readTrialReport(
     .filter((m) => !wallet || m.wallet === wallet)
     .map((m) => ({ wallet: m.wallet, name: m.userName || m.wallet, groups: m.groups ?? [] }));
   if (wallet && !members.length) return none;
+  if (query.compare && (wallet || !members.some((m) => m.wallet === query.compare?.toLowerCase())))
+    return none;
   if (query.lab)
     return {
       ...none,

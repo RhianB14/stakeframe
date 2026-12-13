@@ -23894,6 +23894,12 @@
             "required": false
           },
           {
+            "schema": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" },
+            "in": "query",
+            "name": "compare",
+            "required": false
+          },
+          {
             "schema": { "type": "string", "enum": ["all", "ai", "smart", "both"] },
             "in": "query",
             "name": "clutch",
@@ -24017,6 +24023,7 @@
                             "forecasts": { "type": "number" },
                             "brier": { "nullable": true, "type": "number" },
                             "market": { "nullable": true, "type": "number" },
+                            "execution": { "nullable": true, "type": "number" },
                             "bins": {
                               "type": "array",
                               "items": {
@@ -24162,6 +24169,8 @@
                               },
                               "cash": { "type": "number" },
                               "peak": { "type": "number" },
+                              "eventPeak": { "type": "number" },
+                              "peakEvent": { "nullable": true, "type": "string" },
                               "drawdown": { "type": "number" },
                               "rejectedCash": { "type": "number" },
                               "rejectedBook": { "type": "number" },
@@ -24177,6 +24186,8 @@
                               "name",
                               "cash",
                               "peak",
+                              "eventPeak",
+                              "peakEvent",
                               "drawdown",
                               "rejectedCash",
                               "rejectedBook",
@@ -24185,6 +24196,47 @@
                             ],
                             "additionalProperties": false
                           }
+                        },
+                        "without": {
+                          "type": "object",
+                          "properties": {
+                            "entries": { "type": "number" },
+                            "closed": { "type": "number" },
+                            "net": { "type": "number" },
+                            "cost": { "type": "number" },
+                            "fees": { "type": "number" },
+                            "name": {
+                              "type": "string",
+                              "enum": ["pool", "unique", "confirm", "instant", "control"]
+                            },
+                            "cash": { "type": "number" },
+                            "peak": { "type": "number" },
+                            "eventPeak": { "type": "number" },
+                            "peakEvent": { "nullable": true, "type": "string" },
+                            "drawdown": { "type": "number" },
+                            "rejectedCash": { "type": "number" },
+                            "rejectedBook": { "type": "number" },
+                            "excluded": { "type": "number" },
+                            "missing": { "type": "number" }
+                          },
+                          "required": [
+                            "entries",
+                            "closed",
+                            "net",
+                            "cost",
+                            "fees",
+                            "name",
+                            "cash",
+                            "peak",
+                            "eventPeak",
+                            "peakEvent",
+                            "drawdown",
+                            "rejectedCash",
+                            "rejectedBook",
+                            "excluded",
+                            "missing"
+                          ],
+                          "additionalProperties": false
                         },
                         "base": {
                           "type": "object",
@@ -24251,6 +24303,25 @@
                           }
                         },
                         "btcRoundCount": { "type": "number" },
+                        "btcRounds": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "entries": { "type": "number" },
+                              "closed": { "type": "number" },
+                              "net": { "type": "number" },
+                              "cost": { "type": "number" },
+                              "fees": { "type": "number" },
+                              "start": { "type": "number" }
+                            },
+                            "required": ["entries", "closed", "net", "cost", "fees", "start"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "btcClosed": { "type": "number" },
+                        "btcPositive": { "type": "number" },
+                        "btcNet": { "type": "number" },
                         "btcMatched": { "type": "number" },
                         "delays": {
                           "type": "array",
@@ -24329,6 +24400,10 @@
                         "concentration",
                         "bitcoin",
                         "btcRoundCount",
+                        "btcRounds",
+                        "btcClosed",
+                        "btcPositive",
+                        "btcNet",
                         "btcMatched",
                         "delays",
                         "exits",

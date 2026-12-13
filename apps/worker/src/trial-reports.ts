@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Database } from '@stakeframe/db';
-import type { PickRow } from './polymarket-trial.js';
+import type { PickRow, Rules } from './polymarket-trial.js';
 import type { PolymarketTelegramConfig } from './polymarket-telegram.js';
 const step = 300000,
   hour = 3600000,
@@ -33,6 +33,7 @@ export function trialDigest(
     skipped: number;
     eventNet?: number;
     eventCount?: number;
+    rulesText?: string;
     reason?: string;
   },
 ) {
@@ -73,6 +74,7 @@ export function trialDigest(
           context.queued +
           ' · Descartes no período ' +
           context.skipped +
+          (context.reason ? '\nPrincipal motivo · ' + short(context.reason, 70) : '') +
           '\n' +
           context.url
         : '');
@@ -176,7 +178,8 @@ export function trialDigest(
                   ' até o envio',
               ]
             : []),
-          'Laboratório · visão atual ' + context.url,
+          ...(daily && context.rulesText ? [context.rulesText] : []),
+          (daily ? 'Laboratório · entradas do dia ' : 'Laboratório · últimas 24 h ') + context.url,
         ]
       : []),
     'Taxas de entrada e de vendas concluídas ' + fmt(fees) + ' · já descontadas',
@@ -221,6 +224,7 @@ export async function sendTrialReports(
   chatId: number,
   capital: number,
   size: number,
+  rules?: Rules,
 ) {
   const uid = config.recipientUserId;
   const cursor = prior || Math.floor(created / step) * step;
@@ -240,6 +244,29 @@ export async function sendTrialReports(
   );
   const { open, missed_windows } = summary.rows[0]!;
   const notifications = [];
+  const dateKey = new Date(end - 3 * hour - 1).toISOString().slice(0, 10);
+  const ruleSnapshot =
+    rules && midnight
+      ? [
+          'Regras no envio · ' + fmt(rules.stake) + ' por entrada + taxa',
+          'Odds ' +
+            rules.minOdd.toLocaleString('pt-BR') +
+            ' a ' +
+            rules.maxOdd.toLocaleString('pt-BR') +
+            ' · queda ' +
+            rules.maxOddDrop.toLocaleString('pt-BR') +
+            ' · fila 15 min',
+          'Limites · posições ' +
+            (rules.maxOpen || 'sem teto') +
+            ' · exposição ' +
+            (rules.maxExposure ? fmt(rules.maxExposure) : 'sem teto'),
+          'Venda a 99,9¢ ' +
+            (rules.autoSell999 === 1 ? 'ativa' : 'desligada') +
+            ' · piso de venda ' +
+            (100 * rules.minExitPrice).toLocaleString('pt-BR') +
+            '¢',
+        ].join('\n')
+      : undefined;
   const queued = (
     await db.pool.query<{ n: number }>(
       `select count(*)::int n from integration.polymarket_trial_pick where user_id=$1 and stage='queue'`,
@@ -283,7 +310,11 @@ export async function sendTrialReports(
       {
         queued,
         skipped: declines?.total ?? 0,
-        url: new URL('/#pm-bot-results?lab=day', config.siteUrl).href,
+        url: new URL(
+          '/#pm-bot-results?lab=day' + (kind === 'daily' ? '&day=' + dateKey : ''),
+          config.siteUrl,
+        ).href,
+        ...(ruleSnapshot && kind === 'daily' ? { rulesText: ruleSnapshot } : {}),
         ...(declines?.reason ? { reason: declines.reason } : {}),
         ...(eventDay ? { eventNet: eventDay.net, eventCount: eventDay.n } : {}),
       },

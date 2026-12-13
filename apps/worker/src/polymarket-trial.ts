@@ -433,6 +433,7 @@ export async function trialTick(
     rules.telegramChatId,
     rules.paperCapital,
     roster.size,
+    rules,
   );
   const from = Math.max(Math.ceil(started / 1000), seen - 6, epoch(now) - 900);
   if (from > epoch(now)) return;

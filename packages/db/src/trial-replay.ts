@@ -17,6 +17,7 @@ type Item = {
   pnl?: number;
   fees?: number;
   round?: number;
+  slug?: string;
   inferred?: boolean;
   lab?: EntryAudit & { snapshot?: string };
 };
@@ -41,6 +42,8 @@ function bank(name: Scenario['name'], capital: number) {
     ...empty(),
     cash: capital,
     peak: 0,
+    eventPeak: 0,
+    peakEvent: null,
     drawdown: 0,
     rejectedCash: 0,
     rejectedBook: 0,
@@ -49,7 +52,8 @@ function bank(name: Scenario['name'], capital: number) {
   };
   const bought = new Set<string>(),
     depth = new Map<string, { key: string; left: number }>();
-  const returns: { at: number; cost: number; net: number }[] = [];
+  const events = new Map<string, number>();
+  const returns: { at: number; cost: number; net: number; event: string }[] = [];
   let exposure = 0,
     realized = 0,
     peak = 0;
@@ -58,6 +62,7 @@ function bank(name: Scenario['name'], capital: number) {
       const r = returns.pop()!;
       result.cash += r.cost + r.net;
       exposure -= r.cost;
+      if (r.event) events.set(r.event, (events.get(r.event) ?? 0) - r.cost);
       realized += r.net;
       peak = Math.max(peak, realized);
       result.drawdown = Math.max(result.drawdown, peak - realized);
@@ -101,10 +106,19 @@ function bank(name: Scenario['name'], capital: number) {
     result.cash -= cost(p);
     exposure += cost(p);
     result.peak = Math.max(result.peak, exposure);
+    const event = p.slug ?? '';
+    if (event) {
+      const held = (events.get(event) ?? 0) + cost(p);
+      events.set(event, held);
+      if (held > result.eventPeak) {
+        result.eventPeak = held;
+        result.peakEvent = event;
+      }
+    }
     if (p.pnl !== undefined && p.settled) {
       let i = returns.length;
       while (i > 0 && returns[i - 1]!.at < p.settled) i--;
-      returns.splice(i, 0, { at: p.settled, cost: cost(p), net: p.pnl });
+      returns.splice(i, 0, { at: p.settled, cost: cost(p), net: p.pnl, event });
     }
   }
   return {
@@ -123,13 +137,14 @@ function quantile(values: number[], fraction: number) {
   return values[low]! + (index - low) * (values[Math.ceil(index)]! - values[low]!);
 }
 
-export function trialReplay(from: number, until: number, capital: number) {
+export function trialReplay(from: number, until: number, capital: number, compare?: string) {
+  const without = compare ? bank('pool', capital) : undefined;
   const portfolios = (['pool', 'unique', 'confirm', 'control', 'instant'] as const).map((k) =>
     bank(k, capital),
   );
   const wallets = new Set<string>(),
     latencies: number[] = [],
-    rounds = new Set<number>();
+    rounds = new Map<number, ReturnType<typeof empty>>();
   const tokens = new Map<
     string,
     { row: TrialLab['concentration'][number]; signals: number[]; latest?: number; earlier?: number }
@@ -204,9 +219,12 @@ export function trialReplay(from: number, until: number, capital: number) {
       group.latest = p.at;
     }
     for (const b of portfolios) b.visit(p, confirmation);
+    if (p.wallet !== compare) without?.visit(p, false);
     if (p.round) {
       if (p.inferred) btcMatched++;
-      rounds.add(p.round);
+      const stats = rounds.get(p.round) ?? empty();
+      count(stats, p);
+      rounds.set(p.round, stats);
       const t = (p.at - p.round) / 1000;
       const bucket = buckets[t < 0 ? 0 : t < 60 ? 1 : t < 240 ? 2 : t < 300 ? 3 : 4]!;
       bucket.ids.add(p.round);
@@ -256,6 +274,7 @@ export function trialReplay(from: number, until: number, capital: number) {
       }
     }
     latencies.sort((a, b) => a - b);
+    const complete = [...rounds.values()].filter((r) => r.entries === r.closed);
     return {
       from,
       until,
@@ -267,6 +286,14 @@ export function trialReplay(from: number, until: number, capital: number) {
       exits,
       btcMatched,
       btcRoundCount: rounds.size,
+      btcClosed: complete.length,
+      btcPositive: complete.filter((r) => r.net > 0).length,
+      btcNet: complete.reduce((sum, r) => sum + r.net, 0),
+      btcRounds: [...rounds]
+        .sort(([a], [b]) => b - a)
+        .slice(0, 24)
+        .map(([start, tally]) => ({ start, ...tally })),
+      ...(without ? { without: without.finish() } : {}),
       wallets: wallets.size,
       tokens: tokens.size,
       total: base.entries,

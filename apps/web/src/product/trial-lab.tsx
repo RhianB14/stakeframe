@@ -65,6 +65,8 @@ function Banks({ d, category }: { d: TrialLab; category: string }) {
                   'Taxas USD',
                   'Caixa USD',
                   'Pico de exposição USD',
+                  'Maior exposição por evento USD',
+                  'Evento',
                   'Pior queda realizada USD',
                   'Sem saldo',
                   'Sem volume',
@@ -83,6 +85,8 @@ function Banks({ d, category }: { d: TrialLab; category: string }) {
                   r.fees,
                   r.cash,
                   r.peak,
+                  r.peakEvent ? r.eventPeak : '',
+                  r.peakEvent ?? '',
                   r.drawdown,
                   r.rejectedCash,
                   r.rejectedBook,
@@ -152,6 +156,13 @@ function Banks({ d, category }: { d: TrialLab; category: string }) {
           <Movement value={b.net} count={b.closed} />
           <span>ROI {percent(b.net, b.cost)}</span>
         </div>
+        {d.scenarios[0]?.peakEvent && (
+          <small>
+            Maior exposição simultânea a um evento na banca compartilhada ·{' '}
+            <b>{cash(d.scenarios[0].eventPeak)}</b> · {d.scenarios[0].peakEvent}. Considera apenas
+            eventos identificados.
+          </small>
+        )}
         <details className="lab-trace">
           <summary>Como interpretar e comparar as bancas</summary>
           <p>
@@ -327,6 +338,47 @@ function Bitcoin({ d }: { d: TrialLab }) {
           </tbody>
         </table>
       </div>
+      <div className="lab-figures">
+        <div>
+          <small>Rodadas encerradas</small>
+          <strong>{n(d.btcClosed)}</strong>
+          <small>Com todas as entradas liquidadas</small>
+        </div>
+        <div>
+          <small>Rodadas positivas</small>
+          <strong>{percent(d.btcPositive, d.btcClosed)}</strong>
+          <small>
+            {n(d.btcPositive)} de {n(d.btcClosed)}
+          </small>
+        </div>
+        <div>
+          <small>Líquido por rodada encerrada</small>
+          <strong>
+            <Movement count={d.btcClosed} value={d.btcClosed ? d.btcNet / d.btcClosed : 0} />
+          </strong>
+          <small>Média após taxas</small>
+        </div>
+      </div>
+      {d.btcRounds.length > 0 && (
+        <details className="lab-trace">
+          <summary>Resultado por rodada · até 24 mais recentes</summary>
+          {d.btcRounds.map((r) => (
+            <div className="lab-line" key={r.start}>
+              <span>
+                {stamp(r.start)}–{stamp(r.start + 300000).slice(-5)} BRT
+              </span>
+              <span>
+                {n(r.closed)} de {n(r.entries)} encerradas
+              </span>
+              {r.entries === r.closed ? (
+                <Movement count={r.closed} value={r.net} />
+              ) : (
+                <b>Em aberto</b>
+              )}
+            </div>
+          ))}
+        </details>
+      )}
       <small>
         Rodadas com horário desconhecido não entram nesta grade. A pré-abertura inclui operações
         antes do início, quando o contrato já estava disponível.
@@ -403,6 +455,83 @@ function Decisions({ d }: { d: TrialLab }) {
   );
 }
 
+export function WalletImpact({
+  owner,
+  wallet,
+  category,
+}: {
+  owner: string;
+  wallet: string;
+  category: string;
+}) {
+  const { data, error, isFetching, refetch } = useQuery({
+    ...trialRead(owner, { lab: 'run', compare: wallet, ...(category ? { category } : {}) }, false),
+    staleTime: 60000,
+  });
+  const d = data?.experiment;
+  const base = d?.scenarios.find((x) => x.name === 'pool'),
+    other = d?.without;
+  return (
+    <section className="lab-card" aria-label="Impacto do tipster">
+      <div className="tr-line">
+        <h3>Impacto na banca compartilhada</h3>
+        <button type="button" disabled={isFetching} onClick={() => void refetch()}>
+          Recalcular
+        </button>
+      </div>
+      {error && <p role="alert">Falha ao calcular o impacto. Tente novamente.</p>}
+      {isFetching && !d && <small role="status">Recalculando as duas bancas…</small>}
+      {d && base && other && (
+        <>
+          <small>
+            Desde o início do teste · {category || 'Todas as categorias'} · {cash(d.capital)} por
+            cenário. Retirar o tipster da simulação pode liberar saldo e volume para outras
+            entradas.
+          </small>
+          <div className="lab-figures">
+            {(
+              [
+                ['Com o tipster', base],
+                ['Sem o tipster', other],
+              ] as const
+            ).map(([title, r]) => (
+              <div key={title}>
+                <small>{title}</small>
+                <strong>
+                  <Movement value={r.net} count={r.closed} />
+                </strong>
+                <small>
+                  {countLabel(r.entries, 'entrada', 'entradas')} ·{' '}
+                  {countLabel(r.closed, 'encerrada', 'encerradas')}
+                </small>
+                <small>Pior queda {cash(r.drawdown)}</small>
+              </div>
+            ))}
+            <div>
+              <small>Diferença realizada</small>
+              <strong>
+                <Movement count={base.closed + other.closed} value={base.net - other.net} />
+              </strong>
+              <small>Resultado com o tipster − resultado sem ele</small>
+              <small>
+                Exposição em aberto · {cash(d.capital + base.net - base.cash)} e{' '}
+                {cash(d.capital + other.net - other.cash)}
+              </small>
+            </div>
+          </div>
+          <small>
+            Comparação virtual. Posições abertas ainda podem alterar a diferença. O cadastro e os
+            favoritos permanecem intactos.
+          </small>
+        </>
+      )}
+      {!error && !isFetching && !other && (
+        <small>Sem comparação disponível para este perfil.</small>
+      )}
+    </section>
+  );
+}
+
 export function TrialLaboratory({
   owner,
   active,
@@ -416,10 +545,23 @@ export function TrialLaboratory({
     const t = new URLSearchParams(location.hash.split('?')[1]).get('lab');
     return t === 'week' || t === 'run' ? t : 'day';
   });
+  const [fixed, pin] = useState(() => {
+    const params = new URLSearchParams(location.hash.split('?')[1]);
+    const day = params.get('day') ?? '';
+    return params.get('lab') === 'day' &&
+      /^\d{4}-\d\d-\d\d$/.test(day) &&
+      Number.isFinite(Date.parse(day))
+      ? day
+      : '';
+  });
   const [category, choose] = useState(initial),
     [selected, set] = useState(0);
   const { data, error, isFetching, refetch } = useQuery({
-    ...trialRead(owner, { lab: period, ...(category ? { category } : {}) }, active),
+    ...trialRead(
+      owner,
+      { lab: period, ...(fixed ? { day: fixed } : {}), ...(category ? { category } : {}) },
+      active,
+    ),
     refetchInterval: active ? 120000 : false,
     staleTime: 60000,
   });
@@ -437,9 +579,13 @@ export function TrialLaboratory({
         <div className="tr-control">
           <select
             aria-label="Período do laboratório"
-            value={period}
-            onChange={(e) => change(e.target.value as Period)}
+            value={fixed ? 'fixed' : period}
+            onChange={(e) => {
+              pin('');
+              change(e.target.value as Period);
+            }}
           >
+            {fixed && <option value="fixed">Dia {fixed.split('-').reverse().join('/')}</option>}
             <option value="day">Últimas 24 horas</option>
             <option value="week">Últimos 7 dias</option>
             <option value="run">Desde o início</option>
@@ -471,7 +617,8 @@ export function TrialLaboratory({
             : 'Ainda não há sessão de teste.'}
         </p>
       )}
-      {d && (
+      {d && d.from > d.until && <p>Este dia está fora do período da sessão de teste.</p>}
+      {d && d.from <= d.until && (
         <>
           <div className="lab-figures">
             <div>

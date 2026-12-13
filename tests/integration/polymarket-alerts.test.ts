@@ -398,6 +398,7 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       const comparison = (await ledger()).comparison!;
       expect(comparison).toMatchObject({ paired: 1, ai: 4.9, smart: 4.9, both: 4.9, forecasts: 1 });
       expect(comparison.brier).toBeCloseTo((1 - alert.probability) ** 2);
+      expect(comparison.execution).toBeCloseTo(0.25);
       expect(
         (await ledger()).totals.every((v) => v.closed === 1 && v.cash === 1004.9 && v.net === 4.9),
       ).toBe(true);
@@ -525,6 +526,20 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       });
       expect(experiment.scenarios.find((s) => s.name === 'unique')?.entries).toBe(1);
       expect(experiment.scenarios.find((s) => s.name === 'pool')?.cash).toBeCloseTo(989.8);
+      const impact = (
+        await service.trialReport(account, { lab: 'run', compare: roster[0]!.wallet })
+      ).experiment!;
+      expect(impact.without?.entries).toBe(1);
+      expect(impact.without?.cash).toBeCloseTo(994.9);
+      expect(
+        (await service.trialReport(account, { lab: 'run', compare: '0x' + '8'.repeat(40) }))
+          .experiment,
+      ).toBeUndefined();
+      const dayInBrazil = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+      const todayLab = (await service.trialReport(account, { lab: 'day', day: dayInBrazil }))
+        .experiment!;
+      expect(todayLab.from).toBeGreaterThanOrEqual(Date.parse(dayInBrazil + 'T00:00:00-03:00'));
+      expect(todayLab.until).toBeLessThan(Date.parse(dayInBrazil + 'T00:00:00-03:00') + 86400000);
       expect((await service.trialReport(otherContext, { lab: 'day' })).experiment).toBeUndefined();
       expect(
         (await service.trialReport(account, { lab: 'day', category: 'Tênis' })).experiment?.total,
@@ -559,7 +574,10 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
         [uid, (midnight - 1000) / 1000, midnight - 1000],
       );
       const dispatch = () =>
-        sendTrialReports(database, config, midnight - 300000, start, midnight, 0, 1000, 2);
+        sendTrialReports(database, config, midnight - 300000, start, midnight, 0, 1000, 2, {
+          ...settings,
+          telegramChatId: 0,
+        });
       await Promise.all([dispatch(), dispatch()]);
       const queued = await database.pool.query(
         "select event_kind,message_text from integration.polymarket_paper_telegram_delivery where user_id=$1 and message_text like '%SIMULAÇÃO%' and message_text like '%Bitcoin%' order by event_kind",
@@ -568,6 +586,8 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       expect(queued.rows.map((r) => r.event_kind)).toEqual(['daily', 'entry', 'hourly']);
       expect(queued.rows[0]?.message_text).toContain('10,20');
       expect(queued.rows[0]?.message_text).toContain('Calendário do dia');
+      expect(queued.rows[0]?.message_text).toContain('Regras no envio');
+      expect(queued.rows[0]?.message_text).toContain('?lab=day&day=2026-12-12');
       expect(
         queued.rows.every((row) =>
           row.message_text.includes('https://example.test/#pm-bot-results?lab=day'),

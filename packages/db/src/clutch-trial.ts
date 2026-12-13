@@ -117,27 +117,29 @@ export async function clutchReport(
     observed: number;
     brier: number;
     market: number;
+    execution: number;
   }>(
     `
     with s as (
-      select (data->>'probability')::float8 prob,(data->>'price')::float8 ref,
+      select (data->>'probability')::float8 prob,(data->>'price')::float8 ref,1/nullif((data->>'odd')::float8,0) exec_price,
       coalesce((data->>'payout')::float8,case when data->>'reason'='Resultado oficial' and coalesce((data->>'filled')::numeric,0)=0
         then (data->>'received')::float8/nullif((data->>'stake')::float8*(data->>'odd')::float8,0) end) y
       from integration.polymarket_trial_clutch where user_id=$1 and stage='closed' and strategy='ai'
     )
-    select count(*)::int n,avg(prob) forecast,avg(y) observed,sum(power(prob-y,2)) brier,sum(power(ref-y,2)) market
-    from s where y in (0,1) and prob between 0 and 1 and ref between 0 and 1
+    select count(*)::int n,avg(prob) forecast,avg(y) observed,sum(power(prob-y,2)) brier,sum(power(ref-y,2)) market,sum(power(exec_price-y,2)) execution
+    from s where y in (0,1) and prob between 0 and 1 and ref between 0 and 1 and exec_price between 0 and 1
     group by least(4,floor(prob*5)) order by 2`,
     [uid],
   );
   const forecasts = scores.rows.reduce((n, r) => n + r.n, 0);
-  const mean = (key: 'brier' | 'market') =>
+  const mean = (key: 'brier' | 'market' | 'execution') =>
     forecasts ? scores.rows.reduce((n, r) => n + r[key], 0) / forecasts : null;
   const comparison = {
     ...paired.rows[0],
     forecasts,
     brier: mean('brier'),
     market: mean('market'),
+    execution: mean('execution'),
     bins: scores.rows.map(({ n, forecast, observed }) => ({ n, forecast, observed })),
   };
   const rows = await client.query(

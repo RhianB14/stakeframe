@@ -118,6 +118,25 @@ it('isolates queued trades, never guesses legacy decisions and groups BTC by rou
   expect(d.scenarios[4]).toMatchObject({ entries: 0, missing: 1, excluded: 1 });
   expect(d.delays[0]).toMatchObject({ due: 1, observed: 0, drift: null });
 });
+it('replays the freed balance without a tipster and counts only fully settled rounds', () => {
+  const sim = trialReplay(0, 1000000, 6, 'alice');
+  sim.push({ ...entry(), round: 9000, slug: 'event', settled: 45000, pnl: -5.1 });
+  sim.push({ ...entry('bob', 20000, '2'), round: 9000, slug: 'event', settled: 45000, pnl: 4.9 });
+  sim.push({ ...entry('bob', 400000, '3'), round: 309000, slug: 'next' });
+  const d = sim.finish();
+  expect(d.without).toMatchObject({ entries: 2, closed: 1, rejectedCash: 0, net: 4.9 });
+  expect(d.scenarios[0]).toMatchObject({
+    entries: 1,
+    eventPeak: 5.1,
+    peakEvent: 'event',
+    rejectedCash: 2,
+    net: -5.1,
+  });
+  expect(d.btcClosed).toBe(1);
+  expect(d.btcPositive).toBe(0);
+  expect(d.btcNet).toBeCloseTo(-0.2);
+  expect(d.btcRounds.map((r) => r.entries)).toEqual([1, 2]);
+});
 it('samples only observed books in bounded windows without modifying the fill', () => {
   const p = pick();
   entryDepth(p, book, 9900);

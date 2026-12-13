@@ -6,6 +6,8 @@ const scenario = tally.extend({
   name: z.enum(['pool', 'unique', 'confirm', 'instant', 'control']),
   cash: n,
   peak: n,
+  eventPeak: n,
+  peakEvent: z.string().nullable(),
   drawdown: n,
   rejectedCash: n,
   rejectedBook: n,
@@ -32,6 +34,7 @@ export const trialLabSchema = z.object({
   fee: n,
   volume: n,
   scenarios: z.array(scenario),
+  without: scenario.optional(),
   base: tally,
   concentration: z.array(
     z.object({
@@ -47,6 +50,10 @@ export const trialLabSchema = z.object({
   ),
   bitcoin: z.array(tally.extend({ label: z.string(), rounds: n })),
   btcRoundCount: n,
+  btcRounds: z.array(tally.extend({ start: n })),
+  btcClosed: n,
+  btcPositive: n,
+  btcNet: n,
   btcMatched: n,
   delays: z.array(
     z.object({ seconds: n, due: n, observed: n, filled: n, drift: n.nullable(), late: n }),

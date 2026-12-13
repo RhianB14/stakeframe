@@ -299,6 +299,10 @@ import { trialLabSchema, entryAuditSchema } from './trial-lab.js';
 import { clutchReportSchema } from './clutch-trial.js';
 export const trialQuerySchema = z.strictObject({
   lab: z.enum(['day', 'week', 'run']).optional(),
+  compare: z
+    .string()
+    .regex(/^0x[0-9a-f]{40}$/i)
+    .optional(),
   clutch: z.enum(['all', 'ai', 'smart', 'both']).optional(),
   wallet: z
     .string()

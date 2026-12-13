@@ -84,7 +84,7 @@ async function trialFixture(page: Page) {
     const cat = params.get('category'),
       w = params.get('wallet'),
       empty = w === b;
-    const replay = trialReplay(now - 24 * 3600000, now, 1000);
+    const replay = trialReplay(now - 24 * 3600000, now, 1000, params.get('compare') ?? undefined);
     replay.push({
       ...picks[0]!,
       round: now - 410000,
@@ -249,8 +249,9 @@ test('compares laboratory scenarios and CLUTCH from the trial and the Telegram l
   );
   await view.getByRole('button', { name: 'Por tipster' }).click();
   await expect(view.getByText('Teste por tipster', { exact: true })).toBeVisible();
-  await page.goto('/#pm-bot-results?lab=day');
+  await page.goto('/#pm-bot-results?lab=day&day=2026-12-12');
   await page.reload();
+  await expect(lab.getByLabel('Período do laboratório')).toHaveValue('fixed');
   await expect(lab.getByText('Banca compartilhada', { exact: true })).toBeVisible();
   expect(requests.every((m) => m === 'GET')).toBe(true);
 });
@@ -282,6 +283,10 @@ test('audits a trial tipster, preserving the category, global cash and virtual-o
   await view.locator('summary').first().click();
   await expect(view.getByText(/Resultado conferido/)).toBeVisible();
   await expect(view.locator('.tr-record')).toContainText('17,00 s');
+  await view.getByRole('button', { name: 'Comparar a banca com e sem este tipster' }).click();
+  const impact = view.getByRole('region', { name: 'Impacto do tipster' });
+  await expect(impact.getByText('Sem o tipster', { exact: true })).toBeVisible();
+  await expect(impact).toContainText('4,90');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
     true,
   );
