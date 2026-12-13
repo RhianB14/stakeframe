@@ -1069,6 +1069,51 @@ test('private workspace renders real fixture amounts, usable navigation and resp
   await expect(page.getByRole('heading', { name: 'Configurações', exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
+test('busca global encontra páginas sem acentos e permite navegar pelo teclado', async ({
+  page,
+}) => {
+  await enabledProduct(page);
+  await page.goto('/#overview');
+  const search = page.getByLabel('Busca global');
+  await expect(search).toBeVisible();
+  await page.keyboard.press('/');
+  await expect(search).toBeFocused();
+  await search.fill('  calendario ');
+  const results = page.locator('.sf-find');
+  const calendar = results.getByRole('link', { name: 'Calendário' });
+  const history = results.getByRole('link', { name: 'Buscar no histórico' });
+  await expect(calendar).toBeVisible({ timeout: 2500 });
+  await page.keyboard.press('ArrowDown');
+  await expect(calendar).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(history).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(calendar).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(search).toBeFocused();
+  await expect(history).toHaveCount(0);
+  await search.fill('   ');
+  await expect(history).toHaveCount(0);
+  await search.fill('recomendacoes');
+  await page.keyboard.press('Tab');
+  await expect(results.getByRole('link', { name: /Recomendações/ })).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await expect(search).toBeFocused();
+  await search.fill('CONFIGURACOES');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/#settings$/);
+  await expect(page.getByRole('heading', { name: 'Configurações', exact: true })).toBeVisible();
+  await search.fill('  FUT & NAVI ');
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/#central\/apostas\?q=FUT\+%26\+NAVI$/);
+  await expect(page.getByLabel('Buscar no histórico', { exact: true })).toHaveValue('FUT & NAVI');
+  await search.fill('analises');
+  await page.keyboard.press('ArrowUp');
+  await expect(history).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByLabel('Buscar no histórico', { exact: true })).toHaveValue('analises');
+});
+
 test('navegação única preserva acesso direto e alternância de tema', async ({ page }) => {
   await enabledProduct(page);
   await page.goto('/#overview?classic');

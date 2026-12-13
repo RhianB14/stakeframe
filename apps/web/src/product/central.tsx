@@ -115,6 +115,12 @@ const localLabels: Record<string, string> = {
   'pm-telegram': 'Telegram',
   'overview?mensal': 'Resumo mensal',
 };
+function searchKey(value: string) {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLocaleLowerCase('pt-BR');
+}
 function pageKey(route: string) {
   if (route === 'overview?mensal') return route;
   const key = route.split('?')[0]!;
@@ -232,7 +238,17 @@ export function CentralNav({
   const pages = choices.filter(
     (a, i) => choices.findIndex((x) => x[0] === a[0]) === i && (canCreate || a[0] !== 'bets/new'),
   );
-  const options = pages.filter((a) => a[1].toLowerCase().includes(search.trim().toLowerCase()));
+  const term = search.trim();
+  const key = searchKey(term);
+  const options = key
+    ? pages
+        .filter(
+          ([id, label]) =>
+            searchKey(label).includes(key) || searchKey(localLabels[id] ?? '').includes(key),
+        )
+        .slice(0, 6)
+    : [];
+  const historyRoute = 'central/apostas?' + new URLSearchParams({ q: term }).toString();
   useEffect(() => {
     set('');
     show(false);
@@ -282,6 +298,23 @@ export function CentralNav({
             <BotUptime ownerId={owner} />
             <div
               className="sf-find"
+              onKeyDown={(e) => {
+                if (!term || e.nativeEvent.isComposing) return;
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  input.current?.focus();
+                  set('');
+                  return;
+                }
+                if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+                if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+                const links = Array.from(e.currentTarget.querySelectorAll('a'));
+                const index = links.findIndex((link) => link === e.target);
+                e.preventDefault();
+                if (e.key === 'ArrowDown') links[index + 1]?.focus();
+                else if (index === 0) input.current?.focus();
+                else links.at(index < 0 ? -1 : index - 1)?.focus();
+              }}
               onBlur={(e) => {
                 if (!e.currentTarget.contains(e.relatedTarget)) set('');
               }}
@@ -291,31 +324,31 @@ export function CentralNav({
                 ref={input}
                 type="search"
                 aria-label="Busca global"
+                aria-keyshortcuts="/"
+                aria-controls={term ? 'sf-search-results' : undefined}
                 placeholder="Buscar mercados, tipsters e páginas"
                 autoComplete="off"
                 value={search}
                 onChange={(e) => set(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Escape') set('');
-                  if (e.key === 'Enter' && search.trim()) {
-                    location.hash =
-                      options[0]?.[0] ?? 'central/apostas?q=' + encodeURIComponent(search);
+                  if (e.key === 'Enter' && term && !e.nativeEvent.isComposing) {
+                    location.hash = options[0]?.[0] ?? historyRoute;
                     set('');
                   }
                 }}
               />
               <kbd>/</kbd>
-              {search && (
-                <div>
-                  {options.slice(0, 6).map(([id, label]) => (
+              {term && (
+                <div id="sf-search-results" role="group" aria-label="Sugestões de busca">
+                  {options.map(([id, label]) => (
                     <a href={'#' + id} key={id} onClick={() => set('')}>
                       {label}
+                      {localLabels[id] &&
+                        !searchKey(label).includes(key) &&
+                        ' · ' + localLabels[id]}
                     </a>
                   ))}
-                  <a
-                    href={'#central/apostas?q=' + encodeURIComponent(search)}
-                    onClick={() => set('')}
-                  >
+                  <a href={'#' + historyRoute} onClick={() => set('')}>
                     Buscar no histórico →
                   </a>
                 </div>
