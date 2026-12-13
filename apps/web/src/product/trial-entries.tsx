@@ -103,7 +103,7 @@ function RecordDetails({ entry: r }: { entry: Entry }) {
             ? 'Saída estimada após taxa ' +
               precise(r.exitQuote.proceeds) +
               ' · Resultado estimado ' +
-              precise(r.exitQuote.proceeds - r.stake - fees) +
+              precise(r.exitQuote.proceeds + gross - r.stake - fees) +
               ' · Livro às ' +
               stamp(r.exitQuote.at, true)
             : 'Sem cotação recente para venda integral.'}

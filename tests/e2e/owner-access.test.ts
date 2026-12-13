@@ -1,12 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
+import { enabledProduct } from './product-fixtures.js';
 
-async function enabledAuth(page: Page, version = '0.1.0-beta.1') {
+async function enabledAuth(page: Page, version = '0.1.0-beta.1', database = 'available') {
   await page.route('**/api/v1/system/status', (route) =>
     route.fulfill({
       json: {
         name: 'Stakeframe',
         stage: 'local-setup',
-        database: 'available',
+        database,
         authentication: 'google',
         productEnabled: false,
         release: {
@@ -113,4 +114,116 @@ test('public footer shows the stamped version and hides unstamped builds safely'
   await page.reload();
   await expect(page.locator('footer')).toContainText('Stakeframe');
   await expect(page.locator('footer')).not.toContainText('v0.1.0-beta.1');
+});
+test('slow startup never flashes setup or a login before the session check', async ({ page }) => {
+  await enabledAuth(page);
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let calls = 0;
+  await page.route('**/api/v1/me', async (route) => {
+    calls++;
+    await hold;
+    await route.fulfill({ status: 401, json: {} });
+  });
+  await page.goto('/');
+  try {
+    await expect(page.getByRole('status')).toContainText('Verificando acesso privado');
+    await expect(page.getByText('Ambiente local')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Entrar com Google' })).toHaveCount(0);
+  } finally {
+    release();
+  }
+  await expect(page.getByRole('button', { name: 'Entrar com Google' })).toBeVisible();
+  await page.getByText('Precisa de ajuda para entrar?').click();
+  await expect(page.getByText(/cookies do site/)).toBeVisible();
+  expect(calls).toBe(1);
+});
+
+test('a transient invite failure is retryable and drafts survive network and database interruptions', async ({
+  page,
+  context,
+}) => {
+  await enabledAuth(page);
+  await page.route('**/api/v1/me', (route) => route.fulfill({ status: 401, json: {} }));
+  let attempts = 0;
+  await page.route('**/api/v1/beta-invite/open', (route) => {
+    attempts++;
+    return route.fulfill({ status: attempts === 1 ? 503 : 200, json: { ok: attempts > 1 } });
+  });
+  await page.goto('/?invite=fixture-only');
+  await expect(page.getByRole('alert')).toContainText('Não foi possível verificar o convite');
+  await expect(page).toHaveURL('/');
+  await page.getByRole('button', { name: 'Verificar convite novamente' }).click();
+  const name = page.getByLabel('Nome', { exact: true });
+  await name.fill('Visitante');
+  const email = page.getByLabel('E-mail', { exact: true });
+  await email.fill('fixture@example.org');
+  await context.setOffline(true);
+  await expect(name).toBeDisabled();
+  await expect(page.getByText('Sem conexão', { exact: true })).toBeVisible();
+  await enabledAuth(page, 'unversioned', 'unavailable');
+  await context.setOffline(false);
+  await expect(page.getByText('Banco indisponível')).toBeVisible();
+  await expect(name).toBeDisabled();
+  await enabledAuth(page);
+  await page.getByRole('button', { name: 'Tentar novamente' }).click();
+  await expect(name).toBeEnabled();
+  await expect(name).toHaveValue('Visitante');
+  await expect(email).toHaveValue('fixture@example.org');
+  expect(attempts).toBe(2);
+});
+
+test('offline login recovers automatically without submitting a Google redirect in the background', async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 320, height: 620 });
+  await enabledAuth(page);
+  let calls = 0;
+  await page.route('**/api/v1/me', (route) => route.fulfill({ status: 401, json: {} }));
+  await page.route('**/api/auth/sign-in/google', (route) => {
+    calls++;
+    return route.abort();
+  });
+  await page.goto('/');
+  const login = page.getByRole('button', { name: 'Entrar com Google' });
+  await expect(login).toBeInViewport();
+  await context.setOffline(true);
+  await expect(page.getByRole('heading', { name: 'Você está offline' })).toBeVisible();
+  await expect(login).toHaveCount(0);
+  await context.setOffline(false);
+  await expect(login).toBeEnabled();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(calls).toBe(0);
+});
+
+test('a missing route chunk offers a deliberate reload and restores the private page', async ({
+  page,
+}) => {
+  await enabledProduct(page);
+  const product = /\/ProductApp(?:-[\w-]+\.js|\.tsx)(?:\?.*)?$/;
+  await page.route(product, (route) => route.abort());
+  await page.goto('/');
+  await expect(page.getByRole('alert')).toContainText('consulte o histórico');
+  await page.unroute(product);
+  await page.getByRole('button', { name: 'Recarregar página' }).click();
+  await expect(page.locator('.sf-head')).toBeVisible();
+});
+
+test('the signed-in shell keeps the current page visible while offline', async ({
+  page,
+  context,
+}) => {
+  await enabledProduct(page);
+  await page.goto('/#bets');
+  const header = page.locator('.sf-head');
+  await expect(header).toBeVisible();
+  await context.setOffline(true);
+  await expect(page.locator('.sf-reconnect')).toContainText('Sem conexão');
+  await expect(header).toBeVisible();
+  await context.setOffline(false);
+  await expect(page.locator('.sf-reconnect')).toHaveCount(0);
+  await expect(page).toHaveURL(/#bets$/);
 });

@@ -360,6 +360,18 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       const first = await service.trialReport(account);
       expect(first.results).toHaveLength(2);
       expect(first.bank).toMatchObject({ priced: 2, open: 2, proceeds: 9.8 });
+      expect(first.valuation).toMatchObject({ priced: 2, closedFees: 0 });
+      expect(first.valuation?.openNet).toBeCloseTo(-0.4);
+      const otherCategory = await service.trialReport(account, { category: 'Futebol' });
+      expect(otherCategory.valuation).toMatchObject({ priced: 0, openNet: 0 });
+      expect(otherCategory.bank?.priced).toBe(2);
+      await database.pool.query(
+        `update integration.polymarket_trial_pick set data=jsonb_set(data,'{exitQuote,at}','1') where user_id=$1 and wallet=$2`,
+        [uid, first.results[0]!.wallet],
+      );
+      const partial = await service.trialReport(account);
+      expect(partial.valuation?.priced).toBe(1);
+      expect(partial.valuation?.openNet).toBeCloseTo(-0.2);
       expect(first.latest[0]?.exitQuote?.proceeds).toBeCloseTo(4.9);
       expect(first.results[0]).toMatchObject({
         cash: 994.9,
@@ -374,6 +386,7 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       await trialTick(database, config, signal);
       const settled = await service.trialReport(account);
       expect(settled.results).toHaveLength(2);
+      expect(settled.valuation).toMatchObject({ priced: 0, openNet: 0, closedFees: 0.2 });
       expect(settled.results[0]).toMatchObject({ cash: 994.9, open: 0, closed: 1, net: -5.1 });
       expect((await service.paperState(account)).state?.real?.entries).toEqual([]);
       const midnight = Date.parse('2026-12-13T03:00:00Z');

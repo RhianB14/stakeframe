@@ -55,12 +55,13 @@ export async function readTrialReport(
     rows: [session],
   } = await client.query<{
     heartbeat: Date | null;
+    snapshot: Date;
     created_at: Date;
     missed_windows: number;
     capital: number;
     roster: { wallet: string; userName?: string; groups?: string[] }[];
   }>(
-    `select t.heartbeat,t.created_at,t.missed_windows,t.roster,
+    `select now() as snapshot,t.heartbeat,t.created_at,t.missed_windows,t.roster,
        (c.polymarket_paper_state#>>'{state,settings,paperCapital}')::float8 capital
      from integration.polymarket_trial t join core.onboarding_state c using(user_id)
      where t.user_id=$1 and c.organization_id=$2`,
@@ -72,30 +73,47 @@ export async function readTrialReport(
     .map((m) => ({ wallet: m.wallet, name: m.userName || m.wallet, groups: m.groups ?? [] }));
   if (wallet && !members.length) return none;
   const { rows } = await client.query<
-    Bucket & { wallet: string; name: string; delta: number; priced: number; proceeds: number }
+    Bucket & {
+      wallet: string;
+      name: string;
+      delta: number;
+      priced: number;
+      proceeds: number;
+      markedNet: number;
+      closedFees: number;
+    }
   >(
     `select wallet, data->>'category' category, max(data->>'name') name,
        coalesce(sum((data->>'pnl')::numeric),0)::float8 net,
-       count(*) filter(where stage='open' and (data#>>'{exitQuote,at}')::bigint>extract(epoch from now())*1000-300000)::int priced,
-       coalesce(sum((data#>>'{exitQuote,proceeds}')::numeric)filter(where stage='open' and (data#>>'{exitQuote,at}')::bigint>extract(epoch from now())*1000-300000),0)::float8 proceeds,
+       count(q.proceeds)::int priced,
+       coalesce(sum(q.proceeds),0)::float8 proceeds,
+       coalesce(sum(q.proceeds + d.delta),0)::float8 as "markedNet",
+       coalesce(sum((data->>'fees')::numeric) filter(where stage='closed'),0)::float8 as "closedFees",
        coalesce(sum((data->>'stake')::numeric+(data->>'entryFee')::numeric) filter(where stage='closed'),0)::float8 cost,
        coalesce(sum((data->>'stake')::numeric+(data->>'entryFee')::numeric) filter(where stage='open'),0)::float8 exposure,
        coalesce(sum((data->>'stake')::numeric),0)::float8 invested,
        coalesce(sum((data->>'fees')::numeric),0)::float8 fees,
        coalesce(sum((data->>'odd')::numeric),0)::float8 as "oddsSum",
-       coalesce(sum(coalesce((data->>'received')::numeric,0)-(data->>'stake')::numeric-(data->>'fees')::numeric),0)::float8 delta,
+       coalesce(sum(d.delta),0)::float8 delta,
        count(*)filter(where stage='open')::int open,count(*)filter(where stage='closed')::int closed,
        count(*)filter(where stage='queue')::int queued,
        count(*)filter(where (data->>'pnl')::numeric>0)::int wins,
        count(*)filter(where (data->>'pnl')::numeric<0)::int losses,
        count(*)filter(where stage<>'queue' and data->>'category'='Bitcoin · 5 min')::int btc,
        max((data->>'at')::bigint)::float8 last
-     from integration.polymarket_trial_pick where user_id=$1 and ($2::text is null or wallet=$2)
+     from integration.polymarket_trial_pick
+     cross join lateral (select coalesce((data->>'received')::numeric,0)-(data->>'stake')::numeric-(data->>'fees')::numeric as delta) d
+     cross join lateral (select case when stage='open'
+       and (data#>>'{exitQuote,at}')::bigint > extract(epoch from now())*1000-300000
+       and (data#>>'{exitQuote,at}')::bigint <= extract(epoch from now())*1000
+       then (data#>>'{exitQuote,proceeds}')::numeric end as proceeds) q
+     where user_id=$1 and ($2::text is null or wallet=$2)
      group by wallet,data->>'category' order by wallet,category`,
     [userId, wallet],
   );
   const results = new Map<string, Summary>();
   const categories = new Map<string, Bucket>();
+  const valuation = { asOf: session.snapshot.toISOString(), priced: 0, openNet: 0, closedFees: 0 };
   let queued = 0,
     priced = 0,
     proceeds = 0,
@@ -117,6 +135,10 @@ export async function readTrialReport(
     // category and any partial proceeds for this wallet.
     r.cash += row.delta;
     if (!category || row.category === category) {
+      // A quote is net of simulated exit fees. The cash delta already includes entry fees.
+      valuation.priced += row.priced;
+      valuation.openNet += row.markedNet;
+      valuation.closedFees += row.closedFees;
       add(r, row);
       queued += row.queued ?? 0;
     }
@@ -203,6 +225,7 @@ export async function readTrialReport(
     queued,
     members,
     curve: curve.rows,
+    valuation,
     matched: showSignals ? (signals?.rows[0]?.matched ?? 0) : (entries.rows[0]?.matched ?? 0),
     signalCategories: signalCategories?.rows.map((r) => r.category),
     bank: {

@@ -24,6 +24,58 @@ import {
 } from './trial-model.js';
 import { odds } from './polymarket-paper-engine.js';
 
+function ExitEstimate({ report, stats }: { report: TrialReport; stats: Stat }) {
+  const valuation = report.valuation;
+  if (!valuation || !stats.open || valuation.priced > stats.open) return null;
+  const { priced, openNet, asOf } = valuation;
+  const missing = stats.open - priced;
+  const subtotal = stats.net + openNet;
+  return (
+    <section className="tr-valuation" aria-label="Impacto das posições abertas">
+      <div className="tr-line">
+        <h3>Se as abertas fossem vendidas</h3>
+        <small>Simulação de saída · {stamp(Date.parse(asOf), true)} BRT</small>
+      </div>
+      <div className="tr-value-grid">
+        <div>
+          <span>Encerradas após taxas</span>
+          <strong className={tone(stats.net)}>{stats.closed ? signed(stats.net) : '—'}</strong>
+          <small>{cash(valuation.closedFees)} em taxas nas encerradas</small>
+        </div>
+        <div>
+          <span>Abertas com cotação</span>
+          <strong className={priced ? tone(openNet) : ''}>{priced ? signed(openNet) : '—'}</strong>
+          <small>
+            {numberBR(priced)} de {numberBR(stats.open)} com oferta para venda integral
+          </small>
+        </div>
+        <div>
+          <span>{missing ? 'Subtotal estimado' : 'Total estimado'}</span>
+          <strong className={priced ? tone(subtotal) : ''}>
+            {priced ? signed(subtotal) : '—'}
+          </strong>
+          <small>{priced ? 'Encerradas + abertas cotadas' : 'Aguardando cotações'}</small>
+        </div>
+      </div>
+      <div className="tr-cover-line" aria-hidden="true">
+        <i style={{ width: (100 * priced) / stats.open + '%' }} />
+      </div>
+      <small>
+        {missing > 0 && (
+          <b>
+            {numberBR(missing)}{' '}
+            {missing === 1
+              ? 'aberta sem cotação ficou de fora. '
+              : 'abertas sem cotação ficaram de fora. '}
+          </b>
+        )}
+        Ofertas de até 5 minutos no momento da consulta. A estimativa inclui as taxas e não altera o
+        saldo.
+      </small>
+    </section>
+  );
+}
+
 export function TrialSummary({
   report,
   stats,
@@ -200,6 +252,7 @@ export function TrialSummary({
           <small>Selecione uma linha para filtrar o relatório.</small>
         </article>
       </div>
+      <ExitEstimate report={report} stats={stats} />
       <div className="tr-rail">
         <span>
           Volume em entradas<b>{cash(stats.invested ?? 0)}</b>

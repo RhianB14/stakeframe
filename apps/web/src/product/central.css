@@ -1,18 +1,4 @@
-:root {
-  --sf-base: #0d0f15;
-  --sf-card: #1a1f29;
-  --sf-text: #f1f5fb;
-  --sf-dim: #a9b5c9;
-  --sf-tone: #8fb1ff;
-  --sf-blue: #3057e8;
-  --sf-line: #303846;
-  --sf-positive: #2edeaa;
-  --sf-negative: #ff7886;
-  --sf-warn: #ffcc7a;
-  --sf-hover: #252f42;
-  --sf-ink: #fff;
-  --sf-shadow: #0007;
-}
+@import './central-tokens.css';
 .product-shell.bettrack-theme.sf-modern,
 .product-shell.product-web-theme.sf-modern {
   display: block !important;
@@ -215,6 +201,10 @@
   z-index: 60;
   background: var(--sf-base);
   border-bottom: 1px solid var(--sf-line);
+}
+/* Only the connection warning sticks while offline, keeping navigation reachable. */
+#root:has(> .sf-reconnect) .sf-modern .sf-head {
+  position: relative;
 }
 .sf-modern .sf-head > div {
   margin: auto;
