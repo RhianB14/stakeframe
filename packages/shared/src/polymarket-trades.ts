@@ -334,6 +334,15 @@ export const trialReportSchema = z.object({
     .optional(),
   categories: z.array(trialTotals.extend({ category: z.string() })).optional(),
   curve: z.array(z.object({ at: z.number(), net: z.number(), closed: z.number() })).optional(),
+  // Filtered by profile and category. The bank below always covers the whole wallet.
+  valuation: z
+    .object({
+      asOf: z.iso.datetime(),
+      priced: z.number().int().nonnegative(),
+      openNet: z.number(),
+      closedFees: z.number().nonnegative(),
+    })
+    .optional(),
   results: z.array(
     trialTotals.extend({
       wallet: z.string(),

@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
-import { authAction } from './OwnerAccess.js';
+import { GoogleMark, openGoogle } from './OwnerAccess.js';
 import { authPost } from './auth-actions.js';
 import { ForgotPasswordPanel } from './PasswordReset.js';
 
-type Phase = 'opening' | 'ready' | 'rejected';
+type Phase = 'opening' | 'ready' | 'rejected' | 'unavailable';
 type Mode = 'sign-up' | 'sign-in' | 'forgot';
 
 async function openInvite(token: string) {
@@ -15,7 +15,10 @@ async function openInvite(token: string) {
     body: JSON.stringify({ token }),
     signal: AbortSignal.timeout(10_000),
   });
-  if (!response.ok) throw new Error('INVITE_REJECTED');
+  if (!response.ok)
+    throw new Error(
+      response.status >= 500 || response.status === 429 ? 'INVITE_UNAVAILABLE' : 'INVITE_REJECTED',
+    );
   return response.json() as Promise<{ ok: true }>;
 }
 
@@ -33,30 +36,21 @@ export function InviteAccess({ token }: { token: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [needsVerification, setNeedsVerification] = useState(false);
   const [resendState, setResendState] = useState<'idle' | 'sending' | 'sent'>('idle');
-  const open = useMutation({
+  const { mutate: open } = useMutation({
+    networkMode: 'always',
     mutationFn: () => openInvite(token),
     onSuccess: () => setPhase('ready'),
-    onError: () => setPhase('rejected'),
+    onError: (error) => setPhase(error.message === 'INVITE_REJECTED' ? 'rejected' : 'unavailable'),
   });
+  const opened = useRef<string | null>(null);
   useEffect(() => {
-    open.mutate();
-    // The invitation is opened once per page load with the token from the URL.
-  }, [token]);
-  useEffect(() => {
-    if (phase !== 'opening') window.history.replaceState(null, '', window.location.pathname);
-  }, [phase]);
-  const google = useMutation({
-    mutationFn: async () => {
-      const response = await authAction('sign-in/google');
-      const data: unknown = await response.json();
-      if (!data || typeof data !== 'object' || !('url' in data) || typeof data.url !== 'string')
-        throw new Error('INVALID_AUTH_RESPONSE');
-      const target = new URL(data.url);
-      if (target.origin !== 'https://accounts.google.com') throw new Error('INVALID_AUTH_REDIRECT');
-      window.location.assign(target.href);
-    },
-  });
+    if (opened.current === token) return;
+    opened.current = token;
+    open();
+  }, [open, token]);
+  const google = useMutation({ mutationFn: openGoogle, networkMode: 'always' });
   const emailSubmit = useMutation({
+    networkMode: 'always',
     mutationFn: async () => {
       const result = await authPost(
         mode === 'sign-up' ? 'sign-up/email' : 'sign-in/email',
@@ -87,6 +81,7 @@ export function InviteAccess({ token }: { token: string }) {
     },
   });
   const resend = useMutation({
+    networkMode: 'always',
     mutationFn: async () => {
       const result = await authPost('send-verification-email', { email });
       return result;
@@ -100,6 +95,23 @@ export function InviteAccess({ token }: { token: string }) {
       );
     },
   });
+  if (phase === 'unavailable')
+    return (
+      <div className="owner-access">
+        <p role="alert">
+          Não foi possível verificar o convite. Confira sua conexão e tente novamente.
+        </p>
+        <button
+          className="retry-button"
+          onClick={() => {
+            setPhase('opening');
+            open();
+          }}
+        >
+          Verificar convite novamente
+        </button>
+      </div>
+    );
   if (phase === 'opening')
     return (
       <p className="access-note" role="status">
@@ -144,10 +156,9 @@ export function InviteAccess({ token }: { token: string }) {
               : 'Reenviar e-mail de confirmação'}
         </button>
       ) : null}
+      {google.isError && <p role="alert">Não foi possível abrir o Google. Tente novamente.</p>}
       <button className="google-button" disabled={google.isPending} onClick={() => google.mutate()}>
-        <span aria-hidden="true" className="google-symbol">
-          G
-        </span>
+        <GoogleMark />
         {google.isPending ? 'Abrindo Google…' : 'Continuar com Google'}
       </button>
       <div className="invite-tabs">

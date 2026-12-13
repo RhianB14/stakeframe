@@ -43,7 +43,7 @@ import {
   type CatalogItem,
   type ReleaseInfo,
 } from '@stakeframe/shared';
-import { authAction } from '../OwnerAccess.js';
+import { authAction, finishLogout } from '../OwnerAccess.js';
 import { Button } from '../components/ui/button.js';
 import { Dialog } from '../components/ui/dialog.js';
 import { ProductErrorIcon } from './product-error-icon.js';
@@ -914,7 +914,7 @@ function ProductShell({
       for (const key of Object.keys(sessionStorage))
         if (key.startsWith('stakeframe.pending-event-search:')) sessionStorage.removeItem(key);
       await savePendingUpload(null, true).catch(() => undefined);
-      client.clear();
+      finishLogout(client);
     },
   });
   useEffect(() => {

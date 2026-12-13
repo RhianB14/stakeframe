@@ -112,6 +112,12 @@ test('audits a trial tipster, preserving the category, global cash and virtual-o
               ]
             : [],
         categories: empty ? [] : [{ ...trader, category: btc }, football],
+        valuation: {
+          asOf: new Date(now).toISOString(),
+          priced: !cat && !empty ? 1 : 0,
+          openNet: !cat && !empty ? -1.2 : 0,
+          closedFees: cat === 'Futebol' || empty ? 0 : 0.1,
+        },
         results: empty
           ? []
           : cat === btc
@@ -127,7 +133,15 @@ test('audits a trial tipster, preserving the category, global cash and virtual-o
   await page.goto('/#pm-bot-activate');
   const view = page.locator('.tr-view');
   await expect(view.getByText('Teste por tipster', { exact: true })).toBeVisible();
+  const estimate = view.getByRole('region', { name: 'Impacto das posições abertas' });
+  await expect(estimate).toContainText('Total estimado');
+  await expect(estimate).toContainText('3,70');
+  await view.getByLabel('Categoria do teste').selectOption('Futebol');
+  await expect(estimate).toContainText('1 aberta sem cotação ficou de fora');
+  await expect(estimate).toContainText('Aguardando cotações');
+  await expect(estimate).not.toContainText('3,70');
   await view.getByLabel('Categoria do teste').selectOption(btc);
+  await expect(estimate).toHaveCount(0);
   await expect(view.locator('.tr-metrics')).toContainText('0 abertas');
   await expect(view.locator('.tr-table')).toContainText('96,08%');
   await view
@@ -186,6 +200,15 @@ test('audits a trial tipster, preserving the category, global cash and virtual-o
     'aria-pressed',
     'true',
   );
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(page.getByLabel('Banca exibida')).toBeVisible();
+  for (const name of ['Real', 'Teste']) {
+    const button = switcher.getByRole('button', { name });
+    await expect(button).toBeInViewport({ ratio: 1 });
+    expect(await button.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  if (viewport) await page.setViewportSize(viewport);
   await page.goto(url);
   await expect(view.getByText('Histórico individual')).toBeVisible();
   await switcher.getByRole('button', { name: 'Teste' }).click();

@@ -1,4 +1,4 @@
-import { lazy, useEffect, useState } from 'react';
+import { lazy, useEffect, useState, useSyncExternalStore } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { systemStatusSchema } from '@stakeframe/shared';
 import { OwnerAccess, loadOwner } from './OwnerAccess.js';
@@ -6,6 +6,7 @@ import { InviteAccess } from './InviteAccess.js';
 import { PasswordResetGate } from './PasswordReset.js';
 import { ConsentScreen } from './ConsentScreen.js';
 import './product/tokens.css';
+import { AccessFrame, BootScreen } from './AccessFrame.js';
 
 const ProductApp = lazy(() =>
   import('./product/ProductApp.js').then(({ ProductApp }) => ({ default: ProductApp })),
@@ -24,47 +25,80 @@ const DotBetEditor = lazy(() =>
 );
 
 async function loadStatus() {
-  const response = await fetch('/api/v1/system/status', { signal: AbortSignal.timeout(5_000) });
+  const response = await fetch('/api/v1/system/status', {
+    signal: AbortSignal.timeout(5_000),
+    cache: 'no-store',
+  });
   if (!response.ok) throw new Error('Status unavailable');
-  return systemStatusSchema.parse(await response.json());
+  const state = systemStatusSchema.parse(await response.json());
+  if (state.database !== 'available') throw new Error('DATABASE_UNAVAILABLE');
+  return state;
 }
 
 export function App() {
+  useEffect(() => {
+    const fonts = document.getElementById('product-fonts');
+    if (fonts instanceof HTMLLinkElement) fonts.media = 'all';
+  }, []);
   return window.location.pathname === '/dot-bets' ? <DotBetEditor /> : <PrimaryApp />;
+}
+
+function clearPrivateData(client: ReturnType<typeof useQueryClient>) {
+  for (const key of ['product', 'polymarket', 'admin']) client.removeQueries({ queryKey: [key] });
+}
+
+function watchConnection(update: () => void) {
+  window.addEventListener('online', update);
+  window.addEventListener('offline', update);
+  return () => {
+    window.removeEventListener('online', update);
+    window.removeEventListener('offline', update);
+  };
 }
 
 function PrimaryApp() {
   const client = useQueryClient();
-  const inviteToken = new URLSearchParams(window.location.search).get('invite');
-  // The reset token is captured once per page load; the URL is cleaned afterwards so a
-  // refresh never replays the form with a consumed link.
-  const [resetToken] = useState(() => new URLSearchParams(window.location.search).get('reset'));
-  useEffect(() => {
-    if (resetToken) window.history.replaceState(null, '', window.location.pathname);
-  }, [resetToken]);
+  const connected = useSyncExternalStore(watchConnection, () => navigator.onLine);
   const miniApp =
     window.location.pathname === '/miniapp' || window.location.hash.startsWith('#miniapp');
+  // Capture once. Background status checks must not make a cleaned invitation disappear.
+  const [entry] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return {
+      invite: params.get('invite'),
+      reset: params.get('reset'),
+      failed: params.get('auth') === 'failed',
+    };
+  });
+  useEffect(() => {
+    if (!miniApp && (entry.reset || entry.invite || entry.failed))
+      window.history.replaceState(null, '', window.location.pathname);
+  }, [entry, miniApp]);
   const status = useQuery({
     queryKey: ['system-status'],
     queryFn: loadStatus,
     refetchInterval: 15_000,
+    refetchOnReconnect: 'always',
+    retry: false,
     enabled: !miniApp,
   });
-  const online = !status.isError && status.data?.database === 'available';
+  const ready = status.data?.database === 'available' && !status.isError;
   // STK-F2-12 — o Mini App é autenticado pelo initData, não por cookie: a
   // consulta de sessão do navegador não tem o que resolver ali e só geraria
   // um 401 a cada 30 s. Fica desligada nessa superfície.
   const owner = useQuery({
     queryKey: ['owner-session'],
     queryFn: loadOwner,
-    enabled: !miniApp && status.data?.authentication === 'google',
+    enabled: !miniApp && ready && status.data?.authentication === 'google',
+    refetchOnReconnect: 'always',
     retry: false,
     refetchInterval: 30_000,
   });
   useEffect(() => {
     const expired = () => {
+      void client.cancelQueries({ queryKey: ['owner-session'] });
       client.setQueryData(['owner-session'], null);
-      client.removeQueries({ queryKey: ['product'] });
+      clearPrivateData(client);
     };
     window.addEventListener('stakeframe:session-expired', expired);
     return () => window.removeEventListener('stakeframe:session-expired', expired);
@@ -83,19 +117,34 @@ function PrimaryApp() {
   useEffect(() => {
     if (miniApp) return;
     const suspected = () => {
-      void owner.refetch();
+      void owner.refetch({ cancelRefetch: false });
     };
     window.addEventListener('stakeframe:session-suspected', suspected);
     return () => window.removeEventListener('stakeframe:session-suspected', suspected);
   }, [miniApp, owner]);
-  // STK-F2-12 — e o cache do produto nunca é descartado por causa da sessão do
-  // navegador nessa tela: a identidade vem do vínculo do Telegram, e um 401 de
-  // cookie (que não existe ali) não significa sessão de produto perdida.
+  const session =
+    status.data?.authentication === 'google' &&
+    !owner.isError &&
+    owner.data &&
+    owner.data !== 'consent-required'
+      ? owner.data
+      : null;
+  // Outra aba pode ter trocado a conta enquanto esta estava offline. Algumas
+  // consultas do produto usam chaves compartilhadas. Desmonte a tela anterior
+  // antes de limpar seus dados e só então abra o novo espaço.
+  const scope = session
+    ? JSON.stringify([session.user.id, session.organization.id, session.organization.role])
+    : null;
+  const [cacheScope, setCacheScope] = useState<string | null>(null);
   useEffect(() => {
-    if (miniApp) return;
-    if (owner.isError || owner.data === null) client.removeQueries({ queryKey: ['product'] });
-  }, [client, miniApp, owner.isError, owner.data]);
-  const session = owner.data && owner.data !== 'consent-required' ? owner.data : null;
+    // O Mini App tem identidade própria, independente do cookie do navegador.
+    if (miniApp || scope === cacheScope) return;
+    if (cacheScope !== null) {
+      clearPrivateData(client);
+      client.getMutationCache().clear();
+    }
+    setCacheScope(scope);
+  }, [cacheScope, client, miniApp, scope]);
   // STK-G0-19-R5 — o editor de importação continua no seu endereço: o botão da
   // mensagem do Telegram abre `#miniapp?import=<uuid>`, e essa tela é a de UMA
   // importação específica.
@@ -112,137 +161,149 @@ function PrimaryApp() {
     if (deepLink.includes('import=')) return <MiniAppPage />;
     return <MiniApp />;
   }
+  if (session && scope !== cacheScope) return <BootScreen label="Verificando acesso privado…" />;
   // STK-F2-11 — o painel interno é uma superfície separada e só é montada para
   // uma sessão `superadmin`. Qualquer outro papel segue o fluxo normal: sem tela
   // de acesso negado, sem URLs adivinháveis que confirmem a existência do painel.
-  if (window.location.pathname === '/admin' && session?.organization.role === 'superadmin')
-    return <AdminPanel />;
-  if (status.data?.productEnabled && session && !owner.isError) {
-    return <ProductApp owner={session.user} release={status.data?.release} />;
+  if (
+    session &&
+    (status.data?.productEnabled ||
+      (window.location.pathname === '/admin' && session.organization.role === 'superadmin'))
+  ) {
+    return (
+      <>
+        {(!connected || !ready) && (
+          <div role="status" className="sf-reconnect">
+            {connected ? 'Serviço indisponível.' : 'Sem conexão.'} Os dados exibidos podem estar
+            desatualizados.
+            {connected && (
+              <button disabled={status.isFetching} onClick={() => void status.refetch()}>
+                Tentar novamente
+              </button>
+            )}
+          </div>
+        )}
+        {window.location.pathname === '/admin' && session.organization.role === 'superadmin' ? (
+          <AdminPanel />
+        ) : (
+          <ProductApp key={session.user.id} owner={session.user} release={status.data?.release} />
+        )}
+      </>
+    );
   }
-  const production = status.data?.stage === 'production-setup';
-  const releaseVersion = status.data?.release.version;
-  const releaseLabel =
-    releaseVersion && releaseVersion !== 'unversioned' ? ` · v${releaseVersion}` : '';
-  const connectionLabel = status.isPending
-    ? 'Verificando conexão'
+  const auth = status.data?.authentication === 'google';
+  const verifying = auth && owner.isPending && !entry.invite && !entry.reset;
+  if (connected && (status.isPending || (ready && verifying))) {
+    return (
+      <BootScreen
+        label={status.isPending ? 'Verificando conexão…' : 'Verificando acesso privado…'}
+      />
+    );
+  }
+  const intent = entry.reset
+    ? 'reset'
+    : entry.invite
+      ? 'invite'
+      : owner.data === 'consent-required'
+        ? 'consent'
+        : null;
+  const connection = !connected
+    ? 'Sem conexão'
     : status.isError
-      ? 'Serviço indisponível'
-      : online
-        ? 'Conexão estabelecida'
-        : 'Banco indisponível';
+      ? status.error.message === 'DATABASE_UNAVAILABLE'
+        ? 'Banco indisponível'
+        : 'Serviço indisponível'
+      : 'Conexão estabelecida';
+  const blocked = !ready || !connected;
+  // Preserve in-progress forms during transient transport failures.
+  const keepForm = auth && !!intent && status.data?.database === 'available';
+  const unavailable = blocked && !keepForm;
+  const title = unavailable
+    ? connected
+      ? 'Conexão interrompida'
+      : 'Você está offline'
+    : !auth
+      ? 'Acesso em preparação'
+      : intent === 'reset'
+        ? 'Recuperar acesso'
+        : intent === 'invite'
+          ? 'Acesso por convite'
+          : intent === 'consent'
+            ? 'Antes de continuar'
+            : owner.isError
+              ? 'Verificar acesso'
+              : session
+                ? 'Conta conectada'
+                : 'Entrar no StakeFrame';
   return (
-    <div className="shell">
-      <header className="topbar">
-        <a className="brand" href="/" aria-label="Stakeframe, início">
-          <svg className="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
-            <path d="M7 4h19v7H14v4h12v13H6v-7h13v-3H7z" fill="currentColor" />
-          </svg>
-          <span>
-            stakeframe<span className="brand-dot">.</span>
-          </span>
-        </a>
-        <span className="local-label">
-          <span className="tiny-dot" /> {production ? 'Acesso privado' : 'Ambiente local'}
-        </span>
-      </header>
-      <main>
-        <section className="intro" aria-labelledby="page-title">
-          <p className="eyebrow">CLAREZA PARA CADA MOVIMENTO</p>
-          <h1 id="page-title">
-            Sua banca,
-            <br />
-            <span>em perspectiva.</span>
-          </h1>
-          <p className="lead">
-            Um espaço pessoal para organizar suas apostas e acompanhar seus resultados com
-            confiança.
+    <AccessFrame
+      title={title}
+      connection={connection}
+      ready={!blocked}
+      release={status.data?.release.version}
+    >
+      {unavailable ? (
+        <>
+          <p>
+            {connected
+              ? 'O serviço não respondeu como esperado. Tente novamente em alguns instantes.'
+              : 'Confira sua rede. Vamos tentar reconectar assim que a internet voltar.'}
           </p>
-          <div className="preparation-note">
-            <span className="note-line" />
-            <p>
-              Estamos preparando seu espaço.
-              <br />
-              <strong>
-                {status.data?.authentication === 'google'
-                  ? 'Entre com sua conta Google autorizada.'
-                  : 'O acesso privado será habilitado em uma próxima etapa.'}
-              </strong>
-            </p>
-          </div>
-          <div className="principles">
-            <span>Seus registros</span>
-            <span>Sua organização</span>
-            <span>Seu controle</span>
-          </div>
-        </section>
-        <section className="setup-card" aria-labelledby="setup-title">
-          <div className="card-top">
-            <span className="card-kicker">STAKEFRAME / SETUP</span>
-            <span className="stage-label">M0</span>
-          </div>
-          <div className="frame-art" aria-hidden="true">
-            <div className="frame frame-one" />
-            <div className="frame frame-two" />
-            <div className="frame frame-three" />
-            <span className="frame-center">S</span>
-          </div>
-          <h2 id="setup-title">A base está tomando forma.</h2>
-          <p className="card-description">
-            {production
-              ? 'Seu acesso está preparado. As funcionalidades estão em construção.'
-              : 'Este ambiente é exclusivo para desenvolvimento. Nenhuma aposta ou saldo foi cadastrado.'}
-          </p>
-          <div className="connection" role="status">
-            <span className={`connection-dot ${online ? 'online' : ''}`} />
-            <span>{connectionLabel}</span>
-            {status.isFetching && !status.isPending ? (
-              <span className="updating">Atualizando</span>
-            ) : null}
-          </div>
-          {status.isError ? (
+          {connected && (
             <button
               className="retry-button"
               disabled={status.isFetching}
-              onClick={() => {
-                void status.refetch();
-              }}
+              onClick={() => void status.refetch()}
             >
-              Tentar novamente <span aria-hidden="true">↗</span>
+              Tentar novamente
             </button>
-          ) : status.data?.authentication === 'google' ? (
-            resetToken ? (
-              <PasswordResetGate token={resetToken} />
-            ) : inviteToken ? (
-              <InviteAccess token={inviteToken} />
-            ) : owner.data === 'consent-required' ? (
-              <ConsentScreen />
-            ) : (
-              <OwnerAccess />
-            )
-          ) : (
-            <div className="access-note">
-              <svg viewBox="0 0 20 20" aria-hidden="true">
-                <path
-                  d="M6 9V6a4 4 0 0 1 8 0v3M5 9h10v8H5z"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.5"
-                />
-              </svg>
-              <span>Acesso com Google em preparação</span>
+          )}
+        </>
+      ) : !auth ? (
+        <p>Acesso com Google em preparação</p>
+      ) : intent && auth ? (
+        <>
+          {blocked && (
+            <div role="alert">
+              <p>Aguarde a reconexão para continuar. Seus dados estão preservados nesta tela.</p>
+              {connected && (
+                <button
+                  className="retry-button"
+                  disabled={status.isFetching}
+                  onClick={() => void status.refetch()}
+                >
+                  Tentar novamente
+                </button>
+              )}
             </div>
           )}
-        </section>
-      </main>
-      <footer>
-        <span>Feito para acompanhar, com calma.</span>
-        <span>
-          Stakeframe <span className="footer-divider">/</span>{' '}
-          {production ? 'Seu espaço' : 'Desenvolvimento'}
-          {releaseLabel}
-        </span>
-      </footer>
-    </div>
+          <fieldset className="access-flow" disabled={blocked}>
+            {entry.reset ? (
+              <PasswordResetGate token={entry.reset} />
+            ) : entry.invite ? (
+              <InviteAccess token={entry.invite} />
+            ) : (
+              <ConsentScreen />
+            )}
+          </fieldset>
+        </>
+      ) : owner.isError ? (
+        <>
+          <p role="alert">Não foi possível verificar sua sessão.</p>
+          <button
+            className="retry-button"
+            disabled={owner.isFetching}
+            onClick={() => void owner.refetch()}
+          >
+            Verificar acesso novamente
+          </button>
+        </>
+      ) : (
+        <>
+          {!session && <p>Use a conta Google autorizada para acessar seu painel.</p>}
+          <OwnerAccess session={session} failed={entry.failed} />
+        </>
+      )}
+    </AccessFrame>
   );
 }

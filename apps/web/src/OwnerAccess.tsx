@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { apiErrorSchema, ownerSessionSchema } from '@stakeframe/shared';
 
 export async function loadOwner() {
   const response = await fetch('/api/v1/me', {
     credentials: 'same-origin',
+    cache: 'no-store',
     signal: AbortSignal.timeout(5_000),
   });
   if (response.status === 401) return null;
@@ -30,72 +31,69 @@ export async function authAction(path: string) {
   if (!response.ok) throw new Error('AUTH_ACTION_FAILED');
   return response;
 }
-export function OwnerAccess() {
-  const client = useQueryClient();
-  const [callbackFailed, setCallbackFailed] = useState(
-    () => new URLSearchParams(window.location.search).get('auth') === 'failed',
+export function finishLogout(client: QueryClient) {
+  // Removing a live session query alone leaves its last value in mounted observers.
+  void client.cancelQueries({ queryKey: ['owner-session'] });
+  client.setQueryData(['owner-session'], null);
+  client.removeQueries({
+    predicate: ({ queryKey }) => queryKey[0] !== 'system-status' && queryKey[0] !== 'owner-session',
+  });
+  client.getMutationCache().clear();
+  window.history.replaceState(null, '', '/');
+}
+export async function openGoogle() {
+  const response = await authAction('sign-in/google');
+  const data: unknown = await response.json();
+  if (!data || typeof data !== 'object' || !('url' in data) || typeof data.url !== 'string')
+    throw new Error('INVALID_AUTH_RESPONSE');
+  const target = new URL(data.url);
+  if (target.origin !== 'https://accounts.google.com' || target.username || target.password)
+    throw new Error('INVALID_AUTH_REDIRECT');
+  window.location.assign(target.href);
+}
+
+export function GoogleMark() {
+  return (
+    <svg
+      width="20"
+      height="20"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+      fill="none"
+      strokeWidth="4.3"
+    >
+      <path d="M4 8a9 9 0 0 1 14.4-2.3" stroke="var(--google-red)" />
+      <path d="M4 16a9 9 0 0 1 0-8" stroke="var(--google-yellow)" />
+      <path d="M4 16a9 9 0 0 0 14.2 2.6" stroke="var(--google-green)" />
+      <path d="M18 18.8c2-1.7 2.9-4 2.9-6.5H12" stroke="var(--google-blue)" />
+    </svg>
   );
-  useEffect(() => {
-    if (callbackFailed) window.history.replaceState(null, '', window.location.pathname);
-  }, [callbackFailed]);
-  const owner = useQuery({
-    queryKey: ['owner-session'],
-    queryFn: loadOwner,
-    retry: false,
-    staleTime: 0,
-    refetchInterval: 30_000,
-  });
-  const login = useMutation({
-    mutationFn: async () => {
-      const response = await authAction('sign-in/google');
-      const data: unknown = await response.json();
-      if (!data || typeof data !== 'object' || !('url' in data) || typeof data.url !== 'string')
-        throw new Error('INVALID_AUTH_RESPONSE');
-      const target = new URL(data.url);
-      if (target.origin !== 'https://accounts.google.com') throw new Error('INVALID_AUTH_REDIRECT');
-      window.location.assign(target.href);
-    },
-  });
+}
+
+export function OwnerAccess({
+  session,
+  failed,
+}: {
+  session: Exclude<OwnerLoad, 'consent-required'>;
+  failed: boolean;
+}) {
+  const client = useQueryClient();
+  const [callbackFailed, setCallbackFailed] = useState(failed);
+  const login = useMutation({ mutationFn: openGoogle, networkMode: 'always' });
   const logout = useMutation({
     mutationFn: async () => {
       await authAction('sign-out');
     },
     onSuccess: () => {
       sessionStorage.removeItem('stakeframe.pending-command');
-      client.clear();
+      finishLogout(client);
     },
   });
-  if (owner.isPending)
-    return (
-      <p className="access-note" role="status">
-        Verificando acesso privado…
-      </p>
-    );
-  if (owner.isError)
+  if (session)
     return (
       <div className="owner-access">
-        <p role="alert">Não foi possível verificar sua sessão.</p>
-        <button
-          className="retry-button"
-          onClick={() => {
-            void owner.refetch();
-          }}
-        >
-          Verificar acesso novamente
-        </button>
-      </div>
-    );
-  if (owner.data === 'consent-required')
-    return (
-      <p className="access-note" role="status">
-        Complete o aceite dos documentos para continuar.
-      </p>
-    );
-  if (owner.data)
-    return (
-      <div className="owner-access">
-        <p className="owner-greeting">Olá, {owner.data.user.name}.</p>
-        <p>Seu acesso privado está confirmado. As funcionalidades estão em preparação.</p>
+        <p className="owner-greeting">Olá, {session.user.name}.</p>
+        <p>Sua conta está conectada. O painel ainda não está disponível neste ambiente.</p>
         {logout.isError ? <p role="alert">Não foi possível sair. Tente novamente.</p> : null}
         <button
           className="retry-button"
@@ -121,12 +119,16 @@ export function OwnerAccess() {
           login.mutate();
         }}
       >
-        <span aria-hidden="true" className="google-symbol">
-          G
-        </span>
+        <GoogleMark />
         {login.isPending ? 'Abrindo Google…' : 'Entrar com Google'}
       </button>
-      <p className="owner-only">Acesso exclusivo do proprietário.</p>
+      <details className="login-help">
+        <summary>Precisa de ajuda para entrar?</summary>
+        <p>
+          Escolha a conta Google autorizada. Se recebeu um convite, abra o link neste mesmo
+          navegador. Se o acesso falhar, confira se os cookies do site estão permitidos.
+        </p>
+      </details>
     </div>
   );
 }
