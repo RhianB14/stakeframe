@@ -200,6 +200,15 @@ test('audits a trial tipster, preserving the category, global cash and virtual-o
     'aria-pressed',
     'true',
   );
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 568 });
+  await expect(page.getByLabel('Banca exibida')).toBeVisible();
+  for (const name of ['Real', 'Teste']) {
+    const button = switcher.getByRole('button', { name });
+    await expect(button).toBeInViewport({ ratio: 1 });
+    expect(await button.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+  }
+  if (viewport) await page.setViewportSize(viewport);
   await page.goto(url);
   await expect(view.getByText('Histórico individual')).toBeVisible();
   await switcher.getByRole('button', { name: 'Teste' }).click();

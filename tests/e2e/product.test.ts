@@ -1114,6 +1114,29 @@ test('busca global encontra páginas sem acentos e permite navegar pelo teclado'
   await expect(page.getByLabel('Buscar no histórico', { exact: true })).toHaveValue('analises');
 });
 
+test('o tema claro mantém visíveis a unidade e a situação selecionadas', async ({ page }) => {
+  await enabledProduct(page, fixture(), [todayBet()]);
+  await page.goto('/#bets');
+  await page.getByRole('button', { name: 'Tema claro' }).click();
+  for (const group of ['.bets-mode-toggle', '.bet-state-tabs']) {
+    const active = page.locator('.sf-light ' + group + ' button.is-active').first();
+    await expect(active).toBeVisible();
+    const ratio = await active.evaluate((element) => {
+      const style = getComputedStyle(element);
+      const luminance = (color: string) => {
+        const [r = 0, g = 0, b = 0] = (color.match(/\d+/g) ?? []).map((v) => {
+          const c = Number(v) / 255;
+          return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
+      };
+      const contrast = luminance(style.color) / luminance(style.backgroundColor);
+      return Math.max(contrast, 1 / contrast);
+    });
+    expect(ratio).toBeGreaterThanOrEqual(4.5);
+  }
+});
+
 test('navegação única preserva acesso direto e alternância de tema', async ({ page }) => {
   await enabledProduct(page);
   await page.goto('/#overview?classic');

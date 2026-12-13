@@ -120,15 +120,20 @@ a:focus-visible {
   font-size: 14px;
 }
 .sf-reconnect button {
+  min-height: 32px;
+  padding: 4px 6px;
   font-weight: 650;
   cursor: pointer;
   text-decoration: underline;
-  margin-left: 12px;
+  margin-left: 6px;
 }
-.access-shell :is(a, button, input, summary):focus-visible,
-.sf-reconnect button:focus-visible {
+.access-shell :is(a, button, input, summary):focus-visible {
   outline: 3px solid var(--sf-tone);
   outline-offset: 4px;
+}
+.sf-reconnect button:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 .access-top,
 .access-footer,
@@ -503,6 +508,56 @@ a:focus-visible {
   }
   .access-intro h1 {
     font-size: 32px;
+  }
+}
+@media (orientation: landscape) and (max-height: 480px) {
+  .access-top,
+  .access-footer {
+    min-height: 48px;
+  }
+  .access-main {
+    max-width: 920px;
+    grid-template-columns: minmax(0, 1fr) minmax(294px, 1.3fr);
+    gap: 20px;
+    padding: 12px 0;
+  }
+  .access-intro h1 {
+    font-size: clamp(24px, 4.2vw, 40px);
+  }
+  .access-intro p,
+  .access-lock {
+    display: none;
+  }
+  .access-landscape {
+    display: block;
+    position: static;
+    margin: 12px 0 0;
+    width: 100%;
+    opacity: 1;
+  }
+  .access-card {
+    padding: 16px 20px 10px;
+  }
+  .access-card h2 {
+    font-size: 22px;
+    margin-bottom: 8px;
+  }
+  .access-card .google-button,
+  .access-card .retry-button,
+  .login-help {
+    margin-top: 12px;
+  }
+  .login-help {
+    padding-top: 4px;
+  }
+}
+@media (orientation: landscape) and (max-height: 480px) and (max-width: 559px) {
+  .access-main {
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 420px;
+  }
+  .access-intro {
+    display: none;
   }
 }
 .consent-fieldset {

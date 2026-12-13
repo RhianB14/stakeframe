@@ -75,6 +75,13 @@
   --sf-warn: #9a5607;
   color-scheme: light;
 }
+.sf-modern.sf-light
+  #product-main
+  :is(.bets-mode-toggle, .bet-state-tabs, .profile-avatar-actions)
+  button.is-active {
+  background: var(--sf-blue);
+  color: var(--sf-ink);
+}
 .product-shell.sf-modern .sf-ui {
   color-scheme: inherit;
 }
@@ -219,6 +226,7 @@
 }
 .product-shell.sf-modern .sf-head .sf-brand {
   display: inline-flex;
+  min-height: 28px;
   align-items: center;
   color: var(--sf-text);
   font-size: 19px;
@@ -269,7 +277,9 @@
   border: 0;
   box-shadow: none;
   outline: none;
+  height: 100%;
   min-height: 0;
+  min-width: 0;
   padding: 0;
   flex: 1;
   text-overflow: ellipsis;
@@ -343,7 +353,7 @@
 .sf-modern .sf-head .sf-user-actions .sf-account {
   border-radius: 50%;
   color: white;
-  background: linear-gradient(135deg, #5380fc, #714deb 70%, #8752c8);
+  background: linear-gradient(135deg, #3b60d8, #6943cf 70%, #7943ad);
   font-size: 12px;
   border: 0;
   font-weight: 680;
@@ -356,6 +366,9 @@
 }
 .product-shell.sf-modern .sf-head .sf-primary-nav :is(a, button) {
   display: flex;
+  flex: none;
+  min-width: 28px;
+  justify-content: center;
   gap: 7px;
   align-items: center;
   background: none;
@@ -651,6 +664,11 @@
   }
   .sf-modern .sf-page-apostas .sf-advanced {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 860px) and (max-height: 350px) {
+  #root:has(> .sf-reconnect) .sf-modern .sf-mobile-dock {
+    display: none;
   }
 }
 @media (max-width: 580px) {

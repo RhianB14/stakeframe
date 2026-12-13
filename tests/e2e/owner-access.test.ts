@@ -38,6 +38,26 @@ test('configured login is visible and continues to the Google origin', async ({
   await page.getByRole('button', { name: 'Entrar com Google' }).click();
   await expect(page).toHaveURL('https://accounts.google.com/fixture-auth');
 });
+test('landscape login keeps the primary action in view without scrolling', async ({ page }) => {
+  await enabledAuth(page);
+  await page.route('**/api/v1/me', (route) => route.fulfill({ status: 401, json: {} }));
+  await page.goto('/');
+  const login = page.getByRole('button', { name: 'Entrar com Google' });
+  for (const [width, height] of [
+    [568, 320],
+    [640, 360],
+    [844, 390],
+  ] as const) {
+    await page.setViewportSize({ width, height });
+    await expect(login).toBeInViewport({ ratio: 1, timeout: 3000 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+      true,
+    );
+  }
+  await page.getByText('Precisa de ajuda para entrar?').click();
+  await expect(page.getByText(/cookies do site/)).toBeVisible();
+  await expect(login).toBeInViewport({ ratio: 1 });
+});
 test('private welcome is removed when logout succeeds', async ({ page }) => {
   await enabledAuth(page);
   let signedIn = true;
