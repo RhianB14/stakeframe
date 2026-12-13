@@ -1,10 +1,8 @@
-import { test, expect } from '@playwright/test';
+import { test, expect, type Page } from '@playwright/test';
 import { trialReplay } from '../../packages/db/src/trial-replay.js';
 import { enabledProduct } from './product-fixtures.js';
 
-test('audits a trial tipster, preserving the category, global cash and virtual-only controls', async ({
-  page,
-}) => {
+async function trialFixture(page: Page) {
   const a = '0x' + '1'.repeat(40),
     b = '0x' + '2'.repeat(40);
   const now = Date.now(),
@@ -209,8 +207,14 @@ test('audits a trial tipster, preserving the category, global cash and virtual-o
       },
     });
   });
+  return { btc, requests, view: page.locator('.tr-view') };
+}
+
+test('compares laboratory scenarios and CLUTCH from the trial and the Telegram link', async ({
+  page,
+}) => {
+  const { btc, requests, view } = await trialFixture(page);
   await page.goto('/#pm-bot-activate');
-  const view = page.locator('.tr-view');
   await expect(view.getByText('Teste por tipster', { exact: true })).toBeVisible();
   await view.getByRole('button', { name: 'Laboratório' }).click();
   const lab = view.locator('.lab-layout');
@@ -222,6 +226,9 @@ test('audits a trial tipster, preserving the category, global cash and virtual-o
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
     true,
   );
+  const download = page.waitForEvent('download');
+  await lab.getByRole('button', { name: /CSV/ }).click();
+  expect((await download).suggestedFilename()).toBe('laboratorio-bancas.csv');
   await lab.getByRole('button', { name: 'Execução' }).click();
   await expect(lab.getByText('+60 s')).toBeVisible();
   await lab.getByRole('button', { name: 'Bitcoin 5 min' }).click();
@@ -241,6 +248,19 @@ test('audits a trial tipster, preserving the category, global cash and virtual-o
     true,
   );
   await view.getByRole('button', { name: 'Por tipster' }).click();
+  await expect(view.getByText('Teste por tipster', { exact: true })).toBeVisible();
+  await page.goto('/#pm-bot-results?lab=day');
+  await page.reload();
+  await expect(lab.getByText('Banca compartilhada', { exact: true })).toBeVisible();
+  expect(requests.every((m) => m === 'GET')).toBe(true);
+});
+
+test('audits a trial tipster, preserving the category, global cash and virtual-only controls', async ({
+  page,
+}) => {
+  const { btc, requests, view } = await trialFixture(page);
+  await page.goto('/#pm-bot-activate');
+  await expect(view.getByText('Teste por tipster', { exact: true })).toBeVisible();
   const estimate = view.getByRole('region', { name: 'Impacto das posições abertas' });
   await expect(estimate).toContainText('Total estimado');
   await expect(estimate).toContainText('3,70');
