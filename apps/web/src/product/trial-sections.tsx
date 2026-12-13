@@ -362,6 +362,9 @@ export function Decisions({ data, category }: { data: TrialReport; category: str
                   ? 'Registro recuperado · '
                   : 'Registro recuperado'
                 : ''}
+              {s.seen
+                ? 'Coleta ' + stamp(s.seen, true) + ' · ' + (s.attempts ?? 0) + ' avaliações · '
+                : ''}
               {s.reason ??
                 (s.at ? 'Espera de ' + odds.format((s.at - s.signal) / 1000) + ' s' : '')}
             </small>

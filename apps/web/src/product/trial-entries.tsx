@@ -109,6 +109,39 @@ function RecordDetails({ entry: r }: { entry: Entry }) {
             : 'Sem cotação recente para venda integral.'}
         </small>
       )}
+      {r.lab && (
+        <details className="lab-trace">
+          <summary>Auditar execução · {r.lab.attempts} avaliações</summary>
+          <p>
+            Coleta {stamp(r.lab.seen, true)} · Primeiro livro{' '}
+            {r.lab.firstBook ? stamp(r.lab.firstBook, true) : '—'} · Oferta usada{' '}
+            {r.lab.bookAt ? stamp(r.lab.bookAt, true) : '—'}
+          </p>
+          <p>
+            Odds {odds.format(r.lab.minOdd)} a {odds.format(r.lab.maxOdd)} · Queda máxima{' '}
+            {odds.format(r.lab.drop)} ·{' '}
+            {r.lab.queuedAt ? 'Em fila desde ' + stamp(r.lab.queuedAt, true) : 'Sem fila'}
+          </p>
+          {r.lab.quotes.map((q) => (
+            <p key={q.seconds}>
+              +{q.seconds} s · {stamp(q.at, true)} ·{' '}
+              {q.cost !== undefined ? precise(q.cost) + ' por cota com taxa' : q.reason}
+            </p>
+          ))}
+          {r.lab.credits.map((c, i) => (
+            <p key={i}>
+              {stamp(c.at, true)} · {c.kind} · {odds.format(c.shares)} cotas · Bruto{' '}
+              {precise(c.gross)} · Taxa {precise(c.fee)}
+            </p>
+          ))}
+          {r.lab.holdNet !== undefined && (
+            <p>
+              Até a resolução {signed(r.lab.holdNet)} · Venda a 99,9¢ {signed(r.lab.targetNet!)} ·
+              Proporcional {r.lab.incomplete ? 'dados incompletos' : signed(r.lab.followNet!)}
+            </p>
+          )}
+        </details>
+      )}
       {r.token && <small className="tr-token">ID da seleção · {r.token}</small>}
     </div>
   );

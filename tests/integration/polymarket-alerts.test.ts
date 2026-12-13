@@ -374,6 +374,7 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       await clutchTick(database, uid, signal);
       const report = await ledger();
       expect(report.matched).toBe(3);
+      expect(report.comparison).toMatchObject({ paired: 0, forecasts: 0, brier: null });
       expect(report.totals.every((v) => v.open === 1 && v.cash === 994.9 && v.fees === 0.1)).toBe(
         true,
       );
@@ -394,6 +395,10 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       await clutchTick(database, uid, signal);
       expect(mock.mock.calls.some(([url]) => String(url).includes('/v2/trades'))).toBe(false);
       await clutchTick(database, uid, signal);
+      const comparison = (await ledger()).comparison!;
+      expect(comparison).toMatchObject({ paired: 1, ai: 4.9, smart: 4.9, both: 4.9, forecasts: 1 });
+      expect(comparison.brier).toBeCloseTo((1 - alert.probability) ** 2);
+      expect(comparison.execution).toBeCloseTo(0.25);
       expect(
         (await ledger()).totals.every((v) => v.closed === 1 && v.cash === 1004.9 && v.net === 4.9),
       ).toBe(true);
@@ -461,6 +466,8 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
           data: roster.map((p) => ({
             proxy_wallet: p.wallet,
             token_id: asset,
+            id: 'trade-' + asset,
+            size: 10,
             timestamp: Math.floor(start / 1000) + 1,
             title: 'BTC',
             event_slug: 'btc-updown-5m-123',
@@ -508,6 +515,37 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       expect(partial.valuation?.priced).toBe(1);
       expect(partial.valuation?.openNet).toBeCloseTo(-0.2);
       expect(first.latest[0]?.exitQuote?.proceeds).toBeCloseTo(4.9);
+      expect(first.latest[0]?.lab).toMatchObject({ attempts: 1, capacity: 10 });
+      expect(first.latest[0]?.lab).not.toHaveProperty('leader');
+      expect(first.latest[0]?.lab).not.toHaveProperty('snapshot');
+      const experiment = (await service.trialReport(account, { lab: 'day' })).experiment!;
+      expect(experiment).toMatchObject({
+        total: 2,
+        wallets: 2,
+        monitored: 2,
+        neighbors: 2,
+        prior: 0,
+      });
+      expect(experiment.scenarios.find((s) => s.name === 'unique')?.entries).toBe(1);
+      expect(experiment.scenarios.find((s) => s.name === 'pool')?.cash).toBeCloseTo(989.8);
+      const impact = (
+        await service.trialReport(account, { lab: 'run', compare: roster[0]!.wallet })
+      ).experiment!;
+      expect(impact.without?.entries).toBe(1);
+      expect(impact.without?.cash).toBeCloseTo(994.9);
+      expect(
+        (await service.trialReport(account, { lab: 'run', compare: '0x' + '8'.repeat(40) }))
+          .experiment,
+      ).toBeUndefined();
+      const dayInBrazil = new Date(Date.now() - 3 * 3600000).toISOString().slice(0, 10);
+      const todayLab = (await service.trialReport(account, { lab: 'day', day: dayInBrazil }))
+        .experiment!;
+      expect(todayLab.from).toBeGreaterThanOrEqual(Date.parse(dayInBrazil + 'T00:00:00-03:00'));
+      expect(todayLab.until).toBeLessThan(Date.parse(dayInBrazil + 'T00:00:00-03:00') + 86400000);
+      expect((await service.trialReport(otherContext, { lab: 'day' })).experiment).toBeUndefined();
+      expect(
+        (await service.trialReport(account, { lab: 'day', category: 'Tênis' })).experiment?.total,
+      ).toBe(0);
       expect(first.results[0]).toMatchObject({
         cash: 994.9,
         open: 1,
@@ -521,6 +559,9 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       await trialTick(database, config, signal);
       const settled = await service.trialReport(account);
       expect(settled.results).toHaveLength(2);
+      const finished = (await service.trialReport(account, { lab: 'week' })).experiment!;
+      expect(finished.base.net).toBeCloseTo(-10.2);
+      expect(finished.scenarios.find((s) => s.name === 'pool')?.drawdown).toBeCloseTo(10.2);
       expect(settled.valuation).toMatchObject({ priced: 0, openNet: 0, closedFees: 0.2 });
       expect(settled.results[0]).toMatchObject({ cash: 994.9, open: 0, closed: 1, net: -5.1 });
       expect((await service.paperState(account)).state?.real?.entries).toEqual([]);
@@ -535,7 +576,10 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
         [uid, (midnight - 1000) / 1000, midnight - 1000],
       );
       const dispatch = () =>
-        sendTrialReports(database, config, midnight - 300000, start, midnight, 0, 1000, 2);
+        sendTrialReports(database, config, midnight - 300000, start, midnight, 0, 1000, 2, {
+          ...settings,
+          telegramChatId: 0,
+        });
       await Promise.all([dispatch(), dispatch()]);
       const queued = await database.pool.query(
         "select event_kind,message_text from integration.polymarket_paper_telegram_delivery where user_id=$1 and message_text like '%SIMULAÇÃO%' and message_text like '%Bitcoin%' order by event_kind",
@@ -543,6 +587,14 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       );
       expect(queued.rows.map((r) => r.event_kind)).toEqual(['daily', 'entry', 'hourly']);
       expect(queued.rows[0]?.message_text).toContain('10,20');
+      expect(queued.rows[0]?.message_text).toContain('Calendário do dia');
+      expect(queued.rows[0]?.message_text).toContain('Regras no envio');
+      expect(queued.rows[0]?.message_text).toContain('?lab=day&day=2026-12-12');
+      expect(
+        queued.rows.every((row) =>
+          row.message_text.includes('https://example.test/#pm-bot-results?lab=day'),
+        ),
+      ).toBe(true);
       const wallet = roster[0]!.wallet;
       const scope = { wallet, category: 'Bitcoin · 5 min' };
       const audit = await service.trialReport(account, { ...scope, stage: 'signals' });
@@ -630,6 +682,68 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       expect(filled.decisions).toEqual({ entered: 2, queued: 0, repeat: 0, skipped: 1 });
       expect(filled.results[0]?.open).toBe(1);
       expect(fetchMock.mock.calls.every(([url]) => !/order\b/.test(String(url)))).toBe(true);
+      // Only the exact same token, backed by one verified round, may enrich a legacy row.
+      await database.pool.query(
+        `update integration.polymarket_trial_pick
+        set data=data||case when wallet=$2 then '{"category":"Bitcoin","slug":""}'::jsonb
+        else '{"slug":"btc-updown-5m-1797182000"}'::jsonb end
+        where user_id=$1 and token='123'`,
+        [uid, wallet],
+      );
+      const enriched = await service.trialReport(account, {
+        category: scope.category,
+        stage: 'closed',
+      });
+      expect(enriched.latest.filter((p) => p.token === '123')).toHaveLength(2);
+      // A full page after a long outage cannot recover an older sale. Include
+      // more pending audits than one rotation and a recent unaffected buy.
+      const stale = Date.now() - 1000000;
+      await database.pool.query(
+        `update integration.polymarket_trial set feed_at=$2 where user_id=$1`,
+        [uid, Math.floor(stale / 1000)],
+      );
+      await database.pool.query(
+        `insert into integration.polymarket_trial_pick (user_id,wallet,token,data,stage,opened_at)
+         select user_id,wallet,i::text,
+           data||jsonb_build_object('token',i::text,'signal',$3::bigint,'at',$3::bigint+1000),
+           'open',to_timestamp(($3::bigint+1000)/1000.0)
+         from integration.polymarket_trial_pick cross join generate_series(2000,2165)i
+         where user_id=$1 and wallet=$2 and token='782' and not (data->'lab'?'incomplete')`,
+        [uid, wallet, stale],
+      );
+      await trialTick(database, config, signal);
+      const coverage = await database.pool.query(
+        `select count(*)filter(where token::int between 2000 and 2165 and data#>>'{lab,incomplete}'='true')::int missed,
+         count(*)filter(where token='782' and not (data->'lab'?'incomplete'))::int recent
+         from integration.polymarket_trial_pick where user_id=$1 and wallet=$2`,
+        [uid, wallet],
+      );
+      expect(coverage.rows[0]).toEqual({ missed: 166, recent: 1 });
+      // Optional scale test uses only the ephemeral PostgreSQL test database.
+      if (process.env.TRIAL_LOAD === '1') {
+        const n = 21135;
+        await database.pool.query(
+          "update integration.polymarket_trial set created_at=now()-interval '1 hour' where user_id=$1",
+          [uid],
+        );
+        await database.pool.query(
+          `insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage,opened_at)
+          select $1,w,t,jsonb_build_object('wallet',w,'name',w,'token',t,'category','Escala','side','Y','market','Example','signal',ms-5000,'at',ms,'price',0.5,'odd',2,'stake',5,'fees',0.1,'entryFee',0.1,'lab',jsonb_build_object('seen',ms-3000,'minOdd',1.2,'maxOdd',4,'drop',0.15,'attempts',1,'quotes','[]'::jsonb,'credits','[]'::jsonb)),
+          'open',to_timestamp(ms/1000.0)
+          from (select (i%1671)::text as w,(500000+i%6500)::text as t,$2::bigint-i as ms
+            from generate_series(1,$3::int)i) q`,
+          [uid, Date.now(), n],
+        );
+        const startAt = Date.now();
+        const load = await service.trialReport(account, { lab: 'day', category: 'Escala' });
+        expect(load.experiment?.total).toBe(n);
+        expect(load.experiment?.wallets).toBe(1671);
+        expect(load.experiment?.tokens).toBe(6500);
+        const normal = Date.now();
+        const report = await service.trialReport(account, { category: 'Escala' });
+        expect(report.results).toHaveLength(1671);
+        console.info('TRIAL_LOAD_MS', normal - startAt, Date.now() - normal);
+      }
     } finally {
       fetchMock.mockRestore();
     }

@@ -1,8 +1,18 @@
+import {
+  auditCredit,
+  entryDepth,
+  observeLots,
+  shadowExit,
+  shadowQuote,
+  startAudit,
+  type Audit,
+} from './trial-lab.js';
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
 import { type Database, readPolymarketProfile } from '@stakeframe/db';
 import {
+  btcRound,
   paperBookFill,
   paperBookExit,
   polymarketPaperBooksSchema,
@@ -27,6 +37,7 @@ export type Rules = {
 };
 type Participant = { wallet: string; userName: string; groups: string[] };
 export type Trade = {
+  observedAt?: number;
   transaction_hash?: string;
   size?: number | string;
   id?: string;
@@ -49,6 +60,7 @@ export type PickRow = {
   category: string;
   slug: string;
   signal: number;
+  lab?: Audit;
   signalId?: string;
   waitReason?: string;
   price: number;
@@ -69,7 +81,7 @@ export type PickRow = {
   start?: string;
   exitQuote?: { at: number; proceeds: number; price: number };
 };
-type Book = ReturnType<typeof polymarketPaperBooksSchema.parse>[number];
+export type Book = ReturnType<typeof polymarketPaperBooksSchema.parse>[number];
 // Indicative full exit only. Never reuse a bid that funded a partial sale.
 function markTrial(p: PickRow, book: Book | undefined, at: number) {
   delete p.exitQuote;
@@ -97,6 +109,10 @@ export function tryEntry(
   fee: PaperFee,
   now: number,
 ) {
+  if (p.lab?.round && now >= p.lab.round + 300000) {
+    p.waitReason = 'Rodada de Bitcoin encerrada';
+    return;
+  }
   if (
     p.at ||
     p.signal > now ||
@@ -145,6 +161,7 @@ export function closeTrial(p: PickRow, now: number, payout?: number, book?: Book
   if (!p.at || p.settled || !p.odd || !p.stake || !p.fee) return;
   const shares = p.odd * p.stake,
     remaining = shares - (p.filled ?? 0);
+  const before = { filled: p.filled ?? 0, received: p.received ?? 0, fees: p.fees ?? 0 };
   if (payout !== undefined) {
     p.received = (p.received ?? 0) + remaining * payout;
     p.reason = 'Resultado oficial';
@@ -157,13 +174,18 @@ export function closeTrial(p: PickRow, now: number, payout?: number, book?: Book
     p.received = (p.received ?? 0) + gross.proceeds;
     p.filled = (p.filled ?? 0) + fill.filled;
     p.fingerprint = fill.fingerprint;
-    if (shares - p.filled > 1e-9) return;
+    if (shares - p.filled > 1e-9) {
+      auditCredit(p, now, before, false);
+      return;
+    }
     p.reason = p.exit ? 'Saída do tipster' : 'Venda a 99,9%';
   }
+  auditCredit(p, now, before, payout !== undefined);
   p.settled = now;
   p.pnl = p.received - p.stake - (p.fees ?? 0);
 }
 const marketSchema = z.object({
+  slug: z.string().nullish(),
   clobTokenIds: z.string(),
   feesEnabled: z.boolean().nullish(),
   feeSchedule: z
@@ -176,6 +198,7 @@ const marketSchema = z.object({
   outcomePrices: z.string().nullish(),
 });
 type Market = {
+  round?: number;
   closed: boolean;
   fee: PaperFee | undefined;
   payout: number | undefined;
@@ -196,23 +219,31 @@ export async function read(url: string, signal: AbortSignal, body?: string) {
 export async function marketData(tokens: string[], signal: AbortSignal) {
   const markets = new Map<string, Market>();
   const books = new Map<string, Book>();
+  const bookTimes = new Map<string, number>();
   for (let i = 0; i < tokens.length; i += 40) {
     const slice = tokens.slice(i, i + 40);
     const params = new URLSearchParams({ closed: 'any', limit: String(slice.length) });
     for (const token of slice) params.append('clob_token_ids', token);
+    let observed = 0;
     const [gamma, levels] = await Promise.allSettled([
       read('https://gamma-api.polymarket.com/markets?' + params, signal),
       read(
         'https://clob.polymarket.com/books',
         signal,
         JSON.stringify(slice.map((token_id) => ({ token_id }))),
-      ),
+      ).then((value) => {
+        observed = Date.now();
+        return value;
+      }),
     ]);
     if (levels.status === 'fulfilled' && Array.isArray(levels.value))
       for (const row of levels.value) {
         const result = polymarketPaperBooksSchema.safeParse([row]);
         const book = result.data?.[0];
-        if (book && slice.includes(book.asset_id)) books.set(book.asset_id, book);
+        if (book && slice.includes(book.asset_id)) {
+          books.set(book.asset_id, book);
+          bookTimes.set(book.asset_id, observed);
+        }
       }
     if (gamma.status !== 'fulfilled' || !Array.isArray(gamma.value)) continue;
     for (const row of gamma.value) {
@@ -241,9 +272,11 @@ export async function marketData(tokens: string[], signal: AbortSignal) {
         }
         const fee =
           m.feesEnabled === false ? { rate: 0, exponent: 1 } : (m.feeSchedule ?? undefined);
+        const round = btcRound(m.slug ?? '');
         ids.forEach((token, index) => {
           if (slice.includes(token))
             markets.set(token, {
+              ...(round ? { round } : {}),
               closed: m.closed,
               fee,
               payout: prices[index],
@@ -257,7 +290,7 @@ export async function marketData(tokens: string[], signal: AbortSignal) {
       }
     }
   }
-  return { markets, books };
+  return { markets, books, bookTimes };
 }
 
 export async function collect(
@@ -294,7 +327,7 @@ export async function collect(
         !['BUY', 'SELL'].includes(t.side)
       )
         continue;
-      rows.push(t);
+      rows.push({ ...t, observedAt: Date.now() });
     }
     cursor = result.pagination.next_cursor ?? '';
     if (!cursor || !batch.length || batch.at(-1)!.timestamp < since) {
@@ -400,10 +433,16 @@ export async function trialTick(
     rules.telegramChatId,
     rules.paperCapital,
     roster.size,
+    rules,
   );
   const from = Math.max(Math.ceil(started / 1000), seen - 6, epoch(now) - 900);
   if (from > epoch(now)) return;
   const feed = await collect(roster, from, now, signal);
+  // Pagination only covers the requested window. A stale cursor can leave a
+  // hole before that window even if the provider returned every page.
+  const truncated = seen > 0 && seen < epoch(now) - 900;
+  const gap = !feed.complete || truncated;
+  const missingBefore = feed.complete ? (epoch(now) - 900) * 1000 : now + 1000;
   const picks = new Map<string, PickRow>(),
     sales = new Map<string, number>();
   const observations = new Map<
@@ -438,15 +477,21 @@ export async function trialTick(
         price: p.price,
         at: p.at,
         odd: p.odd,
+        seen: p.lab?.seen,
+        attempts: p.lab?.attempts,
+        queuedAt: p.lab?.queuedAt,
         reason,
       },
     });
   }
   const buys: PickRow[] = [];
+  const lots = new Map<string, Trade[]>();
   for (const t of feed.rows) {
     const wallet = t.proxy_wallet.toLowerCase(),
       token = t.token_id;
     const key = wallet + ':' + token;
+    if (!lots.has(key)) lots.set(key, []);
+    lots.get(key)!.push(t);
     if (t.side === 'SELL') {
       sales.set(key, t.timestamp * 1000);
       continue;
@@ -473,6 +518,7 @@ export async function trialTick(
         .update(JSON.stringify([t.timestamp, t.price, t.size, t.id, t.transaction_hash]))
         .digest('hex'),
     };
+    startAudit(candidate, rules, t.observedAt ?? now);
     buys.push(candidate);
   }
   // Overlapping feed windows are deliberate. A rejected trade must never
@@ -501,11 +547,14 @@ export async function trialTick(
  select split_part(k,':',1) w,split_part(k,':',2) t from unnest($2::text[]) k)
  select data,stage from integration.polymarket_trial_pick p join signals on p.wallet=w and p.token=t where user_id=$1
  union all (select data,stage from integration.polymarket_trial_pick where user_id=$1 and stage='open' order by checked_at limit 160)
+ union all (select data,stage from integration.polymarket_trial_pick where user_id=$1 and stage='open' and opened_at>now()-interval '70 seconds' order by checked_at limit 64)
+ union all (select data,stage from integration.polymarket_trial_pick where user_id=$1 and stage='closed' and data?'lab' and not (data->'lab'?'officialAt') order by checked_at limit 24)
  union all (select data,stage from integration.polymarket_trial_pick where user_id=$1 and stage='queue' order by checked_at limit 160)`,
       [uid, keys],
     )
   ).rows;
   const waiting = new Set<string>();
+  const closedLab = new Map<string, PickRow>();
   for (const row of existing) {
     if (row.stage === 'queue') waiting.add(id(row.data));
     if (!row.data.signalId) {
@@ -513,8 +562,10 @@ export async function trialTick(
       if (candidate?.signal === row.data.signal && candidate.signalId)
         observations.delete(id(candidate) + ':' + candidate.signalId);
     }
-    if (row.stage === 'closed') picks.delete(id(row.data));
-    else picks.set(id(row.data), row.data);
+    if (row.stage === 'closed') {
+      picks.delete(id(row.data));
+      if (row.data.lab && !row.data.lab.officialAt) closedLab.set(id(row.data), row.data);
+    } else picks.set(id(row.data), row.data);
   }
   const expired: string[] = [];
   for (const [key, p] of picks) {
@@ -578,15 +629,44 @@ export async function trialTick(
       await confirmTrialExits(wallet, [...picks.values()], now, signal);
     }),
   );
-  const { markets, books } = await marketData(
-    [...new Set([...picks.values()].map((p) => p.token))],
+  const tracked = [...picks.values(), ...closedLab.values()];
+  const { markets, books, bookTimes } = await marketData(
+    [...new Set(tracked.map((p) => p.token))],
     signal,
   );
   const at = Date.now();
+  for (const p of tracked) {
+    const m = markets.get(p.token),
+      book = books.get(p.token);
+    const round = btcRound(p.slug) ?? m?.round;
+    if (round) {
+      p.category = 'Bitcoin · 5 min';
+      p.slug = 'btc-updown-5m-' + round / 1000;
+      p.start = new Date(round).toISOString();
+      if (p.lab) p.lab.round = round;
+    }
+    if (!p.lab) continue;
+    observeLots(
+      p,
+      lots.get(id(p)) ?? [],
+      feed.complete && (!truncated || p.signal >= missingBefore),
+    );
+    if (!p.at) {
+      p.lab.attempts++;
+      if (book) p.lab.firstBook ??= bookTimes.get(p.token) ?? at;
+    } else if (m) {
+      if (!m.closed && book) shadowQuote(p, book, bookTimes.get(p.token) ?? at);
+      shadowExit(p, m.closed ? undefined : book, m.payout, at, rules.minExitPrice);
+    }
+  }
   for (const p of [...picks.values()].sort((a, b) => a.signal - b.signal)) {
     const m = markets.get(p.token),
       book = books.get(p.token);
-    if (m?.start) p.start = m.start;
+    if (m?.start && !btcRound(p.slug)) p.start = m.start;
+    if (!p.at && at >= (btcRound(p.slug) ?? Infinity) + 300000) {
+      decline(p, 'Rodada de Bitcoin encerrada');
+      continue;
+    }
     if (!p.at && at - p.signal >= waits) {
       decline(p, 'Prazo encerrado · ' + (p.waitReason ?? 'sem execução'));
       continue;
@@ -618,10 +698,15 @@ export async function trialTick(
       n = queuedCount.get(p.wallet) ?? 0;
     if (p.at) {
       if (inQueue) queuedCount.set(p.wallet, n - 1);
+      entryDepth(p, book, bookTimes.get(p.token) ?? at);
       markTrial(p, book, at);
       observe(p, 'entered');
     } else if (p.waitReason === liquidityReason && (inQueue || n < queueLimit)) {
       if (!inQueue) queuedCount.set(p.wallet, n + 1);
+      if (p.lab) {
+        p.lab.queuedAt ??= at;
+        p.lab.lastReason = p.waitReason;
+      }
       observe(p, 'queued', p.waitReason);
     } else
       decline(
@@ -652,6 +737,13 @@ export async function trialTick(
         `delete from integration.polymarket_trial_pick where user_id=$1 and stage='queue' and wallet||':'||token=any($2::text[])`,
         [uid, expired],
       );
+    if (closedLab.size)
+      await client.query(
+        `update integration.polymarket_trial_pick p set data=jsonb_set(data,'{lab}',x->'lab'),checked_at=now()
+        from jsonb_array_elements($2::jsonb) x where p.user_id=$1 and p.wallet=x->>'wallet' and p.token=x->>'token'
+        and p.stage='closed' and p.data?'lab' and not(p.data->'lab'?'officialAt')`,
+        [uid, JSON.stringify([...closedLab.values()])],
+      );
     if (picks.size)
       await client.query(
         `insert into integration.polymarket_trial_pick (user_id,wallet,token,data,stage,opened_at,settled_at)
@@ -674,7 +766,16 @@ export async function trialTick(
          (previous.stage,previous.detail) is distinct from (excluded.stage,excluded.detail)`,
         [uid, JSON.stringify([...observations.values()])],
       );
-    const gap = !feed.complete || (seen > 0 && seen < epoch(now) - 900);
+    // Invalidate pending comparisons outside this tick's rotation too. Keep
+    // this atomic with advancing feed_at so retries cannot hide a gap.
+    if (gap)
+      await client.query(
+        `update integration.polymarket_trial_pick
+         set data=jsonb_set(data,'{lab,incomplete}','true'::jsonb)
+         where user_id=$1 and data?'lab' and (data->>'signal')::bigint < $2
+           and not (data->'lab' ?| array['officialAt','followNet','incomplete'])`,
+        [uid, missingBefore],
+      );
     await client.query(
       'update integration.polymarket_trial set heartbeat=now(),feed_at=greatest(feed_at,$2),missed_windows=missed_windows+$3 where user_id=$1',
       [uid, feed.head, gap ? 1 : 0],

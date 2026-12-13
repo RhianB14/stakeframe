@@ -23,10 +23,11 @@ export type Decision = PickRow & {
   probability?: number;
   confidence?: number;
   edge?: number;
+  payout?: number;
   deadline: number;
 };
 export type Balance = { cash: number; open: number; exposure: number };
-type MarketBook = Awaited<ReturnType<typeof marketData>>;
+type MarketBook = Pick<Awaited<ReturnType<typeof marketData>>, 'books' | 'markets'>;
 const normalized = (v: string) => v.trim().normalize('NFKC').replace(/\s+/g, ' ').toLowerCase();
 export function resolveAlert(a: ClutchAlert, event: unknown): Decision {
   const p: Decision = {
@@ -183,8 +184,10 @@ export function evaluate(p: Decision, r: Rules, account: Balance, data: MarketBo
     book = data.books.get(p.token);
   if (market?.start) p.start = market.start;
   if (p.stage === 'open') {
-    if (market?.payout !== undefined) closeTrial(p, now, market.payout);
-    else if (market && !market.closed && book && r.autoSell999 === 1)
+    if (market?.payout !== undefined) {
+      p.payout = market.payout;
+      closeTrial(p, now, market.payout);
+    } else if (market && !market.closed && book && r.autoSell999 === 1)
       closeTrial(p, now, undefined, book, 0.999);
     if (p.settled) p.stage = 'closed';
     return;

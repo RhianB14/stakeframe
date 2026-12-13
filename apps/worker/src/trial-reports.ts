@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Database } from '@stakeframe/db';
-import type { PickRow } from './polymarket-trial.js';
+import type { PickRow, Rules } from './polymarket-trial.js';
 import type { PolymarketTelegramConfig } from './polymarket-telegram.js';
 const step = 300000,
   hour = 3600000,
@@ -27,6 +27,15 @@ export function trialDigest(
   capital: number,
   open: number,
   gaps: number,
+  context?: {
+    url: string;
+    queued: number;
+    skipped: number;
+    eventNet?: number;
+    eventCount?: number;
+    rulesText?: string;
+    reason?: string;
+  },
 ) {
   const incoming = rows.filter((r) => r.at! >= start && r.at! < end);
   if (kind === 'entry') {
@@ -59,7 +68,16 @@ export function trialDigest(
       clock.format(start) +
       '–' +
       clock.format(end) +
-      ' BRT';
+      ' BRT' +
+      (context
+        ? '\nFila ' +
+          context.queued +
+          ' · Descartes no período ' +
+          context.skipped +
+          (context.reason ? '\nPrincipal motivo · ' + short(context.reason, 70) : '') +
+          '\n' +
+          context.url
+        : '');
     let current = header;
     for (const line of lines) {
       if (current.length + line.length > 3800) {
@@ -99,6 +117,14 @@ export function trialDigest(
     short(g.name, 26) + ' · ' + g.count + ' · ' + fmt(g.net) + ' · ROI ' + pct(g.net, g.cost);
   const wins = settled.filter((p) => p.pnl! > 0).length,
     losses = settled.filter((p) => p.pnl! < 0).length;
+  const observed = incoming.filter((r) => r.price > 0 && r.odd && r.stake && r.signal);
+  const drift = sum(
+    observed,
+    (r) => 100 * ((r.stake! + (r.entryFee ?? 0)) / (r.stake! * r.odd!) - r.price),
+  );
+  const latencies = observed.map((r) => (r.at! - r.signal) / 1000).sort((a, b) => a - b);
+  const concentration = new Map<string, number>();
+  for (const r of incoming) concentration.set(r.token, (concentration.get(r.token) ?? 0) + 1);
   const text = [
     '🧪 SIMULAÇÃO · ' + (daily ? 'Fechamento diário' : 'Resumo da hora'),
     date.format(start) + ' · ' + clock.format(start) + '–' + clock.format(end) + ' BRT',
@@ -123,6 +149,39 @@ export function trialDigest(
       pct(net, cost) +
       ' · Acerto ' +
       pct(wins, wins + losses),
+    ...(observed.length
+      ? [
+          'Custo extra médio por cota com taxa ' +
+            (drift / observed.length).toFixed(3).replace('.', ',') +
+            '¢ · ' +
+            observed.length +
+            ' amostras',
+          'Atraso de até ' +
+            latencies[Math.ceil(latencies.length * 0.9) - 1]!.toFixed(1).replace('.', ',') +
+            ' s em 90% · ' +
+            concentration.size +
+            ' seleções · ' +
+            incoming.filter((r) => r.lab?.queuedAt).length +
+            ' entradas após fila registradas',
+        ]
+      : []),
+    ...(context
+      ? [
+          'Fila atual ' + context.queued + ' · Descartes por hora do sinal ' + context.skipped,
+          ...(context.reason ? ['Principal motivo · ' + short(context.reason, 70)] : []),
+          ...(daily && context.eventNet !== undefined
+            ? [
+                'Calendário do dia · ' +
+                  context.eventCount +
+                  ' encerradas · ' +
+                  fmt(context.eventNet) +
+                  ' até o envio',
+              ]
+            : []),
+          ...(daily && context.rulesText ? [context.rulesText] : []),
+          (daily ? 'Laboratório · entradas do dia ' : 'Laboratório · últimas 24 h ') + context.url,
+        ]
+      : []),
     'Taxas de entrada e de vendas concluídas ' + fmt(fees) + ' · já descontadas',
     ...(gaps ? ['Coleta parcial · ' + gaps + ' janelas incompletas desde o início'] : []),
     ...(settled.length
@@ -144,7 +203,17 @@ export function trialDigest(
       : []),
     'Resultado por encerramento, em dinheiro virtual. Amostras pequenas podem oscilar.',
   ].join('\n');
-  return [text];
+  const pages: string[] = [];
+  let current = '';
+  for (const line of text.split('\n')) {
+    if (current.length + line.length >= 3800) {
+      pages.push(current);
+      current = '🧪 SIMULAÇÃO · Continuação';
+    }
+    current += (current ? '\n' : '') + line;
+  }
+  if (current) pages.push(current);
+  return pages;
 }
 export async function sendTrialReports(
   db: Database,
@@ -155,6 +224,7 @@ export async function sendTrialReports(
   chatId: number,
   capital: number,
   size: number,
+  rules?: Rules,
 ) {
   const uid = config.recipientUserId;
   const cursor = prior || Math.floor(created / step) * step;
@@ -174,12 +244,60 @@ export async function sendTrialReports(
   );
   const { open, missed_windows } = summary.rows[0]!;
   const notifications = [];
+  const dateKey = new Date(end - 3 * hour - 1).toISOString().slice(0, 10);
+  const ruleSnapshot =
+    rules && midnight
+      ? [
+          'Regras no envio · ' + fmt(rules.stake) + ' por entrada + taxa',
+          'Odds ' +
+            rules.minOdd.toLocaleString('pt-BR') +
+            ' a ' +
+            rules.maxOdd.toLocaleString('pt-BR') +
+            ' · queda ' +
+            rules.maxOddDrop.toLocaleString('pt-BR') +
+            ' · fila 15 min',
+          'Limites · posições ' +
+            (rules.maxOpen || 'sem teto') +
+            ' · exposição ' +
+            (rules.maxExposure ? fmt(rules.maxExposure) : 'sem teto'),
+          'Venda a 99,9¢ ' +
+            (rules.autoSell999 === 1 ? 'ativa' : 'desligada') +
+            ' · piso de venda ' +
+            (100 * rules.minExitPrice).toLocaleString('pt-BR') +
+            '¢',
+        ].join('\n')
+      : undefined;
+  const queued = (
+    await db.pool.query<{ n: number }>(
+      `select count(*)::int n from integration.polymarket_trial_pick where user_id=$1 and stage='queue'`,
+      [uid],
+    )
+  ).rows[0]!.n;
+  const eventDay = midnight
+    ? (
+        await db.pool.query<{ net: number; n: number }>(
+          `select count(*)::int n,coalesce(sum((data->>'pnl')::numeric),0)::float8 net
+   from integration.polymarket_trial_pick where user_id=$1 and stage='closed'
+   and coalesce((data->>'start')::timestamptz,opened_at)>=to_timestamp($2::float8/1000)
+   and coalesce((data->>'start')::timestamptz,opened_at)<to_timestamp($3::float8/1000)`,
+          [uid, end - day, end],
+        )
+      ).rows[0]
+    : undefined;
   for (const [kind, span] of [
     ['entry', step],
     ['hourly', hour],
     ['daily', day],
   ] as const) {
     if ((kind === 'hourly' && !onHour) || (kind === 'daily' && !midnight)) continue;
+    const declines = (
+      await db.pool.query<{ total: number; reason: string }>(
+        `select (sum(count(*))over())::int total,detail->>'reason' reason
+      from integration.polymarket_trial_signal where user_id=$1 and stage='skipped' and signal_at>=$2 and signal_at<$3
+      group by 2 order by count(*)desc,reason limit 1`,
+        [uid, Math.max(end - span, created), end],
+      )
+    ).rows[0];
     const messages = trialDigest(
       rows.rows.map((r) => r.data),
       Math.max(end - span, created),
@@ -189,6 +307,17 @@ export async function sendTrialReports(
       capital,
       open,
       missed_windows,
+      {
+        queued,
+        skipped: declines?.total ?? 0,
+        url: new URL(
+          '/#pm-bot-results?lab=day' + (kind === 'daily' ? '&day=' + dateKey : ''),
+          config.siteUrl,
+        ).href,
+        ...(ruleSnapshot && kind === 'daily' ? { rulesText: ruleSnapshot } : {}),
+        ...(declines?.reason ? { reason: declines.reason } : {}),
+        ...(eventDay ? { eventNet: eventDay.net, eventCount: eventDay.n } : {}),
+      },
     );
     for (const [index, body] of messages.entries())
       notifications.push({
