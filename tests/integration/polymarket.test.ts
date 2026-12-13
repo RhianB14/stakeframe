@@ -763,6 +763,7 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
         'polymarket_trade_sync',
         'polymarket_trader',
         'polymarket_trial',
+        'polymarket_trial_clutch',
         'polymarket_trial_pick',
         'polymarket_trial_signal',
       ]);

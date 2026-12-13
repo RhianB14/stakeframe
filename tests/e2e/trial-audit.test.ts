@@ -88,6 +88,46 @@ test('audits a trial tipster, preserving the category, global cash and virtual-o
     return r.fulfill({
       json: {
         seen: new Date(now).toISOString(),
+        ...(params.has('clutch') && {
+          clutch: {
+            since: now - 90000,
+            cycle: now,
+            sampled: now,
+            gaps: 0,
+            wallets: 100,
+            matched: 1,
+            totals: ['ai', 'smart', 'both'].map((strategy) => ({
+              strategy,
+              open: 1,
+              closed: 0,
+              queued: 0,
+              skipped: 0,
+              wins: 0,
+              net: 0,
+              cash: 994.9,
+              cost: 0,
+              fees: 0.1,
+            })),
+            rows: [
+              {
+                strategy: 'both',
+                market: 'Tenista A x Tenista B',
+                side: 'Tenista A',
+                category: 'Tênis',
+                signal: now - 1000,
+                token: '4'.repeat(77),
+                stage: 'open',
+                price: 0.5,
+                source: a,
+                smartAt: now - 1000,
+                aiAt: now - 2000,
+                probability: 0.63,
+                confidence: 4,
+                edge: 12,
+              },
+            ],
+          },
+        }),
         started: new Date(now - 2500000).toISOString(),
         gaps: 0,
         total: 2,
@@ -133,6 +173,16 @@ test('audits a trial tipster, preserving the category, global cash and virtual-o
   await page.goto('/#pm-bot-activate');
   const view = page.locator('.tr-view');
   await expect(view.getByText('Teste por tipster', { exact: true })).toBeVisible();
+  await view.getByRole('button', { name: 'Estratégias CLUTCH' }).click();
+  await expect(view.locator('.cl-cards button')).toHaveCount(3);
+  await view.getByRole('button', { name: /Concordância/ }).click();
+  await expect(view.getByLabel('Estratégia CLUTCH')).toHaveValue('both');
+  await view.locator('.cl-row summary').click();
+  await expect(view.getByText(/Vantagem após taxa/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
+    true,
+  );
+  await view.getByRole('button', { name: 'Por tipster' }).click();
   const estimate = view.getByRole('region', { name: 'Impacto das posições abertas' });
   await expect(estimate).toContainText('Total estimado');
   await expect(estimate).toContainText('3,70');

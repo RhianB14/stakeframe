@@ -12,7 +12,7 @@ import {
 import { sendTrialReports } from './trial-reports.js';
 import type { PolymarketTelegramConfig } from './polymarket-telegram.js';
 
-type Rules = {
+export type Rules = {
   stake: number;
   minOdd: number;
   maxOdd: number;
@@ -26,7 +26,7 @@ type Rules = {
   telegramChatId: number;
 };
 type Participant = { wallet: string; userName: string; groups: string[] };
-type Trade = {
+export type Trade = {
   transaction_hash?: string;
   size?: number | string;
   id?: string;
@@ -181,7 +181,7 @@ type Market = {
   payout: number | undefined;
   start?: string;
 };
-async function read(url: string, signal: AbortSignal, body?: string) {
+export async function read(url: string, signal: AbortSignal, body?: string) {
   const reply = await fetch(url, {
     redirect: 'error',
     signal: AbortSignal.any([signal, AbortSignal.timeout(5500)]),
@@ -193,7 +193,7 @@ async function read(url: string, signal: AbortSignal, body?: string) {
   }
   return reply.json();
 }
-async function marketData(tokens: string[], signal: AbortSignal) {
+export async function marketData(tokens: string[], signal: AbortSignal) {
   const markets = new Map<string, Market>();
   const books = new Map<string, Book>();
   for (let i = 0; i < tokens.length; i += 40) {
@@ -260,7 +260,7 @@ async function marketData(tokens: string[], signal: AbortSignal) {
   return { markets, books };
 }
 
-async function collect(
+export async function collect(
   roster: Map<string, Participant>,
   since: number,
   now: number,

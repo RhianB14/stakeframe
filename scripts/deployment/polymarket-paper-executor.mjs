@@ -119,6 +119,8 @@ async function getProfiles(wallets, trades, now, token) {
   return profiles;
 }
 
+const clutchDir = process.env.STAKEFRAME_CLUTCH_DIR;
+const relay = clutchDir ? (await import('./clutch-relay.mjs')).clutchRelay(clutchDir) : null;
 async function tick(token) {
   const snapshot = await request('/paper-state', token);
   if (!snapshot.state) return;
@@ -126,7 +128,11 @@ async function tick(token) {
   const current = { ...snapshot.state, settings: { ...defaults, ...snapshot.state.settings } };
   // An isolated public-data worker owns the large trial. Never initialize a trading
   // client or copy favorites a second time while this trial runs.
-  if (current.settings.paperUniverse > 0 && current.startedAt !== null) return;
+  if (current.settings.paperUniverse > 0 && current.startedAt !== null) {
+    if (relay && current.real?.requestedAt == null)
+      await relay(request, token).catch(() => console.warn('CLUTCH_RELAY_RETRY'));
+    return;
+  }
   let state = current;
   let trades = [];
   let bankrollSync;

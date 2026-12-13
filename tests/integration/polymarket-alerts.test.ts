@@ -1,5 +1,6 @@
 import { sendTrialReports } from '../../apps/worker/src/trial-reports.js';
 import { trialTick } from '../../apps/worker/src/polymarket-trial.js';
+import { clutchTick } from '../../apps/worker/src/clutch-trial.js';
 import { startPaperTelegram } from '../../apps/worker/src/polymarket-paper-telegram.js';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -275,6 +276,140 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     } finally {
       await worker.stop();
       send.mockRestore();
+    }
+  });
+
+  it('isolates CLUTCH, waits for both sources and settles once across retries', async () => {
+    const account = await organizationFor('clutch');
+    const uid = account.userId,
+      wallet = '0x' + '3'.repeat(40),
+      start = Date.now() - 120000;
+    const settings = {
+      paperUniverse: 1,
+      paperCapital: 1000,
+      stake: 5,
+      minOdd: 1.15,
+      maxOdd: 3.5,
+      maxOddDrop: 0.15,
+      autoSell999: 1,
+      minExitPrice: 0,
+      maxOpen: 0,
+      maxExposure: 0,
+    };
+    await service.paperState(account, {
+      revision: 0,
+      state: { settings, startedAt: start, entries: [], real: { entries: [], requestedAt: null } },
+    });
+    await database.pool.query(
+      'insert into integration.polymarket_trial(user_id,roster) values($1,$2)',
+      [uid, JSON.stringify([{ wallet, groups: [], userName: 'Demo' }])],
+    );
+    const base = { sampled: Date.now(), alerts: [] };
+    expect((await service.clutchBatch(account, base)).needsWallets).toBe(true);
+    expect((await service.clutchBatch(account, { ...base, wallets: [wallet] })).accepted).toBe(
+      true,
+    );
+    await database.pool.query(
+      "update integration.polymarket_trial set clutch=jsonb_set(clutch,'{since}',to_jsonb($2::bigint)) where user_id=$1",
+      [uid, start],
+    );
+    const signal = new AbortController().signal;
+    const alert = {
+      id: 71,
+      sent: start + 30000,
+      slug: 'alpha-beta',
+      side: 'Alpha',
+      price: 0.5,
+      probability: 0.63,
+      confidence: 4,
+    };
+    let closed = false;
+    const mock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.startsWith('https://data-api.polymarket.com/v2/trades?'))
+        return Response.json({
+          data: [
+            {
+              side: 'BUY',
+              proxy_wallet: wallet,
+              token_id: '123',
+              price: 0.5,
+              timestamp: Math.floor(start / 1000) + 7,
+              outcome: 'Alpha',
+              title: 'Alpha vs Beta',
+              event_slug: alert.slug,
+            },
+          ],
+          pagination: { next_cursor: null },
+        });
+      const market = {
+        sportsMarketType: 'moneyline',
+        closed,
+        question: 'Alpha vs Beta',
+        clobTokenIds: '["123","456"]',
+        outcomes: '["Alpha","Beta"]',
+        feeSchedule: { rate: 0.04, exponent: 1 },
+        resolutionStatus: closed ? 'resolved' : 'proposed',
+        outcomePrices: '["1","0"]',
+      };
+      if (url.endsWith('/events/slug/alpha-beta'))
+        return Response.json({
+          slug: alert.slug,
+          markets: [{ ...market, sportsMarketType: 'map_handicap' }, market],
+        });
+      if (url.startsWith('https://gamma-api.polymarket.com/markets?'))
+        return Response.json([market]);
+      if (url === 'https://clob.polymarket.com/books')
+        return Response.json([
+          { asset_id: '123', min_order_size: '1', asks: [{ size: '50', price: '0.5' }], bids: [] },
+        ]);
+      throw Error('UNEXPECTED_NETWORK');
+    });
+    const ledger = async () => (await service.trialReport(account, { clutch: 'all' })).clutch!;
+    try {
+      await clutchTick(database, uid, signal);
+      expect((await ledger()).rows.map((p) => p.strategy)).toEqual(['smart']);
+      for (let i = 0; i < 2; i++) await service.clutchBatch(account, { ...base, alerts: [alert] });
+      await clutchTick(database, uid, signal);
+      await clutchTick(database, uid, signal);
+      const report = await ledger();
+      expect(report.matched).toBe(3);
+      expect(report.totals.every((v) => v.open === 1 && v.cash === 994.9 && v.fees === 0.1)).toBe(
+        true,
+      );
+      expect(report.rows.find((p) => p.strategy === 'both')).toMatchObject({
+        aiAt: alert.sent,
+        source: wallet,
+        token: '123',
+      });
+      expect((await service.trialReport(account)).latest).toHaveLength(0);
+      expect((await service.trialReport(otherContext, { clutch: 'all' })).clutch).toBeUndefined();
+      // A missing observer halts the feed, but must not prevent official settlement.
+      await database.pool.query(
+        "update integration.polymarket_trial set clutch=jsonb_set(clutch,'{sampled}',to_jsonb($2::bigint)) where user_id=$1",
+        [uid, Date.now() - 125000],
+      );
+      mock.mockClear();
+      closed = true;
+      await clutchTick(database, uid, signal);
+      expect(mock.mock.calls.some(([url]) => String(url).includes('/v2/trades'))).toBe(false);
+      await clutchTick(database, uid, signal);
+      expect(
+        (await ledger()).totals.every((v) => v.closed === 1 && v.cash === 1004.9 && v.net === 4.9),
+      ).toBe(true);
+      await service.clutchBatch(account, { sampled: Date.now(), alerts: [{ ...alert, id: 72 }] });
+      await clutchTick(database, uid, signal);
+      expect(await ledger()).toMatchObject({ matched: 3, gaps: 1 });
+      await database.pool.query(
+        "update core.onboarding_state set polymarket_paper_state=jsonb_set(polymarket_paper_state,'{state,real,requestedAt}','123') where user_id=$1",
+        [uid],
+      );
+      expect((await service.clutchBatch(account, base)).accepted).toBe(false);
+      mock.mockClear();
+      await clutchTick(database, uid, signal);
+      expect(mock).not.toHaveBeenCalled();
+    } finally {
+      mock.mockRestore();
     }
   });
 

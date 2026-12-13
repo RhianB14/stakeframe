@@ -72,6 +72,11 @@ export function registerApiContracts(app: FastifyInstance) {
             name: 'stakeframe-dot-bets',
             description: 'Sessão separada limitada à edição de registros de apostas.',
           },
+          paperExecutor: {
+            type: 'http',
+            scheme: 'bearer',
+            description: 'Credencial do executor de simulação.',
+          },
           operationsMonitor: {
             type: 'http',
             scheme: 'bearer',

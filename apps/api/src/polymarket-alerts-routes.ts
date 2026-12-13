@@ -39,6 +39,7 @@ import {
   polymarketPaperStateSchema,
   trialReportSchema,
   trialQuerySchema,
+  clutchBatchSchema,
   polymarketBotUptimeSchema,
   polymarketProfitQuerySchema,
   polymarketProfitSchema,
@@ -465,6 +466,31 @@ export function registerPolymarketAlertsRoutes(
       return trialReportSchema.parse(
         await service!.trialReport(contexts.get(request)!, trialQuerySchema.parse(request.query)),
       );
+    },
+  );
+  app.post(
+    '/api/v1/polymarket/paper-trial/clutch',
+    {
+      onRequest: async (request, reply) => {
+        if (!request.headers.authorization?.startsWith('Bearer '))
+          return sendApiError(request, reply, 401, 'UNAUTHENTICATED');
+        return authorizePaper(request, reply);
+      },
+      bodyLimit: 16384,
+      schema: {
+        ...common,
+        operationId: 'ingestClutchTrial',
+        security: [{ paperExecutor: [] }],
+        body: clutchBatchSchema,
+        response: {
+          200: z.object({ accepted: z.boolean(), needsWallets: z.boolean() }),
+          ...errors,
+        },
+      },
+    },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      return service!.clutchBatch(contexts.get(request)!, clutchBatchSchema.parse(request.body));
     },
   );
   const receiptsQuery = z.object({
