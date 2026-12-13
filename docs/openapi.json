@@ -13,6 +13,11 @@
         "name": "stakeframe-dot-bets",
         "description": "Sessão separada limitada à edição de registros de apostas."
       },
+      "paperExecutor": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Credencial do executor de simulação."
+      },
       "operationsMonitor": {
         "type": "http",
         "scheme": "bearer",
@@ -23883,6 +23888,12 @@
         "tags": ["Integrações"],
         "parameters": [
           {
+            "schema": { "type": "string", "enum": ["all", "ai", "smart", "both"] },
+            "in": "query",
+            "name": "clutch",
+            "required": false
+          },
+          {
             "schema": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" },
             "in": "query",
             "name": "wallet",
@@ -23941,6 +23952,137 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "clutch": {
+                      "type": "object",
+                      "properties": {
+                        "since": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "exclusiveMinimum": true,
+                          "maximum": 9007199254740991
+                        },
+                        "cycle": { "type": "number" },
+                        "sampled": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "exclusiveMinimum": true,
+                          "maximum": 9007199254740991
+                        },
+                        "gaps": { "type": "number" },
+                        "wallets": { "type": "number" },
+                        "totals": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "strategy": { "type": "string", "enum": ["ai", "smart", "both"] },
+                              "open": { "type": "number" },
+                              "closed": { "type": "number" },
+                              "queued": { "type": "number" },
+                              "skipped": { "type": "number" },
+                              "wins": { "type": "number" },
+                              "net": { "type": "number" },
+                              "cash": { "type": "number" },
+                              "cost": { "type": "number" },
+                              "fees": { "type": "number" }
+                            },
+                            "required": [
+                              "strategy",
+                              "open",
+                              "closed",
+                              "queued",
+                              "skipped",
+                              "wins",
+                              "net",
+                              "cash",
+                              "cost",
+                              "fees"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "matched": { "type": "number" },
+                        "rows": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "strategy": { "type": "string", "enum": ["ai", "smart", "both"] },
+                              "signal": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "exclusiveMinimum": true,
+                                "maximum": 9007199254740991
+                              },
+                              "market": { "type": "string" },
+                              "side": { "type": "string" },
+                              "category": { "type": "string" },
+                              "token": { "type": "string" },
+                              "stage": {
+                                "type": "string",
+                                "enum": ["queue", "open", "closed", "skipped"]
+                              },
+                              "price": { "type": "number" },
+                              "at": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "exclusiveMinimum": true,
+                                "maximum": 9007199254740991
+                              },
+                              "settled": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "exclusiveMinimum": true,
+                                "maximum": 9007199254740991
+                              },
+                              "odd": { "type": "number" },
+                              "pnl": { "type": "number" },
+                              "stake": { "type": "number" },
+                              "fees": { "type": "number" },
+                              "reason": { "type": "string" },
+                              "probability": { "type": "number" },
+                              "confidence": { "type": "number" },
+                              "edge": { "type": "number" },
+                              "source": { "type": "string" },
+                              "smartAt": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "exclusiveMinimum": true,
+                                "maximum": 9007199254740991
+                              },
+                              "aiAt": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "exclusiveMinimum": true,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "strategy",
+                              "signal",
+                              "market",
+                              "side",
+                              "category",
+                              "token",
+                              "stage",
+                              "price"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "since",
+                        "cycle",
+                        "sampled",
+                        "gaps",
+                        "wallets",
+                        "totals",
+                        "matched",
+                        "rows"
+                      ],
+                      "additionalProperties": false
+                    },
                     "seen": { "nullable": true, "type": "string" },
                     "started": { "type": "string" },
                     "gaps": { "type": "number" },
@@ -24213,6 +24355,152 @@
                     }
                   },
                   "required": ["seen", "gaps", "queued", "total", "results", "latest"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/polymarket/paper-trial/clutch": {
+      "post": {
+        "operationId": "ingestClutchTrial",
+        "tags": ["Integrações"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sampled": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "exclusiveMinimum": true,
+                    "maximum": 9007199254740991
+                  },
+                  "wallets": {
+                    "minItems": 1,
+                    "maxItems": 256,
+                    "type": "array",
+                    "items": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" }
+                  },
+                  "alerts": {
+                    "maxItems": 8,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "exclusiveMinimum": true,
+                          "maximum": 9007199254740991
+                        },
+                        "sent": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "exclusiveMinimum": true,
+                          "maximum": 9007199254740991
+                        },
+                        "slug": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,155}$" },
+                        "side": { "type": "string", "minLength": 1, "maxLength": 110 },
+                        "price": {
+                          "type": "number",
+                          "minimum": 0,
+                          "exclusiveMinimum": true,
+                          "maximum": 1,
+                          "exclusiveMaximum": true
+                        },
+                        "probability": {
+                          "type": "number",
+                          "minimum": 0,
+                          "exclusiveMinimum": true,
+                          "maximum": 1
+                        },
+                        "confidence": { "type": "integer", "minimum": 1, "maximum": 5 }
+                      },
+                      "required": [
+                        "id",
+                        "sent",
+                        "slug",
+                        "side",
+                        "price",
+                        "probability",
+                        "confidence"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": ["sampled", "alerts"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "security": [{ "paperExecutor": [] }],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "accepted": { "type": "boolean" },
+                    "needsWallets": { "type": "boolean" }
+                  },
+                  "required": ["accepted", "needsWallets"],
                   "additionalProperties": false
                 }
               }

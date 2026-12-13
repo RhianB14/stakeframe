@@ -20,6 +20,7 @@ import {
   trialRead,
 } from './trial-model.js';
 import './trial.css';
+import { ClutchTrial } from './clutch-trial.js';
 
 function current() {
   const params = new URLSearchParams(location.hash.split('?')[1]);
@@ -43,8 +44,31 @@ export function TrialBoard({
   active: boolean;
   section?: string;
 }) {
+  const [lab, showLab] = useState(false);
   const [scope, setScope] = useState(current);
   const { wallet, category } = scope;
+  const canCompare =
+    !wallet &&
+    [
+      'Painel',
+      'Resultados',
+      'Análises',
+      'Ranking interno',
+      'Origens',
+      'Atividade do bot',
+      'Acompanhar',
+      'Decisões',
+    ].includes(section);
+  const toggle = canCompare && (
+    <div className="tr-tabs" role="group" aria-label="Área de teste">
+      <button type="button" aria-pressed={!lab} onClick={() => showLab(false)}>
+        Por tipster
+      </button>
+      <button type="button" aria-pressed={lab} onClick={() => showLab(true)}>
+        Estratégias CLUTCH
+      </button>
+    </div>
+  );
   const calendar = section === 'Calendário';
   const initial: Tab =
     section === 'Acompanhar'
@@ -101,6 +125,7 @@ export function TrialBoard({
   if (tab !== 'ranking' && keyword) query.search = keyword;
   const { data, error, refetch, isFetching, isPlaceholderData } = useQuery({
     ...trialRead(owner, query, active),
+    enabled: !lab || !canCompare,
     placeholderData: (previous, source) => {
       if (!source || source.queryKey[2] !== owner) return;
       const previousScope = new URLSearchParams(String(source.queryKey[3]));
@@ -117,6 +142,19 @@ export function TrialBoard({
     const url = linkTo(wallet, value);
     location.hash = h + (url.includes('?') ? '?' + url.split('?')[1] : '');
   }
+  if (lab && canCompare)
+    return (
+      <div className="tr-view">
+        {toggle}
+        <ClutchTrial
+          key={owner}
+          active={active}
+          owner={owner}
+          capital={settings.paperCapital}
+          stake={settings.stake}
+        />
+      </div>
+    );
   if (!data)
     return (
       <div className="tr-view tr-blank" role="status">
@@ -265,6 +303,7 @@ export function TrialBoard({
   }
   return (
     <div className="tr-view">
+      {toggle}
       {member && (
         <a className="tr-back" href={linkTo('', category)}>
           ← Teste por tipster

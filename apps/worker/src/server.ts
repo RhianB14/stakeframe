@@ -15,6 +15,7 @@ import { startAccountPurge } from './account-purge.js';
 import { startEventSearch } from './event-providers.js';
 import { startFreebetAlerts } from './freebet-alerts.js';
 import { startTrial } from './polymarket-trial.js';
+import { startClutch } from './clutch-trial.js';
 import { startPolymarketTradeFeed } from './polymarket-trade-feed.js';
 import { startPolymarketRankingIngest } from './polymarket-ingest.js';
 import { startPolymarketRecommendations } from './polymarket-recommendations.js';
@@ -84,7 +85,15 @@ async function main() {
     if (process.env.STAKEFRAME_RUNTIME === 'production') {
       rankingIngest = startPolymarketRankingIngest(database);
       recommendations = startPolymarketRecommendations(collectionDb);
-      if (polymarketTelegram) trial = startTrial(collectionDb, polymarketTelegram);
+      if (polymarketTelegram) {
+        const primary = startTrial(collectionDb, polymarketTelegram);
+        const clutch = startClutch(collectionDb, polymarketTelegram.recipientUserId);
+        trial = {
+          async stop() {
+            await Promise.all([primary.stop(), clutch.stop()]);
+          },
+        };
+      }
     }
   } catch (error) {
     await integrations.stop();

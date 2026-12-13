@@ -1,5 +1,6 @@
 import type { PolymarketTipCategory } from '@stakeframe/shared';
-import type { TrialQuery } from '@stakeframe/shared';
+import type { TrialQuery, ClutchBatch } from '@stakeframe/shared';
+import { ingestClutch } from './clutch-trial.js';
 import { readTrialReport } from './trial-report.js';
 import {
   trackedBotRules,
@@ -896,6 +897,8 @@ export function createPolymarketAlertsService(database: Database) {
     retryTelegramReceipt,
     paperState,
     trialReport,
+    clutchBatch: (ctx: OrganizationContext, batch: ClutchBatch) =>
+      write(ctx, (client) => ingestClutch(client, ctx, batch)),
     authenticatePaperExecutor,
     paperExecutorStatus,
     botUptime,

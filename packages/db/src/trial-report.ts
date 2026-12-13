@@ -1,5 +1,6 @@
 import { TRIAL_PAGE_SIZE, type TrialQuery, type TrialReport } from '@stakeframe/shared';
 import type { PoolClient } from 'pg';
+import { clutchReport } from './clutch-trial.js';
 
 type Bucket = NonNullable<TrialReport['categories']>[number];
 type Summary = TrialReport['results'][number];
@@ -51,6 +52,7 @@ export async function readTrialReport(
   const wallet = query.wallet?.toLowerCase() ?? null;
   const category = query.category ?? null;
   const none = { seen: null, gaps: 0, queued: 0, total: 0, results: [], latest: [] };
+  if (query.clutch) return { ...none, clutch: await clutchReport(client, userId, org, query) };
   const {
     rows: [session],
   } = await client.query<{

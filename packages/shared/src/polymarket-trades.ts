@@ -295,7 +295,9 @@ export const polymarketBotUptimeSchema = z.object({
   minutes: z.number().int().nonnegative().nullable(),
 });
 
+import { clutchReportSchema } from './clutch-trial.js';
 export const trialQuerySchema = z.strictObject({
+  clutch: z.enum(['all', 'ai', 'smart', 'both']).optional(),
   wallet: z
     .string()
     .regex(/^0x[0-9a-f]{40}$/i)
@@ -324,6 +326,7 @@ const trialTotals = z.object({
   last: z.number().nullable().optional(),
 });
 export const trialReportSchema = z.object({
+  clutch: clutchReportSchema.optional(),
   seen: z.string().nullable(),
   started: z.string().optional(),
   gaps: z.number(),
