@@ -1,0 +1,777 @@
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import {
+  validationLimits,
+  validationLimitSchema,
+  type TrialValidation as Data,
+  type ValidationRank,
+} from '@stakeframe/shared';
+import {
+  cash,
+  percent,
+  signed,
+  numberBR as n,
+  stamp,
+  tone,
+  trialRead,
+  linkTo,
+} from './trial-model.js';
+import { shortTipster } from './polymarket-paper-engine.js';
+import './trial-lab.css';
+import './trial-validation.css';
+
+const labels = ['Risco', 'Custos', 'Classificação', 'Estratégias', 'Saúde'];
+const points = [
+  'ROI',
+  'Lucro',
+  'Dias positivos',
+  'Amostra',
+  'Queda',
+  'Custo de cópia',
+  'Diversificação',
+];
+const names: Record<string, string> = {
+  pool: 'Todos',
+  selection: 'Uma por seleção',
+  event: 'Uma por evento',
+  limits: 'Com limites',
+  near: 'Início em até 24 h',
+  btc: 'Bitcoin · 5 min',
+  previous: 'Top 20 anterior',
+  topLimits: 'Top 20 com limites',
+  specialists: 'Especialistas',
+  top10: 'Top 10',
+  top20: 'Top 20',
+  top50: 'Top 50',
+  confirm: 'Duas carteiras em 30 s',
+};
+const capsNames = [
+  'Evento',
+  'Seleção',
+  'Tipster',
+  'Categoria',
+  'Exposição total',
+  'Perda diária',
+  'Perda semanal',
+  'Liga',
+  'Posições simultâneas',
+];
+const num = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+const gap = (s: number) => (s < 60 ? Math.floor(s) + ' s' : Math.floor(s / 60) + ' min');
+const count = (v: number, s: string, plural = s + 's') => n(v) + ' ' + (v === 1 ? s : plural);
+const label = (r: ValidationRank) =>
+  r.missing || r.mismatch
+    ? 'Dados incompletos'
+    : r.closed < 20
+      ? 'Amostra insuficiente'
+      : r.net <= 0
+        ? 'Sem lucro'
+        : r.score === null
+          ? 'Dados incompletos'
+          : r.unlinked
+            ? 'Vínculo parcial'
+            : r.days < 7 || r.closed < 100
+              ? 'Preliminar'
+              : r.score >= 90
+                ? 'Elite'
+                : r.score >= 80
+                  ? 'Excelente'
+                  : r.score >= 70
+                    ? 'Bom'
+                    : r.score >= 50
+                      ? 'Em observação'
+                      : 'Insuficiente';
+function Amount({ v }: { v: number }) {
+  return <b className={tone(v)}>{signed(v)}</b>;
+}
+function Risk({ d }: { d: Data }) {
+  const [sort, change] = useState<'entries' | 'exposure' | 'net'>('exposure');
+  const rows = [...d.events]
+    .sort((a, b) => (sort === 'net' ? a.net - b.net : b[sort] - a[sort]))
+    .slice(0, 12);
+  return (
+    <section className="lab-card">
+      <div className="lab-line">
+        <h3>Concentração por evento</h3>
+        <select
+          aria-label="Ordenar eventos"
+          value={sort}
+          onChange={(e) => change(e.target.value as typeof sort)}
+        >
+          <option value="exposure">Maior exposição</option>
+          <option value="entries">Mais entradas</option>
+          <option value="net">Maiores perdas</option>
+        </select>
+      </div>
+      <small>
+        {count(d.eventCount, 'evento vinculado', 'eventos vinculados')} ·{' '}
+        {count(d.totals.unlinked, 'entrada')} sem vínculo.{' '}
+        {count(d.totals.inferred, 'vínculo recuperado', 'vínculos recuperados')} pela mesma seleção
+        até o corte. Até 12 eventos por ordem. Custo aberto inclui taxa de entrada e soma as bancas
+        individuais.
+      </small>
+      {rows.map((r) => (
+        <details key={r.key} className="tv-event">
+          <summary>
+            <span>
+              <b>{r.label}</b>
+              <small>
+                {count(r.wallets, 'carteira')} · {count(r.sides, 'seleção', 'seleções')} ·{' '}
+                {count(r.entries, 'entrada')}
+              </small>
+            </span>
+            <span>
+              <b>{cash(r.exposure)}</b>
+              <small>{percent(r.exposure, d.totals.exposure)} do custo aberto</small>
+            </span>
+            <span>
+              <Amount v={r.net} />
+              <small>Realizado</small>
+            </span>
+          </summary>
+          <small>
+            {r.key} · {count(r.open, 'aberta')} · {count(r.closed, 'encerrada')} · Taxas{' '}
+            {cash(r.buyFees + r.sellFees + r.openFees)} · Até 12 seleções mais copiadas
+          </small>
+          {r.top.map((s, i) => (
+            <div className="lab-line" key={i}>
+              <span>
+                {s.market} · <b>{s.side}</b>
+                <small>
+                  {count(s.entries, 'entrada')} · {count(s.open, 'aberta')}
+                </small>
+              </span>
+              <Amount v={s.net} />
+            </div>
+          ))}
+        </details>
+      ))}
+      {!rows.length && <p>Nenhum evento identificado no período.</p>}
+      <small>
+        Mapas e lados são reunidos quando compartilham o identificador do evento. A exposição é
+        bruta e não desconta créditos parciais nem calcula compensação entre lados.
+      </small>
+    </section>
+  );
+}
+function Costs({ d }: { d: Data }) {
+  const t = d.totals;
+  const losses = d.portfolio
+    .filter((r) => !r.missing && r.gross > 0 && r.net < 0)
+    .sort((a, b) => a.net - b.net);
+  return (
+    <div className="lab-split">
+      <section className="lab-card">
+        <h3>Do bruto ao líquido</h3>
+        <div className="lab-line">
+          <span>Apostado sem taxas</span>
+          <b>{cash(t.cost - t.buyFees)}</b>
+        </div>
+        <div className="lab-line">
+          <span>Retorno antes das taxas</span>
+          <b>{cash(t.cost - t.buyFees + t.gross)}</b>
+        </div>
+        <div className="lab-line">
+          <span>Bruto das encerradas</span>
+          <Amount v={t.gross} />
+        </div>
+        <div className="lab-line">
+          <span>Taxas de entrada</span>
+          <b>{cash(t.buyFees)}</b>
+        </div>
+        <div className="lab-line">
+          <span>Taxas de saída</span>
+          <b>{cash(t.sellFees)}</b>
+        </div>
+        <div className="lab-base">
+          <b>Realizado</b>
+          <Amount v={t.net} />
+        </div>
+        <small>
+          Retorno bruto menos stake e taxas das encerradas. ROI sobre {cash(t.cost)} de custo.{' '}
+          {n(t.mismatch)} divergências e {n(t.missing)} registros incompletos.
+        </small>
+        <h3>Posições abertas</h3>
+        <div className="lab-line">
+          <span>Créditos parciais recebidos</span>
+          <b>{cash(t.partial)}</b>
+        </div>
+        <div className="lab-line">
+          <span>Taxas já incorridas</span>
+          <b>{cash(t.openFees)}</b>
+        </div>
+        <div className="lab-line">
+          <span>
+            Saída estimada · {t.priced}/{t.open} cotadas
+          </span>
+          {t.priced ? <Amount v={t.marked} /> : <b>—</b>}
+        </div>
+        <small>
+          As abertas sem oferta integral recente ficam fora da estimativa. O líquido realizado já
+          inclui as taxas das encerradas.
+        </small>
+      </section>
+      <section className="lab-card">
+        <h3>Lucro consumido por taxas</h3>
+        <small>
+          {n(d.lossByFees)} carteiras passaram de lucro bruto para prejuízo. Até 12 maiores perdas.
+        </small>
+        {losses.slice(0, 12).map((r) => (
+          <div className="lab-line" key={r.wallet}>
+            <a href={linkTo(r.wallet, d.scope)}>{shortTipster(r.name)}</a>
+            <span>
+              <Amount v={r.gross} /> → <Amount v={r.net} />
+            </span>
+          </div>
+        ))}
+      </section>
+    </div>
+  );
+}
+function Scores({ d }: { d: Data }) {
+  const [filter, search] = useState('');
+  const [max, more] = useState(20);
+  const [order, sort] = useState('score');
+  const rows = d.portfolio.filter((r) =>
+    (r.name + ' ' + r.wallet).toLowerCase().includes(filter.trim().toLowerCase()),
+  );
+  if (order === 'net') rows.sort((a, b) => b.net - a.net);
+  if (order === 'volume') rows.sort((a, b) => b.closed - a.closed);
+  if (order === 'risk') rows.sort((a, b) => b.drawdownRate - a.drawdownRate);
+  if (order === 'legacy') rows.sort((a, b) => (b.legacy ?? -1) - (a.legacy ?? -1));
+  return (
+    <section className="lab-card">
+      <div className="lab-line">
+        <h3>{count(d.eligible, 'perfil', 'perfis')} com nota</h3>
+        <select
+          aria-label="Ordenar perfis"
+          value={order}
+          onChange={(e) => {
+            sort(e.target.value);
+            more(20);
+          }}
+        >
+          <option value="score">Nota atual</option>
+          <option value="legacy">Nota anterior</option>
+          <option value="net">Maior lucro</option>
+          <option value="volume">Mais encerradas</option>
+          <option value="risk">Maior queda</option>
+        </select>
+        <input
+          type="search"
+          aria-label="Buscar perfil na validação"
+          placeholder="Nome ou carteira"
+          value={filter}
+          onChange={(e) => {
+            search(e.target.value);
+            more(20);
+          }}
+        />
+      </div>
+      <small>
+        Classificação relativa do recorte, atualizada a cada leitura. Requer lucro positivo, 20
+        encerradas, vínculos de evento, preço e um dia completo. Preliminar até 100 encerradas e
+        sete dias completos. Entradas sem vínculo contam no maior evento para calcular o risco. A
+        nota não é uma probabilidade de ganho.
+      </small>
+      <small>
+        Versão 1 · ROI 20% · lucro 20% · dias positivos 15% · amostra 10% · queda 15% · custo de
+        cópia 10% · diversificação 10%. O critério anterior usa 40% de lucro, 35% de ROI e 25% de
+        volume.
+      </small>
+      {rows.slice(0, max).map((r) => (
+        <details key={r.wallet} className="tv-event">
+          <summary>
+            <span>
+              <b>{shortTipster(r.name)}</b>
+              <small>
+                {count(r.closed, 'encerrada')} · {count(r.open, 'aberta')} ·{' '}
+                {count(r.events, 'evento')}
+              </small>
+            </span>
+            <span>
+              <b>{r.score === null ? '—' : num(r.score)}</b>
+              <small>{label(r)}</small>
+            </span>
+            <span>
+              <Amount v={r.net} />
+              <small>ROI {percent(r.net, r.cost)}</small>
+            </span>
+          </summary>
+          <div className="lab-base">
+            <a href={linkTo(r.wallet, d.scope)}>Auditar carteira →</a>
+            <span>Nota anterior {r.legacy === null ? '—' : num(r.legacy)}</span>
+          </div>
+          {r.points.map((pt, i) => (
+            <div className="tv-points" key={i}>
+              <span>{points[i]}</span>
+              <meter
+                aria-label={points[i]}
+                value={pt}
+                min={0}
+                max={[20, 20, 15, 10, 15, 10, 10][i]}
+              />
+              <b>{num(pt)} pts</b>
+            </div>
+          ))}
+          <small>
+            {r.goodDays}/{r.days} dias completos positivos · queda {cash(r.drawdown)} (
+            {num(r.drawdownRate * 100)}%) · taxas das encerradas {cash(r.buyFees + r.sellFees)} ·
+            custo extra {r.drag === null ? '—' : num(r.drag) + '¢ por cota'} · {r.unlinked} sem
+            evento
+          </small>
+          <div className="lab-line">
+            <span>Sem a melhor aposta positiva</span>
+            <Amount v={r.withoutBest} />
+          </div>
+          <div className="lab-line">
+            <span>Sem o melhor evento positivo</span>
+            {r.unlinked ? <b>Vínculo parcial</b> : <Amount v={r.withoutEvent} />}
+          </div>
+          <small>
+            {cash(r.exposure)} em aberto · {r.priced}/{r.open} cotadas ·{' '}
+            {r.priced ? signed(r.marked) : '—'} estimado
+          </small>
+        </details>
+      ))}
+      {rows.length > max && (
+        <button type="button" onClick={() => more(max + 20)}>
+          Mostrar mais 20
+        </button>
+      )}
+      {!rows.length && <p>Nenhum perfil neste recorte.</p>}
+    </section>
+  );
+}
+function Strategies({ d, limits, apply }: { d: Data; limits: string; apply: (s: string) => void }) {
+  const [inputs, edit] = useState(limits ? limits.split(',') : validationLimits.map(() => '0'));
+  const v = inputs.map((i) => i.trim().replace(',', '.')).join(',');
+  const valid = validationLimitSchema.safeParse(v).success;
+  const group = d.group;
+  return (
+    <>
+      <section className="lab-card">
+        <h3>Limites da simulação</h3>
+        <small>
+          Valores em US$, exceto a quantidade de posições. Zero desativa o limite. A liga é inferida
+          pelo código do evento e entradas sem liga ficam fora quando esse limite está ativo.
+          Confira o resultado de “Com limites” contra “Todos”. Uma alteração aqui não afeta o
+          executor. A perda é líquida por dia e por semana iniciada na segunda-feira em Brasília.
+        </small>
+        <form
+          className="tv-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (valid) apply(v);
+          }}
+        >
+          {capsNames.map((l, i) => (
+            <label key={l}>
+              {l}
+              <input
+                inputMode="decimal"
+                value={inputs[i]}
+                onChange={(e) => edit(inputs.map((x, j) => (j === i ? e.target.value : x)))}
+              />
+            </label>
+          ))}
+          <button type="submit" disabled={!valid}>
+            Simular limites
+          </button>
+        </form>
+        {!valid && (
+          <small role="alert">
+            Use valores de zero a 9.999.999,99 com até duas casas decimais e quantidades inteiras.
+          </small>
+        )}
+        {valid && v !== (limits || validationLimits.map(() => 0).join(',')) && (
+          <small>Alterações ainda não aplicadas.</small>
+        )}
+      </section>
+      <section className="lab-card">
+        <h3>Uma banca compartilhada por estratégia</h3>
+        <small>
+          Reprodução das compras aceitas, na ordem de execução. Resultado sobre encerradas. O caixa
+          só recebe o retorno no encerramento. Faltas de dados e de liquidez não viram compras.
+        </small>
+        <div className="lab-scroll">
+          <table>
+            <thead>
+              <tr>
+                {[
+                  'Estratégia',
+                  'Ativos / grupo',
+                  'Entradas',
+                  'Abertas',
+                  'Líquido',
+                  'ROI',
+                  'Taxas',
+                  'Pior queda',
+                  'Caixa',
+                  'Pico em jogo',
+                  'Por regra',
+                  'Sem caixa',
+                  'Sem volume',
+                  'Sem dados',
+                ].map((h) => (
+                  <th key={h}>{h}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {d.scenarios.map((s) => (
+                <tr key={s.name}>
+                  <td>{names[s.name]}</td>
+                  <td>
+                    {s.membersActive} / {s.members ?? 'Todos'}
+                  </td>
+                  <td>{n(s.entries)}</td>
+                  <td>{n(s.entries - s.closed)}</td>
+                  <td>{s.closed ? <Amount v={s.net} /> : '—'}</td>
+                  <td>{percent(s.net, s.cost)}</td>
+                  <td>{cash(s.fees)}</td>
+                  <td>{cash(s.drawdown)}</td>
+                  <td>{cash(s.cash)}</td>
+                  <td>{cash(s.peak)}</td>
+                  <td>{s.blocked}</td>
+                  <td>{s.rejectedCash}</td>
+                  <td>{s.rejectedBook}</td>
+                  <td>{s.missing}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {d.scenarios
+          .filter((s) => s.causes.some(Boolean))
+          .map((s) => (
+            <small key={s.name}>
+              {names[s.name]} ·{' '}
+              {s.causes
+                .map((c, i) => (c ? capsNames[i] + ' ' + n(c) : ''))
+                .filter(Boolean)
+                .join(' · ')}
+            </small>
+          ))}
+        <small>
+          Sem início conhecido, a regra de 24 h separa a entrada em “Sem dados”. Uma por evento
+          exige vínculo. As estratégias usam apenas vínculos disponíveis na entrada. A categoria
+          pode diferir da classificação atualizada. A confirmação usa carteiras distintas e não
+          garante independência entre elas.
+        </small>
+      </section>
+      {group ? (
+        <section className="lab-card">
+          <h3>Top 20 fixo · versão {group.version}</h3>
+          <small>
+            Seleção formada de {stamp(group.start)} até {stamp(group.cut)} BRT. Sinais aceitos a
+            partir de {stamp(group.captured, true)} · {d.excluded} entradas de sinais anteriores
+            excluídas. Os números a seguir usam as bancas individuais.
+          </small>
+          <small>
+            {cash(group.rules.paperCapital)} iniciais · {cash(group.rules.stake)} por entrada +
+            taxas · odds {num(group.rules.minOdd)} a {num(group.rules.maxOdd)} · queda máxima{' '}
+            {num(group.rules.maxOddDrop)} · {group.roster} participantes · {group.gaps} lacunas até
+            o corte.
+          </small>
+          <div className="lab-scroll">
+            <table>
+              <thead>
+                <tr>
+                  {[
+                    'Tipster',
+                    'Nota nova · posição',
+                    'Anterior · posição',
+                    'Entradas',
+                    'Encerradas',
+                    'Líquido',
+                    'ROI',
+                  ].map((h) => (
+                    <th key={h}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {d.forward.map((r) => (
+                  <tr key={r.wallet}>
+                    <td>
+                      <a href={linkTo(r.wallet, d.scope)}>{shortTipster(r.name)}</a>
+                      <small>
+                        {group.origins.find((o) => o.wallet === r.wallet)?.groups.join(' · ')}
+                      </small>
+                    </td>
+                    <td>{r.rank || '—'}</td>
+                    <td>{r.old || '—'}</td>
+                    <td>{r.entries}</td>
+                    <td>{r.closed}</td>
+                    <td>{r.closed ? <Amount v={r.net} /> : '—'}</td>
+                    <td>{percent(r.net, r.cost)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {!d.forward.length && <small>Sem perfis elegíveis neste corte.</small>}
+        </section>
+      ) : (
+        <small>
+          Escolha uma lista fixa no período para comparar os grupos Top 10, 20 e 50. Filtre a
+          categoria para comparar especialistas.
+        </small>
+      )}
+    </>
+  );
+}
+function Health({ d, seen, gaps }: { d: Data; seen: string | null; gaps: number }) {
+  const age = seen ? Math.max(0, (d.now - Date.parse(seen)) / 1000) : null;
+  const types: Record<string, string> = {
+    entry: 'Entradas',
+    hourly: 'Resumo da hora',
+    daily: 'Diário',
+    sent: 'Enviado',
+    unconfirmed: 'Sem confirmação',
+    sending: 'Enviando',
+    pending: 'Pendente',
+    failed: 'Falhou',
+  };
+  return (
+    <section className="lab-card">
+      <h3>Coleta e envio · sessão de teste</h3>
+      <div className="lab-base">
+        <b>
+          {age === null
+            ? 'Aguardando primeiro ciclo'
+            : age > 90
+              ? 'Verificar coleta'
+              : 'Ciclo recente'}
+        </b>
+        <span>{seen ? stamp(Date.parse(seen), true) + ' BRT' : '—'}</span>
+      </div>
+      <div className="lab-line">
+        <span>Janelas incompletas desde o início</span>
+        <b>{gaps}</b>
+      </div>
+      <div className="lab-line">
+        <span>Sinais na fila agora</span>
+        <b>{d.queued}</b>
+      </div>
+      <div className="lab-line">
+        <span>Espera mais longa</span>
+        <b>{d.oldest ? gap((d.now - d.oldest) / 1000) : '—'}</b>
+      </div>
+      <div className="lab-line">
+        <span>95% das compras do recorte ocorreram em até</span>
+        <b>{d.delay95 === null ? '—' : num(d.delay95) + ' s'}</b>
+      </div>
+      <div className="lab-line">
+        <span>Última atividade da fonte</span>
+        <b>{d.feed ? stamp(d.feed, true) + ' BRT' : '—'}</b>
+      </div>
+      <div className="lab-line">
+        <span>Sinais observados · últimos 5 min</span>
+        <b>{n(d.recent)}</b>
+      </div>
+      <div className="lab-line">
+        <span>Atraso mediano das compras</span>
+        <b>{d.median === null ? '—' : num(d.median) + ' s'}</b>
+      </div>
+      <div className="lab-line">
+        <span>Abertas com preço de saída recente · recorte</span>
+        <b>
+          {d.totals.priced} / {d.totals.open}
+        </b>
+      </div>
+      <h3>Telegram · 24 horas</h3>
+      <small>
+        Somente lotes identificados nesta versão da simulação. Cada parte é uma mensagem. Um envio
+        sem confirmação pode ter sido recebido.
+      </small>
+      {d.health.map((h) => (
+        <div className="lab-line" key={h.kind + h.state}>
+          <span>
+            {types[h.kind] ?? h.kind} · {types[h.state] ?? h.state}
+            <small>Atualização mais recente · {stamp(h.latest)}</small>
+          </span>
+          <b>{h.count}</b>
+        </div>
+      ))}
+      {!d.health.length && <small>Nenhum lote identificado nesse intervalo.</small>}
+      {!!d.windows.length && (
+        <details>
+          <summary>Últimas partes da sessão</summary>
+          {d.windows.map((w) => (
+            <div className="lab-line" key={w.at + w.kind + w.part}>
+              <span>
+                {stamp(w.at)} · {types[w.kind] ?? w.kind} · parte {w.part}
+              </span>
+              <b>{types[w.state] ?? w.state}</b>
+            </div>
+          ))}
+        </details>
+      )}
+    </section>
+  );
+}
+export default function ValidationBoard({
+  owner,
+  active,
+  initial,
+}: {
+  owner: string;
+  active: boolean;
+  initial: string;
+}) {
+  const [category, choose] = useState(initial),
+    [freeze, select] = useState(() => {
+      const f = new URLSearchParams(location.hash.split('?')[1]).get('freeze') ?? '';
+      return /^\d{4}-\d{2}-\d{2}$/.test(f) ? f : '';
+    }),
+    [extend, setExtend] = useState(
+      () => new URLSearchParams(location.hash.split('?')[1]).get('extend') === '1',
+    ),
+    [limits, apply] = useState(''),
+    [tab, show] = useState(0);
+  const { data, error, isFetching, refetch } = useQuery({
+    ...trialRead(
+      owner,
+      {
+        validation: '1',
+        ...(category ? { category } : {}),
+        ...(freeze ? { freeze, ...(extend ? { extend: '1' as const } : {}) } : {}),
+        ...(limits ? { caps: limits } : {}),
+      },
+      active,
+    ),
+    refetchInterval: active ? 120000 : false,
+    staleTime: 60000,
+  });
+  const d = data?.validation,
+    t = d?.totals;
+  return (
+    <div className="lab-layout tv-board">
+      <div className="tr-header">
+        <div>
+          <h2>Validação de estratégias</h2>
+          <small>
+            Dinheiro virtual ·{' '}
+            {d
+              ? stamp(d.start) + ' a ' + stamp(d.cut) + ' BRT · posição em ' + stamp(d.now, true)
+              : 'Bancas de teste'}
+          </small>
+        </div>
+        <div className="tr-control">
+          <select
+            aria-label="Período de validação"
+            value={freeze}
+            onChange={(e) => select(e.target.value)}
+          >
+            <option value="">Últimos 7 dias</option>
+            {[...new Set([...(d?.dates ?? []), freeze])].filter(Boolean).map((s) => (
+              <option key={s} value={s}>
+                Lista de {s.split('-').reverse().join('/')}
+              </option>
+            ))}
+          </select>
+          {freeze && (
+            <select
+              aria-label="Acompanhamento"
+              value={extend ? '11' : '7'}
+              onChange={(e) => setExtend(e.target.value === '11')}
+            >
+              <option value="7">Primeiros 7 dias</option>
+              <option value="11">7 dias + 4 de confirmação</option>
+            </select>
+          )}
+          <select
+            aria-label="Categoria da validação"
+            value={category}
+            onChange={(e) => choose(e.target.value)}
+          >
+            <option value="">Todas as categorias</option>
+            {[...new Set([...(d?.categories ?? []), category])].filter(Boolean).map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </select>
+          <button type="button" disabled={isFetching} onClick={() => void refetch()}>
+            Atualizar
+          </button>
+        </div>
+      </div>
+      {error && (
+        <p role="alert">
+          Falha na leitura. {d ? 'Exibindo a última consulta.' : 'Tente atualizar.'}
+        </p>
+      )}
+      {!d && !error && (
+        <p role="status">{isFetching ? 'Conferindo as entradas…' : 'Nenhuma sessão disponível.'}</p>
+      )}
+      {d &&
+        t &&
+        (freeze && !d.group ? (
+          <p role="alert">Lista indisponível nesta sessão. Escolha outro período.</p>
+        ) : (
+          <>
+            <div className="lab-figures">
+              <div>
+                <small>Encerradas · após taxas</small>
+                <strong className={tone(t.net)}>{signed(t.net)}</strong>
+                <small>
+                  {count(t.closed, 'encerrada')} · ROI {percent(t.net, t.cost)}
+                </small>
+              </div>
+              <div>
+                <small>Exposição das abertas</small>
+                <strong>{cash(t.exposure)}</strong>
+                <small>
+                  {count(t.open, 'posição', 'posições')} · {n(t.open - t.priced)} sem cotação
+                </small>
+              </div>
+              <div>
+                <small>Taxas das encerradas</small>
+                <strong>{cash(t.buyFees + t.sellFees)}</strong>
+                <small>{d.lossByFees} perfis passaram a prejuízo</small>
+              </div>
+              <div>
+                <small>Eventos vinculados</small>
+                <strong>{n(d.eventCount)}</strong>
+                <small>{count(t.unlinked, 'entrada')} sem vínculo</small>
+              </div>
+            </div>
+            <small>
+              Os totais somam bancas individuais.{' '}
+              {d.group
+                ? 'Até ' +
+                  (extend ? '11' : '7') +
+                  ' dias de novas entradas após a seleção. Liquidações atualizadas até a consulta.'
+                : 'A seleção diária fica disponível após a primeira virada de dia do teste.'}
+            </small>
+            {!!(t.missing || t.mismatch || d.drift || data?.gaps) && (
+              <p className="tr-alert" role="status">
+                {d.drift ? 'Regras ou participantes mudaram desde o corte. ' : ''}
+                {data?.gaps || 0} lacunas de coleta · {t.missing} dados incompletos · {t.mismatch}{' '}
+                divergências. Interprete os totais como parciais.
+              </p>
+            )}
+            <div role="group" aria-label="Seções da validação" className="tr-tabs">
+              {labels.map((l, i) => (
+                <button type="button" key={l} aria-pressed={tab === i} onClick={() => show(i)}>
+                  {l}
+                </button>
+              ))}
+            </div>
+            {tab === 0 ? (
+              <Risk d={d} />
+            ) : tab === 1 ? (
+              <Costs d={d} />
+            ) : tab === 2 ? (
+              <Scores d={d} />
+            ) : tab === 3 ? (
+              <Strategies d={d} limits={limits} apply={apply} />
+            ) : (
+              <Health d={d} seen={data?.seen ?? null} gaps={data?.gaps ?? 0} />
+            )}
+          </>
+        ))}
+    </div>
+  );
+}

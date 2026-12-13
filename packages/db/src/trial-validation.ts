@@ -1,0 +1,269 @@
+import type { PoolClient } from 'pg';
+import {
+  trialGroupSchema,
+  validationRules,
+  type TrialGroup,
+  type TrialQuery,
+  type TrialValidation,
+} from '@stakeframe/shared';
+import { brDate, brDay, riskBook, eventKey, byScore, type Observation } from './trial-risk.js';
+import { strategies } from './trial-strategies.js';
+import type { Database } from './index.js';
+
+const day = 86400000;
+// Neither the cursor nor the frozen group stores credentials or Telegram identifiers.
+async function scan(
+  client: PoolClient,
+  user: string,
+  start: number,
+  until: number,
+  visit: (item: Observation, traded: Observation) => void,
+  training = false,
+) {
+  // Retrospective risk can use a unique match as of the cut. Replay can
+  // only use evidence available at the time of each original execution.
+  const links = await client.query<{ token: string; slug: string }>(
+    `
+   select token,min(slug) slug from (
+    select token,nullif(regexp_replace(lower(trim(data->>'slug')),'-more-markets$',''),'') slug
+    from integration.polymarket_trial_pick where user_id=$1 and stage in ('open','closed')
+    and opened_at>=to_timestamp($2::float8/1000) and opened_at<to_timestamp($3::float8/1000)
+   ) known group by token having min(slug)=max(slug) and count(slug)<count(*)`,
+    [user, start, until],
+  );
+  const matched = new Map(links.rows.map((r) => [r.token, r.slug]));
+  const prior = new Map<string, string>();
+  function linked(p: Observation, slug: string | undefined) {
+    if (!slug) return p;
+    const item: Observation = { ...p, slug, inferred: true };
+    if (/^btc-updown-5m-[0-9]{10}$/.test(slug)) {
+      item.round = Number(slug.slice(-10)) * 1000;
+      if (p.category === 'Bitcoin' || p.category === 'Outros mercados')
+        item.category = 'Bitcoin · 5 min';
+    }
+    return item;
+  }
+  await client.query(
+    `declare trial_validation no scroll cursor for
+ select jsonb_build_object('wallet',wallet,'token',token,'at',floor(extract(epoch from opened_at)*1000),
+ 'signal',data->'signal','name',data->'name','price',data->'price','odd',data->'odd','stake',data->'stake','entryFee',data->'entryFee',
+ 'category',coalesce(data->>'category','Sem categoria'),'market',data->>'market','side',data->>'side','slug',data->>'slug','start',data->>'start',
+ 'round',case when data->>'slug' ~ '^btc-updown-5m-[0-9]{10}$' then right(data->>'slug',10)::bigint*1000 end)
+ ||case when $4 then '{}'::jsonb else jsonb_build_object('exitQuote',data->'exitQuote','lab',case when data?'lab' then jsonb_build_object('capacity',data#>'{lab,capacity}','snapshot',data#>'{lab,snapshot}','seen',data#>'{lab,seen}') end) end
+ ||case when stage='closed' and (not $4 or settled_at<to_timestamp($3::float8/1000))
+ then jsonb_build_object('settled',floor(extract(epoch from settled_at)*1000),'pnl',data->'pnl','fees',data->'fees','received',data->'received')
+ when $4 then jsonb_build_object('fees',data->'entryFee')
+ else jsonb_build_object('fees',data->'fees','received',data->'received') end item
+ from integration.polymarket_trial_pick where user_id=$1 and stage in ('open','closed') and opened_at>=to_timestamp($2::float8/1000)
+ and opened_at<to_timestamp($3::float8/1000) order by opened_at,wallet,token`,
+    [user, start, until, training],
+  );
+  for (;;) {
+    const { rows } = await client.query<{ item: Observation }>(
+      'fetch forward 750 from trial_validation',
+    );
+    for (const { item: p } of rows) {
+      const slug = eventKey(p);
+      if (slug) {
+        if (!prior.has(p.token)) prior.set(p.token, slug);
+        else if (prior.get(p.token) !== slug) prior.set(p.token, '');
+        visit(p, p);
+      } else visit(linked(p, matched.get(p.token)), linked(p, prior.get(p.token)));
+    }
+    if (rows.length < 750) break;
+  }
+  await client.query('close trial_validation');
+}
+
+// A late first start is recorded as late. Never publish a retrospective group
+// as if it had existed at midnight. A reset removes the group with its run.
+export async function captureTrialGroup(db: Database, user: string) {
+  const client = await db.pool.connect();
+  try {
+    await client.query('begin isolation level repeatable read');
+    const session = (
+      await client.query<{
+        created_at: Date;
+        observed: Date;
+        settings: unknown;
+        missed_windows: number;
+        members: number;
+        roster: { wallet: string; groups?: string[] }[];
+        roster_id: string;
+      }>(
+        `
+ select t.created_at,now() observed,s->'settings' settings,missed_windows,jsonb_array_length(t.roster) members,t.roster,md5(t.roster::text) roster_id
+ from integration.polymarket_trial t join core.onboarding_state c using(user_id)
+ cross join lateral(select c.polymarket_paper_state->'state' s)v
+ where t.user_id=$1 and s->>'startedAt' is not null and s#>>'{real,requestedAt}' is null
+ and (s#>>'{settings,paperUniverse}')::int>0
+ and not exists(select 1 from integration.polymarket_trial_cohort h where h.user_id=t.user_id and h.cutoff=(now() at time zone 'America/Sao_Paulo')::date)`,
+        [user],
+      )
+    ).rows[0];
+    if (!session) {
+      await client.query('commit');
+      return;
+    }
+    const captured = session.observed.getTime(),
+      cut = brDay(captured) * day + 10800000;
+    const start = Math.max(session.created_at.getTime(), cut - 7 * day);
+    if (start >= cut) {
+      await client.query('commit');
+      return;
+    }
+    const rules = validationRules.parse(session.settings);
+    const global = riskBook(cut, false, rules.paperCapital),
+      byCategory = new Map<string, ReturnType<typeof riskBook>>();
+    await scan(
+      client,
+      user,
+      start,
+      cut,
+      (p) => {
+        global.push(p);
+        const book = byCategory.get(p.category) ?? riskBook(cut, false, rules.paperCapital);
+        book.push(p);
+        byCategory.set(p.category, book);
+      },
+      true,
+    );
+    const list = global.ranking();
+    const choose = (b: typeof list) =>
+      b
+        .filter((r) => r.score !== null)
+        .slice(0, 50)
+        .map((r) => r.wallet);
+    const snapshot: TrialGroup = {
+      version: 1,
+      start,
+      cut,
+      captured,
+      gaps: session.missed_windows,
+      rules,
+      roster: session.members,
+      rosterId: session.roster_id,
+      origins: session.roster.map((r) => ({ wallet: r.wallet, groups: r.groups ?? [] })),
+      selected: choose(list),
+      old: list
+        .filter((r) => r.legacy !== null)
+        .sort(byScore('legacy'))
+        .slice(0, 20)
+        .map((r) => r.wallet),
+      specialists: [...byCategory].map(([category, b]) => ({
+        category,
+        wallets: choose(b.ranking()).slice(0, 20),
+      })),
+    };
+    await client.query(
+      `insert into integration.polymarket_trial_cohort(user_id,cutoff,snapshot) values($1,$2,$3) on conflict do nothing`,
+      [user, brDate(cut), JSON.stringify(snapshot)],
+    );
+    await client.query('commit');
+    return snapshot;
+  } catch (e) {
+    await client.query('rollback');
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+export async function readValidation(
+  client: PoolClient,
+  user: string,
+  query: TrialQuery,
+  session: {
+    created_at: Date;
+    snapshot: Date;
+    capital: number;
+    roster_id: string;
+    feed: number;
+    roster: { wallet: string; userName?: string }[];
+    settings: unknown;
+  },
+): Promise<TrialValidation> {
+  const now = session.snapshot.getTime();
+  const dates = (
+    await client.query<{ date: string }>(
+      'select cutoff::text date from integration.polymarket_trial_cohort where user_id=$1 order by cutoff desc limit 60',
+      [user],
+    )
+  ).rows.map((r) => r.date);
+  const raw = query.freeze
+    ? (
+        await client.query(
+          'select snapshot from integration.polymarket_trial_cohort where user_id=$1 and cutoff=$2',
+          [user, query.freeze],
+        )
+      ).rows[0]?.snapshot
+    : undefined;
+  const group = raw ? trialGroupSchema.parse(raw) : undefined;
+  const start = group?.captured ?? Math.max(session.created_at.getTime(), now - 7 * day);
+  const until = group ? Math.min(now, start + (query.extend ? 11 : 7) * day) : now;
+  const scope = query.category ?? '';
+  const caps = query.caps?.split(',').map(Number) ?? [];
+  const roster = new Map(session.roster.map((r) => [r.wallet, r.userName || r.wallet]));
+  const book = riskBook(now, true, group?.rules.paperCapital ?? session.capital);
+  const sim = strategies(group?.rules.paperCapital ?? session.capital, caps, group, scope, roster);
+  const categories = new Set<string>(group?.specialists.map((c) => c.category));
+  await scan(client, user, start, until, (p, traded) => {
+    categories.add(p.category);
+    categories.add(traded.category);
+    if ((!scope || p.category === scope) && (!group || p.signal >= group.captured)) book.push(p);
+    if (!scope || traded.category === scope) sim.push(traded);
+  });
+  const queue = (
+    await client.query<{ queued: number; oldest: Date | null }>(
+      `select count(*)::int queued,min(to_timestamp((data->>'signal')::float8/1000)) oldest
+ from integration.polymarket_trial_pick where user_id=$1 and stage='queue'`,
+      [user],
+    )
+  ).rows[0]!;
+  const health = (
+    await client.query<TrialValidation['health'][number]>(
+      `select delivery_state state,event_kind kind,count(*)::int count,
+ (extract(epoch from max(coalesce(updated_at,claimed_at)))*1000)::float8 latest from integration.polymarket_paper_telegram_delivery
+ where user_id=$1 and trial_created=$2 and coalesce(updated_at,claimed_at)>=now()-interval '24 hours' and event_kind in ('entry','hourly','daily')
+ group by delivery_state,event_kind order by latest desc`,
+      [user, session.created_at.getTime()],
+    )
+  ).rows;
+  const windows = (
+    await client.query<TrialValidation['windows'][number]>(
+      `select delivery_state state,event_kind kind,trial_part part,trial_window::float8 at from integration.polymarket_paper_telegram_delivery where user_id=$1 and trial_created=$2 and trial_window is not null and trial_part is not null order by trial_window desc,event_kind,trial_part limit 10`,
+      [user, session.created_at.getTime()],
+    )
+  ).rows;
+  const recent = (
+    await client.query<{ n: number }>(
+      `select count(*)::int n from integration.polymarket_trial_signal where user_id=$1 and signal_at>= $2`,
+      [user, now - 300000],
+    )
+  ).rows[0]!.n;
+  const current = validationRules.safeParse(session.settings);
+  const drift =
+    !!group &&
+    (!current.success ||
+      JSON.stringify(current.data) !== JSON.stringify(group.rules) ||
+      group.roster !== roster.size ||
+      group.rosterId !== session.roster_id);
+  return {
+    start,
+    now,
+    cut: until,
+    scope,
+    categories: [...categories].sort(),
+    dates,
+    ...(group ? { group } : {}),
+    drift,
+    queued: queue.queued,
+    oldest: queue.oldest?.getTime() ?? null,
+    health,
+    windows,
+    recent,
+    feed: session.feed ? session.feed * 1000 : null,
+    ...book.finish(),
+    ...sim.finish(),
+  };
+}

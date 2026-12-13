@@ -1,3 +1,5 @@
+import { captureTrialGroup } from '../../packages/db/src/trial-validation.js';
+import { trialReportSchema } from '../../packages/shared/src/index.js';
 import { sendTrialReports } from '../../apps/worker/src/trial-reports.js';
 import { trialTick } from '../../apps/worker/src/polymarket-trial.js';
 import { clutchTick } from '../../apps/worker/src/clutch-trial.js';
@@ -418,6 +420,88 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     }
   });
 
+  it('freezes only pre-cut results and never mixes cohorts or Telegram history across users', async () => {
+    const account = await organizationFor('cohort'),
+      uid = account.userId;
+    const roster = [{ wallet: wallet(9), userName: 'C', groups: ['global'] }];
+    const settings = {
+      paperUniverse: 1,
+      paperCapital: 1000,
+      stake: 5,
+      minOdd: 1.15,
+      maxOdd: 3.5,
+      maxOddDrop: 0.15,
+      autoSell999: 1,
+      minExitPrice: 0,
+      maxOpen: 0,
+      maxExposure: 0,
+    };
+    const midnight = Math.floor((Date.now() - 10800000) / 86400000) * 86400000 + 10800000;
+    await service.paperState(account, {
+      revision: 0,
+      state: {
+        settings,
+        startedAt: midnight - 86400000,
+        entries: [],
+        real: { entries: [], requestedAt: null },
+      },
+    });
+    await database.pool.query(
+      'insert into integration.polymarket_trial(user_id,roster,created_at) values($1,$2,to_timestamp($3::float8/1000))',
+      [uid, JSON.stringify(roster), midnight - 86400000],
+    );
+    await database.pool.query(
+      `insert into integration.polymarket_trial_pick (user_id,wallet,token,data,stage,opened_at,settled_at)
+ select $1,$2,i::text,jsonb_build_object('category','Dota','market','A vs B','name','C','side','A','signal',$3::bigint-60000,'price',0.5,'stake',5,'entryFee',0.1,'fees',0.1,'odd',2,'received',10,'pnl',4.9,'slug','event-'||i),
+ 'closed',to_timestamp(($3::bigint-60000)/1000),to_timestamp(($3::bigint-50000)/1000) from generate_series(1,20)i`,
+      [uid, roster[0]!.wallet, midnight],
+    );
+    const group = await captureTrialGroup(database, uid);
+    expect(group?.selected).toEqual([roster[0]!.wallet]);
+    expect(group?.rules).not.toHaveProperty('telegramChatId');
+    expect(await captureTrialGroup(database, uid)).toBeUndefined();
+    const report = trialReportSchema.parse(await service.trialReport(account, { validation: '1' }));
+    expect(report.validation?.totals).toMatchObject({ closed: 20, open: 0, mismatch: 0 });
+    expect(report.validation?.dates).toHaveLength(1);
+    const date = report.validation!.dates[0]!;
+    const compare = () => service.trialReport(account, { validation: '1', freeze: date });
+    expect((await compare()).validation?.forward[0]?.entries).toBe(0);
+    await database.pool.query(
+      `insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage,opened_at)
+ select $1,$2,i::text,jsonb_build_object('name','C','signal',case when i=22 then $3::bigint else $3::bigint-150000 end,'market','New','side','A','category','Dota','stake',5,'entryFee',0.1,'fees',0.1,'odd',2,'price',0.5,'slug','another-event'),
+ 'open',clock_timestamp() from generate_series(21,22)i`,
+      [uid, roster[0]!.wallet, group!.captured],
+    );
+    const updated = trialReportSchema.parse(await compare()).validation!;
+    expect(updated.group).toEqual(group);
+    expect(updated.excluded).toBe(1);
+    expect(updated.totals.open).toBe(1);
+    expect(updated.forward[0]).toMatchObject({ entries: 1, closed: 0 });
+    // Later evidence helps the audit without changing the earlier decision.
+    await database.pool.query(
+      `insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage,opened_at)
+    select user_id,$2,token,data-'slug',stage,opened_at-interval '2 milliseconds'
+    from integration.polymarket_trial_pick where user_id=$1 and token='1'`,
+      [uid, wallet(7)],
+    );
+    const linked = (await service.trialReport(account, { validation: '1' })).validation!;
+    expect(linked.totals.inferred).toBe(1);
+    expect(linked.scenarios.find((r) => r.name === 'event')?.missing).toBe(1);
+    await database.pool.query(
+      `insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage,opened_at)
+    select user_id,$2,token,data||'{"slug":"conflict"}'::jsonb,stage,opened_at
+    from integration.polymarket_trial_pick where user_id=$1 and wallet=$3 and token='1'`,
+      [uid, wallet(8), wallet(9)],
+    );
+    const ambiguous = (await service.trialReport(account, { validation: '1' })).validation!;
+    expect(ambiguous.totals.inferred).toBe(0);
+    expect(ambiguous.totals.unlinked).toBe(1);
+    expect((await compare()).validation?.group).toEqual(group);
+    expect(
+      (await service.trialReport(otherContext, { validation: '1', freeze: date })).validation,
+    ).toBeUndefined();
+  });
+
   it('isolates trial balances and produces idempotent digests without real orders', async () => {
     const account = await organizationFor('mass');
     const uid = account.userId;
@@ -588,6 +672,8 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       expect(queued.rows.map((r) => r.event_kind)).toEqual(['daily', 'entry', 'hourly']);
       expect(queued.rows[0]?.message_text).toContain('10,20');
       expect(queued.rows[0]?.message_text).toContain('Calendário do dia');
+      const health = (await service.trialReport(account, { validation: '1' })).validation!.health;
+      expect(health.map((h) => h.kind).sort()).toEqual(['daily', 'entry', 'hourly']);
       expect(queued.rows[0]?.message_text).toContain('Regras no envio');
       expect(queued.rows[0]?.message_text).toContain('?lab=day&day=2026-12-12');
       expect(
@@ -721,28 +807,55 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       expect(coverage.rows[0]).toEqual({ missed: 166, recent: 1 });
       // Optional scale test uses only the ephemeral PostgreSQL test database.
       if (process.env.TRIAL_LOAD === '1') {
-        const n = 21135;
+        const n = 28647;
         await database.pool.query(
           "update integration.polymarket_trial set created_at=now()-interval '1 hour' where user_id=$1",
           [uid],
         );
         await database.pool.query(
-          `insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage,opened_at)
-          select $1,w,t,jsonb_build_object('wallet',w,'name',w,'token',t,'category','Escala','side','Y','market','Example','signal',ms-5000,'at',ms,'price',0.5,'odd',2,'stake',5,'fees',0.1,'entryFee',0.1,'lab',jsonb_build_object('seen',ms-3000,'minOdd',1.2,'maxOdd',4,'drop',0.15,'attempts',1,'quotes','[]'::jsonb,'credits','[]'::jsonb)),
-          'open',to_timestamp(ms/1000.0)
-          from (select (i%1671)::text as w,(500000+i%6500)::text as t,$2::bigint-i as ms
+          `insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage,opened_at,settled_at)
+          select $1,w,t,jsonb_build_object('slug','game-'||(i%1625),'wallet',w,'name',w,'token',t,'category','Escala','side','Y','market','Example','signal',ms-5000,'at',ms,'price',0.5,'odd',2,'stake',5,'fees',0.1,'entryFee',0.1,'lab',jsonb_build_object('seen',ms-3000,'minOdd',1.2,'maxOdd',4,'drop',0.15,'attempts',1,'quotes','[]'::jsonb,'credits','[]'::jsonb)) || case when i<=24491 then jsonb_build_object('pnl',case when i%2=0 then 4.9 else -5.1 end,'received',case when i%2=0 then 10 else 0 end,'settled',ms+10000) else '{}'::jsonb end,
+          case when i<=24491 then 'closed' else 'open' end,to_timestamp(ms/1000.0),case when i<=24491 then to_timestamp((ms+10000)/1000.0) end
+          from (select i,(i%2412)::text as w,(500000+i%6500)::text as t,$2::bigint-12000-i as ms
             from generate_series(1,$3::int)i) q`,
           [uid, Date.now(), n],
         );
         const startAt = Date.now();
         const load = await service.trialReport(account, { lab: 'day', category: 'Escala' });
         expect(load.experiment?.total).toBe(n);
-        expect(load.experiment?.wallets).toBe(1671);
+        expect(load.experiment?.wallets).toBe(2412);
         expect(load.experiment?.tokens).toBe(6500);
         const normal = Date.now();
         const report = await service.trialReport(account, { category: 'Escala' });
-        expect(report.results).toHaveLength(1671);
-        console.info('TRIAL_LOAD_MS', normal - startAt, Date.now() - normal);
+        expect(report.results).toHaveLength(2412);
+        const rssBefore = process.memoryUsage().rss;
+        const beforeValidation = Date.now();
+        const validation = await service.trialReport(account, {
+          validation: '1',
+          category: 'Escala',
+        });
+        expect(validation.validation?.totals.entries).toBe(n);
+        expect(validation.validation?.portfolio).toHaveLength(2412);
+        expect(validation.validation?.totals).toMatchObject({
+          closed: 24491,
+          open: 4156,
+          mismatch: 0,
+        });
+        expect(validation.validation?.totals.net).toBeCloseTo(-2454.1);
+        expect(validation.validation?.totals.buyFees).toBeCloseTo(2449.1);
+        console.info(
+          'VALIDATION_START_END_RSS_MiB',
+          beforeValidation,
+          Date.now(),
+          Math.round(rssBefore / 1048576),
+          Math.round(process.memoryUsage().rss / 1048576),
+        );
+        console.info(
+          'TRIAL_LOAD_MS',
+          normal - startAt,
+          beforeValidation - normal,
+          Date.now() - beforeValidation,
+        );
       }
     } finally {
       fetchMock.mockRestore();

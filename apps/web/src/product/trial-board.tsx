@@ -22,6 +22,7 @@ import {
 import './trial.css';
 import { ClutchTrial } from './clutch-trial.js';
 
+const ValidationBoard = lazy(() => import('./trial-validation.js'));
 const TrialLaboratory = lazy(() =>
   import('./trial-lab.js').then(({ TrialLaboratory }) => ({ default: TrialLaboratory })),
 );
@@ -41,6 +42,10 @@ function current() {
 }
 type Tab =
   'ranking' | 'all' | 'queue' | 'closed' | 'open' | 'signals' | 'skipped' | 'entered' | 'repeat';
+function linkedView() {
+  const lab = new URLSearchParams(location.hash.split('?')[1]).get('lab');
+  return lab === 'validation' ? 'validation' : lab ? 'lab' : 'regular';
+}
 export function TrialBoard({
   owner,
   settings,
@@ -52,9 +57,7 @@ export function TrialBoard({
   active: boolean;
   section?: string;
 }) {
-  const [lab, showLab] = useState<'regular' | 'clutch' | 'lab'>(() =>
-    new URLSearchParams(location.hash.split('?')[1]).has('lab') ? 'lab' : 'regular',
-  );
+  const [lab, showLab] = useState<'regular' | 'clutch' | 'lab' | 'validation'>(() => linkedView());
   const [scope, setScope] = useState(current);
   const { wallet, category } = scope;
   const [impact, compare] = useState('');
@@ -84,6 +87,13 @@ export function TrialBoard({
       </button>
       <button type="button" aria-pressed={lab === 'clutch'} onClick={() => showLab('clutch')}>
         Estratégias CLUTCH
+      </button>
+      <button
+        type="button"
+        aria-pressed={lab === 'validation'}
+        onClick={() => showLab('validation')}
+      >
+        Validação
       </button>
       <button type="button" aria-pressed={lab === 'lab'} onClick={() => showLab('lab')}>
         Laboratório
@@ -121,7 +131,7 @@ export function TrialBoard({
     function changed() {
       const next = current();
       if (next.wallet) showLab('regular');
-      else if (new URLSearchParams(location.hash.split('?')[1]).has('lab')) showLab('lab');
+      else if (linkedView() !== 'regular') showLab(linkedView());
       if (next.wallet !== wallet) {
         setTab(next.wallet ? 'all' : 'ranking');
         window.scrollTo({ top: 0 });
@@ -165,6 +175,20 @@ export function TrialBoard({
     const url = linkTo(wallet, value);
     location.hash = h + (url.includes('?') ? '?' + url.split('?')[1] : '');
   }
+  if (lab === 'validation' && canCompare)
+    return (
+      <div className="tr-view">
+        {toggle}
+        <Suspense fallback={<p role="status">Carregando validação…</p>}>
+          <ValidationBoard
+            key={owner + location.hash}
+            owner={owner}
+            active={active}
+            initial={category}
+          />
+        </Suspense>
+      </div>
+    );
   if (lab === 'lab' && canCompare)
     return (
       <div className="tr-view">

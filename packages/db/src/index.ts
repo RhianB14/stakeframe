@@ -205,6 +205,7 @@ export { layoutDigest } from './automatic-policy.js';
 export { attachmentExpiredSql, claimExpiredAttachmentsForBackup } from './attachment-policy.js';
 export { assertRecoveryReviewed } from './recovery-guard.js';
 export { createAutomaticImportService } from './automatic-import.js';
+export { captureTrialGroup } from './trial-validation.js';
 export { readRuntime, readSecret, readDatabaseConfig } from './runtime-config.js';
 export { createPolymarketStore, type PolymarketStore } from './polymarket.js';
 // STK-F2-15: a LEITURA do ranking oficial. Somente leitura sobre as tabelas da
