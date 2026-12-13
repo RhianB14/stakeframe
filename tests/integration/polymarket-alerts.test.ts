@@ -466,6 +466,8 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
           data: roster.map((p) => ({
             proxy_wallet: p.wallet,
             token_id: asset,
+            id: 'trade-' + asset,
+            size: 10,
             timestamp: Math.floor(start / 1000) + 1,
             title: 'BTC',
             event_slug: 'btc-updown-5m-123',
@@ -693,6 +695,30 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
         stage: 'closed',
       });
       expect(enriched.latest.filter((p) => p.token === '123')).toHaveLength(2);
+      // A full page after a long outage cannot recover an older sale. Include
+      // more pending audits than one rotation and a recent unaffected buy.
+      const stale = Date.now() - 1000000;
+      await database.pool.query(
+        `update integration.polymarket_trial set feed_at=$2 where user_id=$1`,
+        [uid, Math.floor(stale / 1000)],
+      );
+      await database.pool.query(
+        `insert into integration.polymarket_trial_pick (user_id,wallet,token,data,stage,opened_at)
+         select user_id,wallet,i::text,
+           data||jsonb_build_object('token',i::text,'signal',$3::bigint,'at',$3::bigint+1000),
+           'open',to_timestamp(($3::bigint+1000)/1000.0)
+         from integration.polymarket_trial_pick cross join generate_series(2000,2165)i
+         where user_id=$1 and wallet=$2 and token='782' and not (data->'lab'?'incomplete')`,
+        [uid, wallet, stale],
+      );
+      await trialTick(database, config, signal);
+      const coverage = await database.pool.query(
+        `select count(*)filter(where token::int between 2000 and 2165 and data#>>'{lab,incomplete}'='true')::int missed,
+         count(*)filter(where token='782' and not (data->'lab'?'incomplete'))::int recent
+         from integration.polymarket_trial_pick where user_id=$1 and wallet=$2`,
+        [uid, wallet],
+      );
+      expect(coverage.rows[0]).toEqual({ missed: 166, recent: 1 });
       // Optional scale test uses only the ephemeral PostgreSQL test database.
       if (process.env.TRIAL_LOAD === '1') {
         const n = 21135;

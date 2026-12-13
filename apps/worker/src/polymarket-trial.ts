@@ -438,6 +438,11 @@ export async function trialTick(
   const from = Math.max(Math.ceil(started / 1000), seen - 6, epoch(now) - 900);
   if (from > epoch(now)) return;
   const feed = await collect(roster, from, now, signal);
+  // Pagination only covers the requested window. A stale cursor can leave a
+  // hole before that window even if the provider returned every page.
+  const truncated = seen > 0 && seen < epoch(now) - 900;
+  const gap = !feed.complete || truncated;
+  const missingBefore = feed.complete ? (epoch(now) - 900) * 1000 : now + 1000;
   const picks = new Map<string, PickRow>(),
     sales = new Map<string, number>();
   const observations = new Map<
@@ -641,7 +646,11 @@ export async function trialTick(
       if (p.lab) p.lab.round = round;
     }
     if (!p.lab) continue;
-    observeLots(p, lots.get(id(p)) ?? [], feed.complete);
+    observeLots(
+      p,
+      lots.get(id(p)) ?? [],
+      feed.complete && (!truncated || p.signal >= missingBefore),
+    );
     if (!p.at) {
       p.lab.attempts++;
       if (book) p.lab.firstBook ??= bookTimes.get(p.token) ?? at;
@@ -757,7 +766,16 @@ export async function trialTick(
          (previous.stage,previous.detail) is distinct from (excluded.stage,excluded.detail)`,
         [uid, JSON.stringify([...observations.values()])],
       );
-    const gap = !feed.complete || (seen > 0 && seen < epoch(now) - 900);
+    // Invalidate pending comparisons outside this tick's rotation too. Keep
+    // this atomic with advancing feed_at so retries cannot hide a gap.
+    if (gap)
+      await client.query(
+        `update integration.polymarket_trial_pick
+         set data=jsonb_set(data,'{lab,incomplete}','true'::jsonb)
+         where user_id=$1 and data?'lab' and (data->>'signal')::bigint < $2
+           and not (data->'lab' ?| array['officialAt','followNet','incomplete'])`,
+        [uid, missingBefore],
+      );
     await client.query(
       'update integration.polymarket_trial set heartbeat=now(),feed_at=greatest(feed_at,$2),missed_windows=missed_windows+$3 where user_id=$1',
       [uid, feed.head, gap ? 1 : 0],
