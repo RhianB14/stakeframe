@@ -12,6 +12,7 @@ import {
   alertWindowLabel,
   canonicalDecimalToken,
   computeCompositeScore,
+  scoreRefusal,
   defaultAlertConfig,
   decideAlert,
   isQuietHour,
@@ -840,27 +841,40 @@ export function createPolymarketAlertsService(database: Database, reportDatabase
         [window.category, window.timePeriod, window.orderBy],
       )
     ).rows[0];
-    const traders = (
-      await database.pool.query<{ pnl: string; vol: string }>(
-        `select pnl::text as pnl, vol::text as vol
-           from integration.polymarket_trader
-          where category=$1 and time_period=$2 and order_by=$3
-          order by rank::bigint asc`,
-        [window.category, window.timePeriod, window.orderBy],
-      )
-    ).rows;
-    const run: CompositeScoreRun = computeCompositeScore({
-      window,
-      seriesStatus: (series?.status ?? 'unknown') as CompositeScoreRun['seriesStatus'],
-      traders,
-      now,
-      digest: sha256Hex(
-        traders
-          .map((row) => `${row.pnl}|${row.vol}`)
-          .sort()
-          .join('\n'),
-      ),
-    });
+    const status = (series?.status ?? 'unknown') as CompositeScoreRun['seriesStatus'];
+    const scope = `from integration.polymarket_trader
+      where category=$1 and time_period=$2 and order_by=$3`;
+    const args = [window.category, window.timePeriod, window.orderBy];
+    let run: CompositeScoreRun;
+    if (status !== 'complete') {
+      // A refused score still needs the exact historical count, not the current
+      // leaderboard size. There is no digest or P&L calculation for this case.
+      const count = await database.pool.query<{ n: number }>(
+        `select count(*)::int n ${scope}`,
+        args,
+      );
+      run = scoreRefusal(status, count.rows[0]!.n, window);
+    } else {
+      // Only the digest needs a stable order, and it sorts by value, not rank.
+      const traders = (
+        await database.pool.query<{ pnl: string; vol: string }>(
+          `select pnl::text as pnl, vol::text as vol ${scope}`,
+          args,
+        )
+      ).rows;
+      run = computeCompositeScore({
+        window,
+        seriesStatus: status,
+        traders,
+        now,
+        digest: sha256Hex(
+          traders
+            .map((row) => `${row.pnl}|${row.vol}`)
+            .sort()
+            .join('\n'),
+        ),
+      });
+    }
     // A versão é o MÁXIMO gravado na janela mais um, calculado no próprio
     // INSERT: dois jobs concorrentes que leiam o mesmo máximo tentam a mesma
     // versão, e o índice único recusa o segundo.

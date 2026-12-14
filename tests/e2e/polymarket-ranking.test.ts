@@ -187,8 +187,29 @@ test('recomendações pesquisa, filtra, compara e pede confirmação para ativar
   const lookups: unknown[] = [];
   const updates: unknown[] = [];
   let failed = true;
+  const batches: string[] = [];
   await page.route('**/api/v1/polymarket/recommendations?*', (route) => {
     const params = new URL(route.request().url()).searchParams;
+    if (params.get('q') === 'paginado') {
+      const pageNumber = Number(params.get('page'));
+      const limit = Number(params.get('limit'));
+      batches.push(pageNumber + ':' + limit);
+      const start = (pageNumber - 1) * limit;
+      const items = Array.from({ length: Math.min(limit, 92 - start) }, (_, i) => ({
+        ...first,
+        name: 'Paginado ' + (start + i + 1),
+        wallet: '0x' + (start + i + 1).toString(16).padStart(40, '0'),
+      }));
+      return route.fulfill({
+        json: {
+          items,
+          total: 92,
+          page: pageNumber,
+          coverage: { ...coverage, candidates: 92, complete: 92 },
+          options,
+        },
+      });
+    }
     if (params.get('category') === 'SPORTS' && failed)
       return route.fulfill({ status: 503, json: {} });
     const items =
@@ -308,4 +329,26 @@ test('recomendações pesquisa, filtra, compara e pede confirmação para ativar
   await section.getByRole('button', { name: 'Solicitar análise da carteira' }).click();
   await expect(section.getByRole('status')).toContainText('Análise solicitada');
   expect(lookups).toEqual([{ wallet: newWallet }]);
+
+  await section.getByRole('searchbox', { name: 'Nome ou carteira do tipster' }).fill('paginado');
+  await section.getByRole('button', { name: 'Buscar', exact: true }).click();
+  const nav = section.getByRole('navigation', { name: 'Paginação de tipsters' });
+  const nextPage = nav.getByRole('button', { name: 'Próxima' });
+  const checkFirst = async (n: number) => {
+    await expect(section.getByLabel('Comparar Paginado ' + n, { exact: true })).toBeVisible();
+  };
+  await checkFirst(1);
+  await expect(section.getByLabel('Comparar Paginado 31', { exact: true })).toHaveCount(0);
+  for (const n of [31, 61, 91]) {
+    await nextPage.click();
+    await checkFirst(n);
+  }
+  await expect(nextPage).toBeDisabled();
+  expect(batches).toEqual(['1:90', '2:90']);
+  await nav.getByLabel('Por página').selectOption('50');
+  await checkFirst(1);
+  await nextPage.click();
+  await checkFirst(51);
+  await expect(nextPage).toBeDisabled();
+  expect(batches).toEqual(['1:90', '2:90', '1:100']);
 });

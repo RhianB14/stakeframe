@@ -398,7 +398,16 @@ export default function PolymarketRecommendationsPage() {
   const [feedback, setFeedback] = useState('');
   const { category, days, sport, league, market } = settings;
   const filters = { category, days, sport, league, market };
-  const params = searchParams({ ...settings, q, page }).toString();
+  // Adjacent pages share one sorted response and its coverage, up to the API's
+  // existing 100-item limit. Every filter remains part of the query key.
+  const pagesPerRequest = Math.max(1, Math.floor(100 / settings.limit));
+  const offset = ((page - 1) % pagesPerRequest) * settings.limit;
+  const params = searchParams({
+    ...settings,
+    q,
+    page: Math.ceil(page / pagesPerRequest),
+    limit: settings.limit * pagesPerRequest,
+  }).toString();
   const query = useQuery({
     queryKey: ['polymarket', 'recommendations', params],
     queryFn: ({ signal }) => request(url + '?' + params, recommendationListSchema, { signal }),
@@ -485,7 +494,7 @@ export default function PolymarketRecommendationsPage() {
   }
 
   const data = query.data;
-  const rows = data?.items ?? [];
+  const rows = data?.items.slice(offset, offset + settings.limit) ?? [];
   const visibleRows = levelFilter
     ? rows.filter((row) => recommendationLevel(row) === levelFilter)
     : rows;

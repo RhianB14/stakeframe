@@ -5,6 +5,7 @@ import {
   createFreebetService,
   createPolymarketAlertsService,
   createPolymarketRecommendationStore,
+  createPolymarketStore,
   createTenantContext,
   requireDatabaseUrl,
   type Database,
@@ -104,6 +105,7 @@ describe('catálogo de recomendações no Postgres', () => {
     expect(compared.map((row) => row.wallet)).toEqual([pendingWallet, wallet]);
     expect(compared[0]?.metrics).toBeNull();
     expect(compared[1]?.metrics?.positions).toBe(21);
+    expect(compared[1]?.metrics?.curve?.length).toBeGreaterThan(0);
     const unrelated = await store.list(
       { ...filters, sport: 'other', view: 'following', minPositions: 0 },
       [
@@ -246,5 +248,73 @@ describe('catálogo de recomendações no Postgres', () => {
     } finally {
       await app.close();
     }
+  });
+
+  it('mantém prioridade, limites e ordem ao ler o ranking em vários lotes', async () => {
+    const series = await createPolymarketStore(database).upsertSeries({
+      window: { category: 'OVERALL', timePeriod: 'WEEK', orderBy: 'PNL' },
+      windowFrom: new Date('2026-12-01T00:00:00Z'),
+      windowTo: new Date('2026-12-08T00:00:00Z'),
+      backfillFrom: '2026-04-01',
+    });
+    await database.pool.query(
+      `insert into integration.polymarket_trader
+       (source_key,proxy_wallet,user_name,rank,pnl,vol,category,time_period,order_by)
+       select 'seed-'||i, '0x'||lpad(to_hex(case when i=501 then 1 else i end),40,'0'),
+              'Seed '||i, i::text, 1, 1, 'OVERALL','WEEK','PNL'
+       from generate_series(1,1001) i`,
+    );
+    await database.pool.query(
+      `update integration.polymarket_series
+       set ranking_source_keys=array(select 'seed-'||i from generate_series(1,1001) i order by i)
+       where id=$1`,
+      [series],
+    );
+    await store.seed();
+    await store.seed();
+    const seeded = await database.pool.query(
+      `select user_name,source_priority from integration.polymarket_recommendation_profile
+       where user_name like 'Seed %' order by source_priority`,
+    );
+    expect(seeded.rows).toHaveLength(999);
+    expect(seeded.rows[0]).toEqual({ user_name: 'Seed 1', source_priority: 10001 });
+    expect(seeded.rows.at(-1)).toEqual({ user_name: 'Seed 1000', source_priority: 11000 });
+    const filters = recommendationListQuerySchema.parse({
+      view: 'all',
+      category: 'OVERALL',
+      minPositions: 0,
+      q: 'Seed',
+    });
+    const batch = await store.list({ ...filters, limit: 90 }, [], now);
+    const second = await store.list({ ...filters, page: 2, limit: 30 }, [], now);
+    expect(batch.total).toBe(999);
+    expect(batch.items).toHaveLength(90);
+    expect(second.items).toEqual(batch.items.slice(30, 60));
+
+    const userId = 'seed-owner';
+    await database.pool.query('insert into auth."user"(id,name,email) values($1,$2,$3)', [
+      userId,
+      'Titular',
+      'seed-owner@example.test',
+    ]);
+    const context = await createTenantContext(database).ensureOrganizationMembership(userId);
+    const proxyWallet = '0x' + '1'.padStart(40, '0');
+    await createPolymarketAlertsService(database).addFavorite(context, userId, {
+      proxyWallet,
+      userName: 'Preferido',
+    });
+    const favoritePriority = async () =>
+      (
+        await database.pool.query(
+          'select source_priority from integration.polymarket_recommendation_profile where wallet=$1',
+          [proxyWallet],
+        )
+      ).rows[0]?.source_priority;
+    const stopped = new AbortController();
+    stopped.abort(new Error('coleta interrompida'));
+    await expect(store.seed(stopped.signal)).rejects.toThrow('coleta interrompida');
+    expect(await favoritePriority()).toBe(10001);
+    await store.seed();
+    expect(await favoritePriority()).toBe(0);
   });
 });

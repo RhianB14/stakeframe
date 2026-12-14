@@ -45,7 +45,7 @@ function scopedProfiles(filters: RecommendationFilters, compare = false) {
     filters.category === 'OVERALL' && !filters.sport && !filters.league && !filters.market;
   return `
   with scoped as materialized (
-    select wallet,complete,sample,last_activity,metrics
+    select wallet,complete,sample,last_activity,${compare ? 'metrics' : "metrics-'curve' metrics"}
     from integration.polymarket_recommendation_metric
     where days=$1 and category=$2 and sport=$3 and league=$4 and market=$5 ${restrictWallets}
   ), ${
@@ -120,20 +120,45 @@ function itemOf({ updated_at, covered_from, ...row }: ProfileRow): Recommendatio
 }
 
 export function createPolymarketRecommendationStore(database: Database) {
-  async function seed() {
-    await database.pool.query(`
-      with windows as materialized (
-        select unnest(ranking_source_keys) source_key,
-          case time_period when 'WEEK' then 1 when 'MONTH' then 2 else 3 end priority
-        from integration.polymarket_series
-        where category in ('OVERALL','SPORTS','ESPORTS') and time_period in ('WEEK','MONTH','ALL')
-      ), candidates as (
-        select t.proxy_wallet wallet, t.user_name, (w.priority*10000+t.rank::int) priority
+  async function seed(signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const client = await database.pool.connect();
+    try {
+      await client.query('BEGIN');
+      // Read one stable leaderboard snapshot in small batches. A cold lookup
+      // of every source key in one command can exceed the collection deadline.
+      await client.query(`
+        declare recommendation_sources no scroll cursor for
+        with windows as materialized (
+          select unnest(ranking_source_keys) source_key,
+            case time_period when 'WEEK' then 1 when 'MONTH' then 2 else 3 end priority
+          from integration.polymarket_series
+          where category in ('OVERALL','SPORTS','ESPORTS') and time_period in ('WEEK','MONTH','ALL')
+        )
+        select t.proxy_wallet wallet, t.user_name, w.priority, t.rank::int rank
         from windows w cross join lateral (
           select proxy_wallet, user_name, rank from integration.polymarket_trader
           where source_key=w.source_key limit 1
-        ) t
-        where t.rank::int <= case w.priority when 3 then 300 else 1000 end
+        ) t`);
+      type Source = { wallet: string; user_name: string; priority: number; rank: number };
+      const sources: Source[] = [];
+      for (;;) {
+        signal?.throwIfAborted();
+        const { rows } = await client.query<Source>(
+          'fetch forward 500 from recommendation_sources',
+        );
+        for (const row of rows) {
+          if (row.rank <= (row.priority === 3 ? 300 : 1000)) sources.push(row);
+        }
+        if (rows.length < 500) break;
+      }
+      await client.query('close recommendation_sources');
+      signal?.throwIfAborted();
+      // Merge once, preserving the priority of favorites across all batches.
+      await client.query(
+        `with candidates as (
+        select wallet,user_name,priority*10000+rank as priority
+        from jsonb_to_recordset($1::jsonb) as r(wallet text,user_name text,priority int,rank int)
         union all
         select proxy_wallet, user_name, 0 from integration.polymarket_favorite
       ), newest as (
@@ -146,8 +171,16 @@ export function createPolymarketRecommendationStore(database: Database) {
         user_name=coalesce(nullif(excluded.user_name,''), polymarket_recommendation_profile.user_name),
         source_priority=excluded.source_priority
       where polymarket_recommendation_profile.source_priority<>excluded.source_priority
-         or (excluded.user_name<>'' and polymarket_recommendation_profile.user_name<>excluded.user_name)
-    `);
+         or (excluded.user_name<>'' and polymarket_recommendation_profile.user_name<>excluded.user_name)`,
+        [JSON.stringify(sources)],
+      );
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async function requestWallet(wallet: string, name = '') {
@@ -298,10 +331,10 @@ export function createPolymarketRecommendationStore(database: Database) {
             and ($2='OVERALL' and $3='' and $4='' and $5='' or metrics is not null
                 or $8<>'' or $9='following')
         ), page as (
-          select wallet,name,coverage,updated_at,covered_from,following,copying,metrics-'curve' metrics,
+          select wallet,name,coverage,updated_at,covered_from,following,copying,metrics,
                  row_number() over (order by ${orderings[filters.sort]}, wallet) position
           from filtered
-          order by position limit $12 offset $13
+          order by ${orderings[filters.sort]}, wallet limit $12 offset $13
         )
         select
           (select count(*)::int from filtered) as total,

@@ -1760,8 +1760,10 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
         eligible: boolean;
         reason: string;
         series_status: string;
+        traders: number;
+        digest: string;
       }>(
-        `select score::text as score,eligible,reason,"series_status"
+        `select score::text as score,eligible,reason,"series_status",traders,digest
            from integration.polymarket_score_run where version=$1`,
         [run.version],
       )
@@ -1772,6 +1774,13 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     expect(row.eligible).toBe(false);
     expect(row.reason).toContain('truncada ou incompleta');
     expect(row.series_status).toBe('truncated');
+    expect(row.digest).toBe('0'.repeat(64));
+    const observed = await database.pool.query<{ n: number }>(
+      `select count(*)::int n from integration.polymarket_trader
+       where category='OVERALL' and time_period='MONTH' and order_by='PNL'`,
+    );
+    expect(row.traders).toBe(observed.rows[0]!.n);
+    expect(row.traders).toBeGreaterThan(0);
     // Devolve a série para `complete` para não afetar os testes seguintes.
     await store.closeSeries({
       seriesId,
