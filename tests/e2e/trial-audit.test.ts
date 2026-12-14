@@ -321,6 +321,34 @@ async function trialFixture(page: Page) {
   return { btc, requests, view: page.locator('.tr-view') };
 }
 
+test('keeps the last report marked as stale and recovers on refresh', async ({ page }) => {
+  const { view } = await trialFixture(page);
+  let unavailable = true;
+  await page.route('**/api/v1/polymarket/paper-trial*', (route) =>
+    unavailable
+      ? route.fulfill({ status: 500, json: { code: 'INTERNAL_ERROR' } })
+      : route.fallback(),
+  );
+  await page.goto('/#pm-bot-results');
+  await expect(view.getByText(/Não foi possível carregar o relatório/)).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(view.getByRole('button', { name: 'Validação', exact: true })).toBeVisible();
+  unavailable = false;
+  await view.getByRole('button', { name: 'Tentar novamente' }).click();
+  await expect(view.getByRole('heading', { name: 'Teste por tipster' })).toBeVisible();
+  unavailable = true;
+  const refresh = view.getByRole('button', { name: 'Atualizar relatório' });
+  await refresh.click();
+  await expect(view.getByText('Dados desatualizados', { exact: true })).toBeVisible({
+    timeout: 15000,
+  });
+  await expect(view.getByText(/Atualização indisponível. Exibindo dados do ciclo/)).toBeVisible();
+  unavailable = false;
+  await refresh.click();
+  await expect(view.getByText('Dados desatualizados', { exact: true })).toHaveCount(0);
+});
+
 test('audits risk, cost, ranking, virtual caps and delivery health without changing the bot', async ({
   page,
 }) => {

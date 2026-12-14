@@ -238,13 +238,18 @@ export function TrialBoard({
     );
   if (!data)
     return (
-      <div className="tr-view tr-blank" role="status">
-        {error ? 'Não foi possível ler o teste.' : 'Consultando a simulação…'}
-        {error && (
-          <button type="button" onClick={() => void refetch()}>
-            Tentar novamente
-          </button>
-        )}
+      <div className="tr-view">
+        {toggle}
+        <div className="tr-blank" role="status">
+          {error
+            ? 'Não foi possível carregar o relatório do teste. A coleta pode continuar em segundo plano.'
+            : 'Consultando a simulação…'}
+          {error && (
+            <button type="button" disabled={isFetching} onClick={() => void refetch()}>
+              Tentar novamente
+            </button>
+          )}
+        </div>
       </div>
     );
   const member = wallet ? data.members?.find((m) => m.wallet === wallet) : undefined;
@@ -409,7 +414,13 @@ export function TrialBoard({
             <div className="tr-title">
               <h2 title={member?.name}>{caption}</h2>
               <span role="status" className={'tr-status ' + (active && fresh ? 'up' : '')}>
-                {!active ? 'Pausado' : fresh ? 'Monitorando' : 'Aguardando coleta'}
+                {!active
+                  ? 'Pausado'
+                  : error
+                    ? 'Dados desatualizados'
+                    : fresh
+                      ? 'Monitorando'
+                      : 'Aguardando coleta'}
               </span>
             </div>
             {member ? (
@@ -473,7 +484,11 @@ export function TrialBoard({
       {(error || data.gaps > 0 || (active && !fresh)) && (
         <div role="alert" className="tr-alert">
           {error
-            ? 'Atualização indisponível. Exibindo a última consulta. '
+            ? data.seen
+              ? 'Atualização indisponível. Exibindo dados do ciclo de ' +
+                stamp(Date.parse(data.seen), true) +
+                ' BRT. '
+              : 'Atualização indisponível. Exibindo a última consulta. '
             : active && !fresh
               ? 'Sem confirmação recente da coleta. '
               : ''}

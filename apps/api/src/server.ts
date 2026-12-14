@@ -40,7 +40,9 @@ async function main() {
   const config = readConfig(process.env);
   const telemetry = initTelemetry(config.telemetry, config.release);
   const database = createDatabase(config.databaseUrl);
-  const recommendationDatabase = createDatabase(config.databaseUrl, { statementTimeoutMs: 15_000 });
+  // Keep scans of the trial ledger and recommendation history off the pool
+  // used by authentication, updates and executor heartbeats.
+  const analyticsDatabase = createDatabase(config.databaseUrl, { statementTimeoutMs: 15_000 });
   const email = readEmailRuntimeConfig(config.runtime, process.env);
   const ownerAuth = config.auth.enabled
     ? createOwnerAuth(config.auth, database, {
@@ -124,7 +126,7 @@ async function main() {
     // aqui: ela existe para pagar por uma chamada, e esta rota não paga por
     // nenhuma. O limiar de amostra é o mesmo do dashboard analítico.
     polymarketRanking: createPolymarketRankingStore(database),
-    polymarketRecommendations: createPolymarketRecommendationStore(recommendationDatabase),
+    polymarketRecommendations: createPolymarketRecommendationStore(analyticsDatabase),
     // STK-F2-17 — a simulação MERAMENTE INDICATIVA. Ela APURA sobre as
     // tabelas que a F2-14 gravou (nenhuma chamada externa nova, portanto
     // nenhuma consulta à porta de entitlement da F2-13) e grava o registro da
@@ -139,7 +141,7 @@ async function main() {
     // NÃO é registrado na API: ele vive no worker, é silencioso e nenhuma rota
     // o invoca. Se a API o montasse, existiria um caminho de leitura que o
     // card proíbe.
-    polymarketAlerts: createPolymarketAlertsService(database),
+    polymarketAlerts: createPolymarketAlertsService(database, analyticsDatabase),
     polymarketTrades: createPolymarketTradeStore(database),
     dashboardMinSample: config.dashboard.minSample,
     database,
@@ -148,7 +150,7 @@ async function main() {
     ...(ownerAuth ? { ownerAuth } : {}),
   });
   app.addHook('onClose', database.close);
-  app.addHook('onClose', recommendationDatabase.close);
+  app.addHook('onClose', analyticsDatabase.close);
   app.addHook('onClose', async () => {
     await telemetry.shutdown();
   });
