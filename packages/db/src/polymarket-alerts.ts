@@ -106,8 +106,9 @@ function favoriteOf(row: FavoriteRow): PolymarketFavorite {
   };
 }
 
-export function createPolymarketAlertsService(database: Database) {
+export function createPolymarketAlertsService(database: Database, reportDatabase = database) {
   const tenant = createTenantContext(database);
+  const reportTenant = createTenantContext(reportDatabase);
   const read = <T>(context: OrganizationContext, action: (client: PoolClient) => Promise<T>) =>
     tenant.withOrganizationTransaction(context, action, { isolation: 'repeatable read' });
   const write = <T>(context: OrganizationContext, action: (client: PoolClient) => Promise<T>) =>
@@ -376,8 +377,10 @@ export function createPolymarketAlertsService(database: Database) {
   }
 
   function trialReport(context: OrganizationContext, query: TrialQuery = {}) {
-    return read(context, (client) =>
-      readTrialReport(client, context.userId, context.organizationId, query),
+    return reportTenant.withOrganizationTransaction(
+      context,
+      (client) => readTrialReport(client, context.userId, context.organizationId, query),
+      { isolation: 'repeatable read' },
     );
   }
   async function listFavorites(

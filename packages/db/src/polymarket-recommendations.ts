@@ -36,11 +36,26 @@ const orderings: Record<RecommendationListQuery['sort'], string> = {
   activity: 'last_activity desc nulls last',
 };
 
-function scopedProfiles(filters: RecommendationFilters) {
+// Read each requested slice through the scope index once. Joining profiles
+// directly to the full metric history can cause a random lookup per wallet.
+function scopedProfiles(filters: RecommendationFilters, compare = false) {
+  // The comparison endpoint requests a small, explicit set rather than a ranking.
+  const restrictWallets = compare ? 'and wallet = any($8::text[])' : '';
   const overall =
     filters.category === 'OVERALL' && !filters.sport && !filters.league && !filters.market;
   return `
-  with favorites as (
+  with scoped as materialized (
+    select wallet,complete,sample,last_activity,metrics
+    from integration.polymarket_recommendation_metric
+    where days=$1 and category=$2 and sport=$3 and league=$4 and market=$5 ${restrictWallets}
+  ), ${
+    overall
+      ? ''
+      : `baseline as materialized (
+    select wallet,complete from integration.polymarket_recommendation_metric
+    where days=$1 and category='OVERALL' and sport='' and league='' and market='' ${restrictWallets}
+  ),`
+  } favorites as (
     select * from jsonb_to_recordset($6::jsonb)
       as f(wallet text, name text, paused boolean)
   ), profiles as (
@@ -54,15 +69,8 @@ function scopedProfiles(filters: RecommendationFilters) {
       coalesce(not f.paused,false) copying, m.sample, m.last_activity, m.metrics
     from integration.polymarket_recommendation_profile p
     full join favorites f on p.wallet=f.wallet
-    left join integration.polymarket_recommendation_metric m
-      on m.wallet=p.wallet and m.days=$1 and m.category=$2 and m.sport=$3 and m.league=$4 and m.market=$5
-    ${
-      overall
-        ? ''
-        : `left join integration.polymarket_recommendation_metric b
-      on b.wallet=p.wallet and b.days=$1 and b.category='OVERALL'
-      and b.sport='' and b.league='' and b.market=''`
-    }
+    left join scoped m on m.wallet=p.wallet
+    ${overall ? '' : 'left join baseline b on b.wallet=p.wallet'}
   )
 `;
 }
@@ -359,7 +367,7 @@ export function createPolymarketRecommendationStore(database: Database) {
     now: number,
   ) {
     const result = await database.pool.query<ProfileRow>(
-      scopedProfiles(filters) +
+      scopedProfiles(filters, true) +
         `
        select wallet,name,coverage,updated_at,covered_from,following,copying,metrics
          from profiles where wallet=any($8::text[]) order by array_position($8::text[],wallet)`,

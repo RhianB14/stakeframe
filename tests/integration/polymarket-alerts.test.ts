@@ -215,6 +215,25 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
   // -------------------------------------------------------------------------
   // 1) O limite de dez é do BANCO
   // -------------------------------------------------------------------------
+  it('isolates report reads from the operational connection pool', async () => {
+    const url = new URL(sourceUrl);
+    url.pathname = `/${name}`;
+    const reports = createDatabase(url.toString(), { statementTimeoutMs: 15_000 });
+    const acquired = vi.fn();
+    reports.pool.on('acquire', acquired);
+    try {
+      const isolated = createPolymarketAlertsService(database, reports);
+      await isolated.listFavorites(context, context.userId);
+      expect(acquired).not.toHaveBeenCalled();
+      expect((await isolated.trialReport(context)).total).toBe(0);
+      expect(acquired).toHaveBeenCalledTimes(1);
+      await isolated.listFavorites(otherContext, otherContext.userId);
+      expect(acquired).toHaveBeenCalledTimes(1);
+    } finally {
+      await reports.close();
+    }
+  });
+
   it('persists Telegram API acceptance and a position link after a real-mode entry notification', async () => {
     const owner = await organizationFor('receipt-worker');
     const now = Date.now();
@@ -824,6 +843,29 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       expect(next.days).toMatchObject([{ day: '2026-12-13', entries: 51, fallback: 0 }]);
       expect(next.results[0]).toMatchObject({ open: 51, closed: 0, net: 0 });
       expect(next.results[0]?.cash).toBeCloseTo(734.8);
+      const football = { wallet, category: 'Futebol' };
+      expect((await service.trialReport(account, { ...football, stage: 'open' })).matched).toBe(51);
+      expect((await service.trialReport(account, { ...football, stage: 'closed' })).matched).toBe(
+        0,
+      );
+      expect(
+        (await service.trialReport(account, { ...football, search: 'no-match-xyz' })).matched,
+      ).toBe(0);
+      expect(
+        (await service.trialReport(account, { ...football, calendar: '1', day: '2026-12-14' }))
+          .matched,
+      ).toBe(0);
+      expect((await service.trialReport(account, { ...football, day: '2026-12-13' })).matched).toBe(
+        51,
+      );
+      const fullCalendar = await service.trialReport(account, { calendar: '1' });
+      expect(fullCalendar.days?.reduce((n, d) => n + d.entries, 0)).toBe(fullCalendar.matched);
+      expect(fullCalendar.days?.reduce((n, d) => n + d.closed, 0)).toBe(
+        fullCalendar.curve?.reduce((n, p) => n + p.closed, 0),
+      );
+      expect(fullCalendar.days?.reduce((n, d) => n + d.net, 0)).toBeCloseTo(
+        fullCalendar.results.reduce((n, p) => n + p.net, 0),
+      );
       const filtered = await service.trialReport(account, scope);
       expect(filtered.results[0]?.cash).toBeCloseTo(734.8);
       expect(filtered.results[0]?.net).toBeCloseTo(-5.1);
