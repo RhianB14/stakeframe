@@ -36,6 +36,7 @@ import {
   polymarketPaperResolutionsSchema,
   telegramReceiptPageSchema,
   telegramReceiptRetrySchema,
+  telegramReceiptReviewSchema,
   polymarketPaperStateSchema,
   trialReportSchema,
   trialQuerySchema,
@@ -516,6 +517,20 @@ export function registerPolymarketAlertsRoutes(
     },
   );
   const receiptKey = z.object({ key: z.string().regex(/^[a-f0-9]{64}$/) });
+  app.post(
+    '/api/v1/polymarket/telegram-receipts/:key/review',
+    {
+      onRequest: authorize,
+      schema: {
+        ...common,
+        operationId: 'reviewPolymarketTelegramReceipt',
+        params: receiptKey,
+        response: { 200: telegramReceiptReviewSchema, ...errors },
+      },
+    },
+    async (request) =>
+      service!.reviewTelegramReceipt(contexts.get(request)!, receiptKey.parse(request.params).key),
+  );
   app.post(
     '/api/v1/polymarket/telegram-receipts/:key/retry',
     {

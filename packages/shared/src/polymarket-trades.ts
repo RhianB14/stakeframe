@@ -256,6 +256,28 @@ export function botPositionHref(orderId: string) {
   return '#bets?position=' + encodeURIComponent(orderId);
 }
 
+const trialAuditSchema = z.object({
+  id: z.string(),
+  parts: z.number().int().positive(),
+  from: z.number(),
+  entries: z.number(),
+  stake: z.number(),
+  fees: z.number(),
+  closed: z.number(),
+  net: z.number(),
+  cost: z.number(),
+  open: z.number(),
+  eventNet: z.number().nullable(),
+  eventCount: z.number().nullable(),
+  differences: z.array(z.string()),
+});
+export type TrialAudit = z.infer<typeof trialAuditSchema>;
+const trialPartSchema = z.object({
+  part: z.number().int(),
+  at: z.number(),
+  reviewed: z.number().nullable(),
+  audit: trialAuditSchema.nullable(),
+});
 export const telegramReceiptSchema = z.object({
   key: z.string(),
   kind: z.enum(['entry', 'close', 'sale', 'hourly', 'daily', 'test']).nullable(),
@@ -269,7 +291,9 @@ export const telegramReceiptSchema = z.object({
   issue: z.string().nullable(),
   destination: z.string().nullable(),
   canRetry: z.boolean(),
+  trial: trialPartSchema.nullish(),
 });
+export const telegramReceiptReviewSchema = z.object({ reviewed: z.boolean() });
 export const telegramReceiptRetrySchema = z.object({ queued: z.boolean() });
 export const telegramReceiptPageSchema = z.object({
   items: z.array(telegramReceiptSchema),
@@ -392,6 +416,24 @@ const trialHealthSchema = z.object({
   }),
   delivery: trialValidationSchema.shape.health,
   windows: trialValidationSchema.shape.windows,
+  batches: z
+    .array(
+      z.object({
+        at: z.number(),
+        kind: z.enum(['entry', 'hourly', 'daily']),
+        audit: trialAuditSchema.nullable(),
+        incomplete: z.boolean(),
+        items: z.array(
+          z.object({
+            part: z.number(),
+            state: telegramReceiptSchema.shape.state,
+            reviewed: z.number().nullable(),
+            key: z.string(),
+          }),
+        ),
+      }),
+    )
+    .optional(),
 });
 export const trialReportSchema = z.object({
   health: trialHealthSchema.optional(),

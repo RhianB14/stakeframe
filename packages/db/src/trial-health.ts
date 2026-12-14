@@ -1,5 +1,6 @@
 import type { TrialReport } from '@stakeframe/shared';
 import type { PoolClient } from 'pg';
+import { trialBatches } from './trial-deliveries.js';
 
 type Health = NonNullable<TrialReport['health']>;
 const fields = `(extract(epoch from sampled_at)*1000)::float8 "at",outcome,elapsed_ms ms,pages,
@@ -99,6 +100,7 @@ export async function readTrialHealth(
     recent,
     delivery,
     windows,
+    batches: await trialBatches(client, user, start, now - 86400000),
     infrastructure: {
       cpu: latest?.cpu ?? null,
       ram: latest?.ram ?? null,

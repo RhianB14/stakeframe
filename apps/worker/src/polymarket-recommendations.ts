@@ -3,6 +3,7 @@ import {
   createPolymarketMarketTags,
   createPolymarketRecommendationStore,
   readPolymarketProfile,
+  PolymarketReadDeferred,
   type Database,
 } from '@stakeframe/db';
 import {
@@ -13,6 +14,8 @@ import {
   type RecommendationPosition,
 } from '@stakeframe/shared';
 import { IntegrationError, readJson } from './http.js';
+
+import { recommendationReads } from './recommendation-reads.js';
 
 const maxHistoryPages = 24;
 const profilesPerCycle = 2;
@@ -36,18 +39,14 @@ export function startPolymarketRecommendations(database: Database) {
         throw error;
       }),
   });
-  const read: typeof fetch = (input, options) =>
-    fetch(input, {
-      ...options,
-      signal: AbortSignal.any([signal, ...(options?.signal ? [options.signal] : [])]),
-    });
+  const budget = recommendationReads(signal);
+  const { read } = budget;
 
   async function collect(claim: Awaited<ReturnType<typeof store.claim>>[number]) {
     const now = Date.now();
     const start = recommendationStart(now, 60);
-    const openPage = readPolymarketProfile(claim.wallet, 'OPEN', undefined, read).catch(
-      () => undefined,
-    );
+    // Never replace a cached profile with zero open positions on a rate limit.
+    const current = await readPolymarketProfile(claim.wallet, 'OPEN', undefined, read);
     const rows: PolymarketProfile['positions'] = [];
     const visited = new Set<string>();
     let cursor: string | null = null;
@@ -77,9 +76,8 @@ export function startPolymarketRecommendations(database: Database) {
       if (!cursor) break;
     }
 
-    const current = await openPage;
-    name ||= current?.name ?? '';
-    const open = [...(current?.positions ?? []), ...(current?.resolvedPositions ?? [])];
+    name ||= current.name;
+    const open = [...current.positions, ...(current.resolvedPositions ?? [])];
     const observed = [...rows, ...open];
     const classified = await store.classifyMarkets([
       ...new Set(observed.map(({ tokenId }) => tokenId)),
@@ -141,13 +139,30 @@ export function startPolymarketRecommendations(database: Database) {
           }
           if (signal.aborted) break;
         }
+        if (budget.remaining()) {
+          await delay(Math.min(budget.remaining(), 60000), undefined, { signal }).catch(
+            () => undefined,
+          );
+          continue;
+        }
         const claims = await store.claim(profilesPerCycle);
         await Promise.allSettled(
           claims.map(async (claim) => {
             try {
               await collect(claim);
-            } catch {
+              budget.success();
+            } catch (error) {
               if (signal.aborted) return;
+              if (error instanceof PolymarketReadDeferred) {
+                await store
+                  .defer(claim, error.until)
+                  .catch(() => console.warn('POLYMARKET_RECOMMENDATION_RETRY_NOT_SCHEDULED'));
+                console.warn(
+                  'POLYMARKET_RECOMMENDATION_RATE_LIMITED',
+                  Math.ceil(budget.remaining() / 1000),
+                );
+                return;
+              }
               await store
                 .fail(claim)
                 .catch(() => console.warn('POLYMARKET_RECOMMENDATION_RETRY_NOT_SCHEDULED'));

@@ -217,6 +217,83 @@ function telegramMessages(
   return messages;
 }
 
+export async function drainPaperTelegram(
+  database: Database,
+  recipientUserId: string,
+  client: Pick<ReturnType<typeof createTelegramClient>, 'sendMessage'>,
+  signal: AbortSignal,
+) {
+  await database.pool.query(
+    `update integration.polymarket_paper_telegram_delivery
+            set delivery_state='unconfirmed',message_text=null,updated_at=now(),issue_code='confirmation-timeout'
+            where user_id=$1 and delivery_state='sending' and next_attempt_at<now()`,
+    [recipientUserId],
+  );
+  const due = await database.pool.query<{
+    event_key: string;
+    chat_id: string;
+    message_text: string;
+  }>(
+    `select event_key,chat_id,message_text
+            from integration.polymarket_paper_telegram_delivery d
+            where user_id=$1 and delivery_state='pending' and next_attempt_at<=now()
+              and split_part(message_text, chr(10), 1) not like '% · Modo teste'
+              and not exists(select 1 from integration.polymarket_paper_telegram_delivery wait
+                 where wait.user_id=d.user_id and wait.chat_id=d.chat_id and wait.issue_code='rate-limit'
+                   and wait.next_attempt_at>now() and wait.delivery_state in ('pending','failed'))
+              and (trial_created is null or exists(select 1 from integration.polymarket_trial t
+                where t.user_id=$1 and floor(extract(epoch from t.created_at)*1000)::bigint=d.trial_created))
+            order by claimed_at,trial_window,event_kind,trial_part,event_key limit 30`,
+    [recipientUserId],
+  );
+  const paused = new Set<string>();
+  for (const row of due.rows) {
+    if (paused.has(row.chat_id)) continue;
+    if (signal.aborted) break;
+    const key = [recipientUserId, row.event_key];
+    const claim = await database.pool.query<{ attempts: number }>(
+      `update integration.polymarket_paper_telegram_delivery
+              set delivery_state='sending',attempts=attempts+1,updated_at=now(),issue_code=null,next_attempt_at=now()+interval '5 minutes'
+              where user_id=$1 and event_key=$2 and delivery_state='pending' and next_attempt_at<=now()
+                and (trial_created is null or exists(select 1 from integration.polymarket_trial t
+                where t.user_id=$1 and floor(extract(epoch from t.created_at)*1000)::bigint=trial_created))
+              returning attempts`,
+      key,
+    );
+    if (claim.rowCount !== 1) continue;
+    let delivery = 'sent';
+    let retry = 0;
+    let messageId: number | null = null;
+    let issue: string | null = null;
+    try {
+      const accepted = await client.sendMessage(Number(row.chat_id), row.message_text, {
+        stop: signal,
+      });
+      messageId = accepted.messageId;
+    } catch (error) {
+      const info = error instanceof TelegramOperationError ? error.info : {};
+      retry = info.retryAfterSeconds ?? 0;
+      if (retry) paused.add(row.chat_id);
+      issue = retry ? 'rate-limit' : info.permanent ? 'destination-rejected' : 'response-unknown';
+      delivery =
+        retry && claim.rows[0]!.attempts < 3
+          ? 'pending'
+          : info.permanent || retry
+            ? 'failed'
+            : 'unconfirmed';
+      console.warn('POLYMARKET_PAPER_TELEGRAM_' + delivery.toUpperCase());
+    }
+    await database.pool.query(
+      `update integration.polymarket_paper_telegram_delivery
+              set delivery_state=$3,next_attempt_at=now()+($4::integer*interval '1 second'),
+                  updated_at=now(), telegram_message_id=$5,issue_code=$6,
+                  message_text=case when $3 in ('pending','failed') then message_text else null end
+              where user_id=$1 and event_key=$2 and delivery_state='sending'`,
+      [...key, delivery, Math.ceil(retry), messageId, issue],
+    );
+  }
+}
+
 export function startPaperTelegram(database: Database, config: PolymarketTelegramConfig) {
   const controller = new AbortController();
   const client = createTelegramClient(config);
@@ -271,69 +348,7 @@ export function startPaperTelegram(database: Database, config: PolymarketTelegra
             );
           }
         }
-        await database.pool.query(
-          `update integration.polymarket_paper_telegram_delivery
-            set delivery_state='unconfirmed',message_text=null,updated_at=now(),issue_code='confirmation-timeout'
-            where user_id=$1 and delivery_state='sending' and next_attempt_at<now()`,
-          [config.recipientUserId],
-        );
-        const due = await database.pool.query<{
-          event_key: string;
-          chat_id: string;
-          message_text: string;
-          attempts: number;
-        }>(
-          `select event_key,chat_id,message_text,attempts
-            from integration.polymarket_paper_telegram_delivery
-            where user_id=$1 and delivery_state='pending' and next_attempt_at<=now()
-              and split_part(message_text, chr(10), 1) not like '% · Modo teste'
-            order by claimed_at limit 30`,
-          [config.recipientUserId],
-        );
-        for (const row of due.rows) {
-          if (controller.signal.aborted) break;
-          const key = [config.recipientUserId, row.event_key];
-          const claim = await database.pool.query(
-            `update integration.polymarket_paper_telegram_delivery
-              set delivery_state='sending',attempts=attempts+1,updated_at=now(),issue_code=null,next_attempt_at=now()+interval '5 minutes'
-              where user_id=$1 and event_key=$2 and delivery_state='pending' and next_attempt_at<=now()`,
-            key,
-          );
-          if (claim.rowCount !== 1) continue;
-          let delivery = 'sent';
-          let retry = 0;
-          let messageId: number | null = null;
-          let issue: string | null = null;
-          try {
-            const accepted = await client.sendMessage(Number(row.chat_id), row.message_text, {
-              stop: controller.signal,
-            });
-            messageId = accepted.messageId;
-          } catch (error) {
-            const info = error instanceof TelegramOperationError ? error.info : {};
-            retry = info.retryAfterSeconds ?? 0;
-            issue = retry
-              ? 'rate-limit'
-              : info.permanent
-                ? 'destination-rejected'
-                : 'response-unknown';
-            delivery =
-              retry && row.attempts < 2
-                ? 'pending'
-                : info.permanent || retry
-                  ? 'failed'
-                  : 'unconfirmed';
-            console.warn('POLYMARKET_PAPER_TELEGRAM_' + delivery.toUpperCase());
-          }
-          await database.pool.query(
-            `update integration.polymarket_paper_telegram_delivery
-              set delivery_state=$3,next_attempt_at=now()+($4::integer*interval '1 second'),
-                  updated_at=now(), telegram_message_id=$5,issue_code=$6,
-                  message_text=case when $3 in ('pending','failed') then message_text else null end
-              where user_id=$1 and event_key=$2 and delivery_state='sending'`,
-            [...key, delivery, Math.ceil(retry), messageId, issue],
-          );
-        }
+        await drainPaperTelegram(database, config.recipientUserId, client, controller.signal);
       } catch {
         console.warn('POLYMARKET_PAPER_TELEGRAM_TICK_FAILED');
       }

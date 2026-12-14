@@ -237,8 +237,8 @@ export async function readValidation(
   const health = (
     await client.query<TrialValidation['health'][number]>(
       `select delivery_state state,event_kind kind,count(*)::int count,
- (extract(epoch from max(coalesce(updated_at,claimed_at)))*1000)::float8 latest from integration.polymarket_paper_telegram_delivery
- where user_id=$1 and trial_created=$2 and coalesce(updated_at,claimed_at)>=now()-interval '24 hours' and event_kind in ('entry','hourly','daily')
+ max(trial_window)::float8 latest from integration.polymarket_paper_telegram_delivery
+ where user_id=$1 and trial_created=$2 and trial_window>=(extract(epoch from now()-interval '24 hours')*1000)::bigint and event_kind in ('entry','hourly','daily')
  group by delivery_state,event_kind order by latest desc`,
       [user, session.created_at.getTime()],
     )

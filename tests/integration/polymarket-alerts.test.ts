@@ -4,7 +4,11 @@ import { sendTrialReports } from '../../apps/worker/src/trial-reports.js';
 import { trialTick } from '../../apps/worker/src/polymarket-trial.js';
 import { recoverTrialMarkets } from '../../apps/worker/src/trial-markets.js';
 import { clutchTick } from '../../apps/worker/src/clutch-trial.js';
-import { startPaperTelegram } from '../../apps/worker/src/polymarket-paper-telegram.js';
+import { TelegramOperationError } from '../../apps/worker/src/telegram.js';
+import {
+  drainPaperTelegram,
+  startPaperTelegram,
+} from '../../apps/worker/src/polymarket-paper-telegram.js';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -791,7 +795,7 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       expect(settled.valuation).toMatchObject({ priced: 0, openNet: 0, closedFees: 0.2 });
       expect(settled.results[0]).toMatchObject({ cash: 994.9, open: 0, closed: 1, net: -5.1 });
       expect((await service.paperState(account)).state?.real?.entries).toEqual([]);
-      const midnight = Date.parse('2026-12-13T03:00:00Z');
+      const midnight = Math.floor((Date.now() - 10800000) / 86400000) * 86400000 + 10800000;
       const start = midnight - 3600000;
       await database.pool.query(
         'update integration.polymarket_trial set created_at=to_timestamp($2),last_report=$3 where user_id=$1',
@@ -817,7 +821,9 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       const health = (await service.trialReport(account, { validation: '1' })).validation!.health;
       expect(health.map((h) => h.kind).sort()).toEqual(['daily', 'entry', 'hourly']);
       expect(queued.rows[0]?.message_text).toContain('Regras no envio');
-      expect(queued.rows[0]?.message_text).toContain('?lab=day&day=2026-12-12');
+      expect(queued.rows[0]?.message_text).toContain(
+        '?lab=day&day=' + new Date(midnight - 86400000).toISOString().slice(0, 10),
+      );
       expect(
         queued.rows.every((row) =>
           row.message_text.includes('https://example.test/#pm-bot-results?lab=day'),
@@ -1025,6 +1031,194 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     } finally {
       fetchMock.mockRestore();
     }
+  });
+
+  it('audits five minutes, hour and BRT day, then survives restarts and lost responses', async () => {
+    const owner = await organizationFor('report-audit');
+    const user = owner.userId;
+    const wallet = '0x' + 'b'.repeat(40);
+    const hour = 3600000,
+      day = hour * 24;
+    const cut = Math.floor((Date.now() - 3 * hour) / day) * day + 3 * hour;
+    const created = cut - day - hour;
+    const settings = {
+      paperUniverse: 1,
+      paperCapital: 1000,
+      stake: 5,
+      minOdd: 1.15,
+      maxOdd: 3.5,
+      maxOddDrop: 0.15,
+      autoSell999: 1,
+      minExitPrice: 0,
+      maxOpen: 0,
+      maxExposure: 0,
+    };
+    await service.paperState(owner, {
+      revision: 0,
+      state: {
+        settings,
+        startedAt: created,
+        entries: [],
+        real: { entries: [], requestedAt: null },
+      },
+    });
+    const config = {
+      recipientUserId: user,
+      token: 'unused',
+      chatId: 17,
+      siteUrl: 'https://example.test',
+    };
+    await database.pool.query(
+      'insert into integration.polymarket_trial(user_id,created_at,roster,last_report) values($1,to_timestamp($2::float8/1000),$3,$4)',
+      [
+        user,
+        created,
+        JSON.stringify([{ wallet, userName: 'Teste', groups: ['global'] }]),
+        cut - 300000,
+      ],
+    );
+    const base = {
+      wallet,
+      category: 'Tênis',
+      name: 'Teste',
+      market: 'Partida longa para testar divisão de mensagens '.repeat(3),
+      side: 'Casa',
+      signal: cut - 1500,
+      at: cut - 1000,
+      entryFee: 0.1,
+      fees: 0.1,
+      stake: 5,
+      odd: 2,
+      price: 0.5,
+      slug: 'tennis-match',
+    };
+    const all = [
+      ...Array.from({ length: 40 }, (_, i) => ({ ...base, token: String(i + 1) })),
+      {
+        ...base,
+        token: '41',
+        at: cut - day - 1000,
+        settled: cut - 500,
+        fees: 0.3,
+        pnl: 2,
+        received: 7.3,
+      },
+      {
+        ...base,
+        token: '42',
+        at: cut - hour,
+        settled: cut - hour,
+        fees: 0.1,
+        pnl: -5.1,
+        received: 0,
+      },
+      {
+        ...base,
+        token: '43',
+        at: cut - hour - 1000,
+        settled: cut,
+        fees: 0.2,
+        pnl: 3,
+        received: 8.2,
+      },
+      { ...base, token: '44', at: cut },
+    ];
+    await database.pool.query(
+      `insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage,opened_at,settled_at)
+      select $1,x->>'wallet',x->>'token',x,case when x?'settled' then 'closed' else 'open' end,
+      to_timestamp((x->>'at')::float8/1000),to_timestamp((x->>'settled')::float8/1000)
+      from jsonb_array_elements($2::jsonb)x`,
+      [user, JSON.stringify(all)],
+    );
+    const run = () =>
+      sendTrialReports(database, config, cut - 300000, created, cut + 30000, 0, 1000, 1);
+    await Promise.all([run(), run()]);
+    const read = async () =>
+      trialReportSchema.parse(await service.trialReport(owner, { health: '1' })).health!.batches!;
+    const batches = await read();
+    expect(batches.map((b) => b.kind)).toEqual(['daily', 'entry', 'hourly']);
+    for (const b of batches) {
+      expect(b.incomplete).toBe(false);
+      expect(b.audit?.differences).toEqual([]);
+      expect(b.audit?.open).toBe(41);
+      expect(b.items.length).toBe(b.audit?.parts);
+    }
+    const daily = batches[0]!.audit!;
+    expect(daily).toMatchObject({
+      entries: 42,
+      closed: 2,
+      stake: 210,
+      eventCount: 1,
+      eventNet: -5.1,
+    });
+    expect(daily.net).toBeCloseTo(-3.1);
+    expect(daily.fees).toBeCloseTo(4.4);
+    expect(batches[1]!.audit?.entries).toBe(40);
+    expect(batches[1]!.items.length).toBeGreaterThan(1);
+    expect(batches[2]!.audit).toMatchObject({ entries: 41, closed: 2, stake: 205 });
+    const pending = await service.telegramReceipts(owner, 1);
+    const parts = pending.items.length;
+    expect(pending.items.every((r) => r.trial?.audit && r.state === 'pending')).toBe(true);
+    expect(pending.items[0]).not.toHaveProperty('message_text');
+    const sendMessage = vi
+      .fn(async (_chat: number, _body: string) => ({ messageId: 123 }))
+      .mockRejectedValueOnce(
+        new TelegramOperationError('TELEGRAM_RATE_LIMITED', { retryAfterSeconds: 60 }),
+      );
+    const drain = () =>
+      drainPaperTelegram(database, user, { sendMessage }, new AbortController().signal);
+    await drain();
+    await drain();
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+    expect(sendMessage.mock.calls[0]![1]).toContain('Lote ' + daily.id + ' · Parte 1 de ');
+    expect(sendMessage.mock.calls[0]![1]).toContain('?tipster=' + wallet);
+    const expired = (
+      await database.pool.query<{ event_key: string }>(
+        `update integration.polymarket_paper_telegram_delivery set delivery_state='sending',next_attempt_at=now()-interval '10 minutes'
+     where user_id=$1 and event_kind='hourly' and trial_part=1 returning event_key`,
+        [user],
+      )
+    ).rows[0]!.event_key;
+    await database.pool.query(
+      "update integration.polymarket_paper_telegram_delivery set next_attempt_at=now() where user_id=$1 and issue_code='rate-limit'",
+      [user],
+    );
+    sendMessage.mockRejectedValueOnce(new Error('unknown response'));
+    await drain();
+    await run();
+    await drain();
+    expect(sendMessage).toHaveBeenCalledTimes(parts);
+    expect(sendMessage.mock.calls.every(([, text]) => text.length <= 4096)).toBe(true);
+    const receipts = (await service.telegramReceipts(owner, 1)).items;
+    const unknown = receipts.filter((r) => r.state === 'unconfirmed');
+    expect(unknown).toHaveLength(2);
+    expect(unknown.find((r) => r.key === expired)?.issue).toBe('confirmation-timeout');
+    expect(receipts.filter((r) => r.state === 'sent')).toHaveLength(parts - 2);
+    expect(await service.retryTelegramReceipt(owner, expired)).toEqual({ queued: false });
+    expect(await service.reviewTelegramReceipt(otherContext, expired)).toEqual({ reviewed: false });
+    expect(await service.reviewTelegramReceipt(owner, expired)).toEqual({ reviewed: true });
+    expect(await service.reviewTelegramReceipt(owner, expired)).toEqual({ reviewed: false });
+    const part = (await read()).find((b) => b.kind === 'hourly')!.items[0]!;
+    expect(part.state).toBe('unconfirmed');
+    expect(part.reviewed).toBeGreaterThan(0);
+    await database.pool.query(
+      "delete from integration.polymarket_paper_telegram_delivery where user_id=$1 and event_kind='entry' and trial_part=1",
+      [user],
+    );
+    expect((await read()).find((b) => b.kind === 'entry')!.incomplete).toBe(true);
+    await drain();
+    expect(sendMessage).toHaveBeenCalledTimes(parts);
+    // Intentionally move just the embedded entry time. The SQL ledger
+    // still has the entry in this window, so a second pass must flag it.
+    await database.pool.query(
+      `update integration.polymarket_trial_pick set data=jsonb_set(data,'{at}',to_jsonb($2::bigint)) where user_id=$1 and token='44'`,
+      [user, cut + 310000],
+    );
+    await sendTrialReports(database, config, cut, created, cut + 360000, 0, 1000, 1);
+    const current = await service.telegramReceipts(owner, 1);
+    expect(
+      current.items.find((i) => i.trial?.at === cut + 300000)?.trial?.audit?.differences,
+    ).toEqual(['Entradas', 'Valor de entrada', 'Taxas']);
   });
 
   it('isolates Telegram receipts and requeues only a definitive failure once', async () => {

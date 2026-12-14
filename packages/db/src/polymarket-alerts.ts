@@ -202,11 +202,17 @@ export function createPolymarketAlertsService(database: Database, reportDatabase
       if (orderId) values.push(orderId);
       const { rows } = await client.query<TelegramReceipt>(
         `select event_key as key,event_kind as kind,position_order_id as "orderId",
+           case when trial_part is not null and trial_window is not null then jsonb_build_object(
+            'part',trial_part,'at',trial_window,'audit',trial_audit,'reviewed',extract(epoch from trial_reviewed_at)*1000)
+           end as trial,
            delivery_state as state,attempts,claimed_at as "createdAt",updated_at as "updatedAt",
            case when delivery_state='pending' then next_attempt_at end as "nextAttemptAt",
            telegram_message_id::float8 as "messageId",issue_code as issue,
            case when chat_id is not null then '•••' || right(chat_id::text,3) end as destination,
-           (delivery_state='failed' and message_text is not null and event_kind is not null) as "canRetry"
+           (delivery_state='failed' and message_text is not null and event_kind is not null
+             and (issue_code is distinct from 'rate-limit' or next_attempt_at<=now())
+             and (trial_created is null or exists(select 1 from integration.polymarket_trial t where t.user_id=$1
+             and floor(extract(epoch from t.created_at)*1000)::bigint=trial_created))) as "canRetry"
          from integration.polymarket_paper_telegram_delivery
          where user_id=$1 ${orderId ? 'and position_order_id=$4' : ''}
          ${issues ? "and delivery_state in ('failed','unconfirmed')" : ''}
@@ -225,13 +231,29 @@ export function createPolymarketAlertsService(database: Database, reportDatabase
     });
   }
 
+  async function reviewTelegramReceipt(context: OrganizationContext, key: string) {
+    return write(context, async (client) => {
+      const changed = await client.query(
+        `update integration.polymarket_paper_telegram_delivery
+        set trial_reviewed_at=now()
+        where user_id=$1 and event_key=$2 and trial_created is not null and trial_part is not null
+          and delivery_state='unconfirmed' and trial_reviewed_at is null`,
+        [context.userId, key],
+      );
+      return { reviewed: changed.rowCount === 1 };
+    });
+  }
+
   async function retryTelegramReceipt(context: OrganizationContext, key: string) {
     return write(context, async (client) => {
       const result = await client.query(
         `update integration.polymarket_paper_telegram_delivery
          set delivery_state='pending', next_attempt_at=now(),updated_at=now(),issue_code=null
          where user_id=$1 and event_key=$2 and delivery_state='failed'
-           and message_text is not null and event_kind is not null`,
+           and message_text is not null and event_kind is not null
+           and (issue_code is distinct from 'rate-limit' or next_attempt_at<=now())
+           and (trial_created is null or exists(select 1 from integration.polymarket_trial t where t.user_id=$1
+             and floor(extract(epoch from t.created_at)*1000)::bigint=trial_created))`,
         [context.userId, key],
       );
       return { queued: result.rowCount === 1 };
@@ -912,6 +934,7 @@ export function createPolymarketAlertsService(database: Database, reportDatabase
   return {
     telegramReceipts,
     retryTelegramReceipt,
+    reviewTelegramReceipt,
     paperState,
     trialReport,
     clutchBatch: (ctx: OrganizationContext, batch: ClutchBatch) =>

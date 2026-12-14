@@ -1,3 +1,49 @@
+.th-batches,
+.th-lot[open] {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.th-lot {
+  border-top: 1px solid var(--sf-line);
+  padding: 12px 0 0;
+}
+.th-lot summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+}
+.th-lot summary::before {
+  content: '▸';
+}
+.th-lot[open] summary::before {
+  content: '▾';
+}
+.th-lot summary strong {
+  margin-left: auto;
+  font-size: 13px;
+}
+.th-batches select {
+  max-width: 100%;
+  padding: 8px;
+  border: 1px solid var(--sf-line);
+  border-radius: 8px;
+  background: var(--sf-card);
+  color: inherit;
+}
+.th-figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
+  gap: 12px;
+}
+.th-figures div {
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+}
 .th-view {
   font-variant-numeric: tabular-nums;
 }

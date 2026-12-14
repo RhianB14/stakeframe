@@ -9,6 +9,7 @@ import {
 } from '@stakeframe/shared';
 import { Button } from '../components/ui/button.js';
 import { request } from './api.js';
+import { ReviewPart, BatchTotals } from './trial-deliveries.js';
 
 const names = {
   entry: 'Abertura',
@@ -25,7 +26,7 @@ const states = {
   failed: 'Falhou',
   unconfirmed: 'Sem confirmação',
 };
-const issues: Record<string, string> = {
+const issueNames: Record<string, string> = {
   'confirmation-timeout': 'Prazo de confirmação encerrado',
   'rate-limit': 'Limite temporário do Telegram',
   'destination-rejected': 'Envio recusado pelo Telegram',
@@ -40,14 +41,20 @@ const stamp = new Intl.DateTimeFormat('pt-BR', {
 export function receiptTitle(item: TelegramReceipt) {
   const status =
     item.state === 'sent' && item.messageId === null ? 'Envio registrado' : states[item.state];
-  return (item.kind ? names[item.kind] : 'Aviso legado') + ' · ' + status;
+  return (
+    (item.trial ? 'Teste · ' : '') +
+    (item.kind ? names[item.kind] : 'Aviso legado') +
+    ' · ' +
+    status
+  );
 }
 
-export function useBotReceipts(page: number, orderId?: string) {
+export function useBotReceipts(page: number, orderId?: string, issues = false) {
   const params = new URLSearchParams({ page: String(page) });
   if (orderId) params.set('orderId', orderId);
+  if (issues) params.set('issues', '1');
   return useQuery({
-    queryKey: ['product', 'bot-receipts', orderId ?? null, page],
+    queryKey: ['product', 'bot-receipts', orderId ?? null, page, issues],
     queryFn: ({ signal }) =>
       request('/api/v1/polymarket/telegram-receipts?' + params, telegramReceiptPageSchema, {
         signal,
@@ -59,7 +66,8 @@ export function useBotReceipts(page: number, orderId?: string) {
 export function DeliveryReceipts() {
   const [page, setPage] = useState(1);
   const [feedback, setFeedback] = useState('');
-  const query = useBotReceipts(page);
+  const [issues, filter] = useState(false);
+  const query = useBotReceipts(page, undefined, issues);
   const client = useQueryClient();
   const retry = useMutation({
     mutationFn: (key: string) =>
@@ -77,6 +85,18 @@ export function DeliveryReceipts() {
   return (
     <section aria-labelledby="bot-receipts-title" className="bot-inspection">
       <h3 id="bot-receipts-title">Recibos do Telegram</h3>
+      <a href="#pm-bot-results?lab=health">Conferir lotes do teste →</a>
+      <label>
+        <input
+          type="checkbox"
+          checked={issues}
+          onChange={(e) => {
+            filter(e.target.checked);
+            setPage(1);
+          }}
+        />{' '}
+        Somente falhas e envios sem confirmação
+      </label>
       {query.isError && (
         <p role="alert">
           Não foi possível atualizar os recibos.{' '}
@@ -97,7 +117,34 @@ export function DeliveryReceipts() {
                   tentativa(s){item.destination && ' · Destino ' + item.destination}
                   {item.messageId && ' · Mensagem ' + item.messageId}
                 </small>
-                {item.issue && <small>{issues[item.issue] ?? 'Falha de entrega'}</small>}
+                {item.trial && (
+                  <>
+                    <small>
+                      {stamp.format(item.trial.at)} ·{' '}
+                      {item.trial.audit ? 'Lote ' + item.trial.audit.id + ' · ' : ''}Parte{' '}
+                      {item.trial.part}
+                      {item.trial.audit ? ' de ' + item.trial.audit.parts : ''}
+                    </small>
+                    {item.trial.audit && (
+                      <details>
+                        <summary>Valores do lote</summary>
+                        <BatchTotals audit={item.trial.audit} entry={item.kind === 'entry'} />
+                        {!!item.trial.audit.differences.length && (
+                          <small>
+                            Conferir divergência em {item.trial.audit.differences.join(', ')}
+                          </small>
+                        )}
+                      </details>
+                    )}
+                    {item.state === 'unconfirmed' && (
+                      <>
+                        <small>Confira no Telegram. A conferência não reenvia a mensagem.</small>
+                        <ReviewPart receipt={item.key} reviewed={item.trial.reviewed} />
+                      </>
+                    )}
+                  </>
+                )}
+                {item.issue && <small>{issueNames[item.issue] ?? 'Falha de entrega'}</small>}
                 {item.state === 'pending' && item.attempts > 0 && item.nextAttemptAt && (
                   <small>
                     Próxima tentativa a partir de {stamp.format(new Date(item.nextAttemptAt))}
