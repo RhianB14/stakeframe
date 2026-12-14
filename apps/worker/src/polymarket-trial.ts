@@ -437,13 +437,7 @@ export async function trialTick(
   } finally {
     if (!signal.aborted && pulse.created !== undefined) {
       try {
-        await savePulse(
-          db,
-          config.recipientUserId,
-          pulse,
-          performance.now() - began,
-          probe?.(signal),
-        );
+        await savePulse(db, config.recipientUserId, pulse, performance.now() - began, probe?.());
       } catch {
         console.warn('TRIAL_PULSE_UNAVAILABLE');
       }
@@ -885,7 +879,7 @@ export function startTrial(db: Database, config: PolymarketTelegramConfig) {
   // Scoring must not block signal collection, including on slow reads.
   let nextCapture = 0;
   const recovery: { after?: string } = {};
-  const probe = systemProbe();
+  const probe = systemProbe(ac.signal);
   let pending: Promise<void> | undefined;
   const task = (async () => {
     while (!ac.signal.aborted) {

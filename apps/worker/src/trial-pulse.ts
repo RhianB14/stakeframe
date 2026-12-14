@@ -27,54 +27,59 @@ function usage(free: number, total: number) {
 
 // One internal probe at a time, independent of feed reads. Never forward the
 // response, database credentials, addresses or raw errors to the browser.
-export function systemProbe() {
+export function systemProbe(signal: AbortSignal): () => Load | undefined {
+  if (signal.aborted || process.env.MONITORING_ENABLED !== 'true') return () => undefined;
   let last: ReturnType<typeof times> | undefined;
   let reading: Load | undefined,
     sampled = 0,
     busy = false;
-  return (signal: AbortSignal) => {
-    if (process.env.MONITORING_ENABLED !== 'true') return;
-    if (!busy && Date.now() - sampled >= 10000) {
-      busy = true;
-      void (async () => {
-        const current = times(),
-          before = last;
-        last = current;
-        const load: Load = {
-          cpu: before ? usage(current.idle - before.idle, current.total - before.total) : null,
-          ram: usage(freemem(), totalmem()),
-          disk: null,
-          backup: null,
-        };
-        const fs = await statfs('/').catch(() => null);
-        if (fs) load.disk = usage(fs.bavail, fs.blocks);
-        try {
-          const res = await fetch('http://operations:9092/status', {
-            signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]),
-            redirect: 'error',
-          });
-          if (res.ok) {
-            const status = (await res.json()) as { lastRun: string; backup: string };
-            if (status.lastRun === 'failed' || status.lastRun === 'running')
-              load.backup = status.lastRun;
-            else if (status.lastRun === 'ready' && ['ready', 'overdue'].includes(status.backup))
-              load.backup = status.backup;
-          } else await res.body?.cancel();
-        } catch {
-          /* Unknown is distinct from a successful backup. */
-        }
-        reading = load;
-        sampled = Date.now();
-      })()
-        .catch(() => {
-          reading = undefined;
-        })
-        .finally(() => {
-          busy = false;
+  const refresh = () => {
+    if (busy || signal.aborted) return;
+    busy = true;
+    void (async () => {
+      const current = times(),
+        before = last;
+      last = current;
+      const load: Load = {
+        cpu: before ? usage(current.idle - before.idle, current.total - before.total) : null,
+        ram: usage(freemem(), totalmem()),
+        disk: null,
+        backup: null,
+      };
+      const fs = await statfs('/').catch(() => null);
+      if (fs) load.disk = usage(fs.bavail, fs.blocks);
+      try {
+        const res = await fetch('http://operations:9092/status', {
+          signal: AbortSignal.any([signal, AbortSignal.timeout(2000)]),
+          redirect: 'error',
         });
-    }
-    return Date.now() - sampled < 30000 ? reading : undefined;
+        if (res.ok) {
+          const status = (await res.json()) as { lastRun: string; backup: string };
+          if (status.lastRun === 'failed' || status.lastRun === 'running')
+            load.backup = status.lastRun;
+          else if (status.lastRun === 'ready' && ['ready', 'overdue'].includes(status.backup))
+            load.backup = status.backup;
+        } else await res.body?.cancel();
+      } catch {
+        /* Unknown is distinct from a successful backup. */
+      }
+      if (signal.aborted) return;
+      reading = load;
+      sampled = Date.now();
+    })()
+      .catch(() => {
+        reading = undefined;
+      })
+      .finally(() => {
+        busy = false;
+      });
   };
+  // Keep readings fresh even when the collection loop takes longer than the TTL.
+  refresh();
+  const timer = setInterval(refresh, 10000);
+  timer.unref();
+  signal.addEventListener('abort', () => clearInterval(timer), { once: true });
+  return () => (!signal.aborted && Date.now() - sampled < 30000 ? reading : undefined);
 }
 
 export async function savePulse(db: Database, uid: string, p: Pulse, elapsed: number, load?: Load) {

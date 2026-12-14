@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { collect, marketData } from '../../apps/worker/src/polymarket-trial.js';
-import { type Pulse } from '../../apps/worker/src/trial-pulse.js';
+import { savePulse, systemProbe, type Pulse } from '../../apps/worker/src/trial-pulse.js';
 const pulse = (): Pulse => ({
   outcome: 'processing',
   pages: 0,
@@ -11,6 +11,42 @@ const pulse = (): Pulse => ({
 const signal = new AbortController().signal;
 describe('trial diagnostics', () => {
   afterEach(() => vi.restoreAllMocks());
+  it('persists fresh readings across successive 40s cycles and stops on abort', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+    vi.stubEnv('MONITORING_ENABLED', 'true');
+    const controller = new AbortController();
+    try {
+      let backup = 'ready';
+      const fetcher = vi
+        .spyOn(globalThis, 'fetch')
+        .mockImplementation(async () => Response.json({ lastRun: backup, backup: 'ready' }));
+      const latest = systemProbe(controller.signal);
+      await vi.waitFor(() => expect(latest()?.backup).toBe('ready'), { interval: 5 });
+      const query = vi.fn().mockResolvedValue({});
+      const db = { pool: { query } } as unknown as Parameters<typeof savePulse>[0];
+      for (const state of ['running', 'ready', 'running']) {
+        backup = state;
+        await vi.advanceTimersByTimeAsync(40000);
+        await vi.waitFor(() => expect(latest()?.backup).toBe(state), { interval: 5 });
+        await savePulse(db, 'user', { ...pulse(), created: 123, outcome: 'ok' }, 40000, latest());
+        expect(query.mock.lastCall?.[1].slice(-4)).toEqual([
+          state,
+          expect.toBeOneOf([null, expect.any(Number)]),
+          expect.any(Number),
+          expect.any(Number),
+        ]);
+      }
+      controller.abort();
+      const count = fetcher.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(40000);
+      expect(fetcher).toHaveBeenCalledTimes(count);
+      expect(latest()).toBeUndefined();
+    } finally {
+      controller.abort();
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    }
+  });
   it('marks the pagination ceiling without reporting unknown profiles as entries', async () => {
     const p = pulse();
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
