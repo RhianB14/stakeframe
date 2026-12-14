@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useTrialField } from './trial-navigation.js';
 import { useQuery } from '@tanstack/react-query';
 import {
   validationLimits,
@@ -146,7 +147,7 @@ function Exposure({ d }: { d: Data }) {
   );
 }
 function Risk({ d }: { d: Data }) {
-  const [sort, change] = useState<'entries' | 'exposure' | 'net'>('exposure');
+  const [sort, change] = useTrialField<'entries' | 'exposure' | 'net'>('risk.sort', 'exposure');
   const rows = [...d.events]
     .sort((a, b) => (sort === 'net' ? a.net - b.net : b[sort] - a[sort]))
     .slice(0, 12);
@@ -388,9 +389,9 @@ function Costs({ d }: { d: Data }) {
   );
 }
 function Scores({ d }: { d: Data }) {
-  const [filter, search] = useState('');
-  const [max, more] = useState(20);
-  const [order, sort] = useState('score');
+  const [filter, search] = useTrialField('scores.search', '');
+  const [max, more] = useTrialField('scores.max', 20);
+  const [order, sort] = useTrialField('scores.order', 'score');
   const rows = d.portfolio.filter((r) =>
     (r.name + ' ' + r.wallet).toLowerCase().includes(filter.trim().toLowerCase()),
   );
@@ -503,6 +504,7 @@ function Scores({ d }: { d: Data }) {
   );
 }
 function Strategies({ d, limits, apply }: { d: Data; limits: string; apply: (s: string) => void }) {
+  const [forward, order] = useTrialField('strategy.order', 'rank');
   const [inputs, edit] = useState(limits ? limits.split(',') : validationLimits.map(() => '0'));
   const v = inputs.map((i) => i.trim().replace(',', '.')).join(',');
   const valid = validationLimitSchema.safeParse(v).success;
@@ -633,6 +635,15 @@ function Strategies({ d, limits, apply }: { d: Data; limits: string; apply: (s: 
             {num(group.rules.maxOddDrop)} · {group.roster} participantes · {group.gaps} lacunas até
             o corte.
           </small>
+          <label className="tr-line">
+            Ordenar após a seleção
+            <select value={forward} onChange={(e) => order(e.target.value)}>
+              <option value="rank">Posição na seleção</option>
+              <option value="net">Líquido realizado</option>
+              <option value="volume">Entradas</option>
+              <option value="roi">ROI</option>
+            </select>
+          </label>
           <div className="lab-scroll">
             <table>
               <thead>
@@ -651,22 +662,36 @@ function Strategies({ d, limits, apply }: { d: Data; limits: string; apply: (s: 
                 </tr>
               </thead>
               <tbody>
-                {d.forward.map((r) => (
-                  <tr key={r.wallet}>
-                    <td>
-                      <a href={linkTo(r.wallet, d.scope)}>{shortTipster(r.name)}</a>
-                      <small>
-                        {group.origins.find((o) => o.wallet === r.wallet)?.groups.join(' · ')}
-                      </small>
-                    </td>
-                    <td>{r.rank || '—'}</td>
-                    <td>{r.old || '—'}</td>
-                    <td>{r.entries}</td>
-                    <td>{r.closed}</td>
-                    <td>{r.closed ? <Amount v={r.net} /> : '—'}</td>
-                    <td>{percent(r.net, r.cost)}</td>
-                  </tr>
-                ))}
+                {[...d.forward]
+                  .sort((a, b) => {
+                    if (forward === 'volume') return b.entries - a.entries;
+                    if (forward === 'rank') return (a.rank || Infinity) - (b.rank || Infinity);
+                    const metric = (r: typeof a) =>
+                      forward === 'net'
+                        ? r.closed
+                          ? r.net
+                          : -Infinity
+                        : r.cost
+                          ? r.net / r.cost
+                          : -Infinity;
+                    return metric(b) - metric(a) || b.closed - a.closed;
+                  })
+                  .map((r) => (
+                    <tr key={r.wallet}>
+                      <td>
+                        <a href={linkTo(r.wallet, d.scope)}>{shortTipster(r.name)}</a>
+                        <small>
+                          {group.origins.find((o) => o.wallet === r.wallet)?.groups.join(' · ')}
+                        </small>
+                      </td>
+                      <td>{r.rank || '—'}</td>
+                      <td>{r.old || '—'}</td>
+                      <td>{r.entries}</td>
+                      <td>{r.closed}</td>
+                      <td>{r.closed ? <Amount v={r.net} /> : '—'}</td>
+                      <td>{percent(r.net, r.cost)}</td>
+                    </tr>
+                  ))}
               </tbody>
             </table>
           </div>
@@ -785,16 +810,17 @@ export default function ValidationBoard({
   initial: string;
   initialTab: number;
 }) {
-  const [category, choose] = useState(initial),
-    [freeze, select] = useState(() => {
+  const [category, choose] = useTrialField('validation.category', initial),
+    [freeze, select] = useTrialField('validation.freeze', () => {
       const f = new URLSearchParams(location.hash.split('?')[1]).get('freeze') ?? '';
       return /^\d{4}-\d{2}-\d{2}$/.test(f) ? f : '';
     }),
-    [extend, setExtend] = useState(
+    [extend, setExtend] = useTrialField(
+      'validation.extend',
       () => new URLSearchParams(location.hash.split('?')[1]).get('extend') === '1',
     ),
-    [limits, apply] = useState(''),
-    [tab, show] = useState(initialTab);
+    [limits, apply] = useTrialField('validation.limits', ''),
+    [tab, show] = useTrialField('validation.tab', initialTab);
   const { data, error, isFetching, refetch } = useQuery({
     ...trialRead(
       owner,

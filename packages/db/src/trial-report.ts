@@ -265,10 +265,16 @@ export async function readTrialReport(
     : null;
   // The summary already counted this scope in the same repeatable-read snapshot.
   // Without a window count PostgreSQL can stop the entry index scan at one page.
-  const day = calendar?.rows.find((r) => r.day === query.day);
-  const useSummary = !query.search && (!query.day || (calendar !== null && stage !== 'queue'));
-  const openCount = query.day ? (day?.entries ?? 0) - (day?.closed ?? 0) : selectedOpen;
-  const closedCount = query.day ? (day?.closed ?? 0) : selectedClosed;
+  // The grid and its ledger share the same event date (including the fallback)
+  // and snapshot. A selected day takes precedence over the visible month.
+  const month = calendar && !query.day && stage !== 'queue' ? query.month : undefined;
+  const period = query.day ?? month;
+  const periodDays = period ? calendar?.rows.filter((r) => r.day.startsWith(period)) : undefined;
+  const useSummary = !query.search && (!period || (calendar !== null && stage !== 'queue'));
+  const closedCount = periodDays?.reduce((n, r) => n + r.closed, 0) ?? selectedClosed;
+  const openCount = periodDays
+    ? periodDays.reduce((n, r) => n + r.entries, 0) - closedCount
+    : selectedOpen;
   const pageCount =
     stage === 'open'
       ? openCount
@@ -283,7 +289,7 @@ export async function readTrialReport(
         `select data #- '{lab,leader}' #- '{lab,follow}' #- '{lab,target}' #- '{lab,snapshot}' as data,
       ${useSummary ? 'null' : 'count(*)over()::int'} matched from ${trialPicks}
     where ${filter} and (case when $4::text is null then stage<>'queue' else stage=$4 end)
-    and ($7::text is null or ${dateExpr}=$7)
+    and ($7::text is null or ${month ? 'left(' + dateExpr + ',7)' : dateExpr}=$7)
     and ($8::text is null or strpos(lower(concat_ws(' ',data->>'market',data->>'side',data->>'category',data->>'name',wallet)),lower($8))>0)
     order by opened_at desc,(data->>'signal')::bigint desc,wallet,token limit $5 offset $6`,
         [
@@ -293,7 +299,7 @@ export async function readTrialReport(
           stage,
           TRIAL_PAGE_SIZE,
           offset,
-          query.day ?? null,
+          period ?? null,
           query.search ?? null,
         ],
       );

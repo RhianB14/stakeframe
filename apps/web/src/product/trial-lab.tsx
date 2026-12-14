@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useTrialField } from './trial-navigation.js';
 import { useQuery } from '@tanstack/react-query';
 import type { TrialLab, TrialQuery } from '@stakeframe/shared';
 import {
@@ -541,11 +541,11 @@ export function TrialLaboratory({
   active: boolean;
   initial: string;
 }) {
-  const [period, change] = useState<Period>(() => {
+  const [period, change] = useTrialField<Period>('lab.period', () => {
     const t = new URLSearchParams(location.hash.split('?')[1]).get('lab');
     return t === 'week' || t === 'run' ? t : 'day';
   });
-  const [fixed, pin] = useState(() => {
+  const [fixed, pin] = useTrialField('lab.fixed', () => {
     const params = new URLSearchParams(location.hash.split('?')[1]);
     const day = params.get('day') ?? '';
     return params.get('lab') === 'day' &&
@@ -554,8 +554,8 @@ export function TrialLaboratory({
       ? day
       : '';
   });
-  const [category, choose] = useState(initial),
-    [selected, set] = useState(0);
+  const [category, choose] = useTrialField('lab.category', initial),
+    [selected, set] = useTrialField('lab.selected', 0);
   const { data, error, isFetching, refetch } = useQuery({
     ...trialRead(
       owner,

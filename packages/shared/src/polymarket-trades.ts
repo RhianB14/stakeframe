@@ -342,6 +342,10 @@ export const trialQuerySchema = z.strictObject({
   stage: z.enum(['open', 'closed', 'queue', 'signals', 'skipped', 'repeat', 'entered']).optional(),
   day: z.iso.date().optional(),
   calendar: z.literal('1').optional(),
+  month: z
+    .string()
+    .regex(/^\d{4}-(?:0[1-9]|1[0-2])$/)
+    .optional(),
   search: z.string().trim().min(1).max(120).optional(),
   page: z.coerce.number().int().min(1).max(100000).optional(),
 });

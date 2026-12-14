@@ -902,6 +902,20 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       expect((await service.trialReport(account, { ...football, day: '2026-12-13' })).matched).toBe(
         51,
       );
+      const december = { ...football, calendar: '1' as const, month: '2026-12' };
+      const inMonth = await service.trialReport(account, { ...december, stage: 'open', page: 2 });
+      expect(inMonth.matched).toBe(51);
+      expect(inMonth.latest).toHaveLength(1);
+      const outside = await service.trialReport(account, { ...december, month: '2027-01' });
+      expect(outside).toMatchObject({
+        matched: 0,
+        latest: [],
+        days: [{ day: '2026-12-13', entries: 51 }],
+      });
+      expect(
+        (await service.trialReport(account, { ...december, month: '2027-01', day: '2026-12-13' }))
+          .matched,
+      ).toBe(51);
       const fullCalendar = await service.trialReport(account, { calendar: '1' });
       expect(fullCalendar.days?.reduce((n, d) => n + d.entries, 0)).toBe(fullCalendar.matched);
       expect(fullCalendar.days?.reduce((n, d) => n + d.closed, 0)).toBe(

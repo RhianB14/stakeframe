@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { useTrialField } from './trial-navigation.js';
+import { calendarTotals } from './trial-checks.js';
+import { Categories } from './trial-insights.js';
 import type { TrialReport } from '@stakeframe/shared';
 import {
   cash,
@@ -46,18 +48,22 @@ export function CalendarTrial({
   unit,
   data,
   value,
+  month,
+  change,
   set,
 }: {
   data: TrialReport;
   unit: number;
   value: string;
+  month: string;
+  change: (m: string) => void;
   set: (v: string) => void;
 }) {
   const today = dateOf(Date.now());
-  const [units, setUnits] = useState(false);
+  const [units, setUnits] = useTrialField('units', false);
   const daily = (n: number) =>
     (n > 0 ? '+' : '') + odds.format(units && unit > 0 ? n / unit : n) + (units ? ' U' : '');
-  const [month, change] = useState(today.slice(0, 7));
+
   const dates = new Map(data.days?.map((r) => [r.day, r]));
   const first = new Date(month + '-01T12:00:00Z');
   function move(by: number) {
@@ -68,13 +74,11 @@ export function CalendarTrial({
   const length = new Date(
     Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0),
   ).getUTCDate();
-  const rows = (data.days ?? []).filter((d) => d.day.startsWith(month));
-  const [net, entries, fallback] = rows.reduce(
-    ([n, t, f], r) => [n + r.net, t + r.entries, f + r.fallback] as [number, number, number],
-    [0, 0, 0] as [number, number, number],
-  );
+
+  const { net, entries, fallback, closed, fees } = calendarTotals(data, month);
+  const detail = value ? dates.get(value) : undefined;
   return (
-    <section className="tr-reconcile">
+    <section className="tr-reconcile e9-calendar">
       <div className="tr-line">
         <div className="tr-title">
           <button type="button" aria-label="Mês anterior" onClick={() => move(-1)}>
@@ -89,7 +93,7 @@ export function CalendarTrial({
         </div>
         <span>
           {numberBR(entries)} entradas ·{' '}
-          <b className={tone(net)}>{units ? daily(net) : signed(net)}</b>
+          <b className={tone(net)}>{closed ? (units ? daily(net) : signed(net)) : '—'}</b>
         </span>
         <select
           aria-label="Unidade do resultado"
@@ -111,6 +115,17 @@ export function CalendarTrial({
           Hoje
         </button>
       </div>
+      <div className="e9-days">
+        <span>
+          Encerradas <b>{numberBR(closed)}</b>
+        </span>
+        <span>
+          Abertas <b>{numberBR(entries - closed)}</b>
+        </span>
+        <span>
+          Taxas <b>{cash(fees)}</b>
+        </span>
+      </div>
       <div className="tr-calendar">
         {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map((w) => (
           <small key={w}>{w}</small>
@@ -121,14 +136,39 @@ export function CalendarTrial({
           return (
             <button
               key={day}
+              data-tone={r?.closed ? tone(r.net) : ''}
+              aria-label={
+                day.split('-').reverse().join('/') +
+                ' · ' +
+                (r
+                  ? numberBR(r.entries) +
+                    ' entradas · ' +
+                    (r.closed ? (units ? daily(r.net) : signed(r.net)) : 'Sem liquidações')
+                  : 'Sem entradas')
+              }
               aria-pressed={day === value}
               aria-current={day === today ? 'date' : undefined}
               type="button"
               style={i === 0 ? { gridColumnStart: first.getUTCDay() + 1 } : undefined}
               onClick={() => set(day === value ? '' : day)}
             >
-              {i + 1}
-              <b className={tone(r?.net ?? 0)}>{r?.closed ? daily(r.net) : '—'}</b>
+              <span>{i + 1}</span>
+              <b className={tone(r?.net ?? 0)}>
+                {r?.closed ? (
+                  <>
+                    <span className="e9-full">{daily(r.net)}</span>
+                    <span className="e9-short">
+                      {(units && unit > 0 ? r.net / unit : r.net).toLocaleString('pt-BR', {
+                        notation: 'compact',
+                        maximumFractionDigits: 1,
+                        signDisplay: 'exceptZero',
+                      })}
+                    </span>
+                  </>
+                ) : (
+                  '—'
+                )}
+              </b>
               <small>{r ? numberBR(r.entries) : ' '}</small>
             </button>
           );
@@ -136,13 +176,26 @@ export function CalendarTrial({
       </div>
       <small>
         Resultado {units ? 'em unidades de ' + cash(unit) : 'em US$'} por data do evento ·
-        quantidade de entradas. {fallback} sem data de evento usam a data da entrada. Horário de
-        Brasília.
+        quantidade de entradas.{' '}
+        {fallback > 0 &&
+          (fallback === 1
+            ? '1 sem data de evento usa a data da entrada. '
+            : numberBR(fallback) + ' sem data de evento usam a data da entrada. ')}
+        Horário de Brasília.
       </small>
       {value && (
-        <button onClick={() => set('')} type="button">
-          Limpar dia {value.split('-').reverse().join('/')} ×
-        </button>
+        <div className="tr-line e9-day">
+          <span>
+            Resultado do dia{' '}
+            <b className={tone(detail?.net ?? 0)}>
+              {detail?.closed ? (units ? daily(detail.net) : signed(detail.net)) : '—'}
+            </b>{' '}
+            · Taxas {cash(detail?.fees ?? 0)}
+          </span>
+          <button onClick={() => set('')} type="button">
+            Limpar dia {value.split('-').reverse().join('/')} ×
+          </button>
+        </div>
       )}
     </section>
   );
@@ -154,7 +207,9 @@ export function TrialSection({
   stats,
   capital,
   category,
+  choose,
 }: {
+  choose: (c: string) => void;
   section: string;
   data: TrialReport;
   stats: Stat;
@@ -184,38 +239,18 @@ export function TrialSection({
         </small>
       </section>
     );
-  if (section === 'Análises')
-    return (
-      <section className="tr-reconcile">
-        <h3>Desempenho por categoria</h3>
-        <div className="tr-segment">
-          <small>Categoria</small>
-          <small>Encerradas / total</small>
-          <small>Acerto</small>
-          <small>ROI líquido</small>
-        </div>
-        {(data.categories ?? [])
-          .filter((r) => count(r) && (!category || category === r.category))
-          .map((r) => (
-            <div key={r.category} className="tr-segment">
-              <b>{r.category}</b>
-              <span>
-                {r.closed} / {count(r)}
-              </span>
-              <span>{percent(r.wins, r.closed)}</span>
-              <b className={tone(r.net)}>{percent(r.net, r.cost)}</b>
-            </div>
-          ))}
-        <small>
-          ROI sobre o custo das encerradas com taxas. Acerto considera todas as encerradas,
-          inclusive as neutras.
-        </small>
-      </section>
-    );
+  if (section === 'Análises') return <Categories data={data} category={category} choose={choose} />;
   if (section === 'Banca')
     return (
       <section className="tr-reconcile">
-        <h3>Bancas virtuais independentes</h3>
+        <div className="tr-line">
+          <h3>Bancas virtuais independentes</h3>
+          <a href="#pm-bot-results?lab=run">Simular banca compartilhada →</a>
+        </div>
+        <small>
+          Saldo global em US$ · todas as categorias. Cada perfil parte de {cash(capital)}. A banca
+          compartilhada é um cenário à parte.
+        </small>
         <div className="tr-formula">
           <span>
             Capital inicial somado<b>{cash(total)}</b>
@@ -233,7 +268,9 @@ export function TrialSection({
         <div className="tr-line">
           <span>Patrimônio estimado após venda integral</span>
           <b>
-            {data.bank?.open != null && data.bank.open === data.bank.priced
+            {data.bank?.open != null &&
+            data.bank.open === data.bank.priced &&
+            data.bank.proceeds != null
               ? cash(free + (data.bank.proceeds ?? 0))
               : 'Cotação parcial'}
           </b>
@@ -243,18 +280,10 @@ export function TrialSection({
           com saída integral simulável, após taxas. Sem cotação completa o total fica pendente.
         </small>
         <small>
-          {numberBR(data.total)} bancas de {cash(capital)}. Os saldos incluem todas as categorias e
-          saídas parciais. Cada tipster só usa a própria banca.
+          {numberBR(data.total)} bancas. Os saldos já incluem as saídas parciais. Cada tipster só
+          usa a própria banca.
         </small>
       </section>
-    );
-  if (section === 'Atividade do bot')
-    return (
-      <div className="tr-line">
-        <b>Execução virtual · {data.queued} sinais em avaliação</b>
-        <a href="#pm-bot-activate">Ativação e decisões →</a>
-        <a href="#pm-telegram">Telegram →</a>
-      </div>
     );
   if (section === 'Conciliação' || section === 'Avisos')
     return (

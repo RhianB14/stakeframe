@@ -13,6 +13,12 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
   );
   const pm = coin === 'USD',
     bank = data.state?.bankroll;
+  const opened = pm ? rows.filter((row) => row.open && row.pm) : [];
+  const { portfolio } = data;
+  const priced = opened.filter(
+    (row) => row.pm && portfolio.data?.marks.get(row.pm.token)?.currentPrice != null,
+  );
+  const priceTime = portfolio.dataUpdatedAt;
   const days = Array.from({ length: 7 }, (_, i) => shift(today, i - 4));
   const weekday = (new Date(today + 'T12:00:00Z').getUTCDay() + 6) % 7;
   const undated = rows.filter((r) => !r.day && r.net !== null);
@@ -70,6 +76,47 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
                 </button>
               </dd>
             </div>
+            {opened.length > 0 && (
+              <div>
+                <dt>
+                  Entradas cotadas
+                  <small style={{ display: 'block' }}>
+                    {priceTime
+                      ? (portfolio.isError || Date.now() - priceTime > 120000
+                          ? 'Última leitura '
+                          : 'Consulta ') +
+                        stamp(priceTime) +
+                        ' BRT'
+                      : 'Sem leitura'}
+                  </small>
+                </dt>
+                <dd>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      open(
+                        'Cotações das entradas abertas',
+                        opened,
+                        'Preços de referência da Polymarket. A oferta de venda pode variar. ' +
+                          (portfolio.data
+                            ? opened.length - priced.length + ' sem preço nesta consulta.'
+                            : 'Aguardando leitura de preços.'),
+                      )
+                    }
+                  >
+                    {portfolio.data
+                      ? priced.length +
+                        ' de ' +
+                        opened.length +
+                        ' · ' +
+                        Math.round((priced.length / opened.length) * 100) +
+                        '%'
+                      : '—'}{' '}
+                    ›
+                  </button>
+                </dd>
+              </div>
+            )}
             <div>
               <dt>Resultado total</dt>
               <dd>
