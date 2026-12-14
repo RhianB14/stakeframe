@@ -382,12 +382,11 @@ test('audits risk, cost, ranking, virtual caps and delivery health without chang
   await expect(page.getByText('P95 durante backup · 9 ciclos')).toBeVisible();
   await page.getByText('Conferir janelas e partes').click();
   await expect(page.getByText(/Entradas · parte 2/)).toBeVisible();
-  await test
-    .info()
-    .attach('Saúde do bot', {
-      body: await view.locator('.th-view').screenshot(),
-      contentType: 'image/png',
-    });
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await test.info().attach('Saúde do bot', {
+    body: await page.screenshot({ fullPage: true, animations: 'disabled', scale: 'css' }),
+    contentType: 'image/png',
+  });
   await page.reload();
   await expect(view.getByText('Coleta ativa', { exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(

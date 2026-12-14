@@ -88,14 +88,15 @@ export default function TrialHealth({ owner }: { owner: string }) {
   const late = h.now - (seen ?? Date.parse(data.started ?? '')) > 90000;
   const feedLate = h.feed !== null && h.now - h.feed > 90000;
   const problem = last ? issue(last) : '';
-  const critical = stale || late || feedLate || !!problem;
+  const missingPulse = !!last && h.now - last.at > 90000;
+  const critical = stale || late || feedLate || missingPulse || !!problem;
   const status = stale
     ? 'Leitura desatualizada'
     : !h.active
       ? 'Teste pausado'
       : late
         ? 'Ciclo atrasado'
-        : problem ||
+        : (missingPulse ? 'Diagnóstico atrasado' : problem) ||
           (feedLate
             ? 'Fonte atrasada'
             : !seen
@@ -154,11 +155,13 @@ export default function TrialHealth({ owner }: { owner: string }) {
                 ? 'Os valores correspondem à última sessão.'
                 : late
                   ? 'Sem confirmação há mais de 90 segundos. Consulte as ocorrências.'
-                  : problem
-                    ? 'O serviço tenta novamente no próximo ciclo.'
-                    : feedLate
-                      ? 'A última negociação observada na fonte tem mais de 90 segundos.'
-                      : 'Consulta automática a cada 15 segundos enquanto esta tela estiver aberta.'}
+                  : missingPulse
+                    ? 'O bot concluiu ciclos, mas as medições estão atrasadas.'
+                    : problem
+                      ? 'O serviço tenta novamente no próximo ciclo.'
+                      : feedLate
+                        ? 'A última negociação observada na fonte tem mais de 90 segundos.'
+                        : 'Consulta automática a cada 15 segundos enquanto esta tela estiver aberta.'}
           </small>
         </div>
         <div>
@@ -302,8 +305,8 @@ export default function TrialHealth({ owner }: { owner: string }) {
         )}
         {!!unknown && (
           <b className="th-warn">
-            {unknown} parte(s) para conferir. Uma resposta ausente pode indicar entrega sem
-            confirmação. Confira antes de reenviar.
+            {unknown === 1 ? '1 parte para conferir.' : n(unknown) + ' partes para conferir.'} Uma
+            mensagem sem confirmação pode ter chegado. Confira antes de reenviar.
           </b>
         )}
         {h.delivery.map((m) => (
