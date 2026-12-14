@@ -126,6 +126,68 @@ async function trialFixture(page: Page) {
     book.push(sample);
     return r.fulfill({
       json: {
+        ...(params.has('health') && {
+          health: {
+            now,
+            active: true,
+            feed: now - 1000,
+            observedSince: now - 500000,
+            last: {
+              at: now,
+              ms: 740,
+              pages: 3,
+              report: false,
+              books: 0,
+              metadata: 0,
+              outcome: 'ok',
+            },
+            incidents: [
+              {
+                at: now - 45000,
+                ms: 1560,
+                pages: 18,
+                report: false,
+                books: 0,
+                metadata: 0,
+                outcome: 'pagination',
+              },
+            ],
+            infrastructure: { cpu: 21.3, ram: 57, disk: 44.2, backup: 'running' },
+            hour: {
+              cycles: 84,
+              partial: 1,
+              failed: 0,
+              feeds: 0,
+              cursors: 0,
+              pagination: 1,
+              books: 0,
+              metadata: 0,
+              reports: 0,
+              median: 700,
+              p95: 1500,
+              normal: 1400,
+              during: 1700,
+              normalCount: 75,
+              duringCount: 9,
+            },
+            recent: {
+              signals: 12,
+              entered: 4,
+              skipped: 6,
+              waiting: 1,
+              repeated: 1,
+              entries: 4,
+              queue: 2,
+              oldest: now - 35000,
+              open: 5,
+              priced: 4,
+              median: 2200,
+              p95: 5600,
+            },
+            delivery: [{ state: 'unconfirmed', kind: 'entry', count: 1, latest: now }],
+            windows: [{ state: 'unconfirmed', kind: 'entry', part: 2, at: now }],
+          },
+        }),
         ...(params.has('validation') && {
           validation: {
             start: now - 86400000,
@@ -313,6 +375,24 @@ test('audits risk, cost, ranking, virtual caps and delivery health without chang
     );
   }
   await expect(view.getByText(/Resumo da hora · Enviado/)).toBeVisible();
+  await view.getByRole('link', { name: /Abrir diagnóstico/ }).click();
+  await expect(page.getByRole('heading', { name: 'Saúde do bot', exact: true })).toBeVisible();
+  await expect(page.getByText('Coleta ativa', { exact: true })).toBeVisible();
+  await expect(page.getByText('Limite de páginas', { exact: true })).toBeVisible();
+  await expect(page.getByText('P95 durante backup · 9 ciclos')).toBeVisible();
+  await page.getByText('Conferir janelas e partes').click();
+  await expect(page.getByText(/Entradas · parte 2/)).toBeVisible();
+  await test
+    .info()
+    .attach('Saúde do bot', {
+      body: await view.locator('.th-view').screenshot(),
+      contentType: 'image/png',
+    });
+  await page.reload();
+  await expect(view.getByText('Coleta ativa', { exact: true })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
+    true,
+  );
   await page.goto('/#pm-bot-results?lab=validation');
   await expect(view.getByText('Concentração por evento')).toBeVisible();
   expect(requests.every((m) => m === 'GET')).toBe(true);

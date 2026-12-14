@@ -695,7 +695,10 @@ function Health({ d, seen, gaps }: { d: Data; seen: string | null; gaps: number 
   };
   return (
     <section className="lab-card">
-      <h3>Coleta e envio · sessão de teste</h3>
+      <div className="lab-line">
+        <h3>Coleta e envio · sessão de teste</h3>
+        <a href="#pm-bot-results?lab=health">Abrir diagnóstico ao vivo →</a>
+      </div>
       <div className="lab-base">
         <b>
           {age === null

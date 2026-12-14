@@ -20,6 +20,7 @@ import {
   type PaperFee,
 } from '@stakeframe/shared';
 import { sendTrialReports } from './trial-reports.js';
+import { savePulse, systemProbe, type Pulse } from './trial-pulse.js';
 import {
   gammaMarketsUrl,
   recoverTrialMarkets,
@@ -224,7 +225,7 @@ export async function read(url: string, signal: AbortSignal, body?: string) {
   }
   return reply.json();
 }
-export async function marketData(tokens: string[], signal: AbortSignal) {
+export async function marketData(tokens: string[], signal: AbortSignal, pulse?: Pulse) {
   const markets = new Map<string, Market>();
   const books = new Map<string, Book>();
   const bookTimes = new Map<string, number>();
@@ -242,6 +243,10 @@ export async function marketData(tokens: string[], signal: AbortSignal) {
         return value;
       }),
     ]);
+    if (pulse) {
+      if (levels.status === 'rejected' || !Array.isArray(levels.value)) pulse.books++;
+      if (gamma.status === 'rejected' || !Array.isArray(gamma.value)) pulse.metadata++;
+    }
     if (levels.status === 'fulfilled' && Array.isArray(levels.value))
       for (const row of levels.value) {
         const result = polymarketPaperBooksSchema.safeParse([row]);
@@ -306,6 +311,7 @@ export async function collect(
   since: number,
   now: number,
   signal: AbortSignal,
+  pulse?: Pulse,
 ) {
   const rows: Trade[] = [];
   let cursor = '',
@@ -323,7 +329,14 @@ export async function collect(
       data: Trade[] | null;
       pagination: { next_cursor: string | null };
     };
-    const batch = result.data ?? [];
+    if (
+      !Array.isArray(result.data) ||
+      !result.pagination ||
+      (result.pagination.next_cursor != null && typeof result.pagination.next_cursor !== 'string')
+    )
+      throw Error('TRIAL_FEED_INVALID');
+    if (pulse) pulse.pages++;
+    const batch = result.data;
     for (const t of batch) {
       if (!Number.isSafeInteger(t.timestamp) || t.timestamp > epoch(now) + 1) continue;
       head = Math.max(head, t.timestamp);
@@ -397,6 +410,53 @@ export async function trialTick(
   config: PolymarketTelegramConfig,
   signal: AbortSignal,
   cache: Cursor = {},
+  probe?: ReturnType<typeof systemProbe>,
+) {
+  const pulse: Pulse = {
+    outcome: 'processing',
+    pages: 0,
+    metadata: 0,
+    books: 0,
+    reportFailed: false,
+  };
+  const began = performance.now();
+  const deadline = AbortSignal.timeout(90000);
+  try {
+    const committed = await processTick(
+      db,
+      config,
+      AbortSignal.any([signal, deadline]),
+      cache,
+      pulse,
+    );
+    if (!committed && !deadline.aborted) delete pulse.created;
+    if (!committed && deadline.aborted) throw Error('TRIAL_TIMEOUT');
+  } catch (error) {
+    if (deadline.aborted) pulse.outcome = 'timeout';
+    throw error;
+  } finally {
+    if (!signal.aborted && pulse.created !== undefined) {
+      try {
+        await savePulse(
+          db,
+          config.recipientUserId,
+          pulse,
+          performance.now() - began,
+          probe?.(signal),
+        );
+      } catch {
+        console.warn('TRIAL_PULSE_UNAVAILABLE');
+      }
+    }
+  }
+}
+
+async function processTick(
+  db: Database,
+  config: PolymarketTelegramConfig,
+  signal: AbortSignal,
+  cache: Cursor,
+  pulse: Pulse,
 ) {
   const uid = config.recipientUserId;
   const selectSession = `select (s#>>'{startedAt}')::bigint::float8 started,s->'settings' rules,
@@ -406,6 +466,7 @@ export async function trialTick(
   const session = (await db.pool.query<Session>(selectSession, [uid])).rows[0];
   if (!session) return;
   const { started, rules, seen, created } = session;
+  pulse.created = created.getTime();
   if (!cache.roster || cache.version !== created.getTime()) {
     const roster = (
       await db.pool.query<{ roster: Participant[] }>(
@@ -442,10 +503,15 @@ export async function trialTick(
     rules.paperCapital,
     roster.size,
     rules,
-  );
+  ).catch(() => {
+    pulse.reportFailed = true;
+    console.warn('TRIAL_REPORT_RETRY');
+  });
   const from = Math.max(Math.ceil(started / 1000), seen - 6, epoch(now) - 900);
   if (from > epoch(now)) return;
-  const feed = await collect(roster, from, now, signal);
+  pulse.outcome = 'feed';
+  const feed = await collect(roster, from, now, signal, pulse);
+  pulse.outcome = 'processing';
   // Pagination only covers the requested window. A stale cursor can leave a
   // hole before that window even if the provider returned every page.
   const truncated = seen > 0 && seen < epoch(now) - 900;
@@ -641,6 +707,7 @@ export async function trialTick(
   const { markets, books, bookTimes } = await marketData(
     [...new Set(tracked.map((p) => p.token))],
     signal,
+    pulse,
   );
   const at = Date.now();
   for (const p of tracked) {
@@ -795,7 +862,16 @@ export async function trialTick(
       'update integration.polymarket_trial set heartbeat=now(),feed_at=greatest(feed_at,$2),missed_windows=missed_windows+$3 where user_id=$1',
       [uid, feed.head, gap ? 1 : 0],
     );
+    signal.throwIfAborted();
     await client.query('COMMIT');
+    pulse.outcome = truncated
+      ? feed.complete
+        ? 'cursor'
+        : 'both'
+      : feed.complete
+        ? 'ok'
+        : 'pagination';
+    return true;
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;
@@ -809,12 +885,13 @@ export function startTrial(db: Database, config: PolymarketTelegramConfig) {
   // Scoring must not block signal collection, including on slow reads.
   let nextCapture = 0;
   const recovery: { after?: string } = {};
+  const probe = systemProbe();
   let pending: Promise<void> | undefined;
   const task = (async () => {
     while (!ac.signal.aborted) {
       let interval = 5000;
       try {
-        await trialTick(db, config, ac.signal, cache);
+        await trialTick(db, config, ac.signal, cache, probe);
         if (!ac.signal.aborted && !pending && Date.now() >= nextCapture) {
           nextCapture = Date.now() + 60000;
           pending = captureTrialGroup(db, config.recipientUserId)

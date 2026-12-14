@@ -2,6 +2,7 @@ import { TRIAL_PAGE_SIZE, type TrialQuery, type TrialReport } from '@stakeframe/
 import type { PoolClient } from 'pg';
 import { readLab, trialPicks, trialSignals } from './trial-lab.js';
 import { readValidation } from './trial-validation.js';
+import { readTrialHealth } from './trial-health.js';
 import { clutchReport } from './clutch-trial.js';
 
 type Bucket = NonNullable<TrialReport['categories']>[number];
@@ -59,6 +60,7 @@ export async function readTrialReport(
   const {
     rows: [session],
   } = await client.query<{
+    active: boolean;
     heartbeat: Date | null;
     snapshot: Date;
     created_at: Date;
@@ -70,12 +72,26 @@ export async function readTrialReport(
     roster: { wallet: string; userName?: string; groups?: string[] }[];
   }>(
     `select now() as snapshot,t.heartbeat,t.created_at,t.missed_windows,t.roster,case when $3 then md5(t.roster::text) end roster_id,t.feed_at::float8 feed,c.polymarket_paper_state#>'{state,settings}' settings,
-       (c.polymarket_paper_state#>>'{state,settings,paperCapital}')::float8 capital
+       (c.polymarket_paper_state#>>'{state,settings,paperCapital}')::float8 capital,
+       (c.polymarket_paper_state#>>'{state,startedAt}' is not null and c.polymarket_paper_state#>>'{state,real,requestedAt}' is null
+        and coalesce(c.polymarket_paper_state#>>'{state,settings,paperUniverse}','0')::int>0) active
      from integration.polymarket_trial t join core.onboarding_state c using(user_id)
      where t.user_id=$1 and c.organization_id=$2`,
     [userId, org, !!query.validation],
   );
   if (!session) return none;
+  if (query.health) {
+    const health = await readTrialHealth(client, userId, session);
+    return {
+      ...none,
+      health,
+      queued: health.recent.queue,
+      seen: session.heartbeat?.toISOString() ?? null,
+      started: session.created_at.toISOString(),
+      gaps: session.missed_windows,
+      total: session.roster.length,
+    };
+  }
   if (query.validation && !wallet) {
     const validation = await readValidation(client, userId, query, session);
     return {

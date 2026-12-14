@@ -365,6 +365,13 @@
       "when": 1790900000051,
       "tag": "0051_trial_cohorts",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1790900000052,
+      "tag": "0052_trial_health",
+      "breakpoints": true
     }
   ]
 }
