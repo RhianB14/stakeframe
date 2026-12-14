@@ -113,41 +113,48 @@ export async function readTrialReport(
       delaySum: number;
     }
   >(
-    `select wallet, data->>'category' category, max(data->>'name') name,
-       coalesce(sum((data->>'pnl')::numeric),0)::float8 net,
+    // Unpack each enriched pick once. Repeating JSON operators here also repeats
+    // the inferred BTC round expression and decompresses the same wide row.
+    `select wallet, x.category, max(x.name) name,
+       coalesce(sum(x.pnl),0)::float8 net,
        count(q.proceeds)::int priced,
-       count(*)filter(where stage<>'queue' and (data->>'price')::numeric>0 and (data->>'odd')::numeric>0)::int "copyCount",
-       coalesce(sum(100*(((data->>'stake')::numeric+(data->>'entryFee')::numeric)/
-       nullif((data->>'stake')::numeric*(data->>'odd')::numeric,0)-(data->>'price')::numeric))filter(where stage<>'queue' and (data->>'price')::numeric>0),0)::float8 "copyCost",
-       coalesce(sum(((data->>'at')::bigint-(data->>'signal')::bigint)/1000.0)filter(where stage<>'queue' and (data->>'price')::numeric>0),0)::float8 "delaySum",
+       count(*)filter(where stage<>'queue' and x.price>0 and x.odd>0)::int "copyCount",
+       coalesce(sum(100*((x.stake+x."entryFee")/nullif(x.stake*x.odd,0)-x.price))
+         filter(where stage<>'queue' and x.price>0),0)::float8 "copyCost",
+       coalesce(sum((x.at-x.signal)/1000.0)filter(where stage<>'queue' and x.price>0),0)::float8 "delaySum",
        coalesce(sum(q.proceeds),0)::float8 proceeds,
        coalesce(sum(q.proceeds + d.delta),0)::float8 as "markedNet",
-       coalesce(sum((data->>'fees')::numeric) filter(where stage='closed'),0)::float8 as "closedFees",
-       coalesce(sum((data->>'stake')::numeric+(data->>'entryFee')::numeric) filter(where stage='closed'),0)::float8 cost,
-       coalesce(sum((data->>'stake')::numeric+(data->>'entryFee')::numeric) filter(where stage='open'),0)::float8 exposure,
-       coalesce(sum((data->>'stake')::numeric),0)::float8 invested,
-       coalesce(sum((data->>'fees')::numeric),0)::float8 fees,
-       coalesce(sum((data->>'odd')::numeric),0)::float8 as "oddsSum",
+       coalesce(sum(x.fees) filter(where stage='closed'),0)::float8 as "closedFees",
+       coalesce(sum(x.stake+x."entryFee") filter(where stage='closed'),0)::float8 cost,
+       coalesce(sum(x.stake+x."entryFee") filter(where stage='open'),0)::float8 exposure,
+       coalesce(sum(x.stake),0)::float8 invested,
+       coalesce(sum(x.fees),0)::float8 fees,
+       coalesce(sum(x.odd),0)::float8 as "oddsSum",
        coalesce(sum(d.delta),0)::float8 delta,
        count(*)filter(where stage='open')::int open,count(*)filter(where stage='closed')::int closed,
        count(*)filter(where stage='queue')::int queued,
-       count(*)filter(where (data->>'pnl')::numeric>0)::int wins,
-       count(*)filter(where (data->>'pnl')::numeric<0)::int losses,
-       count(*)filter(where stage<>'queue' and data->>'category'='Bitcoin · 5 min')::int btc,
-       max((data->>'at')::bigint)::float8 last
+       count(*)filter(where x.pnl>0)::int wins,
+       count(*)filter(where x.pnl<0)::int losses,
+       count(*)filter(where stage<>'queue' and x.category='Bitcoin · 5 min')::int btc,
+       max(x.at)::float8 last
      from ${trialPicks}
-     cross join lateral (select coalesce((data->>'received')::numeric,0)-(data->>'stake')::numeric-(data->>'fees')::numeric as delta) d
+     cross join lateral jsonb_to_record(data) as x(
+       category text, name text, pnl numeric, price numeric, odd numeric, stake numeric,
+       "entryFee" numeric, fees numeric, received numeric, at bigint, signal bigint, "exitQuote" jsonb)
+     cross join lateral (select coalesce(x.received,0)-x.stake-x.fees as delta) d
      cross join lateral (select case when stage='open'
-       and (data#>>'{exitQuote,at}')::bigint > extract(epoch from now())*1000-300000
-       and (data#>>'{exitQuote,at}')::bigint <= extract(epoch from now())*1000
-       then (data#>>'{exitQuote,proceeds}')::numeric end as proceeds) q
+       and (x."exitQuote"->>'at')::bigint > extract(epoch from now())*1000-300000
+       and (x."exitQuote"->>'at')::bigint <= extract(epoch from now())*1000
+       then (x."exitQuote"->>'proceeds')::numeric end as proceeds) q
      where user_id=$1 and ($2::text is null or wallet=$2)
-     group by wallet,data->>'category' order by wallet,category`,
+     group by wallet,x.category order by wallet,x.category`,
     [userId, wallet],
   );
   const results = new Map<string, Summary>();
   const categories = new Map<string, Bucket>();
   const valuation = { asOf: session.snapshot.toISOString(), priced: 0, openNet: 0, closedFees: 0 };
+  let selectedOpen = 0,
+    selectedClosed = 0;
   let queued = 0,
     priced = 0,
     proceeds = 0,
@@ -178,16 +185,21 @@ export async function readTrialReport(
       r.copyCost = (r.copyCost ?? 0) + row.copyCost;
       r.delaySum = (r.delaySum ?? 0) + row.delaySum;
       queued += row.queued ?? 0;
+      selectedOpen += row.open;
+      selectedClosed += row.closed;
     }
     results.set(row.wallet, r);
   }
   const filter = `user_id=$1 and ($2::text is null or wallet=$2) and ($3::text is null or data->>'category'=$3)`;
+  // Enrichment changes slug and category only. Time and P&L need that join
+  // only when the user explicitly filters by the inferred category.
+  const timeline = category ? trialPicks : 'integration.polymarket_trial_pick';
   const elapsed = Date.now() - session.created_at.getTime();
   const curve = await client.query<{ at: number; net: number; closed: number }>(
     `
     select (extract(epoch from max(settled_at))*1000)::float8 as at,
       sum((data->>'pnl')::numeric)::float8 as net,count(*)::int closed
-    from ${trialPicks} where ${filter} and stage='closed' group by date_bin($4::interval,settled_at,timestamptz '2000-01-01 00:00:00-03') order by 1`,
+    from ${timeline} where ${filter} and stage='closed' group by date_bin($4::interval,settled_at,timestamptz '2000-01-01 00:00:00-03') order by 1`,
     [
       userId,
       wallet,
@@ -203,7 +215,7 @@ export async function readTrialReport(
         `select ${dateExpr} as day,count(*)::int entries,
     count(*)filter(where stage='closed')::int closed,coalesce(sum((data->>'pnl')::numeric),0)::float8 net,
     sum((data->>'fees')::numeric)::float8 fees,count(*)filter(where data->>'start' is null)::int fallback
-    from ${trialPicks} where ${filter} and stage<>'queue' group by 1 order by 1`,
+    from ${timeline} where ${filter} and stage<>'queue' group by 1 order by 1`,
         [userId, wallet, category],
       )
     : null;
@@ -235,11 +247,25 @@ export async function readTrialReport(
         [userId, wallet, category, stage, TRIAL_PAGE_SIZE, offset, query.search ?? null],
       )
     : null;
+  // The summary already counted this scope in the same repeatable-read snapshot.
+  // Without a window count PostgreSQL can stop the entry index scan at one page.
+  const day = calendar?.rows.find((r) => r.day === query.day);
+  const useSummary = !query.search && (!query.day || (calendar !== null && stage !== 'queue'));
+  const openCount = query.day ? (day?.entries ?? 0) - (day?.closed ?? 0) : selectedOpen;
+  const closedCount = query.day ? (day?.closed ?? 0) : selectedClosed;
+  const pageCount =
+    stage === 'open'
+      ? openCount
+      : stage === 'closed'
+        ? closedCount
+        : stage === 'queue'
+          ? queued
+          : openCount + closedCount;
   const entries = showSignals
     ? { rows: [] }
     : await client.query(
         `select data #- '{lab,leader}' #- '{lab,follow}' #- '{lab,target}' #- '{lab,snapshot}' as data,
-      count(*)over()::int matched from ${trialPicks}
+      ${useSummary ? 'null' : 'count(*)over()::int'} matched from ${trialPicks}
     where ${filter} and (case when $4::text is null then stage<>'queue' else stage=$4 end)
     and ($7::text is null or ${dateExpr}=$7)
     and ($8::text is null or strpos(lower(concat_ws(' ',data->>'market',data->>'side',data->>'category',data->>'name',wallet)),lower($8))>0)
@@ -264,7 +290,11 @@ export async function readTrialReport(
     members,
     curve: curve.rows,
     valuation,
-    matched: showSignals ? (signals?.rows[0]?.matched ?? 0) : (entries.rows[0]?.matched ?? 0),
+    matched: showSignals
+      ? (signals?.rows[0]?.matched ?? 0)
+      : useSummary
+        ? pageCount
+        : (entries.rows[0]?.matched ?? 0),
     signalCategories: signalCategories?.rows.map((r) => r.category),
     bank: {
       open,

@@ -694,7 +694,15 @@ export default function PolymarketRecommendationsPage() {
       {query.isPending && <LoadingStatus>Carregando históricos…</LoadingStatus>}
       {query.isError && (
         <div className="notice warning" role="alert">
-          <span>Não foi possível carregar os históricos.</span>
+          <span>
+            {data
+              ? 'Não foi possível atualizar os históricos. Exibindo a consulta de ' +
+                new Date(query.dataUpdatedAt).toLocaleString('pt-BR', {
+                  timeZone: 'America/Sao_Paulo',
+                }) +
+                ' BRT.'
+              : 'Não foi possível carregar os históricos.'}
+          </span>
           <Button variant="secondary" onClick={() => void query.refetch()}>
             Tentar novamente
           </Button>

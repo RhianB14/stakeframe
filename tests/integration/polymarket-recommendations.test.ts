@@ -93,6 +93,35 @@ describe('catálogo de recomendações no Postgres', () => {
       sort: 'consistency',
     });
     const first = await store.list(filters, [], now);
+    const overall = { ...filters, category: 'OVERALL' as const, sport: '', league: '', market: '' };
+    const all = await store.list(overall, [], now);
+    expect(all).toMatchObject({
+      total: 1,
+      items: [{ wallet, coverage: 'complete', metrics: { positions: 21 } }],
+    });
+    expect(all.items[0]?.metrics?.curve).toBeUndefined();
+    const compared = await store.compare(overall, [], [pendingWallet, wallet], now);
+    expect(compared.map((row) => row.wallet)).toEqual([pendingWallet, wallet]);
+    expect(compared[0]?.metrics).toBeNull();
+    expect(compared[1]?.metrics?.positions).toBe(21);
+    const unrelated = await store.list(
+      { ...filters, sport: 'other', view: 'following', minPositions: 0 },
+      [
+        {
+          id: randomUUID(),
+          userId: 'owner',
+          createdAt: new Date(now).toISOString(),
+          proxyWallet: wallet,
+          userName: 'Alpha',
+          tipsPaused: true,
+        },
+      ],
+      now,
+    );
+    expect(unrelated).toMatchObject({
+      total: 1,
+      items: [{ wallet, following: true, copying: false, coverage: 'complete', metrics: null }],
+    });
     expect(first).toMatchObject({
       total: 1,
       coverage: { candidates: 2, complete: 1, pending: 1 },
