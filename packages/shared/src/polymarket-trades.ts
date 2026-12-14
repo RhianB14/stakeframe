@@ -299,6 +299,7 @@ import { trialLabSchema, entryAuditSchema } from './trial-lab.js';
 import { clutchReportSchema } from './clutch-trial.js';
 import { trialValidationSchema, validationLimitSchema } from './trial-validation.js';
 export const trialQuerySchema = z.strictObject({
+  health: z.literal('1').optional(),
   validation: z.literal('1').optional(),
   freeze: z.iso.date().optional(),
   extend: z.literal('1').optional(),
@@ -336,7 +337,64 @@ const trialTotals = z.object({
   btc: z.number(),
   last: z.number().nullable().optional(),
 });
+const pulseSchema = z.object({
+  at: z.number(),
+  outcome: z.enum(['ok', 'cursor', 'both', 'pagination', 'timeout', 'processing', 'feed']),
+  ms: z.number(),
+  pages: z.number(),
+  books: z.number(),
+  metadata: z.number(),
+  report: z.boolean(),
+});
+const trialHealthSchema = z.object({
+  now: z.number(),
+  active: z.boolean(),
+  feed: z.number().nullable(),
+  observedSince: z.number().nullable(),
+  last: pulseSchema.nullable(),
+  incidents: z.array(pulseSchema),
+  infrastructure: z.object({
+    cpu: z.number().nullable(),
+    ram: z.number().nullable(),
+    disk: z.number().nullable(),
+    backup: z.enum(['ready', 'running', 'failed', 'overdue']).nullable(),
+  }),
+  hour: z.object({
+    cycles: z.number(),
+    partial: z.number(),
+    failed: z.number(),
+    feeds: z.number(),
+    cursors: z.number(),
+    pagination: z.number(),
+    books: z.number(),
+    metadata: z.number(),
+    reports: z.number(),
+    median: z.number().nullable(),
+    p95: z.number().nullable(),
+    normal: z.number().nullable(),
+    during: z.number().nullable(),
+    normalCount: z.number(),
+    duringCount: z.number(),
+  }),
+  recent: z.object({
+    signals: z.number(),
+    entered: z.number(),
+    skipped: z.number(),
+    waiting: z.number(),
+    repeated: z.number(),
+    entries: z.number(),
+    queue: z.number(),
+    oldest: z.number().nullable(),
+    open: z.number(),
+    priced: z.number(),
+    median: z.number().nullable(),
+    p95: z.number().nullable(),
+  }),
+  delivery: trialValidationSchema.shape.health,
+  windows: trialValidationSchema.shape.windows,
+});
 export const trialReportSchema = z.object({
+  health: trialHealthSchema.optional(),
   clutch: clutchReportSchema.optional(),
   experiment: trialLabSchema.optional(),
   validation: trialValidationSchema.optional(),

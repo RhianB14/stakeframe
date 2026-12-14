@@ -23890,6 +23890,12 @@
           {
             "schema": { "type": "string", "enum": ["1"] },
             "in": "query",
+            "name": "health",
+            "required": false
+          },
+          {
+            "schema": { "type": "string", "enum": ["1"] },
+            "in": "query",
             "name": "validation",
             "required": false
           },
@@ -23992,6 +23998,212 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "health": {
+                      "type": "object",
+                      "properties": {
+                        "now": { "type": "number" },
+                        "active": { "type": "boolean" },
+                        "feed": { "nullable": true, "type": "number" },
+                        "observedSince": { "nullable": true, "type": "number" },
+                        "last": {
+                          "nullable": true,
+                          "type": "object",
+                          "properties": {
+                            "at": { "type": "number" },
+                            "outcome": {
+                              "type": "string",
+                              "enum": [
+                                "ok",
+                                "cursor",
+                                "both",
+                                "pagination",
+                                "timeout",
+                                "processing",
+                                "feed"
+                              ]
+                            },
+                            "ms": { "type": "number" },
+                            "pages": { "type": "number" },
+                            "books": { "type": "number" },
+                            "metadata": { "type": "number" },
+                            "report": { "type": "boolean" }
+                          },
+                          "required": [
+                            "at",
+                            "outcome",
+                            "ms",
+                            "pages",
+                            "books",
+                            "metadata",
+                            "report"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "incidents": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "at": { "type": "number" },
+                              "outcome": {
+                                "type": "string",
+                                "enum": [
+                                  "ok",
+                                  "cursor",
+                                  "both",
+                                  "pagination",
+                                  "timeout",
+                                  "processing",
+                                  "feed"
+                                ]
+                              },
+                              "ms": { "type": "number" },
+                              "pages": { "type": "number" },
+                              "books": { "type": "number" },
+                              "metadata": { "type": "number" },
+                              "report": { "type": "boolean" }
+                            },
+                            "required": [
+                              "at",
+                              "outcome",
+                              "ms",
+                              "pages",
+                              "books",
+                              "metadata",
+                              "report"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "infrastructure": {
+                          "type": "object",
+                          "properties": {
+                            "cpu": { "nullable": true, "type": "number" },
+                            "ram": { "nullable": true, "type": "number" },
+                            "disk": { "nullable": true, "type": "number" },
+                            "backup": {
+                              "nullable": true,
+                              "type": "string",
+                              "enum": ["ready", "running", "failed", "overdue"]
+                            }
+                          },
+                          "required": ["cpu", "ram", "disk", "backup"],
+                          "additionalProperties": false
+                        },
+                        "hour": {
+                          "type": "object",
+                          "properties": {
+                            "cycles": { "type": "number" },
+                            "partial": { "type": "number" },
+                            "failed": { "type": "number" },
+                            "feeds": { "type": "number" },
+                            "cursors": { "type": "number" },
+                            "pagination": { "type": "number" },
+                            "books": { "type": "number" },
+                            "metadata": { "type": "number" },
+                            "reports": { "type": "number" },
+                            "median": { "nullable": true, "type": "number" },
+                            "p95": { "nullable": true, "type": "number" },
+                            "normal": { "nullable": true, "type": "number" },
+                            "during": { "nullable": true, "type": "number" },
+                            "normalCount": { "type": "number" },
+                            "duringCount": { "type": "number" }
+                          },
+                          "required": [
+                            "cycles",
+                            "partial",
+                            "failed",
+                            "feeds",
+                            "cursors",
+                            "pagination",
+                            "books",
+                            "metadata",
+                            "reports",
+                            "median",
+                            "p95",
+                            "normal",
+                            "during",
+                            "normalCount",
+                            "duringCount"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "recent": {
+                          "type": "object",
+                          "properties": {
+                            "signals": { "type": "number" },
+                            "entered": { "type": "number" },
+                            "skipped": { "type": "number" },
+                            "waiting": { "type": "number" },
+                            "repeated": { "type": "number" },
+                            "entries": { "type": "number" },
+                            "queue": { "type": "number" },
+                            "oldest": { "nullable": true, "type": "number" },
+                            "open": { "type": "number" },
+                            "priced": { "type": "number" },
+                            "median": { "nullable": true, "type": "number" },
+                            "p95": { "nullable": true, "type": "number" }
+                          },
+                          "required": [
+                            "signals",
+                            "entered",
+                            "skipped",
+                            "waiting",
+                            "repeated",
+                            "entries",
+                            "queue",
+                            "oldest",
+                            "open",
+                            "priced",
+                            "median",
+                            "p95"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "delivery": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "state": { "type": "string" },
+                              "kind": { "type": "string" },
+                              "count": { "type": "number" },
+                              "latest": { "type": "number" }
+                            },
+                            "required": ["state", "kind", "count", "latest"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "windows": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "kind": { "type": "string" },
+                              "state": { "type": "string" },
+                              "part": { "type": "number" },
+                              "at": { "type": "number" }
+                            },
+                            "required": ["kind", "state", "part", "at"],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "now",
+                        "active",
+                        "feed",
+                        "observedSince",
+                        "last",
+                        "incidents",
+                        "infrastructure",
+                        "hour",
+                        "recent",
+                        "delivery",
+                        "windows"
+                      ],
+                      "additionalProperties": false
+                    },
                     "clutch": {
                       "type": "object",
                       "properties": {

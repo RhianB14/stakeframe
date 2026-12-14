@@ -23,6 +23,7 @@ import './trial.css';
 import { ClutchTrial } from './clutch-trial.js';
 
 const ValidationBoard = lazy(() => import('./trial-validation.js'));
+const TrialHealth = lazy(() => import('./trial-health.js'));
 const TrialLaboratory = lazy(() =>
   import('./trial-lab.js').then(({ TrialLaboratory }) => ({ default: TrialLaboratory })),
 );
@@ -44,7 +45,13 @@ type Tab =
   'ranking' | 'all' | 'queue' | 'closed' | 'open' | 'signals' | 'skipped' | 'entered' | 'repeat';
 function linkedView() {
   const lab = new URLSearchParams(location.hash.split('?')[1]).get('lab');
-  return lab === 'validation' ? 'validation' : lab ? 'lab' : 'regular';
+  return lab === 'health'
+    ? 'health'
+    : lab === 'validation'
+      ? 'validation'
+      : lab
+        ? 'lab'
+        : 'regular';
 }
 export function TrialBoard({
   owner,
@@ -57,7 +64,9 @@ export function TrialBoard({
   active: boolean;
   section?: string;
 }) {
-  const [lab, showLab] = useState<'regular' | 'clutch' | 'lab' | 'validation'>(() => linkedView());
+  const [lab, showLab] = useState<'regular' | 'clutch' | 'lab' | 'validation' | 'health'>(() =>
+    linkedView(),
+  );
   const [scope, setScope] = useState(current);
   const { wallet, category } = scope;
   const [impact, compare] = useState('');
@@ -100,6 +109,9 @@ export function TrialBoard({
       </button>
       <button type="button" aria-pressed={lab === 'lab'} onClick={() => showLab('lab')}>
         Laboratório
+      </button>
+      <button type="button" aria-pressed={lab === 'health'} onClick={() => showLab('health')}>
+        Saúde do bot
       </button>
     </div>
   );
@@ -178,6 +190,15 @@ export function TrialBoard({
     const url = linkTo(wallet, value);
     location.hash = h + (url.includes('?') ? '?' + url.split('?')[1] : '');
   }
+  if (lab === 'health' && canCompare)
+    return (
+      <div className="tr-view">
+        {toggle}
+        <Suspense fallback={<p role="status">Carregando diagnóstico…</p>}>
+          <TrialHealth owner={owner} />
+        </Suspense>
+      </div>
+    );
   if (lab === 'validation' && canCompare)
     return (
       <div className="tr-view">
@@ -473,7 +494,8 @@ export function TrialBoard({
               : ''}
           {data.gaps > 0 &&
             numberBR(data.gaps) +
-              ' janelas de coleta incompletas desde o início. Os resultados podem ser parciais.'}
+              ' janelas de coleta incompletas desde o início. Os resultados podem ser parciais.'}{' '}
+          <a href="#pm-bot-results?lab=health">Ver saúde do bot →</a>
         </div>
       )}
       {member &&

@@ -688,6 +688,44 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     try {
       await trialTick(database, config, signal);
       const first = await service.trialReport(account);
+      const healthRequest = async () =>
+        trialReportSchema.parse(await service.trialReport(account, { health: '1' })).health!;
+      const baseline = await healthRequest();
+      expect(baseline).toMatchObject({
+        active: true,
+        last: { outcome: 'ok', pages: 1 },
+        hour: { cycles: 1, failed: 0, partial: 0 },
+        recent: { entries: 2, open: 2, priced: 2 },
+      });
+      expect((await service.trialReport(otherContext, { health: '1' })).health).toBeUndefined();
+      fetchMock.mockResolvedValueOnce(new Response(null, { status: 503 }));
+      await expect(trialTick(database, config, signal)).rejects.toThrow('TRIAL_PUBLIC_DATA_503');
+      const alert = await healthRequest();
+      expect(alert.last?.outcome).toBe('feed');
+      expect(alert.hour.feeds).toBe(1);
+      expect(alert.recent.entries).toBe(2);
+      await trialTick(database, config, signal);
+      const recovered = await healthRequest();
+      expect(recovered.last?.outcome).toBe('ok');
+      expect(recovered.incidents[0]?.outcome).toBe('feed');
+      expect(recovered.recent.entries).toBe(2);
+      await database.pool.query(
+        `insert into integration.polymarket_trial_cycle
+      (user_id,sampled_at,outcome,elapsed_ms,pages,metadata_failures,book_failures,report_failed,backup)
+      values ($1,now()-interval '2 minutes','both',8500,18,0,2,false,'running'),
+             ($1,now()-interval '1 minute','ok',700,1,0,0,false,'ready')`,
+        [uid],
+      );
+      const diagnostic = await healthRequest();
+      expect(diagnostic.hour).toMatchObject({
+        normal: 700,
+        during: 8500,
+        partial: 1,
+        books: 2,
+        cursors: 1,
+        pagination: 1,
+      });
+      expect(diagnostic.incidents.some((sample) => sample.outcome === 'both')).toBe(true);
       expect(first.results).toHaveLength(2);
       expect(first.bank).toMatchObject({ priced: 2, open: 2, proceeds: 9.8 });
       expect(first.valuation).toMatchObject({ priced: 2, closedFees: 0 });
@@ -1722,8 +1760,10 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
         eligible: boolean;
         reason: string;
         series_status: string;
+        traders: number;
+        digest: string;
       }>(
-        `select score::text as score,eligible,reason,"series_status"
+        `select score::text as score,eligible,reason,"series_status",traders,digest
            from integration.polymarket_score_run where version=$1`,
         [run.version],
       )
@@ -1734,6 +1774,13 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     expect(row.eligible).toBe(false);
     expect(row.reason).toContain('truncada ou incompleta');
     expect(row.series_status).toBe('truncated');
+    expect(row.digest).toBe('0'.repeat(64));
+    const observed = await database.pool.query<{ n: number }>(
+      `select count(*)::int n from integration.polymarket_trader
+       where category='OVERALL' and time_period='MONTH' and order_by='PNL'`,
+    );
+    expect(row.traders).toBe(observed.rows[0]!.n);
+    expect(row.traders).toBeGreaterThan(0);
     // Devolve a série para `complete` para não afetar os testes seguintes.
     await store.closeSeries({
       seriesId,

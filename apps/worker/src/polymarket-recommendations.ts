@@ -132,12 +132,12 @@ export function startPolymarketRecommendations(database: Database) {
       try {
         if (Date.now() >= seedAt) {
           try {
-            await store.seed();
+            await store.seed(signal);
             seedAt = Date.now() + rescanMs;
           } catch {
             // A slow ranking scan must not prevent refresh of already known wallets.
             seedAt = Date.now() + 60_000;
-            console.warn('POLYMARKET_RECOMMENDATION_SEED_FAILED');
+            if (!signal.aborted) console.warn('POLYMARKET_RECOMMENDATION_SEED_FAILED');
           }
           if (signal.aborted) break;
         }
