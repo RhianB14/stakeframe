@@ -1,5 +1,4 @@
-.th-batches,
-.th-lot[open] {
+.th-batches {
   display: grid;
   gap: 12px;
   min-width: 0;
@@ -8,6 +7,17 @@
 .th-lot {
   border-top: 1px solid var(--sf-line);
   padding: 12px 0 0;
+}
+.th-lot[open] > :not(summary) {
+  margin-top: 10px;
+}
+.th-lot > small,
+.th-lot > b {
+  display: block;
+}
+.th-lot > .lab-line {
+  border-top: 1px solid var(--sf-line);
+  padding-top: 10px;
 }
 .th-lot summary {
   display: flex;
@@ -36,6 +46,10 @@
 }
 .th-figures {
   display: grid;
+  padding: 12px;
+  border-radius: 9px;
+  border: 1px solid var(--sf-line);
+  font-variant-numeric: tabular-nums;
   grid-template-columns: repeat(auto-fit, minmax(min(175px, 100%), 1fr));
   gap: 12px;
 }

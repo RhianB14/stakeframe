@@ -1188,7 +1188,12 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     await run();
     await drain();
     expect(sendMessage).toHaveBeenCalledTimes(parts);
-    expect(sendMessage.mock.calls.every(([, text]) => text.length <= 4096)).toBe(true);
+    expect(
+      sendMessage.mock.calls.every(
+        ([, text]) =>
+          text.length <= 4096 && text.includes('Fonte · StakeFrame · Simulação Polymarket'),
+      ),
+    ).toBe(true);
     const receipts = (await service.telegramReceipts(owner, 1)).items;
     const unknown = receipts.filter((r) => r.state === 'unconfirmed');
     expect(unknown).toHaveLength(2);

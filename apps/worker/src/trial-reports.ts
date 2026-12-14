@@ -571,6 +571,7 @@ export async function sendTrialReports(
             (index + 1) +
             ' de ' +
             messages.length +
+            '\nFonte · StakeFrame · Simulação Polymarket' +
             (audit.differences.length
               ? '\n⚠️ Conferir divergência no painel · ' + audit.differences.join(', ')
               : '') +

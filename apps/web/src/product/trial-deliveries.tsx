@@ -111,7 +111,7 @@ export function DeliveryBatches({ batches }: { batches: Batch[] }) {
           }}
         >
           <option value="all">Todos os lotes ({batches.length})</option>
-          <option value="issues">Para conferir ({flagged.length})</option>
+          <option value="issues">Lotes para conferir ({flagged.length})</option>
           {Object.entries(kinds).map(([k, v]) => (
             <option key={k} value={k}>
               {v}
@@ -120,8 +120,8 @@ export function DeliveryBatches({ batches }: { batches: Batch[] }) {
         </select>
       </div>
       <small>
-        Valores de teste no fechamento de cada janela, em horário de Brasília. O aceite do Telegram
-        não confirma a leitura.
+        Valores do teste no horário de Brasília. O contador mostra as partes aceitas pelo Telegram
+        sobre o total do lote. O aceite não confirma a leitura.
       </small>
       {list.slice(0, limit).map((b) => {
         const a = b.audit;
@@ -161,7 +161,7 @@ export function DeliveryBatches({ batches }: { batches: Batch[] }) {
                     Divergência com os registros de teste em {a.differences.join(', ')}
                   </b>
                 ) : (
-                  <small>Entradas, valores e taxas conferidos com o histórico no corte.</small>
+                  <small>Entradas, valores e taxas conferidos com o histórico nesse horário.</small>
                 )}
                 {b.kind !== 'entry' && (
                   <small>
@@ -180,7 +180,7 @@ export function DeliveryBatches({ batches }: { batches: Batch[] }) {
               <div className="lab-line" key={p.part}>
                 <span>
                   Parte {p.part} · {states[p.state]}
-                  {p.state === 'unconfirmed' && (
+                  {p.state === 'unconfirmed' && p.reviewed === null && (
                     <small>Confira no Telegram. Esta ação não reenvia a mensagem.</small>
                   )}
                 </span>
