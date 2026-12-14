@@ -47,6 +47,7 @@ export function systemProbe(signal: AbortSignal): () => Load | undefined {
         backup: null,
       };
       const fs = await statfs('/').catch(() => null);
+      if (signal.aborted) return;
       if (fs) load.disk = usage(fs.bavail, fs.blocks);
       try {
         const res = await fetch('http://operations:9092/status', {
