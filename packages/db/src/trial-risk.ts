@@ -5,6 +5,9 @@ export type Observation = ReplayItem & {
   name?: string;
   received?: number;
   start?: string;
+  filled?: number;
+  feeRate?: number;
+  auditMarket?: { observed: number; event?: string; condition?: string; other?: string };
   exitQuote?: { at: number; proceeds: number; price: number };
 };
 const day = 86400000;
@@ -32,6 +35,8 @@ export function ledger(): ValidationLedger {
     priced: 0,
     missing: 0,
     mismatch: 0,
+    feeFree: 0,
+    feeEstimated: 0,
     unlinked: 0,
     inferred: 0,
   };
@@ -54,6 +59,8 @@ function add(l: ValidationLedger, p: Observation, now: number) {
     l.missing++;
     return;
   }
+  if (p.feeRate === 0 && p.fees === 0) l.feeFree++;
+  else if (Number.isFinite(p.feeRate) && p.feeRate! > 0) l.feeEstimated++;
   if (done) {
     const gross = p.received! - p.stake;
     l.cost += p.stake + p.entryFee;
@@ -200,9 +207,70 @@ export const byScore = (field: 'legacy' | 'score') => (a: ValidationRank, b: Val
   b.closed - a.closed ||
   a.wallet.localeCompare(b.wallet);
 
+function openRisk(): TrialValidation['risk'] {
+  return { atRisk: 0, offset: 0, pairs: 0, identified: 0, incomplete: 0 };
+}
+type Leg = { other: string; remaining: number; cost: number };
+// Keep independent virtual wallets separate. A shared slug alone never offsets
+// exposure. Only mutually identified outcome tokens of one binary condition do.
+function accountRisk(
+  p: Observation,
+  now: number,
+  total: TrialValidation['risk'],
+  legs: Map<string, Leg>,
+  group?: TrialValidation['risk'],
+) {
+  if (p.settled != null && p.settled <= now && Number.isFinite(p.pnl)) return 0;
+  const targets = group ? [total, group] : [total];
+  if (
+    !(p.stake > 0) ||
+    !Number.isFinite(p.entryFee) ||
+    p.entryFee < 0 ||
+    !Number.isFinite(p.fees) ||
+    p.fees! + 1e-8 < p.entryFee ||
+    !Number.isFinite(p.received ?? 0) ||
+    (p.received ?? 0) < 0
+  ) {
+    for (const t of targets) t.incomplete++;
+    return 0;
+  }
+  const cost = Math.max(0, p.stake + p.fees! - (p.received ?? 0));
+  for (const t of targets) t.atRisk += cost;
+  const m = p.auditMarket;
+  if (
+    !group ||
+    !m ||
+    !(m.observed <= now) ||
+    !m.condition ||
+    !m.other ||
+    m.other === p.token ||
+    !Number.isFinite(p.odd) ||
+    !(p.odd > 0) ||
+    (p.filled ?? 0) < 0 ||
+    ((p.received ?? 0) > 0 && !(p.filled! > 0))
+  )
+    return cost;
+  const remaining = p.stake * p.odd - (p.filled ?? 0);
+  if (!Number.isFinite(remaining) || remaining <= 0) return cost;
+  for (const t of targets) t.identified++;
+  const key = JSON.stringify([p.wallet, eventKey(p), m.condition]);
+  const other = legs.get(key + m.other);
+  if (!other || other.other !== p.token) {
+    legs.set(key + p.token, { other: m.other, remaining, cost });
+    return cost;
+  }
+  legs.delete(key + m.other);
+  const offset = Math.min(remaining, other.remaining, other.cost + cost);
+  for (const t of targets) {
+    t.pairs++;
+    t.offset += offset;
+  }
+  return cost;
+}
 function event(label: string) {
   return {
     label,
+    risk: openRisk(),
     totals: ledger(),
     wallets: new Set<string>(),
     sides: new Map<string, TrialValidation['events'][number]['top'][number]>(),
@@ -210,6 +278,8 @@ function event(label: string) {
 }
 export function riskBook(now: number, details = true, capital = 1000) {
   const totals = ledger(),
+    risk = openRisk(),
+    legs = new Map<string, Leg>(),
     accounts = new Map<string, Metrics>(),
     events = new Map<string, ReturnType<typeof event>>(),
     delays: number[] = [];
@@ -221,7 +291,10 @@ export function riskBook(now: number, details = true, capital = 1000) {
     add(totals, p, now);
     if (p.signal > 0 && p.at >= p.signal) delays.push((p.at - p.signal) / 1000);
     const key = eventKey(p);
-    if (!key) return;
+    if (!key) {
+      accountRisk(p, now, risk, legs);
+      return;
+    }
     const group =
       events.get(key) ?? event(p.market.replace(/\s+-\s+(?:game|map|set)\s+\d+.*$/i, ''));
     events.set(key, group);
@@ -233,10 +306,12 @@ export function riskBook(now: number, details = true, capital = 1000) {
       entries: 0,
       net: 0,
       open: 0,
+      atRisk: 0,
     };
+    side.atRisk += accountRisk(p, now, risk, legs, group.risk);
     side.entries++;
     side.net += p.pnl ?? 0;
-    if (!p.settled) side.open++;
+    if (p.settled == null || p.settled > now || !Number.isFinite(p.pnl)) side.open++;
     group.sides.set(p.token, side);
   }
   const ranking = () => classify([...accounts.values()].map((m) => measure(m, now, capital)));
@@ -248,6 +323,7 @@ export function riskBook(now: number, details = true, capital = 1000) {
     const byLoss = [...events].sort(([, a], [, b]) => a.totals.net - b.totals.net);
     return {
       totals,
+      risk,
       portfolio: all,
       eligible: all.filter((r) => r.score !== null).length,
       lossByFees: all.filter((r) => !r.missing && r.gross > 0 && r.net < 0).length,
@@ -265,6 +341,7 @@ export function riskBook(now: number, details = true, capital = 1000) {
         ]),
       ].map(([key, g]) => ({
         ...g.totals,
+        risk: g.risk,
         key,
         label: g.label,
         wallets: g.wallets.size,

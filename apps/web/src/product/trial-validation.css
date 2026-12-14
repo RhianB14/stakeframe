@@ -1,3 +1,50 @@
+.tv-exposure {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--sf-base);
+  border: 1px solid var(--sf-line);
+  border-radius: 12px;
+  gap: 16px 0;
+  padding: 16px 0;
+}
+.tv-exposure > div {
+  padding: 0 16px;
+  overflow-wrap: anywhere;
+}
+.tv-exposure > div + div {
+  border-left: 1px solid var(--sf-line);
+}
+.tv-exposure strong {
+  display: block;
+  font-size: clamp(17px, 1.5vw, 22px);
+  margin: 5px 0;
+}
+.tv-exposure > div:nth-child(3) strong {
+  color: var(--sf-tone);
+}
+.tv-note {
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--sf-dim);
+}
+.tv-note summary {
+  cursor: pointer;
+  color: var(--sf-tone);
+}
+.tv-event-risk {
+  font-size: 13px;
+}
+@media (max-width: 960px) {
+  .tv-exposure {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .tv-exposure > div:nth-child(3) {
+    border-left: 0;
+  }
+  .tv-exposure > div {
+    padding: 0 10px;
+  }
+}
 .tv-board {
   font-variant-numeric: tabular-nums;
 }

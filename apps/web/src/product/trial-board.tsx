@@ -67,6 +67,9 @@ export function TrialBoard({
       'Painel',
       'Resultados',
       'Análises',
+      'Banca',
+      'Exposição',
+      'Conciliação',
       'Ranking interno',
       'Origens',
       'Atividade do bot',
@@ -185,6 +188,7 @@ export function TrialBoard({
             owner={owner}
             active={active}
             initial={category}
+            initialTab={section === 'Análises' || section === 'Conciliação' ? 1 : 0}
           />
         </Suspense>
       </div>

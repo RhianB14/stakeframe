@@ -1,6 +1,13 @@
 import { z } from 'zod';
 
 const n = z.number();
+const openRisk = z.object({
+  atRisk: n,
+  offset: n,
+  pairs: n,
+  identified: n,
+  incomplete: n,
+});
 const ledger = z.object({
   entries: n,
   closed: n,
@@ -19,13 +26,18 @@ const ledger = z.object({
   mismatch: n,
   unlinked: n,
   inferred: n,
+  feeFree: n,
+  feeEstimated: n,
 });
 const event = ledger.extend({
+  risk: openRisk,
   key: z.string(),
   label: z.string(),
   wallets: n,
   sides: n,
-  top: z.array(z.object({ market: z.string(), side: z.string(), entries: n, net: n, open: n })),
+  top: z.array(
+    z.object({ market: z.string(), side: z.string(), entries: n, net: n, open: n, atRisk: n }),
+  ),
 });
 const ranked = ledger.extend({
   wallet: z.string(),
@@ -88,6 +100,9 @@ export const trialValidationSchema = z.object({
   scope: z.string(),
   categories: z.array(z.string()),
   totals: ledger,
+  risk: openRisk,
+  queueStake: n.nullable(),
+  scopeQueued: n,
   events: z.array(event),
   eventCount: n,
   portfolio: z.array(ranked),

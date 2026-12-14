@@ -24466,7 +24466,9 @@
                             "missing": { "type": "number" },
                             "mismatch": { "type": "number" },
                             "unlinked": { "type": "number" },
-                            "inferred": { "type": "number" }
+                            "inferred": { "type": "number" },
+                            "feeFree": { "type": "number" },
+                            "feeEstimated": { "type": "number" }
                           },
                           "required": [
                             "entries",
@@ -24485,10 +24487,26 @@
                             "missing",
                             "mismatch",
                             "unlinked",
-                            "inferred"
+                            "inferred",
+                            "feeFree",
+                            "feeEstimated"
                           ],
                           "additionalProperties": false
                         },
+                        "risk": {
+                          "type": "object",
+                          "properties": {
+                            "atRisk": { "type": "number" },
+                            "offset": { "type": "number" },
+                            "pairs": { "type": "number" },
+                            "identified": { "type": "number" },
+                            "incomplete": { "type": "number" }
+                          },
+                          "required": ["atRisk", "offset", "pairs", "identified", "incomplete"],
+                          "additionalProperties": false
+                        },
+                        "queueStake": { "nullable": true, "type": "number" },
+                        "scopeQueued": { "type": "number" },
                         "events": {
                           "type": "array",
                           "items": {
@@ -24511,6 +24529,26 @@
                               "mismatch": { "type": "number" },
                               "unlinked": { "type": "number" },
                               "inferred": { "type": "number" },
+                              "feeFree": { "type": "number" },
+                              "feeEstimated": { "type": "number" },
+                              "risk": {
+                                "type": "object",
+                                "properties": {
+                                  "atRisk": { "type": "number" },
+                                  "offset": { "type": "number" },
+                                  "pairs": { "type": "number" },
+                                  "identified": { "type": "number" },
+                                  "incomplete": { "type": "number" }
+                                },
+                                "required": [
+                                  "atRisk",
+                                  "offset",
+                                  "pairs",
+                                  "identified",
+                                  "incomplete"
+                                ],
+                                "additionalProperties": false
+                              },
                               "key": { "type": "string" },
                               "label": { "type": "string" },
                               "wallets": { "type": "number" },
@@ -24524,9 +24562,17 @@
                                     "side": { "type": "string" },
                                     "entries": { "type": "number" },
                                     "net": { "type": "number" },
-                                    "open": { "type": "number" }
+                                    "open": { "type": "number" },
+                                    "atRisk": { "type": "number" }
                                   },
-                                  "required": ["market", "side", "entries", "net", "open"],
+                                  "required": [
+                                    "market",
+                                    "side",
+                                    "entries",
+                                    "net",
+                                    "open",
+                                    "atRisk"
+                                  ],
                                   "additionalProperties": false
                                 }
                               }
@@ -24549,6 +24595,9 @@
                               "mismatch",
                               "unlinked",
                               "inferred",
+                              "feeFree",
+                              "feeEstimated",
+                              "risk",
                               "key",
                               "label",
                               "wallets",
@@ -24581,6 +24630,8 @@
                               "mismatch": { "type": "number" },
                               "unlinked": { "type": "number" },
                               "inferred": { "type": "number" },
+                              "feeFree": { "type": "number" },
+                              "feeEstimated": { "type": "number" },
                               "wallet": { "type": "string" },
                               "name": { "type": "string" },
                               "days": { "type": "number" },
@@ -24614,6 +24665,8 @@
                               "mismatch",
                               "unlinked",
                               "inferred",
+                              "feeFree",
+                              "feeEstimated",
                               "wallet",
                               "name",
                               "days",
@@ -24828,6 +24881,9 @@
                         "scope",
                         "categories",
                         "totals",
+                        "risk",
+                        "queueStake",
+                        "scopeQueued",
                         "events",
                         "eventCount",
                         "portfolio",

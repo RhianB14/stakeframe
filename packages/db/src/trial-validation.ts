@@ -24,11 +24,14 @@ async function scan(
   // only use evidence available at the time of each original execution.
   const links = await client.query<{ token: string; slug: string }>(
     `
-   select token,min(slug) slug from (
-    select token,nullif(regexp_replace(lower(trim(data->>'slug')),'-more-markets$',''),'') slug
+   select token,min(coalesce(slug,verified)) slug from (
+    select token,nullif(regexp_replace(lower(trim(data->>'slug')),'-more-markets$',''),'') slug,
+    case when (data#>>'{auditMarket,observed}')::bigint < $3::bigint
+     then nullif(data#>>'{auditMarket,event}','') end verified
     from integration.polymarket_trial_pick where user_id=$1 and stage in ('open','closed')
     and opened_at>=to_timestamp($2::float8/1000) and opened_at<to_timestamp($3::float8/1000)
-   ) known group by token having min(slug)=max(slug) and count(slug)<count(*)`,
+   ) known group by token having count(slug)<count(*)
+    and min(least(slug,verified))=max(greatest(slug,verified))`,
     [user, start, until],
   );
   const matched = new Map(links.rows.map((r) => [r.token, r.slug]));
@@ -46,6 +49,8 @@ async function scan(
   await client.query(
     `declare trial_validation no scroll cursor for
  select jsonb_build_object('wallet',wallet,'token',token,'at',floor(extract(epoch from opened_at)*1000),
+ 'auditMarket',case when (data#>>'{auditMarket,observed}')::bigint < $3::bigint then data->'auditMarket' end,
+ 'feeRate',data#>'{fee,rate}','filled',data->'filled',
  'signal',data->'signal','name',data->'name','price',data->'price','odd',data->'odd','stake',data->'stake','entryFee',data->'entryFee',
  'category',coalesce(data->>'category','Sem categoria'),'market',data->>'market','side',data->>'side','slug',data->>'slug','start',data->>'start',
  'round',case when data->>'slug' ~ '^btc-updown-5m-[0-9]{10}$' then right(data->>'slug',10)::bigint*1000 end)
@@ -68,7 +73,11 @@ async function scan(
         if (!prior.has(p.token)) prior.set(p.token, slug);
         else if (prior.get(p.token) !== slug) prior.set(p.token, '');
         visit(p, p);
-      } else visit(linked(p, matched.get(p.token)), linked(p, prior.get(p.token)));
+      } else {
+        const observed =
+          p.auditMarket && p.auditMarket.observed <= p.at ? p.auditMarket.event : undefined;
+        visit(linked(p, matched.get(p.token)), linked(p, observed ?? prior.get(p.token)));
+      }
     }
     if (rows.length < 750) break;
   }
@@ -217,10 +226,12 @@ export async function readValidation(
     if (!scope || traded.category === scope) sim.push(traded);
   });
   const queue = (
-    await client.query<{ queued: number; oldest: Date | null }>(
-      `select count(*)::int queued,min(to_timestamp((data->>'signal')::float8/1000)) oldest
+    await client.query<{ queued: number; oldest: Date | null; scoped: number }>(
+      `select count(*)::int queued,min(to_timestamp((data->>'signal')::float8/1000)) oldest,
+      count(*)filter(where ($2='' or coalesce(data->>'category','Sem categoria')=$2)
+      and (data->>'signal')::bigint >=$3::bigint and (data->>'signal')::bigint <$4::bigint)::int scoped
  from integration.polymarket_trial_pick where user_id=$1 and stage='queue'`,
-      [user],
+      [user, scope, group?.captured ?? 0, until],
     )
   ).rows[0]!;
   const health = (
@@ -261,6 +272,9 @@ export async function readValidation(
     ...(group ? { group } : {}),
     drift,
     queued: queue.queued,
+    scopeQueued: queue.scoped,
+    queueStake:
+      current.success && current.data.stake > 0 ? queue.scoped * current.data.stake : null,
     oldest: queue.oldest?.getTime() ?? null,
     health,
     windows,
