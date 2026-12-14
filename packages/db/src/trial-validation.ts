@@ -200,7 +200,10 @@ export async function readValidation(
     : undefined;
   const group = raw ? trialGroupSchema.parse(raw) : undefined;
   const start = group?.captured ?? Math.max(session.created_at.getTime(), now - 7 * day);
-  const until = group ? Math.min(now, start + (query.extend ? 11 : 7) * day) : now;
+  // PostgreSQL retains microseconds but the JS snapshot is truncated to ms.
+  // Include the snapshot millisecond (visible rows only) without admitting a
+  // fill exactly at the exclusive end of the fixed study window.
+  const until = group ? Math.min(now + 1, start + (query.extend ? 11 : 7) * day) : now + 1;
   const scope = query.category ?? '';
   const caps = query.caps?.split(',').map(Number) ?? [];
   const roster = new Map(session.roster.map((r) => [r.wallet, r.userName || r.wallet]));
@@ -251,7 +254,7 @@ export async function readValidation(
   return {
     start,
     now,
-    cut: until,
+    cut: Math.min(until, now),
     scope,
     categories: [...categories].sort(),
     dates,
