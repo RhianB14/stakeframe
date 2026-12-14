@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import { riskBook } from '../../packages/db/src/trial-risk.js';
 import { trialReplay } from '../../packages/db/src/trial-replay.js';
 import { enabledProduct } from './product-fixtures.js';
@@ -134,6 +135,8 @@ async function trialFixture(page: Page) {
             categories: [btc],
             dates: [],
             queued: 1,
+            scopeQueued: 1,
+            queueStake: 5,
             oldest: now - 1000,
             feed: now - 2000,
             recent: 2,
@@ -268,6 +271,10 @@ test('audits risk, cost, ranking, virtual caps and delivery health without chang
   await view.locator('.tv-event summary').first().focus();
   await page.keyboard.press('Enter');
   await expect(view.locator('.tv-event[open]')).toHaveCount(1);
+  await expect(view.getByText('Perda potencial', { exact: true })).toBeVisible();
+  await expect(view.getByText('1 sinal · sem reserva')).toBeVisible();
+  await view.getByText('Como calculamos o risco').click();
+  await expect(view.getByText(/Consideramos apenas cotas restantes/)).toBeVisible();
   for (const [tab, headline] of [
     ['Custos', 'Do bruto ao líquido'],
     ['Classificação', '0 perfis com nota'],
@@ -276,6 +283,17 @@ test('audits risk, cost, ranking, virtual caps and delivery health without chang
   ] as const) {
     await view.getByRole('button', { name: tab, exact: true }).click();
     await expect(view.getByText(headline, { exact: true })).toBeVisible();
+    if (tab === 'Custos') {
+      const [file] = await Promise.all([
+        page.waitForEvent('download'),
+        view.getByRole('button', { name: 'Exportar custos em CSV' }).click(),
+      ]);
+      const csv = await readFile(await file.path(), 'utf8');
+      expect(csv).toContain('Líquido USD');
+      expect(csv).toContain('Bitcoin · 5 min');
+      expect(csv).toContain('"4,9"');
+      expect(csv.trim().split(/\r?\n/)).toHaveLength(2);
+    }
     if (tab === 'Estratégias') {
       const field = view.getByLabel('Evento', { exact: true });
       await field.fill('-5');
@@ -436,5 +454,10 @@ test('audits a trial tipster, preserving the category, global cash and virtual-o
   await switcher.getByRole('button', { name: 'Teste' }).click();
   await page.goto('/#central/banca');
   await expect(view.getByText('Bancas virtuais independentes')).toBeVisible();
+  await view.getByRole('button', { name: 'Validação', exact: true }).click();
+  await expect(view.getByText('Risco das posições abertas')).toBeVisible();
+  await page.goto('/#central/relatorio');
+  await view.getByRole('button', { name: 'Validação', exact: true }).click();
+  await expect(view.getByText('Do bruto ao líquido', { exact: true })).toBeVisible();
   expect(requests.every((m) => m === 'GET')).toBe(true);
 });

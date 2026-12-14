@@ -3,6 +3,7 @@ import { riskBook, brDay, eventKey, type Observation } from '../../packages/db/s
 import { simulate, strategies } from '../../packages/db/src/trial-strategies.js';
 import { trialQuerySchema, type TrialGroup } from '../../packages/shared/src/index.js';
 import { trialDigest } from '../../apps/worker/src/trial-reports.js';
+import { trialMarkets } from '../../apps/worker/src/trial-markets.js';
 
 const base = Date.parse('2026-12-13T02:59:00Z');
 function pick(change: Partial<Observation> = {}): Observation {
@@ -27,6 +28,78 @@ function pick(change: Partial<Observation> = {}): Observation {
 const loss = pick({ pnl: -5.1, settled: base + 1000, received: 0 });
 const win = pick({ pnl: 4.7, settled: base + 1000, received: 10, fees: 0.3 });
 describe('trial validation', () => {
+  const condition = '0x' + 'c'.repeat(64);
+  const market = {
+    conditionId: condition,
+    clobTokenIds: '["1","2"]',
+    events: [{ slug: 'dota-yandex-liquid-more-markets' }],
+  };
+  it('verifies the token and event independently, rejecting conflicting metadata', () => {
+    const metadata = trialMarkets([market], ['1'], base);
+    expect([...metadata]).toEqual([
+      ['1', { condition, observed: base, event: 'dota-yandex-liquid', other: '2' }],
+    ]);
+    expect(trialMarkets([market, market], ['1'], base).size).toBe(0);
+    expect(trialMarkets([{ ...market, clobTokenIds: '["1","1"]' }], ['1'], base).size).toBe(0);
+    expect(trialMarkets([{ ...market, clobTokenIds: 'bad' }], ['1'], base).size).toBe(0);
+    const multiple = trialMarkets(
+      [{ ...market, events: [{ slug: 'aa' }, { slug: 'bb' }], clobTokenIds: '["1","2","3"]' }],
+      ['1'],
+      base,
+    );
+    expect(multiple.get('1')).toEqual({ observed: base });
+  });
+  it('limits offset to unsold shares, excludes closed bets and keeps credit and fees separate', () => {
+    const book = riskBook(base + 3000);
+    const pair = trialMarkets([market], ['1', '2'], base);
+    book.push(
+      pick({ auditMarket: pair.get('1')!, filled: 7, received: 4, fees: 0.2, feeRate: 0.03 }),
+    );
+    book.push(
+      pick({
+        token: '2',
+        side: 'Yandex',
+        auditMarket: pair.get('2')!,
+        feeRate: 0,
+        entryFee: 0,
+        fees: 0,
+      }),
+    );
+    book.push(win);
+    const { risk, events, totals } = book.finish();
+    expect(risk).toMatchObject({ pairs: 1, identified: 2, offset: 3, incomplete: 0 });
+    expect(risk.atRisk).toBeCloseTo(6.2);
+    expect(events[0]!.risk).toEqual(risk);
+    expect(totals).toMatchObject({ net: 4.7, feeEstimated: 1, feeFree: 1, partial: 4 });
+  });
+  it('never offsets other wallets, markets, events, non-reciprocal tokens or future evidence', () => {
+    for (const change of [
+      { wallet: 'bob' },
+      { slug: 'other' },
+      { auditMarket: { observed: base, condition: 'other', other: '1' } },
+      { auditMarket: { observed: base, condition, other: '3' } },
+      { auditMarket: { observed: base + 1, condition, other: '1' } },
+      { received: 2 },
+    ]) {
+      const book = riskBook(base);
+      book.push(pick({ auditMarket: { observed: base, condition, other: '2' } }));
+      book.push(
+        pick({ token: '2', auditMarket: { observed: base, condition, other: '1' }, ...change }),
+      );
+      expect(book.finish().risk).toMatchObject({ pairs: 0, offset: 0 });
+    }
+  });
+  it('retains risk on unidentified events, flags missing fees and caps offsets at cost', () => {
+    const book = riskBook(base);
+    book.push(pick({ slug: '', fees: Number.NaN }));
+    book.push(pick({ slug: '', token: '3', fees: 0.3 }));
+    book.push(pick({ odd: 4, auditMarket: { observed: base, condition, other: '2' } }));
+    book.push(pick({ odd: 4, token: '2', auditMarket: { observed: base, condition, other: '1' } }));
+    const { risk } = book.finish();
+    expect(risk.incomplete).toBe(1);
+    expect(risk.offset).toBeCloseTo(10.2);
+    expect(risk.atRisk - risk.offset).toBeCloseTo(5.3);
+  });
   it('separates settled entry and exit costs from partial credits, incomplete and stale quotes', () => {
     const book = riskBook(base + 400000);
     for (const p of [

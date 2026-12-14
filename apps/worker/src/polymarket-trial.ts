@@ -20,6 +20,12 @@ import {
   type PaperFee,
 } from '@stakeframe/shared';
 import { sendTrialReports } from './trial-reports.js';
+import {
+  gammaMarketsUrl,
+  recoverTrialMarkets,
+  trialMarkets,
+  type TrialMarket,
+} from './trial-markets.js';
 import type { PolymarketTelegramConfig } from './polymarket-telegram.js';
 
 export type Rules = {
@@ -62,6 +68,7 @@ export type PickRow = {
   signal: number;
   lab?: Audit;
   signalId?: string;
+  auditMarket?: TrialMarket;
   waitReason?: string;
   price: number;
   fee?: PaperFee;
@@ -198,6 +205,7 @@ const marketSchema = z.object({
   outcomePrices: z.string().nullish(),
 });
 type Market = {
+  auditMarket?: TrialMarket;
   round?: number;
   closed: boolean;
   fee: PaperFee | undefined;
@@ -222,11 +230,9 @@ export async function marketData(tokens: string[], signal: AbortSignal) {
   const bookTimes = new Map<string, number>();
   for (let i = 0; i < tokens.length; i += 40) {
     const slice = tokens.slice(i, i + 40);
-    const params = new URLSearchParams({ closed: 'any', limit: String(slice.length) });
-    for (const token of slice) params.append('clob_token_ids', token);
     let observed = 0;
     const [gamma, levels] = await Promise.allSettled([
-      read('https://gamma-api.polymarket.com/markets?' + params, signal),
+      read(gammaMarketsUrl(slice), signal),
       read(
         'https://clob.polymarket.com/books',
         signal,
@@ -246,6 +252,7 @@ export async function marketData(tokens: string[], signal: AbortSignal) {
         }
       }
     if (gamma.status !== 'fulfilled' || !Array.isArray(gamma.value)) continue;
+    const evidence = trialMarkets(gamma.value, slice, Date.now());
     for (const row of gamma.value) {
       try {
         const m = marketSchema.parse(row);
@@ -276,6 +283,7 @@ export async function marketData(tokens: string[], signal: AbortSignal) {
         ids.forEach((token, index) => {
           if (slice.includes(token))
             markets.set(token, {
+              ...(evidence.has(token) ? { auditMarket: evidence.get(token)! } : {}),
               ...(round ? { round } : {}),
               closed: m.closed,
               fee,
@@ -639,6 +647,13 @@ export async function trialTick(
     const m = markets.get(p.token),
       book = books.get(p.token);
     const round = btcRound(p.slug) ?? m?.round;
+    const meta = m?.auditMarket;
+    if (
+      meta &&
+      (meta.event || meta.condition) &&
+      (!p.auditMarket || (!p.auditMarket.event && meta.event))
+    )
+      p.auditMarket = meta;
     if (round) {
       p.category = 'Bitcoin · 5 min';
       p.slug = 'btc-updown-5m-' + round / 1000;
@@ -793,6 +808,7 @@ export function startTrial(db: Database, config: PolymarketTelegramConfig) {
     cache: Cursor = {};
   // Scoring must not block signal collection, including on slow reads.
   let nextCapture = 0;
+  const recovery: { after?: string } = {};
   let pending: Promise<void> | undefined;
   const task = (async () => {
     while (!ac.signal.aborted) {
@@ -802,9 +818,12 @@ export function startTrial(db: Database, config: PolymarketTelegramConfig) {
         if (!ac.signal.aborted && !pending && Date.now() >= nextCapture) {
           nextCapture = Date.now() + 60000;
           pending = captureTrialGroup(db, config.recipientUserId)
-            .then(() => undefined)
             .catch(() => {
               console.warn('TRIAL_GROUP_RETRY');
+            })
+            .then(() => recoverTrialMarkets(db, config.recipientUserId, recovery, ac.signal, read))
+            .catch(() => {
+              if (!ac.signal.aborted) console.warn('TRIAL_MARKET_RETRY');
             })
             .finally(() => {
               pending = undefined;

@@ -8,6 +8,7 @@ import {
 } from '@stakeframe/shared';
 import {
   cash,
+  downloadTable,
   percent,
   signed,
   numberBR as n,
@@ -84,75 +85,205 @@ const label = (r: ValidationRank) =>
 function Amount({ v }: { v: number }) {
   return <b className={tone(v)}>{signed(v)}</b>;
 }
+function riskAfterPairs(r: Data['risk']) {
+  return r.incomplete ? '—' : cash(Math.max(0, r.atRisk - r.offset));
+}
+function Exposure({ d }: { d: Data }) {
+  const r = d.risk;
+  return (
+    <section className="lab-card">
+      <div className="lab-line">
+        <h3>Risco das posições abertas</h3>
+        <small>
+          {n(r.identified)} de {n(d.totals.open)} com mercado binário identificado
+        </small>
+      </div>
+      <div className="tv-exposure">
+        <div>
+          <small>Valor em risco</small>
+          <strong>{r.incomplete ? '—' : cash(r.atRisk)}</strong>
+          <small>Após créditos e taxas</small>
+        </div>
+        <div>
+          <small>Compensação estimada</small>
+          <strong>{cash(r.offset)}</strong>
+          <small>{count(r.pairs, 'par confirmado', 'pares confirmados')}</small>
+        </div>
+        <div>
+          <small>Perda potencial</small>
+          <strong>{riskAfterPairs(r)}</strong>
+          <small>Se o restante perder</small>
+        </div>
+        <div>
+          <small>Na fila de liquidez</small>
+          <strong>{d.queueStake == null ? '—' : cash(d.queueStake)}</strong>
+          <small>{count(d.scopeQueued, 'sinal', 'sinais')} · sem reserva</small>
+        </div>
+      </div>
+      {!!r.incomplete && (
+        <p className="tr-alert" role="status">
+          {count(r.incomplete, 'posição aberta', 'posições abertas')} com valores incompletos. A
+          perda total fica indisponível.
+        </p>
+      )}
+      <details className="tv-note">
+        <summary>Como calculamos o risco</summary>
+        <p>
+          De cada posição aberta, descontamos os créditos recebidos do valor apostado mais as taxas.
+          Créditos excedentes ficam separados.
+        </p>
+        <p>
+          Consideramos apenas cotas restantes dos dois lados de um mesmo mercado binário na mesma
+          carteira. Cada par compensa até US$ 1 no cenário de liquidação. Sem confirmação dos dois
+          tokens, mantemos o risco integral. O cálculo não envia ordens.
+        </p>
+        <p>
+          A fila mostra os sinais do recorte pela stake atual, sem taxas. Nenhum saldo foi reservado
+          para esses sinais.
+        </p>
+      </details>
+    </section>
+  );
+}
 function Risk({ d }: { d: Data }) {
   const [sort, change] = useState<'entries' | 'exposure' | 'net'>('exposure');
   const rows = [...d.events]
     .sort((a, b) => (sort === 'net' ? a.net - b.net : b[sort] - a[sort]))
     .slice(0, 12);
   return (
-    <section className="lab-card">
-      <div className="lab-line">
-        <h3>Concentração por evento</h3>
-        <select
-          aria-label="Ordenar eventos"
-          value={sort}
-          onChange={(e) => change(e.target.value as typeof sort)}
-        >
-          <option value="exposure">Maior exposição</option>
-          <option value="entries">Mais entradas</option>
-          <option value="net">Maiores perdas</option>
-        </select>
-      </div>
-      <small>
-        {count(d.eventCount, 'evento vinculado', 'eventos vinculados')} ·{' '}
-        {count(d.totals.unlinked, 'entrada')} sem vínculo.{' '}
-        {count(d.totals.inferred, 'vínculo recuperado', 'vínculos recuperados')} pela mesma seleção
-        até o corte. Até 12 eventos por ordem. Custo aberto inclui taxa de entrada e soma as bancas
-        individuais.
-      </small>
-      {rows.map((r) => (
-        <details key={r.key} className="tv-event">
-          <summary>
-            <span>
-              <b>{r.label}</b>
-              <small>
-                {count(r.wallets, 'carteira')} · {count(r.sides, 'seleção', 'seleções')} ·{' '}
-                {count(r.entries, 'entrada')}
-              </small>
-            </span>
-            <span>
-              <b>{cash(r.exposure)}</b>
-              <small>{percent(r.exposure, d.totals.exposure)} do custo aberto</small>
-            </span>
-            <span>
-              <Amount v={r.net} />
-              <small>Realizado</small>
-            </span>
-          </summary>
-          <small>
-            {r.key} · {count(r.open, 'aberta')} · {count(r.closed, 'encerrada')} · Taxas{' '}
-            {cash(r.buyFees + r.sellFees + r.openFees)} · Até 12 seleções mais copiadas
-          </small>
-          {r.top.map((s, i) => (
-            <div className="lab-line" key={i}>
+    <>
+      <Exposure d={d} />
+      <section className="lab-card">
+        <div className="lab-line">
+          <h3>Concentração por evento</h3>
+          <select
+            aria-label="Ordenar eventos"
+            value={sort}
+            onChange={(e) => change(e.target.value as typeof sort)}
+          >
+            <option value="exposure">Maior exposição</option>
+            <option value="entries">Mais entradas</option>
+            <option value="net">Maiores perdas</option>
+          </select>
+        </div>
+        <small>
+          {count(d.eventCount, 'evento vinculado', 'eventos vinculados')} ·{' '}
+          {count(d.totals.unlinked, 'entrada')} sem vínculo.{' '}
+          {count(d.totals.inferred, 'vínculo recuperado', 'vínculos recuperados')} pelo token até o
+          corte. Até 12 eventos por ordem. Custo aberto inclui taxa de entrada e soma as bancas
+          individuais.
+        </small>
+        {rows.map((r) => (
+          <details key={r.key} className="tv-event">
+            <summary>
               <span>
-                {s.market} · <b>{s.side}</b>
+                <b>{r.label}</b>
                 <small>
-                  {count(s.entries, 'entrada')} · {count(s.open, 'aberta')}
+                  {count(r.wallets, 'carteira')} · {count(r.sides, 'seleção', 'seleções')} ·{' '}
+                  {count(r.entries, 'entrada')}
                 </small>
               </span>
-              <Amount v={s.net} />
+              <span>
+                <b>{cash(r.exposure)}</b>
+                <small>{percent(r.exposure, d.totals.exposure)} do custo aberto</small>
+              </span>
+              <span>
+                <Amount v={r.net} />
+                <small>Realizado</small>
+              </span>
+            </summary>
+            <div className="lab-line tv-event-risk">
+              <span>
+                Créditos parciais <b>{cash(r.partial)}</b>
+              </span>
+              <span>
+                Compensação <b>{cash(r.risk.offset)}</b>
+              </span>
+              <span>
+                Perda potencial <b>{riskAfterPairs(r.risk)}</b>
+              </span>
             </div>
-          ))}
-        </details>
-      ))}
-      {!rows.length && <p>Nenhum evento identificado no período.</p>}
-      <small>
-        Mapas e lados são reunidos quando compartilham o identificador do evento. A exposição é
-        bruta e não desconta créditos parciais nem calcula compensação entre lados.
-      </small>
-    </section>
+            <small>
+              {r.key} · {count(r.open, 'aberta')} · {count(r.closed, 'encerrada')} · Taxas{' '}
+              {cash(r.buyFees + r.sellFees + r.openFees)} · Até 12 seleções mais copiadas
+            </small>
+            {r.top.map((s, i) => (
+              <div className="lab-line" key={i}>
+                <span>
+                  {s.market} · <b>{s.side}</b>
+                  <small>
+                    {count(s.entries, 'entrada')} · {count(s.open, 'aberta')} · {cash(s.atRisk)} em
+                    risco antes de compensações
+                  </small>
+                </span>
+                <Amount v={s.net} />
+              </div>
+            ))}
+          </details>
+        ))}
+        {!rows.length && <p>Nenhum evento identificado no período.</p>}
+        <small>
+          Mapas e lados com o mesmo evento aparecem juntos. A compensação fica restrita aos pares
+          confirmados.
+        </small>
+      </section>
+    </>
   );
+}
+function exportCosts(d: Data) {
+  const at = new Date(d.now).toISOString();
+  const start = new Date(d.start).toISOString();
+  const cut = new Date(d.cut).toISOString();
+  downloadTable('stakeframe-custos-' + d.now, [
+    [
+      'Consulta UTC',
+      'Início UTC',
+      'Corte UTC',
+      'Categoria',
+      'Tipster',
+      'Carteira',
+      'Encerradas',
+      'Abertas',
+      'Stake encerrada USD',
+      'Retorno bruto USD',
+      'Bruto USD',
+      'Taxas de entrada USD',
+      'Taxas de saída USD',
+      'Líquido USD',
+      'Custo aberto USD',
+      'Taxas das abertas USD',
+      'Créditos parciais USD',
+      'Sem taxa',
+      'Taxa estimada',
+      'Taxa sem referência',
+      'Incompletas',
+      'Divergências',
+    ],
+    ...d.portfolio.map((r) => [
+      at,
+      start,
+      cut,
+      d.scope || 'Todas',
+      r.name,
+      r.wallet,
+      r.closed,
+      r.open,
+      r.cost - r.buyFees,
+      r.cost - r.buyFees + r.gross,
+      r.gross,
+      r.buyFees,
+      r.sellFees,
+      r.net,
+      r.exposure,
+      r.openFees,
+      r.partial,
+      r.feeFree,
+      r.feeEstimated,
+      r.entries - r.feeFree - r.feeEstimated,
+      r.missing,
+      r.mismatch,
+    ]),
+  ]);
 }
 function Costs({ d }: { d: Data }) {
   const t = d.totals;
@@ -162,7 +293,17 @@ function Costs({ d }: { d: Data }) {
   return (
     <div className="lab-split">
       <section className="lab-card">
-        <h3>Do bruto ao líquido</h3>
+        <div className="lab-line">
+          <h3>Do bruto ao líquido</h3>
+          <button
+            type="button"
+            className="ui-button ui-button-secondary"
+            onClick={() => exportCosts(d)}
+            disabled={!d.portfolio.length}
+          >
+            Exportar custos em CSV
+          </button>
+        </div>
         <div className="lab-line">
           <span>Apostado sem taxas</span>
           <b>{cash(t.cost - t.buyFees)}</b>
@@ -212,6 +353,24 @@ function Costs({ d }: { d: Data }) {
         </small>
       </section>
       <section className="lab-card">
+        <h3>Origem das taxas</h3>
+        <small>{count(t.entries, 'entrada')} · abertas e encerradas</small>
+        <div className="lab-line">
+          <span>Estimadas pela tabela do mercado</span>
+          <b>{n(t.feeEstimated)}</b>
+        </div>
+        <div className="lab-line">
+          <span>Mercado sem taxa</span>
+          <b>{n(t.feeFree)}</b>
+        </div>
+        <div className="lab-line">
+          <span>Sem referência confirmada</span>
+          <b>{n(t.entries - t.feeFree - t.feeEstimated)}</b>
+        </div>
+        <small>
+          O teste usa as taxas registradas na simulação. Se faltar a tabela de origem, preservamos o
+          valor registrado. Entradas sem valores suficientes ficam fora das somas financeiras.
+        </small>
         <h3>Lucro consumido por taxas</h3>
         <small>
           {n(d.lossByFees)} carteiras passaram de lucro bruto para prejuízo. Até 12 maiores perdas.
@@ -616,10 +775,12 @@ export default function ValidationBoard({
   owner,
   active,
   initial,
+  initialTab,
 }: {
   owner: string;
   active: boolean;
   initial: string;
+  initialTab: number;
 }) {
   const [category, choose] = useState(initial),
     [freeze, select] = useState(() => {
@@ -630,7 +791,7 @@ export default function ValidationBoard({
       () => new URLSearchParams(location.hash.split('?')[1]).get('extend') === '1',
     ),
     [limits, apply] = useState(''),
-    [tab, show] = useState(0);
+    [tab, show] = useState(initialTab);
   const { data, error, isFetching, refetch } = useQuery({
     ...trialRead(
       owner,

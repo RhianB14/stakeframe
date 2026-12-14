@@ -2,6 +2,7 @@ import { captureTrialGroup } from '../../packages/db/src/trial-validation.js';
 import { trialReportSchema } from '../../packages/shared/src/index.js';
 import { sendTrialReports } from '../../apps/worker/src/trial-reports.js';
 import { trialTick } from '../../apps/worker/src/polymarket-trial.js';
+import { recoverTrialMarkets } from '../../apps/worker/src/trial-markets.js';
 import { clutchTick } from '../../apps/worker/src/clutch-trial.js';
 import { startPaperTelegram } from '../../apps/worker/src/polymarket-paper-telegram.js';
 import { randomUUID } from 'node:crypto';
@@ -418,6 +419,90 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     } finally {
       mock.mockRestore();
     }
+  });
+
+  it('recovers exact closed market evidence without editing the original execution or moving queued money', async () => {
+    const account = await organizationFor('market-evidence'),
+      uid = account.userId;
+    const settings = {
+      paperUniverse: 1,
+      paperCapital: 1000,
+      stake: 5,
+      minOdd: 1.15,
+      maxOdd: 3.5,
+      maxOddDrop: 0.15,
+      autoSell999: 1,
+      minExitPrice: 0,
+      maxOpen: 0,
+      maxExposure: 0,
+    };
+    await service.paperState(account, {
+      revision: 0,
+      state: {
+        settings,
+        startedAt: Date.now() - 100000,
+        entries: [],
+        real: { entries: [], requestedAt: null },
+      },
+    });
+    await database.pool.query(
+      `insert into integration.polymarket_trial(user_id,roster,created_at) values($1,$2,now()-interval '10 minutes')`,
+      [uid, JSON.stringify([{ wallet: wallet(1), userName: 'T', groups: ['global'] }])],
+    );
+    const original = {
+      signal: Date.now() - 90000,
+      category: 'Dota',
+      market: 'A vs B',
+      side: 'A',
+      slug: '',
+      price: 0.5,
+      stake: 5,
+      entryFee: 0.1,
+      fees: 0.1,
+      odd: 2,
+      received: 10,
+      pnl: 4.9,
+    };
+    await database.pool.query(
+      `insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage,opened_at,settled_at)
+      values($1,$2,'100',$3,'closed',now()-interval '80 seconds',now()-interval '50 seconds'),
+      ($1,$2,'200',$4,'queue',null,null)`,
+      [
+        uid,
+        wallet(1),
+        JSON.stringify(original),
+        JSON.stringify({ signal: Date.now() - 1000, category: 'Dota' }),
+      ],
+    );
+    const cursor = {};
+    const read = vi.fn(async () => [
+      { clobTokenIds: '["100","101"]', events: [{ slug: 'series-1' }] },
+    ]);
+    const run = () =>
+      recoverTrialMarkets(database, uid, cursor, new AbortController().signal, read);
+    await run();
+    await run();
+    await run();
+    expect(read).toHaveBeenCalledTimes(1);
+    const row = (
+      await database.pool.query(
+        "select data-'auditMarket' original,data#>>'{auditMarket,event}' event from integration.polymarket_trial_pick where user_id=$1 and token='100'",
+        [uid],
+      )
+    ).rows[0];
+    expect(row).toEqual({ original, event: 'series-1' });
+    const report = trialReportSchema.parse(
+      await service.trialReport(account, { validation: '1' }),
+    ).validation!;
+    expect(report).toMatchObject({
+      scopeQueued: 1,
+      queueStake: 5,
+      totals: { net: 4.9, closed: 1, unlinked: 0, inferred: 1, exposure: 0 },
+    });
+    expect(report.scenarios.find((s) => s.name === 'event')?.missing).toBe(1);
+    const filtered = (await service.trialReport(account, { validation: '1', category: 'Tênis' }))
+      .validation!;
+    expect(filtered).toMatchObject({ scopeQueued: 0, queueStake: 0, queued: 1 });
   });
 
   it('freezes only pre-cut results and never mixes cohorts or Telegram history across users', async () => {
