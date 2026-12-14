@@ -215,6 +215,25 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
   // -------------------------------------------------------------------------
   // 1) O limite de dez é do BANCO
   // -------------------------------------------------------------------------
+  it('isolates report reads from the operational connection pool', async () => {
+    const url = new URL(sourceUrl);
+    url.pathname = `/${name}`;
+    const reports = createDatabase(url.toString(), { statementTimeoutMs: 15_000 });
+    const acquired = vi.fn();
+    reports.pool.on('acquire', acquired);
+    try {
+      const isolated = createPolymarketAlertsService(database, reports);
+      await isolated.listFavorites(context, context.userId);
+      expect(acquired).not.toHaveBeenCalled();
+      expect((await isolated.trialReport(context)).total).toBe(0);
+      expect(acquired).toHaveBeenCalledTimes(1);
+      await isolated.listFavorites(otherContext, otherContext.userId);
+      expect(acquired).toHaveBeenCalledTimes(1);
+    } finally {
+      await reports.close();
+    }
+  });
+
   it('persists Telegram API acceptance and a position link after a real-mode entry notification', async () => {
     const owner = await organizationFor('receipt-worker');
     const now = Date.now();
