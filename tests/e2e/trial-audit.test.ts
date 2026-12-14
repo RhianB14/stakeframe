@@ -4,7 +4,7 @@ import { riskBook } from '../../packages/db/src/trial-risk.js';
 import { trialReplay } from '../../packages/db/src/trial-replay.js';
 import { enabledProduct } from './product-fixtures.js';
 
-async function trialFixture(page: Page, audit = false) {
+async function trialFixture(page: Page, audit = false, now = Date.now()) {
   let reviewed: number | null = null;
   if (audit)
     await page.route(
@@ -16,8 +16,7 @@ async function trialFixture(page: Page, audit = false) {
     );
   const a = '0x' + '1'.repeat(40),
     b = '0x' + '2'.repeat(40);
-  const now = Date.now(),
-    btc = 'Bitcoin · 5 min';
+  const btc = 'Bitcoin · 5 min';
   await enabledProduct(page);
   await page.route('**/api/v1/polymarket/paper-state', (r) =>
     r.fulfill({
@@ -371,6 +370,20 @@ async function trialFixture(page: Page, audit = false) {
             : cat === 'Futebol'
               ? [football]
               : [{ ...trader, invested: 10, fees: 0.2, open: 1, exposure: 5.1, oddsSum: 4 }],
+        ...(params.has('calendar') &&
+          !cat &&
+          !empty && {
+            days: [
+              {
+                day: new Date(now - 3 * 3600000).toISOString().slice(0, 10),
+                entries: 2,
+                closed: 1,
+                net: 4.9,
+                fees: 0.2,
+                fallback: 1,
+              },
+            ],
+          }),
         curve: cat === 'Futebol' || empty ? [] : [{ at: now - 200000, net: 4.9, closed: 1 }],
         latest: cat === 'Futebol' || empty ? [] : picks,
       },
@@ -378,6 +391,76 @@ async function trialFixture(page: Page, audit = false) {
   });
   return { btc, requests, view: page.locator('.tr-view') };
 }
+
+test('keeps the ranking filters after a keyboard visit to a profile and opens the underlying entries', async ({
+  page,
+}) => {
+  const { view, requests } = await trialFixture(page);
+  await page.goto('/#central/painel');
+  const audit = view.locator('.e9-audit');
+  await expect(audit.locator('summary')).toContainText('Totais conferidos');
+  await audit.locator('summary').press('Enter');
+  await expect(audit.getByText('Calendário · taxas')).toBeVisible();
+  const search = view.getByLabel('Buscar tipster ou carteira'),
+    group = view.getByLabel('Grupo de origem'),
+    sort = view.getByLabel('Ordenar tipsters');
+  await search.fill('Esporte');
+  await group.selectOption('favoritos');
+  await sort.selectOption('exposure');
+  await view.getByRole('link', { name: /Auditar Esporte Clube/ }).press('Enter');
+  await expect(view.getByText('Histórico individual')).toBeVisible();
+  await view.locator('.tr-back').press('Enter');
+  await expect(page).toHaveURL(/#central\/painel$/);
+  await expect(search).toHaveValue('Esporte');
+  await expect(group).toHaveValue('favoritos');
+  await expect(sort).toHaveValue('exposure');
+  await view.getByRole('button', { name: /Entradas simuladas/ }).press('Enter');
+  await expect(view.locator('.tr-data')).toBeFocused();
+  const term = view.getByLabel('Pesquisar nas entradas');
+  await term.fill('Bitcoin');
+  await expect(view.getByText(/A busca filtra apenas a lista/)).toBeVisible();
+  expect(requests.every((m) => m === 'GET')).toBe(true);
+});
+
+test('queries the selected calendar month or day in Brasilia and drills down to category costs', async ({
+  page,
+}) => {
+  const instant = new Date('2026-04-01T01:30:00Z');
+  await page.clock.setFixedTime(instant);
+  const { view, requests } = await trialFixture(page, false, instant.valueOf());
+  const requestsFor = (period: string) =>
+    page.waitForRequest(
+      (req) =>
+        req.url().includes('paper-trial') &&
+        req.url().includes('calendar=1') &&
+        req.url().includes(period),
+    );
+  const march = requestsFor('month=2026-03');
+  await page.goto('/#calendar');
+  await march;
+  const calendar = view.locator('.e9-calendar');
+  await expect(calendar).toContainText('1 sem data de evento');
+  const today = requestsFor('day=2026-03-31');
+  await calendar.getByRole('button', { name: 'Hoje', exact: true }).click();
+  await today;
+  await expect(view.getByText('Entradas de 31/03/2026')).toBeVisible();
+  await calendar.getByLabel('Unidade do resultado').selectOption('u');
+  await expect(calendar.locator('.e9-day')).toContainText('0,98 U');
+  const april = requestsFor('month=2026-04');
+  await calendar.getByLabel('Próximo mês').click();
+  expect((await april).url()).not.toContain('day=');
+  await expect(calendar).toContainText('0 entradas');
+  await expect(calendar.locator('.e9-day')).toHaveCount(0);
+  await page.goto('/#central/relatorio');
+  await view.getByLabel('Comparar categorias por').selectOption('fees');
+  await view
+    .locator('.e9-cats')
+    .getByRole('button', { name: /Futebol/ })
+    .click();
+  await expect(view.locator('.e9-cats button')).toHaveCount(1);
+  await expect(view.locator('.tr-breakdown')).toHaveCount(0);
+  expect(requests.every((m) => m === 'GET')).toBe(true);
+});
 
 test('keeps the last report marked as stale and recovers on refresh', async ({ page }) => {
   const { view } = await trialFixture(page);
@@ -526,6 +609,11 @@ test('compares laboratory scenarios and CLUTCH from the trial and the Telegram l
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
     true,
   );
+  await lab.locator('a[href*="tipster="]').first().click();
+  await expect(view.getByText('Histórico individual')).toBeVisible();
+  await page.goBack();
+  await expect(lab.getByLabel('Período do laboratório')).toHaveValue('week');
+  await expect(lab.getByLabel('Categoria do laboratório')).toHaveValue(btc);
   const download = page.waitForEvent('download');
   await lab.getByRole('button', { name: /CSV/ }).click();
   expect((await download).suggestedFilename()).toBe('laboratorio-bancas.csv');
@@ -580,7 +668,7 @@ test('audits a trial tipster, preserving the category, global cash and virtual-o
   await expect(page).toHaveURL(/#pm-bot-results\?tipster=0x1+&categoria=/);
   await expect(view.getByLabel('Categoria do teste')).toHaveValue(btc);
   await expect(view.locator('.tr-metrics')).toContainText('999,80');
-  await view.locator('summary').first().click();
+  await view.locator('.tr-entries summary').first().click();
   await expect(view.getByText(/Resultado conferido/)).toBeVisible();
   await expect(view.locator('.tr-record')).toContainText('17,00 s');
   await view.getByRole('button', { name: 'Comparar a banca com e sem este tipster' }).click();
@@ -597,6 +685,9 @@ test('audits a trial tipster, preserving the category, global cash and virtual-o
   await expect(view.getByText(/Prazo encerrado · Sem oferta/)).toBeVisible();
   await view.getByRole('button', { name: /Limpar categoria/ }).click();
   await view.getByText(/← Teste por tipster/).click();
+  await expect(page).toHaveURL(/#pm-bot-activate\?categoria=/);
+  await expect(view.getByLabel('Categoria do teste')).toHaveValue(btc);
+  await view.getByRole('button', { name: /Limpar categoria/ }).click();
   await view.getByLabel('Buscar tipster ou carteira').fill('Outro');
   await view
     .getByRole('link', { name: /Outro perfil/ })

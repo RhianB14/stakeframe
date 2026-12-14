@@ -104,6 +104,8 @@ export const sortOptions = {
   delay: 'Atraso médio',
   roi: 'ROI',
   count: 'Entradas',
+  open: 'Abertas',
+  exposure: 'Custo inicial das abertas',
   closed: 'Encerradas',
   wins: 'Acerto',
   fees: 'Taxas',

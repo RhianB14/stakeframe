@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { memo, lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { TRIAL_PAGE_SIZE, type TrialQuery } from '@stakeframe/shared';
 import { Badge } from './central-ui.js';
@@ -6,7 +6,7 @@ import { shortTipster, odds, type defaults } from './polymarket-paper-engine.js'
 import { Entries } from './trial-entries.js';
 import { Ranking, Pager } from './trial-ranking.js';
 import { CalendarTrial, Decisions, TrialSection } from './trial-sections.js';
-import { TrialSummary } from './trial-summary.js';
+import { ExitEstimate, TrialSummary } from './trial-summary.js';
 import {
   cash,
   count,
@@ -19,9 +19,15 @@ import {
   summarize,
   trialRead,
 } from './trial-model.js';
+import { TrialNavigation, useTrialField, returnToTrial } from './trial-navigation.js';
+import { TrialAuditBar, TrialOperations } from './trial-insights.js';
+import { calendarTotals } from './trial-checks.js';
+import { dateOf } from './central-model.js';
 import './trial.css';
+import './trial-insights.css';
 import { ClutchTrial } from './clutch-trial.js';
 
+const RankedProfiles = memo(Ranking);
 const ValidationBoard = lazy(() => import('./trial-validation.js'));
 const TrialHealth = lazy(() => import('./trial-health.js'));
 const TrialLaboratory = lazy(() =>
@@ -53,7 +59,19 @@ function linkedView() {
         ? 'lab'
         : 'regular';
 }
-export function TrialBoard({
+function subscribe(listener: () => void) {
+  window.addEventListener('hashchange', listener);
+  return () => window.removeEventListener('hashchange', listener);
+}
+export function TrialBoard(props: Parameters<typeof Board>[0]) {
+  const wallet = useSyncExternalStore(subscribe, () => current().wallet);
+  return (
+    <TrialNavigation key={props.owner + wallet + (props.section ?? '')} owner={props.owner}>
+      <Board {...props} />
+    </TrialNavigation>
+  );
+}
+function Board({
   owner,
   settings,
   active,
@@ -64,8 +82,9 @@ export function TrialBoard({
   active: boolean;
   section?: string;
 }) {
-  const [lab, showLab] = useState<'regular' | 'clutch' | 'lab' | 'validation' | 'health'>(() =>
-    linkedView(),
+  const [lab, showLab] = useTrialField<'regular' | 'clutch' | 'lab' | 'validation' | 'health'>(
+    'lab',
+    () => linkedView(),
   );
   const [scope, setScope] = useState(current);
   const { wallet, category } = scope;
@@ -126,31 +145,41 @@ export function TrialBoard({
           : calendar || section === 'Apostas' || section === 'Bilhetes' || section === 'Lançamentos'
             ? 'all'
             : 'ranking';
-  const [tab, setTab] = useState<Tab>(wallet ? 'all' : initial);
-  const [day, selectDay] = useState('');
-  const [term, search] = useState(
+  const [tab, setTab] = useTrialField<Tab>('tab', wallet ? 'all' : initial);
+  const [day, selectDay] = useTrialField('day', '');
+  const [chosenMonth, changeMonth] = useTrialField('month', '');
+  const [term, search] = useTrialField(
+    'term',
     () => new URLSearchParams(location.hash.split('?')[1]).get('q')?.slice(0, 120) ?? '',
   );
-  const [keyword, apply] = useState(term);
+  const [keyword, apply] = useState(term.trim());
   useEffect(() => {
+    if (term.trim() === keyword) return;
     const timer = setTimeout(() => {
       apply(term.trim());
       setPage(1);
     }, 350);
     return () => clearTimeout(timer);
-  }, [term]);
+  }, [term, keyword]);
   const auditing = ['signals', 'skipped', 'repeat', 'entered'].includes(tab);
-  const [page, setPage] = useState(1);
+  const [page, setPage] = useTrialField('page', 1);
+  const ledger = useRef<HTMLElement>(null);
+  function inspect(next: Tab) {
+    setTab(next);
+    search('');
+    apply('');
+    setPage(1);
+    ledger.current?.focus({ preventScroll: true });
+    ledger.current?.scrollIntoView({ block: 'start' });
+  }
   const [time, setTime] = useState(Date.now);
+  const month = day.slice(0, 7) || chosenMonth || dateOf(time).slice(0, 7);
   useEffect(() => {
     function changed() {
       const next = current();
       if (next.wallet) showLab('regular');
       else if (linkedView() !== 'regular') showLab(linkedView());
-      if (next.wallet !== wallet) {
-        setTab(next.wallet ? 'all' : 'ranking');
-        window.scrollTo({ top: 0 });
-      }
+      if (next.wallet !== wallet) window.scrollTo({ top: 0 });
       setScope(next);
       setPage(1);
     }
@@ -166,9 +195,10 @@ export function TrialBoard({
   if (category) query.category = category;
   if (tab !== 'ranking' && tab !== 'all') query.stage = tab;
   if (page > 1) query.page = page;
+  if (calendar || section === 'Conciliação' || section === 'Painel') query.calendar = '1';
   if (calendar) {
-    query.calendar = '1';
-    if (day && tab !== 'queue') query.day = day;
+    if (day) query.day = day;
+    else query.month = month;
   }
   if (tab !== 'ranking' && keyword) query.search = keyword;
   const { data, error, refetch, isFetching, isPlaceholderData } = useQuery({
@@ -178,7 +208,7 @@ export function TrialBoard({
       if (!source || source.queryKey[2] !== owner) return;
       const previousScope = new URLSearchParams(String(source.queryKey[3]));
       if (
-        ['wallet', 'category', 'day', 'stage', 'calendar'].every(
+        ['wallet', 'category', 'calendar'].every(
           (key) => (previousScope.get(key) ?? '') === (query[key as keyof TrialQuery] ?? ''),
         )
       )
@@ -188,7 +218,16 @@ export function TrialBoard({
   function choose(value: string) {
     const h = location.hash.split('?')[0] || '#central/painel';
     const url = linkTo(wallet, value);
-    location.hash = h + (url.includes('?') ? '?' + url.split('?')[1] : '');
+    const target = h + (url.includes('?') ? '?' + url.split('?')[1] : '');
+    const origin = history.state?.trialOrigin;
+    // A profile filter belongs to this visit. Back must return to the source list.
+    if (wallet && origin?.owner === owner && origin.target === location.hash) {
+      history.replaceState({ ...history.state, trialOrigin: { owner, target } }, '', target);
+      setScope(current());
+      setPage(1);
+      return;
+    }
+    location.hash = target;
   }
   if (lab === 'health' && canCompare)
     return (
@@ -209,7 +248,13 @@ export function TrialBoard({
             owner={owner}
             active={active}
             initial={category}
-            initialTab={section === 'Análises' || section === 'Conciliação' ? 1 : 0}
+            initialTab={
+              section === 'Análises' || section === 'Conciliação'
+                ? 1
+                : section === 'Ranking interno'
+                  ? 2
+                  : 0
+            }
           />
         </Suspense>
       </div>
@@ -290,17 +335,15 @@ export function TrialBoard({
   } else if (section === 'Decisões') tabs.push(['signals', 'Sinais vistos', 0]);
   if (calendar) {
     tabs.splice(3);
-    if (day) {
-      const selected = data.days?.find((item) => item.day === day);
-      const entries = selected?.entries ?? 0,
-        closed = selected?.closed ?? 0;
+    {
+      const { entries, closed } = calendarTotals(data, day || month);
       tabs[0]![2] = entries;
       tabs[1]![2] = entries - closed;
       tabs[2]![2] = closed;
     }
   }
   if (!wallet && !calendar && section !== 'Decisões')
-    tabs.unshift(['ranking', 'Tipsters', data.results.length]);
+    tabs.unshift(['ranking', 'Tipsters', data.results.filter((r) => count(r) > 0).length]);
   const categories = [
     ...new Set([
       ...(data.categories ?? []).map((c) => c.category),
@@ -357,6 +400,7 @@ export function TrialBoard({
         'Categoria',
         'Mercado',
         'Seleção',
+        'Evento UTC',
         'Sinal UTC',
         'Entrada UTC',
         'Tempo em segundos',
@@ -380,6 +424,7 @@ export function TrialBoard({
         r.category,
         r.market,
         r.side,
+        r.start && Number.isFinite(Date.parse(r.start)) ? new Date(r.start).toISOString() : '',
         r.signal ? new Date(r.signal).toISOString() : '',
         new Date(r.at).toISOString(),
         r.signal ? (r.at - r.signal) / 1000 : null,
@@ -403,7 +448,7 @@ export function TrialBoard({
     <div className="tr-view">
       {toggle}
       {member && (
-        <a className="tr-back" href={linkTo('', category)}>
+        <a className="tr-back" href={linkTo('', category)} onClick={(e) => returnToTrial(e, owner)}>
           ← Teste por tipster
         </a>
       )}
@@ -498,6 +543,17 @@ export function TrialBoard({
           <a href="#pm-bot-results?lab=health">Ver saúde do bot →</a>
         </div>
       )}
+      <TrialAuditBar
+        report={data}
+        stats={stats}
+        category={category}
+        error={!!error}
+        time={time}
+        active={active}
+      />
+      {!member && section === 'Atividade do bot' && (
+        <TrialOperations data={data} stats={stats} inspect={inspect} />
+      )}
       {member &&
         (impact === wallet ? (
           <>
@@ -525,6 +581,7 @@ export function TrialBoard({
           stats={stats}
           capital={capital}
           category={category}
+          choose={choose}
         />
       )}
       {calendar && (
@@ -532,30 +589,35 @@ export function TrialBoard({
           unit={settings.stake}
           data={data}
           value={day}
+          month={month}
+          change={changeMonth}
           set={(v) => {
             selectDay(v);
             setPage(1);
           }}
         />
       )}
-      {(![
-        'Apostas',
-        'Acompanhar',
-        'Calendário',
-        'Decisões',
-        'Conciliação',
-        'Avisos',
-        'Bilhetes',
-        'Lançamentos',
-      ].includes(section) ||
-        member) && (
+      {!member && section === 'Banca' && (
+        <ExitEstimate report={data} stats={stats} inspect={inspect} />
+      )}
+      {!member && section === 'Ranking interno' && (
+        <div className="tr-line">
+          <h3>Comparar tipsters</h3>
+          <button type="button" onClick={() => showLab('validation')}>
+            Ver nota, risco e desempenho após a seleção →
+          </button>
+        </div>
+      )}
+      {(member || ['Painel', 'Resultados', 'Análises'].includes(section)) && (
         <TrialSummary
+          breakdown={!!member || section !== 'Análises'}
           report={data}
           stats={stats}
           profile={profile}
           category={category}
           capital={capital}
           choose={choose}
+          inspect={inspect}
         />
       )}
       <div className="tr-line tr-meta">
@@ -570,16 +632,18 @@ export function TrialBoard({
           </button>
         )}
       </div>
-      <section className="tr-data">
+      <section className="tr-data" ref={ledger} tabIndex={-1} aria-label="Detalhamento do teste">
         <div className="tr-line tr-data-title">
           <h3>
             {member
               ? 'Histórico individual'
               : calendar && day
                 ? 'Entradas de ' + day.split('-').reverse().join('/')
-                : section === 'Decisões'
-                  ? 'Histórico de decisões'
-                  : 'Desempenho desde o início'}
+                : calendar
+                  ? 'Entradas de ' + month.split('-').reverse().join('/')
+                  : section === 'Decisões'
+                    ? 'Histórico de decisões'
+                    : 'Desempenho desde o início'}
           </h3>
           {tab !== 'ranking' &&
             tab !== 'queue' &&
@@ -615,7 +679,7 @@ export function TrialBoard({
           ))}
         </div>
         {tab === 'ranking' ? (
-          <Ranking key={category} report={data} category={category} capital={capital} />
+          <RankedProfiles key={category} report={data} category={category} capital={capital} />
         ) : (
           <>
             <div className="tr-line tr-note">
@@ -632,9 +696,14 @@ export function TrialBoard({
               <small>
                 {isPlaceholderData ? 'Atualizando…' : numberBR(total) + ' registros'}{' '}
                 {day ? '· ' + day.split('-').reverse().join('/') : ''} · Horário de Brasília
+                {keyword && ' · A busca filtra apenas a lista abaixo.'}
               </small>
             </div>
-            {auditing ? (
+            {isPlaceholderData ? (
+              <div className="tr-blank" role="status">
+                Carregando página…
+              </div>
+            ) : auditing ? (
               <Decisions data={data} category={category} />
             ) : (
               <Entries
@@ -644,7 +713,9 @@ export function TrialBoard({
                 category={category}
               />
             )}
-            <Pager page={page} pages={Math.ceil(total / TRIAL_PAGE_SIZE)} select={setPage} />
+            {!isPlaceholderData && (
+              <Pager page={page} pages={Math.ceil(total / TRIAL_PAGE_SIZE)} select={setPage} />
+            )}
           </>
         )}
       </section>

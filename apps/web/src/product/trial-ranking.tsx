@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useTrialField } from './trial-navigation.js';
 import type { TrialReport } from '@stakeframe/shared';
 import { Badge } from './central-ui.js';
 import { shortTipster } from './polymarket-paper-engine.js';
@@ -35,12 +35,12 @@ export function Ranking({
   category: string;
   capital: number;
 }) {
-  const [search, setSearch] = useState('');
-  const [group, setGroup] = useState('');
-  const [minimum, setMinimum] = useState('active');
-  const [sort, setSort] = useState<Sort>('net');
-  const [asc, setAsc] = useState(false);
-  const [page, setPage] = useState(1);
+  const [search, setSearch] = useTrialField('rank.' + category + '.search', '');
+  const [group, setGroup] = useTrialField('rank.' + category + '.group', '');
+  const [minimum, setMinimum] = useTrialField('rank.' + category + '.minimum', 'active');
+  const [sort, setSort] = useTrialField<Sort>('rank.' + category + '.sort', 'net');
+  const [asc, setAsc] = useTrialField('rank.' + category + '.asc', false);
+  const [page, setPage] = useTrialField('rank.' + category + '.page', 1);
   const size = 25;
   const people = new Map(report.members?.map((m) => [m.wallet, m]));
   const rows: Row[] = report.results
@@ -87,6 +87,7 @@ export function Ranking({
         'Atraso médio em segundos',
         'Líquido USD',
         'ROI %',
+        'Custo inicial das abertas USD',
         'Saldo livre global USD',
         'Última entrada BRT',
       ],
@@ -107,6 +108,7 @@ export function Ranking({
         r.copyCount ? (r.delaySum ?? 0) / r.copyCount : null,
         r.net,
         ratio(r.net, r.cost),
+        r.exposure,
         r.cash,
         r.last ? stamp(r.last, true) : '',
       ]),
@@ -202,12 +204,13 @@ export function Ranking({
               <tr>
                 <th>Tipster</th>
                 {head('count', 'Entradas')}
-                <th>Abertas</th>
+                {head('open', 'Abertas')}
                 {head('closed', 'Encerradas')}
                 {head('wins', 'Acerto')}
                 {head('fees', 'Taxas')}
                 {head('drag', 'Custo extra')}
                 {head('delay', 'Atraso')}
+                {head('exposure', 'Custo aberto')}
                 {head('cash', 'Saldo livre')}
                 {head('net', 'Líquido')}
                 {head('roi', 'ROI')}
@@ -231,28 +234,34 @@ export function Ranking({
                       </span>
                     </a>
                   </td>
-                  <td>{count(r)}</td>
-                  <td>{r.open}</td>
-                  <td>{r.closed}</td>
-                  <td>
+                  <td data-label="Entradas">{count(r)}</td>
+                  <td data-label="Abertas">{r.open}</td>
+                  <td data-label="Encerradas">{r.closed}</td>
+                  <td data-label="Acerto">
                     <span>{percent(r.wins, r.closed)}</span>
                   </td>
-                  <td>{cash(r.fees)}</td>
-                  <td title="Diferença média por cota em relação ao sinal, com a taxa de entrada">
+                  <td data-label="Taxas">{cash(r.fees)}</td>
+                  <td
+                    data-label="Custo extra"
+                    title="Diferença média por cota em relação ao sinal, com a taxa de entrada"
+                  >
                     {r.copyCount
                       ? numberBR(Number(((r.copyCost ?? 0) / r.copyCount).toFixed(3))) + '¢'
                       : '—'}
                   </td>
-                  <td>
+                  <td data-label="Atraso">
                     {r.copyCount
                       ? numberBR(Number(((r.delaySum ?? 0) / r.copyCount).toFixed(1))) + ' s'
                       : '—'}
                   </td>
-                  <td>{cash(r.cash)}</td>
-                  <td>
+                  <td data-label="Custo aberto">{r.exposure == null ? '—' : cash(r.exposure)}</td>
+                  <td data-label="Saldo livre">{cash(r.cash)}</td>
+                  <td data-label="Líquido">
                     <b className={tone(r.net)}>{r.closed ? signed(r.net) : '—'}</b>
                   </td>
-                  <td className={tone(r.net)}>{percent(r.net, r.cost)}</td>
+                  <td data-label="ROI" className={tone(r.net)}>
+                    {percent(r.net, r.cost)}
+                  </td>
                   <td>
                     <a
                       aria-label={'Auditar ' + shortTipster(r.name)}

@@ -192,7 +192,10 @@ export function Entries({
                 {r.market} <em>· {r.side}</em>
               </b>
               <small>
-                {stamp(r.at)} · {r.category}
+                {r.start && Number.isFinite(Date.parse(r.start))
+                  ? 'Evento ' + stamp(Date.parse(r.start))
+                  : 'Sem data do evento · Entrada ' + stamp(r.at)}{' '}
+                · {r.category}
                 {!individual && ' · ' + shortTipster(r.name)}
               </small>
             </span>
