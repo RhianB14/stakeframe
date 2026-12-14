@@ -1,6 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
 import { riskBook } from '../../packages/db/src/trial-risk.js';
-import { strategies } from '../../packages/db/src/trial-strategies.js';
 import { trialReplay } from '../../packages/db/src/trial-replay.js';
 import { enabledProduct } from './product-fixtures.js';
 
@@ -101,16 +100,29 @@ async function trialFixture(page: Page) {
       },
     });
     const book = riskBook(now);
-    const plans = strategies(
-      1000,
-      params.get('caps')?.split(',').map(Number) ?? [],
-      undefined,
-      '',
-      new Map(),
-    );
+    // Like the other browser fixtures this is the wire response, independent of
+    // any workspace package build. Unit and PostgreSQL tests exercise the engine.
+    const blocked = params.get('caps') === '4,0,0,0,0,0,0,0,0';
+    const limits = {
+      name: 'limits',
+      members: null,
+      membersActive: blocked ? 0 : 1,
+      entries: blocked ? 0 : 1,
+      closed: blocked ? 0 : 1,
+      net: blocked ? 0 : 4.9,
+      cost: blocked ? 0 : 5.1,
+      fees: blocked ? 0 : 0.1,
+      cash: blocked ? 1000 : 1004.9,
+      peak: blocked ? 0 : 5.1,
+      drawdown: 0,
+      rejectedCash: 0,
+      rejectedBook: 0,
+      blocked: Number(blocked),
+      missing: 0,
+      causes: [Number(blocked), 0, 0, 0, 0, 0, 0, 0, 0],
+    };
     const sample = { ...picks[0]!, slug: 'btc-updown-5m-1797000000', round: now - 410000 };
     book.push(sample);
-    plans.push(sample);
     return r.fulfill({
       json: {
         ...(params.has('validation') && {
@@ -129,7 +141,9 @@ async function trialFixture(page: Page) {
             health: [{ kind: 'hourly', state: 'sent', count: 1, latest: now }],
             drift: false,
             ...book.finish(),
-            ...plans.finish(),
+            scenarios: [limits],
+            forward: [],
+            excluded: 0,
           },
         }),
         ...(params.has('lab') && {
