@@ -34,6 +34,14 @@ export function trialDigest(
     eventNet?: number;
     eventCount?: number;
     rulesText?: string;
+    selection?: {
+      date: string;
+      version: number;
+      captured: number;
+      selected: string[];
+      old: string[];
+      url: string;
+    };
     reason?: string;
   },
 ) {
@@ -125,6 +133,41 @@ export function trialDigest(
   const latencies = observed.map((r) => (r.at! - r.signal) / 1000).sort((a, b) => a - b);
   const concentration = new Map<string, number>();
   for (const r of incoming) concentration.set(r.token, (concentration.get(r.token) ?? 0) + 1);
+  const carry = settled.filter((r) => r.at !== undefined && r.at < start);
+  const known = settled.every((r) => r.fees !== undefined && r.entryFee !== undefined);
+  const closedFees = sum(settled, (r) => r.fees ?? 0);
+  const byEvent = new Map<string, number>();
+  for (const r of incoming) {
+    const key = r.slug
+      ?.trim()
+      .toLowerCase()
+      .replace(/-more-markets$/, '');
+    if (key) byEvent.set(key, (byEvent.get(key) ?? 0) + 1);
+  }
+  const largest = [...byEvent].sort((a, b) => b[1] - a[1])[0];
+  const cohort = context?.selection;
+  const groupLine = (name: string, wallets: string[]) => {
+    const members = new Set(wallets.slice(0, 20));
+    const accepts = (p: PickRow) =>
+      members.has(p.wallet) &&
+      !!cohort &&
+      p.signal >= cohort.captured &&
+      p.at !== undefined &&
+      p.at >= cohort.captured;
+    const held = settled.filter(accepts);
+    const entered = incoming.filter(accepts).length;
+    return (
+      name +
+      ' (' +
+      members.size +
+      ') · ' +
+      entered +
+      (entered === 1 ? ' entrada · ' : ' entradas · ') +
+      held.length +
+      (held.length === 1 ? ' encerrada · ' : ' encerradas · ') +
+      fmt(sum(held, (p) => p.pnl!))
+    );
+  };
   const text = [
     '🧪 SIMULAÇÃO · ' + (daily ? 'Fechamento diário' : 'Resumo da hora'),
     date.format(start) + ' · ' + clock.format(start) + '–' + clock.format(end) + ' BRT',
@@ -143,6 +186,27 @@ export function trialDigest(
       ' negativas · ' +
       (settled.length - wins - losses) +
       ' neutras',
+    ...(settled.length
+      ? [
+          known
+            ? 'Bruto das encerradas ' + fmt(net + closedFees) + ' · Taxas ' + fmt(closedFees)
+            : 'Taxas incompletas nas encerradas',
+          'Entradas anteriores encerradas agora · ' +
+            carry.length +
+            ' · ' +
+            fmt(sum(carry, (r) => r.pnl!)),
+        ]
+      : []),
+    ...(largest
+      ? [
+          'Maior concentração por evento · ' +
+            largest[1] +
+            ' de ' +
+            incoming.length +
+            ' entradas · ' +
+            short(largest[0], 64),
+        ]
+      : []),
     'Líquido das liquidações ' +
       fmt(net) +
       ' · ROI ' +
@@ -178,11 +242,23 @@ export function trialDigest(
                   ' até o envio',
               ]
             : []),
+          ...(cohort
+            ? [
+                'Lista fixa de ' +
+                  cohort.date.split('-').reverse().join('/') +
+                  ' · v' +
+                  cohort.version +
+                  ' · bancas individuais, neste intervalo',
+                groupLine('Top 20 novo', cohort.selected),
+                groupLine('Top 20 anterior', cohort.old),
+                'Comparar bancas compartilhadas ' + cohort.url,
+              ]
+            : []),
           ...(daily && context.rulesText ? [context.rulesText] : []),
           (daily ? 'Laboratório · entradas do dia ' : 'Laboratório · últimas 24 h ') + context.url,
         ]
       : []),
-    'Taxas de entrada e de vendas concluídas ' + fmt(fees) + ' · já descontadas',
+    'Taxas das novas entradas e saídas concluídas ' + fmt(fees) + ' · já descontadas',
     ...(gaps ? ['Coleta parcial · ' + gaps + ' janelas incompletas desde o início'] : []),
     ...(settled.length
       ? [
@@ -244,6 +320,25 @@ export async function sendTrialReports(
   );
   const { open, missed_windows } = summary.rows[0]!;
   const notifications = [];
+  // Follow the oldest still-active list for eleven days. The eligibility
+  // window includes only signals observed after the original capture.
+  const cohort = onHour
+    ? (
+        await db.pool.query<{
+          date: string;
+          captured: number;
+          version: number;
+          selected: string[];
+          old: string[];
+        }>(
+          `select cutoff::text date,(snapshot->>'captured')::float8 captured,(snapshot->>'version')::int version,
+   snapshot->'selected' as selected,snapshot->'old' as old from integration.polymarket_trial_cohort
+   where user_id=$1 and (snapshot->>'captured')::bigint >=$2 and (snapshot->>'captured')::bigint<$3
+   and jsonb_array_length(snapshot->'selected')>0 order by cutoff limit 1`,
+          [uid, end - 11 * day, end],
+        )
+      ).rows[0]
+    : undefined;
   const dateKey = new Date(end - 3 * hour - 1).toISOString().slice(0, 10);
   const ruleSnapshot =
     rules && midnight
@@ -314,6 +409,19 @@ export async function sendTrialReports(
           '/#pm-bot-results?lab=day' + (kind === 'daily' ? '&day=' + dateKey : ''),
           config.siteUrl,
         ).href,
+        ...(cohort
+          ? {
+              selection: {
+                ...cohort,
+                url: new URL(
+                  '/#pm-bot-results?lab=validation&freeze=' +
+                    cohort.date +
+                    (end > cohort.captured + 7 * day ? '&extend=1' : ''),
+                  config.siteUrl,
+                ).href,
+              },
+            }
+          : {}),
         ...(ruleSnapshot && kind === 'daily' ? { rulesText: ruleSnapshot } : {}),
         ...(declines?.reason ? { reason: declines.reason } : {}),
         ...(eventDay ? { eventNet: eventDay.net, eventCount: eventDay.n } : {}),
@@ -322,7 +430,11 @@ export async function sendTrialReports(
     for (const [index, body] of messages.entries())
       notifications.push({
         kind,
-        body,
+        part: index + 1,
+        body:
+          messages.length > 1
+            ? 'Parte ' + (index + 1) + ' de ' + messages.length + '\n' + body
+            : body,
         key: createHash('sha256')
           .update(['trial', created, end, kind, index].join(':'))
           .digest('hex'),
@@ -332,8 +444,8 @@ export async function sendTrialReports(
     `with advanced as (
  update integration.polymarket_trial set last_report=$3 where user_id=$1 and last_report=$2 and
  floor(extract(epoch from created_at)*1000)::bigint=$6 returning user_id)
- insert into integration.polymarket_paper_telegram_delivery(user_id,event_key,event_kind,chat_id,message_text,delivery_state)
- select user_id,m.key,m.kind,$4,m.body,'pending' from advanced cross join jsonb_to_recordset($5::jsonb) m(key text,kind text,body text)
+ insert into integration.polymarket_paper_telegram_delivery(user_id,event_key,event_kind,chat_id,message_text,delivery_state,trial_created,trial_window,trial_part)
+ select user_id,m.key,m.kind,$4,m.body,'pending',$6,$3,m.part from advanced cross join jsonb_to_recordset($5::jsonb) m(key text,kind text,body text,part int)
  on conflict(user_id,event_key)do nothing`,
     [
       uid,

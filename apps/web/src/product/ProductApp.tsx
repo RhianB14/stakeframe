@@ -757,7 +757,9 @@ function ProductShell({
   });
   const available = modern && !!trialState?.settings.paperUniverse;
   const trialLink =
-    /^pm-bot-results\?.*\b(?:tipster=0x[\da-f]{40}|lab=(?:day|week|run))(?:&|$)/i.test(centralHash);
+    /^pm-bot-results\?.*\b(?:tipster=0x[\da-f]{40}|lab=(?:day|week|run|validation))(?:&|$)/i.test(
+      centralHash,
+    );
   const trialView =
     available &&
     (trialLink ||

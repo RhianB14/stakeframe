@@ -1,6 +1,7 @@
 import { TRIAL_PAGE_SIZE, type TrialQuery, type TrialReport } from '@stakeframe/shared';
 import type { PoolClient } from 'pg';
 import { readLab, trialPicks, trialSignals } from './trial-lab.js';
+import { readValidation } from './trial-validation.js';
 import { clutchReport } from './clutch-trial.js';
 
 type Bucket = NonNullable<TrialReport['categories']>[number];
@@ -63,15 +64,29 @@ export async function readTrialReport(
     created_at: Date;
     missed_windows: number;
     capital: number;
+    roster_id: string;
+    feed: number;
+    settings: unknown;
     roster: { wallet: string; userName?: string; groups?: string[] }[];
   }>(
-    `select now() as snapshot,t.heartbeat,t.created_at,t.missed_windows,t.roster,
+    `select now() as snapshot,t.heartbeat,t.created_at,t.missed_windows,t.roster,case when $3 then md5(t.roster::text) end roster_id,t.feed_at::float8 feed,c.polymarket_paper_state#>'{state,settings}' settings,
        (c.polymarket_paper_state#>>'{state,settings,paperCapital}')::float8 capital
      from integration.polymarket_trial t join core.onboarding_state c using(user_id)
      where t.user_id=$1 and c.organization_id=$2`,
-    [userId, org],
+    [userId, org, !!query.validation],
   );
   if (!session) return none;
+  if (query.validation && !wallet) {
+    const validation = await readValidation(client, userId, query, session);
+    return {
+      ...none,
+      seen: session.heartbeat?.toISOString() ?? null,
+      started: session.created_at.toISOString(),
+      gaps: session.missed_windows,
+      total: session.roster.length,
+      validation,
+    };
+  }
   const members = session.roster
     .filter((m) => !wallet || m.wallet === wallet)
     .map((m) => ({ wallet: m.wallet, name: m.userName || m.wallet, groups: m.groups ?? [] }));

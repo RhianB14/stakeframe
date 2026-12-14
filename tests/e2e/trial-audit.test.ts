@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@playwright/test';
+import { riskBook } from '../../packages/db/src/trial-risk.js';
 import { trialReplay } from '../../packages/db/src/trial-replay.js';
 import { enabledProduct } from './product-fixtures.js';
 
@@ -98,8 +99,53 @@ async function trialFixture(page: Page) {
         drop: 0.15,
       },
     });
+    const book = riskBook(now);
+    // Like the other browser fixtures this is the wire response, independent of
+    // any workspace package build. Unit and PostgreSQL tests exercise the engine.
+    const blocked = params.get('caps') === '4,0,0,0,0,0,0,0,0';
+    const limits = {
+      name: 'limits',
+      members: null,
+      membersActive: blocked ? 0 : 1,
+      entries: blocked ? 0 : 1,
+      closed: blocked ? 0 : 1,
+      net: blocked ? 0 : 4.9,
+      cost: blocked ? 0 : 5.1,
+      fees: blocked ? 0 : 0.1,
+      cash: blocked ? 1000 : 1004.9,
+      peak: blocked ? 0 : 5.1,
+      drawdown: 0,
+      rejectedCash: 0,
+      rejectedBook: 0,
+      blocked: Number(blocked),
+      missing: 0,
+      causes: [Number(blocked), 0, 0, 0, 0, 0, 0, 0, 0],
+    };
+    const sample = { ...picks[0]!, slug: 'btc-updown-5m-1797000000', round: now - 410000 };
+    book.push(sample);
     return r.fulfill({
       json: {
+        ...(params.has('validation') && {
+          validation: {
+            start: now - 86400000,
+            now,
+            cut: now,
+            scope: cat ?? '',
+            categories: [btc],
+            dates: [],
+            queued: 1,
+            oldest: now - 1000,
+            feed: now - 2000,
+            recent: 2,
+            windows: [],
+            health: [{ kind: 'hourly', state: 'sent', count: 1, latest: now }],
+            drift: false,
+            ...book.finish(),
+            scenarios: [limits],
+            forward: [],
+            excluded: 0,
+          },
+        }),
         ...(params.has('lab') && {
           experiment: {
             ...replay.finish(),
@@ -210,6 +256,49 @@ async function trialFixture(page: Page) {
   return { btc, requests, view: page.locator('.tr-view') };
 }
 
+test('audits risk, cost, ranking, virtual caps and delivery health without changing the bot', async ({
+  page,
+}) => {
+  const { view, requests, btc } = await trialFixture(page);
+  await page.goto('/#pm-bot-activate');
+  await view.getByRole('button', { name: 'Validação', exact: true }).click();
+  await expect(view.getByText('Concentração por evento')).toBeVisible();
+  await view.getByLabel('Categoria da validação').selectOption(btc);
+  await expect(view.getByText('Concentração por evento')).toBeVisible();
+  await view.locator('.tv-event summary').first().focus();
+  await page.keyboard.press('Enter');
+  await expect(view.locator('.tv-event[open]')).toHaveCount(1);
+  for (const [tab, headline] of [
+    ['Custos', 'Do bruto ao líquido'],
+    ['Classificação', '0 perfis com nota'],
+    ['Estratégias', 'Uma banca compartilhada por estratégia'],
+    ['Saúde', 'Telegram · 24 horas'],
+  ] as const) {
+    await view.getByRole('button', { name: tab, exact: true }).click();
+    await expect(view.getByText(headline, { exact: true })).toBeVisible();
+    if (tab === 'Estratégias') {
+      const field = view.getByLabel('Evento', { exact: true });
+      await field.fill('-5');
+      const apply = view.getByRole('button', { name: 'Simular limites' });
+      await expect(apply).toBeDisabled();
+      await field.fill('4');
+      const req = page.waitForRequest(
+        (r) => new URL(r.url()).searchParams.get('caps') === '4,0,0,0,0,0,0,0,0',
+      );
+      await apply.click();
+      await req;
+      await expect(view.getByText(headline, { exact: true })).toBeVisible();
+      await expect(view.getByText('Com limites · Evento 1')).toBeVisible();
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
+      true,
+    );
+  }
+  await expect(view.getByText(/Resumo da hora · Enviado/)).toBeVisible();
+  await page.goto('/#pm-bot-results?lab=validation');
+  await expect(view.getByText('Concentração por evento')).toBeVisible();
+  expect(requests.every((m) => m === 'GET')).toBe(true);
+});
 test('compares laboratory scenarios and CLUTCH from the trial and the Telegram link', async ({
   page,
 }) => {

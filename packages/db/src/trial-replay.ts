@@ -1,7 +1,7 @@
 import type { EntryAudit, TrialLab } from '@stakeframe/shared';
 
 type Scenario = TrialLab['scenarios'][number];
-type Item = {
+export type ReplayItem = {
   wallet: string;
   token: string;
   market: string;
@@ -18,10 +18,12 @@ type Item = {
   fees?: number;
   round?: number;
   slug?: string;
+  league?: string;
   inferred?: boolean;
   lab?: EntryAudit & { snapshot?: string };
 };
 
+type Item = ReplayItem;
 const empty = () => ({ entries: 0, closed: 0, net: 0, cost: 0, fees: 0 });
 const cost = (p: Item) => p.stake + p.entryFee;
 function count(t: ReturnType<typeof empty>, p: Item) {
@@ -36,7 +38,12 @@ function count(t: ReturnType<typeof empty>, p: Item) {
 
 // Replay only accepted observations in execution order. No exit is spendable
 // before its settlement, even when it is already known at the time of the query.
-function bank(name: Scenario['name'], capital: number) {
+export type ReplayPolicy = {
+  allow: (p: ReplayItem, amount: number) => boolean;
+  reserve: (p: ReplayItem, amount: number) => void;
+  release: (p: ReplayItem, amount: number, net: number) => void;
+};
+export function bank(name: Scenario['name'], capital: number, policy?: ReplayPolicy) {
   const result: Scenario = {
     name,
     ...empty(),
@@ -51,9 +58,9 @@ function bank(name: Scenario['name'], capital: number) {
     missing: 0,
   };
   const bought = new Set<string>(),
-    depth = new Map<string, { key: string; left: number }>();
+    depth = new Map<string, number>();
   const events = new Map<string, number>();
-  const returns: { at: number; cost: number; net: number; event: string }[] = [];
+  const returns: { at: number; cost: number; net: number; event: string; item?: ReplayItem }[] = [];
   let exposure = 0,
     realized = 0,
     peak = 0;
@@ -61,6 +68,7 @@ function bank(name: Scenario['name'], capital: number) {
     while (returns.length && returns.at(-1)!.at <= until) {
       const r = returns.pop()!;
       result.cash += r.cost + r.net;
+      if (r.item) policy?.release(r.item, r.cost, r.net);
       exposure -= r.cost;
       if (r.event) events.set(r.event, (events.get(r.event) ?? 0) - r.cost);
       realized += r.net;
@@ -88,19 +96,23 @@ function bank(name: Scenario['name'], capital: number) {
       result.excluded++;
       return;
     }
+    if (policy && !policy.allow(p, cost(p))) {
+      result.excluded++;
+      return;
+    }
     if (result.cash + 1e-9 < cost(p)) {
       result.rejectedCash++;
       return;
     }
     // For old rows, permit just one use of each historical token/time pair.
-    const key = a?.snapshot ?? String(p.at);
-    const prev = depth.get(p.token);
-    const left = prev?.key === key ? prev.left : (a?.capacity ?? 1);
+    const key = p.token + ':' + (a?.snapshot ?? String(p.at));
+    const left = depth.get(key) ?? a?.capacity ?? 1;
     if (left < 1) {
       result.rejectedBook++;
       return;
     }
-    depth.set(p.token, { key, left: left - 1 });
+    depth.set(key, left - 1);
+    policy?.reserve(p, cost(p));
     bought.add(p.token);
     count(result, p);
     result.cash -= cost(p);
@@ -118,7 +130,13 @@ function bank(name: Scenario['name'], capital: number) {
     if (p.pnl !== undefined && p.settled) {
       let i = returns.length;
       while (i > 0 && returns[i - 1]!.at < p.settled) i--;
-      returns.splice(i, 0, { at: p.settled, cost: cost(p), net: p.pnl, event });
+      returns.splice(i, 0, {
+        at: p.settled,
+        cost: cost(p),
+        net: p.pnl,
+        event,
+        ...(policy ? { item: p } : {}),
+      });
     }
   }
   return {

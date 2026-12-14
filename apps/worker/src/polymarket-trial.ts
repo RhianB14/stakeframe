@@ -10,7 +10,7 @@ import {
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { z } from 'zod';
-import { type Database, readPolymarketProfile } from '@stakeframe/db';
+import { captureTrialGroup, type Database, readPolymarketProfile } from '@stakeframe/db';
 import {
   btcRound,
   paperBookFill,
@@ -791,11 +791,25 @@ export async function trialTick(
 export function startTrial(db: Database, config: PolymarketTelegramConfig) {
   const ac = new AbortController(),
     cache: Cursor = {};
+  // Scoring must not block signal collection, including on slow reads.
+  let nextCapture = 0;
+  let pending: Promise<void> | undefined;
   const task = (async () => {
     while (!ac.signal.aborted) {
       let interval = 5000;
       try {
         await trialTick(db, config, ac.signal, cache);
+        if (!ac.signal.aborted && !pending && Date.now() >= nextCapture) {
+          nextCapture = Date.now() + 60000;
+          pending = captureTrialGroup(db, config.recipientUserId)
+            .then(() => undefined)
+            .catch(() => {
+              console.warn('TRIAL_GROUP_RETRY');
+            })
+            .finally(() => {
+              pending = undefined;
+            });
+        }
       } catch {
         interval = 15000;
         if (!ac.signal.aborted) console.warn('POLYMARKET_TRIAL_RETRY');
@@ -807,6 +821,7 @@ export function startTrial(db: Database, config: PolymarketTelegramConfig) {
     async stop() {
       ac.abort();
       await task;
+      await pending;
     },
   };
 }

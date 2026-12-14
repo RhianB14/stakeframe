@@ -1,0 +1,234 @@
+import { describe, expect, it } from 'vitest';
+import { riskBook, brDay, eventKey, type Observation } from '../../packages/db/src/trial-risk.js';
+import { simulate, strategies } from '../../packages/db/src/trial-strategies.js';
+import { trialQuerySchema, type TrialGroup } from '../../packages/shared/src/index.js';
+import { trialDigest } from '../../apps/worker/src/trial-reports.js';
+
+const base = Date.parse('2026-12-13T02:59:00Z');
+function pick(change: Partial<Observation> = {}): Observation {
+  return {
+    wallet: 'alice',
+    name: 'A',
+    token: '1',
+    market: 'Yandex vs Liquid - Game 2 Winner',
+    side: 'Liquid',
+    slug: 'dota-yandex-liquid',
+    category: 'Dota 2',
+    at: base,
+    signal: base - 2000,
+    stake: 5,
+    entryFee: 0.1,
+    fees: 0.1,
+    price: 0.5,
+    odd: 2,
+    ...change,
+  };
+}
+const loss = pick({ pnl: -5.1, settled: base + 1000, received: 0 });
+const win = pick({ pnl: 4.7, settled: base + 1000, received: 10, fees: 0.3 });
+describe('trial validation', () => {
+  it('separates settled entry and exit costs from partial credits, incomplete and stale quotes', () => {
+    const book = riskBook(base + 400000);
+    for (const p of [
+      loss,
+      win,
+      pick({ received: 3, fees: 0.2, exitQuote: { at: base + 399000, price: 0.6, proceeds: 3 } }),
+      pick({ exitQuote: { at: base, price: 0.8, proceeds: 8 } }),
+      pick({ fees: NaN, slug: '' }),
+    ])
+      book.push(p);
+    const { totals: t, events } = book.finish();
+    expect(t).toMatchObject({
+      entries: 5,
+      closed: 2,
+      open: 3,
+      priced: 1,
+      gross: 0,
+      missing: 1,
+      unlinked: 1,
+      mismatch: 0,
+    });
+    expect(t.net).toBeCloseTo(-0.4);
+    expect(t.marked).toBeCloseTo(0.8);
+    expect(t.buyFees).toBeCloseTo(0.2);
+    expect(t.sellFees).toBeCloseTo(0.2);
+    expect(t.openFees).toBeCloseTo(0.3);
+    expect(events).toHaveLength(1);
+  });
+  it('groups maps and opposite sides without joining unrelated events', () => {
+    const b = riskBook(base + 4000);
+    for (let i = 0; i < 382; i++)
+      b.push({
+        ...loss,
+        wallet: String(i % 270),
+        token: String(i % 3),
+        slug: i % 2 ? loss.slug! : 'dota-yandex-liquid-more-markets',
+      });
+    const d = b.finish();
+    expect(d.events[0]).toMatchObject({ entries: 382, wallets: 270, sides: 3 });
+    expect(eventKey(pick({ slug: '' }))).toBe('');
+  });
+  it('ranks by seven explanatory factors, breaking ties deterministically and flagging gross reversals', () => {
+    const b = riskBook(base + 60000);
+    for (const wallet of ['z', 'a'])
+      for (let i = 0; i < 20; i++) b.push({ ...win, wallet, slug: String(i), token: String(i) });
+    b.push({ ...loss, wallet: 'k', received: 5.05, pnl: -0.05 });
+    const d = b.finish();
+    expect(d.eligible).toBe(2);
+    expect(d.lossByFees).toBe(1);
+    expect(d.portfolio.map((r) => r.wallet)).toEqual(['a', 'z', 'k']);
+    expect(d.portfolio[0]).toMatchObject({ score: 50, legacy: 50, days: 1, goodDays: 1 });
+    expect(d.portfolio[0]?.points).toHaveLength(7);
+    expect(d.portfolio[2]?.score).toBeNull();
+  });
+  it('keeps partial linkage conservative and ignores the current BRT day', () => {
+    const b = riskBook(base + 60000);
+    for (let i = 0; i < 20; i++) b.push({ ...win, slug: i < 10 ? '' : String(i) });
+    b.push({ ...loss, at: base + 60000, settled: base + 60000 });
+    const row = b.finish().portfolio[0]!;
+    expect(row.score).toBe(50);
+    expect(row.days).toBe(1);
+    expect(row.unlinked).toBe(10);
+    expect(row.diversity).toBeCloseTo(1 - (11 ** 2 + 10) / 21 ** 2);
+    expect(row.drawdownRate).toBeCloseTo(5.1 / 1094);
+  });
+  it('requires a prior observation for confirmation and never reuses an exhausted price snapshot', () => {
+    const a = simulate('confirm', 100, undefined),
+      b = simulate('pool', 100, undefined);
+    for (const [i, ms] of [0, 0, 1000].entries()) {
+      const p = {
+        ...win,
+        wallet: String(i),
+        at: base + ms,
+        lab: {
+          snapshot: i === 1 ? 'b' : 'a',
+          seen: base - 1,
+          attempts: 1,
+          quotes: [],
+          credits: [],
+          minOdd: 1,
+          maxOdd: 5,
+          drop: 0.1,
+        },
+      };
+      a.push(p);
+      b.push(p);
+    }
+    expect(a.finish()).toMatchObject({ entries: 1, blocked: 2 });
+    expect(b.finish()).toMatchObject({ entries: 2, rejectedBook: 1 });
+  });
+  it('blocks only the affected league and applies a separate position limit', () => {
+    const s = strategies(1000, [0, 0, 0, 0, 0, 0, 0, 6, 2], undefined, '', new Map());
+    for (const [i, sport] of ['nba', 'nba', 'nhl', 'nfl', ''].entries())
+      s.push(pick({ token: String(i), slug: sport ? sport + '-event-' + i : '' }));
+    expect(s.finish().scenarios.find((sc) => sc.name === 'limits')).toMatchObject({
+      entries: 2,
+      blocked: 2,
+      missing: 1,
+      causes: [0, 0, 0, 0, 0, 0, 0, 1, 1],
+    });
+  });
+  it('reports only new signals in a fixed group and keeps inactive members', () => {
+    const result = trialDigest(
+      [
+        { ...win, slug: 'event', name: 'A', signal: base - 100 },
+        { ...loss, slug: 'event', name: 'B', wallet: 'bob', signal: base - 8000 },
+      ],
+      base - 200,
+      base + 2000,
+      'hourly',
+      2,
+      1000,
+      0,
+      0,
+      {
+        url: 'local',
+        queued: 0,
+        skipped: 0,
+        selection: {
+          captured: base - 200,
+          date: '2026-12-12',
+          version: 1,
+          selected: ['alice', 'bob'],
+          old: ['bob'],
+          url: 'local',
+        },
+      },
+    ).join('');
+    expect(result).toContain('Top 20 novo (2) · 1 entrada · 1 encerrada');
+    expect(result).toContain('Top 20 anterior (1) · 0 entradas · 0 encerradas');
+  });
+  it('caps exposures until settlement and applies the daily stop only in its BRT day', () => {
+    const sim = simulate('limits', 50, undefined, [6, 0, 0, 0, 0, 5, 0]);
+    sim.push(loss);
+    sim.push(pick({ token: '2', at: base + 500 }));
+    sim.push(pick({ token: '3', at: base + 2000 }));
+    sim.push(pick({ token: '4', at: base + 60000 }));
+    expect(sim.finish()).toMatchObject({
+      entries: 2,
+      closed: 1,
+      blocked: 2,
+      causes: [1, 0, 0, 0, 0, 1, 0, 0, 0],
+    });
+    expect(brDay(base + 60000)).toBe(brDay(base) + 1);
+  });
+  it('respects event identity, orderbook depth, expiration, cash and prior timing', () => {
+    const event = simulate('event', 10, undefined),
+      all = simulate('pool', 10, undefined),
+      btc = simulate('btc', 100, undefined);
+    event.push(win);
+    event.push({ ...loss, token: '2' });
+    event.push({ ...loss, slug: '' });
+    expect(event.finish()).toMatchObject({ entries: 1, blocked: 1, missing: 1 });
+    all.push(win);
+    all.push(loss);
+    expect(all.finish().rejectedCash).toBe(1);
+    const depth = simulate('pool', 100, undefined);
+    depth.push(win);
+    depth.push(loss);
+    expect(depth.finish().rejectedBook).toBe(1);
+    btc.push({ ...win, round: base - 300000 });
+    btc.push(loss);
+    expect(btc.finish()).toMatchObject({ entries: 0, blocked: 1, missing: 1 });
+  });
+  it('excludes pre-cut signals even if filled later and retains inactive members', () => {
+    const group = {
+      captured: base - 100,
+      old: ['bob'],
+      selected: ['alice', 'bob'],
+      specialists: [],
+    } as unknown as TrialGroup;
+    const s = strategies(100, [], group, '', new Map());
+    s.push(loss);
+    s.push({ ...win, signal: base - 50 });
+    const r = s.finish();
+    expect(r.excluded).toBe(1);
+    expect(r.forward[1]).toMatchObject({ wallet: 'bob', entries: 0 });
+    expect(r.scenarios.find((v) => v.name === 'top20')).toMatchObject({
+      entries: 1,
+      members: 2,
+      membersActive: 1,
+    });
+    expect(r.scenarios.find((v) => v.name === 'previous')?.entries).toBe(0);
+  });
+  it('validates limits and separates old positions in the digest', () => {
+    expect(
+      trialQuerySchema.safeParse({ validation: '1', caps: '-1,0,0,0,0,0,0,0,0' }).success,
+    ).toBe(false);
+    const body = trialDigest(
+      [
+        { ...win, name: 'A', slug: 'event' },
+        { ...loss, at: base + 500, slug: 'event', name: 'B' },
+      ],
+      base + 200,
+      base + 2000,
+      'hourly',
+      2,
+      1000,
+      0,
+      0,
+    ).join('');
+    expect(body).toContain('Entradas anteriores encerradas agora · 1');
+    expect(body).toContain('Bruto das encerradas');
+  });
+});
