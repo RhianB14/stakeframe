@@ -289,6 +289,18 @@ export function createPolymarketRecommendationStore(database: Database) {
     }
   }
 
+  async function defer(task: Claim, until: number) {
+    // Leave coverage, source data and collected_at untouched. Match the lease,
+    // including its deadline, so a stale pass cannot move a newer refresh.
+    await database.pool.query(
+      `update integration.polymarket_recommendation_profile
+       set next_check_at=greatest(now()+interval '1 second',to_timestamp($3::float8/1000))
+       where wallet=$1 and attempted_at=$2::timestamptz
+         and next_check_at=attempted_at+interval '5 minutes'`,
+      [task.wallet, task.attemptedAt, until],
+    );
+  }
+
   async function fail(task: Claim) {
     await database.pool.query(
       `update integration.polymarket_recommendation_profile
@@ -420,7 +432,7 @@ export function createPolymarketRecommendationStore(database: Database) {
     return new Map(result.rows.map(({ token, classification }) => [token, classification]));
   }
 
-  return { seed, requestWallet, claim, save, fail, list, compare, classifyMarkets };
+  return { seed, requestWallet, claim, save, defer, fail, list, compare, classifyMarkets };
 }
 
 export type PolymarketRecommendationStore = ReturnType<typeof createPolymarketRecommendationStore>;

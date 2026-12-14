@@ -302,3 +302,4 @@ export function requireDatabaseUrl(value: string | undefined): string {
 export { createPolymarketTradeStore, type PolymarketTradeStore } from './polymarket-trades.js';
 
 export * from './polymarket-position-source.js';
+export { checkTrialFigures } from './trial-deliveries.js';

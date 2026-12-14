@@ -4,7 +4,16 @@ import { riskBook } from '../../packages/db/src/trial-risk.js';
 import { trialReplay } from '../../packages/db/src/trial-replay.js';
 import { enabledProduct } from './product-fixtures.js';
 
-async function trialFixture(page: Page) {
+async function trialFixture(page: Page, audit = false) {
+  let reviewed: number | null = null;
+  if (audit)
+    await page.route(
+      '**/api/v1/polymarket/telegram-receipts/' + 'a'.repeat(64) + '/review',
+      (r) => {
+        reviewed = Date.now();
+        return r.fulfill({ json: { reviewed: true } });
+      },
+    );
   const a = '0x' + '1'.repeat(40),
     b = '0x' + '2'.repeat(40);
   const now = Date.now(),
@@ -186,6 +195,55 @@ async function trialFixture(page: Page) {
             },
             delivery: [{ state: 'unconfirmed', kind: 'entry', count: 1, latest: now }],
             windows: [{ state: 'unconfirmed', kind: 'entry', part: 2, at: now }],
+            ...(audit && {
+              batches: [
+                {
+                  at: now,
+                  kind: 'entry',
+                  incomplete: false,
+                  audit: {
+                    id: 'A127BCDF9012',
+                    parts: 2,
+                    from: now - 300000,
+                    entries: 15,
+                    stake: 75,
+                    fees: 1.45,
+                    closed: 0,
+                    net: 0,
+                    cost: 0,
+                    open: 5,
+                    eventNet: null,
+                    eventCount: null,
+                    differences: [],
+                  },
+                  items: [
+                    { part: 1, state: 'sent', key: '', reviewed: null },
+                    { part: 2, state: 'unconfirmed', key: 'a'.repeat(64), reviewed },
+                  ],
+                },
+                {
+                  at: now - 3600000,
+                  kind: 'hourly',
+                  incomplete: false,
+                  audit: {
+                    id: 'A127BCDF9013',
+                    parts: 1,
+                    from: now - 7200000,
+                    entries: 27,
+                    stake: 135,
+                    fees: 2.5,
+                    closed: 23,
+                    net: 20,
+                    cost: 116,
+                    open: 4,
+                    eventNet: 10,
+                    eventCount: 15,
+                    differences: ['Taxas'],
+                  },
+                  items: [{ part: 1, state: 'sent', key: '', reviewed: null }],
+                },
+              ],
+            }),
           },
         }),
         ...(params.has('validation') && {
@@ -423,6 +481,34 @@ test('audits risk, cost, ranking, virtual caps and delivery health without chang
   await page.goto('/#pm-bot-results?lab=validation');
   await expect(view.getByText('Concentração por evento')).toBeVisible();
   expect(requests.every((m) => m === 'GET')).toBe(true);
+});
+test('checks a trial delivery without sending it again and separates value mismatches', async ({
+  page,
+}) => {
+  const { view } = await trialFixture(page, true);
+  const writes: string[] = [];
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && r.url().includes('/telegram-receipts/')) writes.push(r.url());
+  });
+  await page.goto('/#pm-bot-results?lab=health');
+  const lots = view.locator('.th-batches');
+  await lots.getByLabel('Filtrar lotes').selectOption('issues');
+  await lots.getByText('Conferir entrega · 1/2').click();
+  await expect(lots.getByText(/Lote A127BCDF9012/)).toBeVisible();
+  await expect(lots.getByText(/15 · US/)).toBeVisible();
+  await expect(lots.getByText('Tentar reenviar')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
+    true,
+  );
+  await lots.getByRole('button', { name: 'Marcar como conferida' }).click();
+  await expect(lots.getByText('Conferir entrega · 1/2')).toHaveCount(0);
+  await lots.getByText('Valores divergentes · 1/1').click();
+  await expect(lots.getByText(/Divergência com os registros de teste em Taxas/)).toBeVisible();
+  await lots.getByLabel('Filtrar lotes').selectOption('entry');
+  await lots.getByText('Conferido manualmente · 1/2').click();
+  await expect(lots.getByText(/Conferida em/)).toBeVisible();
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatch(/\/review$/);
 });
 test('compares laboratory scenarios and CLUTCH from the trial and the Telegram link', async ({
   page,

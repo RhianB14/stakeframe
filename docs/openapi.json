@@ -24187,6 +24187,82 @@
                             "required": ["kind", "state", "part", "at"],
                             "additionalProperties": false
                           }
+                        },
+                        "batches": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "at": { "type": "number" },
+                              "kind": { "type": "string", "enum": ["entry", "hourly", "daily"] },
+                              "audit": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "id": { "type": "string" },
+                                  "parts": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "exclusiveMinimum": true,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "from": { "type": "number" },
+                                  "entries": { "type": "number" },
+                                  "stake": { "type": "number" },
+                                  "fees": { "type": "number" },
+                                  "closed": { "type": "number" },
+                                  "net": { "type": "number" },
+                                  "cost": { "type": "number" },
+                                  "open": { "type": "number" },
+                                  "eventNet": { "nullable": true, "type": "number" },
+                                  "eventCount": { "nullable": true, "type": "number" },
+                                  "differences": { "type": "array", "items": { "type": "string" } }
+                                },
+                                "required": [
+                                  "id",
+                                  "parts",
+                                  "from",
+                                  "entries",
+                                  "stake",
+                                  "fees",
+                                  "closed",
+                                  "net",
+                                  "cost",
+                                  "open",
+                                  "eventNet",
+                                  "eventCount",
+                                  "differences"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "incomplete": { "type": "boolean" },
+                              "items": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "part": { "type": "number" },
+                                    "state": {
+                                      "type": "string",
+                                      "enum": [
+                                        "pending",
+                                        "sending",
+                                        "sent",
+                                        "failed",
+                                        "unconfirmed"
+                                      ]
+                                    },
+                                    "reviewed": { "nullable": true, "type": "number" },
+                                    "key": { "type": "string" }
+                                  },
+                                  "required": ["part", "state", "reviewed", "key"],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": ["at", "kind", "audit", "incomplete", "items"],
+                            "additionalProperties": false
+                          }
                         }
                       },
                       "required": [
@@ -25738,7 +25814,62 @@
                           },
                           "issue": { "nullable": true, "type": "string" },
                           "destination": { "nullable": true, "type": "string" },
-                          "canRetry": { "type": "boolean" }
+                          "canRetry": { "type": "boolean" },
+                          "trial": {
+                            "nullable": true,
+                            "type": "object",
+                            "properties": {
+                              "part": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              },
+                              "at": { "type": "number" },
+                              "reviewed": { "nullable": true, "type": "number" },
+                              "audit": {
+                                "nullable": true,
+                                "type": "object",
+                                "properties": {
+                                  "id": { "type": "string" },
+                                  "parts": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "exclusiveMinimum": true,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "from": { "type": "number" },
+                                  "entries": { "type": "number" },
+                                  "stake": { "type": "number" },
+                                  "fees": { "type": "number" },
+                                  "closed": { "type": "number" },
+                                  "net": { "type": "number" },
+                                  "cost": { "type": "number" },
+                                  "open": { "type": "number" },
+                                  "eventNet": { "nullable": true, "type": "number" },
+                                  "eventCount": { "nullable": true, "type": "number" },
+                                  "differences": { "type": "array", "items": { "type": "string" } }
+                                },
+                                "required": [
+                                  "id",
+                                  "parts",
+                                  "from",
+                                  "entries",
+                                  "stake",
+                                  "fees",
+                                  "closed",
+                                  "net",
+                                  "cost",
+                                  "open",
+                                  "eventNet",
+                                  "eventCount",
+                                  "differences"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": ["part", "at", "reviewed", "audit"],
+                            "additionalProperties": false
+                          }
                         },
                         "required": [
                           "key",
@@ -25760,6 +25891,84 @@
                     "more": { "type": "boolean" }
                   },
                   "required": ["items", "more"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/polymarket/telegram-receipts/{key}/review": {
+      "post": {
+        "operationId": "reviewPolymarketTelegramReceipt",
+        "tags": ["Integrações"],
+        "parameters": [
+          {
+            "schema": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+            "in": "path",
+            "name": "key",
+            "required": true
+          }
+        ],
+        "security": [{ "localOwnerSession": [] }, { "secureOwnerSession": [] }],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "reviewed": { "type": "boolean" } },
+                  "required": ["reviewed"],
                   "additionalProperties": false
                 }
               }

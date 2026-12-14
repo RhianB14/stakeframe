@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import type { Database } from '@stakeframe/db';
+import { checkTrialFigures, type Database } from '@stakeframe/db';
+import type { TrialAudit } from '@stakeframe/shared';
 import type { PickRow, Rules } from './polymarket-trial.js';
 import type { PolymarketTelegramConfig } from './polymarket-telegram.js';
 const step = 300000,
@@ -18,6 +19,49 @@ const fmt = (x: number) => usd.format(x);
 const short = (x: string, n = 35) => x.replace(/\s+/g, ' ').slice(0, n);
 const pct = (x: number, y: number) =>
   y ? ((100 * x) / y).toFixed(2).replace('.', ',') + '%' : '—';
+function reportFigures(rows: PickRow[], start: number, end: number, entry: boolean) {
+  const incoming = rows.filter((r) => r.at !== undefined && r.at >= start && r.at < end);
+  const settled = entry
+    ? []
+    : rows.filter((r) => r.settled !== undefined && r.settled >= start && r.settled < end);
+  const amounts = {
+    entries: incoming.length,
+    stake: incoming.reduce((n, p) => n + p.stake!, 0),
+    closed: settled.length,
+    net: settled.reduce((n, p) => n + p.pnl!, 0),
+    cost: settled.reduce((n, p) => n + p.stake! + (p.entryFee ?? 0), 0),
+    fees:
+      incoming.reduce((n, p) => n + (p.entryFee ?? 0), 0) +
+      settled.reduce((n, p) => n + (p.fees ?? 0) - (p.entryFee ?? 0), 0),
+  };
+  return { incoming, settled, amounts };
+}
+function strategyLines(picks: PickRow[], from: number, end: number) {
+  // Compare only the same settled lots, with all simulations completed
+  // no later than the cut. A missing exit is never counted as a loss.
+  const lots = picks.filter(
+    (p) =>
+      p.settled !== undefined &&
+      p.settled >= from &&
+      p.settled < end &&
+      p.lab?.officialAt !== undefined &&
+      p.lab.officialAt < end &&
+      p.lab.holdNet !== undefined &&
+      p.lab.targetNet !== undefined &&
+      p.lab.followNet !== undefined &&
+      !p.lab.incomplete,
+  );
+  if (!lots.length) return ['Estratégias · sem amostra comum encerrada'];
+  return [
+    'Estratégias · ' + lots.length + ' encerradas comparáveis',
+    'Manter até o fim ' +
+      fmt(lots.reduce((v, p) => v + p.lab!.holdNet!, 0)) +
+      ' · Saída a 99,9¢ ' +
+      fmt(lots.reduce((v, p) => v + p.lab!.targetNet!, 0)) +
+      ' · Seguir venda ' +
+      fmt(lots.reduce((v, p) => v + p.lab!.followNet!, 0)),
+  ];
+}
 export function trialDigest(
   rows: PickRow[],
   start: number,
@@ -34,6 +78,10 @@ export function trialDigest(
     eventNet?: number;
     eventCount?: number;
     rulesText?: string;
+    degraded?: number;
+    bank?: number;
+    strategy?: string[];
+    profile?: (wallet: string) => string;
     selection?: {
       date: string;
       version: number;
@@ -45,7 +93,11 @@ export function trialDigest(
     reason?: string;
   },
 ) {
-  const incoming = rows.filter((r) => r.at! >= start && r.at! < end);
+  const {
+    incoming,
+    settled,
+    amounts: { fees, net, cost, stake },
+  } = reportFigures(rows, start, end, kind === 'entry');
   if (kind === 'entry') {
     const lines = incoming.map((r) =>
       [
@@ -71,12 +123,17 @@ export function trialDigest(
     const pages: string[] = [];
     const header =
       '🧪 SIMULAÇÃO · ' +
+      date.format(start) +
+      ' · ' +
       incoming.length +
       ' entradas · ' +
       clock.format(start) +
       '–' +
       clock.format(end) +
-      ' BRT' +
+      ' BRT\nValor das entradas ' +
+      fmt(stake) +
+      ' · Taxas ' +
+      fmt(fees) +
       (context
         ? '\nFila ' +
           context.queued +
@@ -98,20 +155,22 @@ export function trialDigest(
     return pages;
   }
   const daily = kind === 'daily';
-  const settled = rows.filter(
-    (r) => r.settled !== undefined && r.settled >= start && r.settled < end,
-  );
   const sum = (list: PickRow[], value: (r: PickRow) => number) =>
     list.reduce((n, p) => n + value(p), 0);
-  const net = sum(settled, (r) => r.pnl!),
-    cost = sum(settled, (r) => r.stake! + (r.entryFee ?? 0));
-  const fees =
-    sum(incoming, (r) => r.entryFee ?? 0) + sum(settled, (r) => (r.fees ?? 0) - (r.entryFee ?? 0));
   function groups(key: (r: PickRow) => string) {
-    const out = new Map<string, { name: string; count: number; net: number; cost: number }>();
+    const out = new Map<
+      string,
+      { wallet: string; name: string; count: number; net: number; cost: number }
+    >();
     for (const r of settled) {
       const k = key(r);
-      const item = out.get(k) ?? { name: k === r.wallet ? r.name : k, count: 0, net: 0, cost: 0 };
+      const item = out.get(k) ?? {
+        wallet: r.wallet,
+        name: k === r.wallet ? r.name : k,
+        count: 0,
+        net: 0,
+        cost: 0,
+      };
       item.count++;
       item.net += r.pnl!;
       item.cost += r.stake! + (r.entryFee ?? 0);
@@ -172,11 +231,18 @@ export function trialDigest(
     '🧪 SIMULAÇÃO · ' + (daily ? 'Fechamento diário' : 'Resumo da hora'),
     date.format(start) + ' · ' + clock.format(start) + '–' + clock.format(end) + ' BRT',
     size.toLocaleString('pt-BR') + ' carteiras · ' + fmt(capital) + ' iniciais por tipster',
-    'Entradas ' + incoming.length + ' · ' + fmt(sum(incoming, (r) => r.stake!)) + ' em stakes',
+    'Entradas ' + incoming.length + ' · ' + fmt(stake) + ' em stakes',
     'Tipsters com entradas ' +
       new Set(incoming.map((r) => r.wallet)).size +
-      ' · Em aberto agora ' +
+      ' · Em aberto no corte ' +
       open,
+    ...(context?.bank !== undefined
+      ? [
+          'Bancas virtuais · capital inicial + líquido acumulado ' +
+            fmt(context.bank) +
+            ' · sem reavaliar abertas',
+        ]
+      : []),
     'Encerradas ' +
       settled.length +
       ' · ' +
@@ -231,15 +297,15 @@ export function trialDigest(
       : []),
     ...(context
       ? [
-          'Fila atual ' + context.queued + ' · Descartes por hora do sinal ' + context.skipped,
+          'Fila no envio ' + context.queued + ' · Descartes por hora do sinal ' + context.skipped,
           ...(context.reason ? ['Principal motivo · ' + short(context.reason, 70)] : []),
-          ...(daily && context.eventNet !== undefined
+          ...(context.eventNet !== undefined
             ? [
-                'Calendário do dia · ' +
+                (daily ? 'Calendário do dia · ' : 'Eventos da hora · ') +
                   context.eventCount +
                   ' encerradas · ' +
                   fmt(context.eventNet) +
-                  ' até o envio',
+                  ' até o corte',
               ]
             : []),
           ...(cohort
@@ -259,14 +325,36 @@ export function trialDigest(
         ]
       : []),
     'Taxas das novas entradas e saídas concluídas ' + fmt(fees) + ' · já descontadas',
+    ...(context?.degraded !== undefined
+      ? ['Ciclos com falha ou coleta parcial no período · ' + context.degraded]
+      : []),
+    ...(context?.strategy ?? []),
     ...(gaps ? ['Coleta parcial · ' + gaps + ' janelas incompletas desde o início'] : []),
     ...(settled.length
       ? [
           '',
           'Tipster · encerradas · líquido · ROI',
           ...traders.slice(0, daily ? 10 : 3).map(line),
-          ...(daily && traders.length > 10
-            ? ['', 'Menores resultados', ...traders.slice(10).slice(-5).reverse().map(line)]
+          ...(traders.length > (daily ? 10 : 3)
+            ? [
+                '',
+                'Menores resultados',
+                ...traders
+                  .slice(daily ? 10 : 3)
+                  .slice(daily ? -5 : -2)
+                  .reverse()
+                  .map(line),
+              ]
+            : []),
+          ...(context?.profile
+            ? [
+                'Fichas · maior e menor resultado',
+                ...[...new Set([traders[0], traders.at(-1)])].flatMap((t) =>
+                  t && /^0x[a-f0-9]{40}$/i.test(t.wallet)
+                    ? [short(t.name) + ' ' + context.profile!(t.wallet)]
+                    : [],
+                ),
+              ]
             : []),
           '',
           'Categorias',
@@ -309,101 +397,110 @@ export async function sendTrialReports(
   const onHour = end % hour === 0,
     midnight = onHour && clock.format(end) === '00:00';
   const start = Math.max(created, end - (midnight ? day : onHour ? hour : step));
-  const rows = await db.pool.query<{ data: PickRow }>(
-    `select data from integration.polymarket_trial_pick where user_id=$1 and
- (opened_at>=to_timestamp($2::float8/1000) or settled_at>=to_timestamp($2::float8/1000)) order by opened_at,wallet,token`,
-    [uid, start],
-  );
-  const summary = await db.pool.query<{ open: number; missed_windows: number }>(
-    `select missed_windows,(select count(*)::int from integration.polymarket_trial_pick where user_id=$1 and stage='open') as open from integration.polymarket_trial where user_id=$1`,
-    [uid],
-  );
-  const { open, missed_windows } = summary.rows[0]!;
+  const client = await db.pool.connect();
   const notifications = [];
-  // Follow the oldest still-active list for eleven days. The eligibility
-  // window includes only signals observed after the original capture.
-  const cohort = onHour
-    ? (
-        await db.pool.query<{
-          date: string;
-          captured: number;
-          version: number;
-          selected: string[];
-          old: string[];
-        }>(
-          `select cutoff::text date,(snapshot->>'captured')::float8 captured,(snapshot->>'version')::int version,
+  try {
+    await client.query('begin isolation level repeatable read read only');
+    const rows = await client.query<{ data: PickRow }>(
+      `select (data - array['auditMarket','fee','lab','exitQuote','fingerprint']) ||
+       jsonb_build_object('lab', (data->'lab')-array['quotes','credits','leader','target','follow','snapshot']) as data
+       from integration.polymarket_trial_pick where user_id=$1 and
+ ((opened_at>=to_timestamp($2::float8/1000) and opened_at<to_timestamp($3::float8/1000)) or
+  ($4 and settled_at>=to_timestamp($2::float8/1000) and settled_at<to_timestamp($3::float8/1000))) order by opened_at,wallet,token`,
+      [uid, start, end, onHour],
+    );
+    const summary = await client.query<{ open: number; missed_windows: number; total: number }>(
+      `select missed_windows, (select count(*)::int from integration.polymarket_trial_pick
+    where user_id=$1 and opened_at<to_timestamp($2::float8/1000) and (settled_at is null or settled_at>=to_timestamp($2::float8/1000))) as open,
+    case when $3 then (select coalesce(sum((data->>'pnl')::numeric),0)::float8 from integration.polymarket_trial_pick
+    where user_id=$1 and settled_at<to_timestamp($2::float8/1000)) else 0 end total
+    from integration.polymarket_trial where user_id=$1`,
+      [uid, end, onHour],
+    );
+    const { open, missed_windows, total } = summary.rows[0]!;
+    const picks = rows.rows.map((r) => r.data);
+    // Follow the oldest still-active list for eleven days. The eligibility
+    // window includes only signals observed after the original capture.
+    const cohort = onHour
+      ? (
+          await client.query<{
+            date: string;
+            captured: number;
+            version: number;
+            selected: string[];
+            old: string[];
+          }>(
+            `select cutoff::text date,(snapshot->>'captured')::float8 captured,(snapshot->>'version')::int version,
    snapshot->'selected' as selected,snapshot->'old' as old from integration.polymarket_trial_cohort
    where user_id=$1 and (snapshot->>'captured')::bigint >=$2 and (snapshot->>'captured')::bigint<$3
    and jsonb_array_length(snapshot->'selected')>0 order by cutoff limit 1`,
-          [uid, end - 11 * day, end],
-        )
-      ).rows[0]
-    : undefined;
-  const dateKey = new Date(end - 3 * hour - 1).toISOString().slice(0, 10);
-  const ruleSnapshot =
-    rules && midnight
-      ? [
-          'Regras no envio · ' + fmt(rules.stake) + ' por entrada + taxa',
-          'Odds ' +
-            rules.minOdd.toLocaleString('pt-BR') +
-            ' a ' +
-            rules.maxOdd.toLocaleString('pt-BR') +
-            ' · queda ' +
-            rules.maxOddDrop.toLocaleString('pt-BR') +
-            ' · fila 15 min',
-          'Limites · posições ' +
-            (rules.maxOpen || 'sem teto') +
-            ' · exposição ' +
-            (rules.maxExposure ? fmt(rules.maxExposure) : 'sem teto'),
-          'Venda a 99,9¢ ' +
-            (rules.autoSell999 === 1 ? 'ativa' : 'desligada') +
-            ' · piso de venda ' +
-            (100 * rules.minExitPrice).toLocaleString('pt-BR') +
-            '¢',
-        ].join('\n')
+            [uid, end - 11 * day, end],
+          )
+        ).rows[0]
       : undefined;
-  const queued = (
-    await db.pool.query<{ n: number }>(
-      `select count(*)::int n from integration.polymarket_trial_pick where user_id=$1 and stage='queue'`,
-      [uid],
-    )
-  ).rows[0]!.n;
-  const eventDay = midnight
-    ? (
-        await db.pool.query<{ net: number; n: number }>(
-          `select count(*)::int n,coalesce(sum((data->>'pnl')::numeric),0)::float8 net
-   from integration.polymarket_trial_pick where user_id=$1 and stage='closed'
-   and coalesce((data->>'start')::timestamptz,opened_at)>=to_timestamp($2::float8/1000)
-   and coalesce((data->>'start')::timestamptz,opened_at)<to_timestamp($3::float8/1000)`,
-          [uid, end - day, end],
-        )
-      ).rows[0]
-    : undefined;
-  for (const [kind, span] of [
-    ['entry', step],
-    ['hourly', hour],
-    ['daily', day],
-  ] as const) {
-    if ((kind === 'hourly' && !onHour) || (kind === 'daily' && !midnight)) continue;
-    const declines = (
-      await db.pool.query<{ total: number; reason: string }>(
-        `select (sum(count(*))over())::int total,detail->>'reason' reason
+    const dateKey = new Date(end - 3 * hour - 1).toISOString().slice(0, 10);
+    const ruleSnapshot =
+      rules && midnight
+        ? [
+            'Regras no envio · ' + fmt(rules.stake) + ' por entrada + taxa',
+            'Odds ' +
+              rules.minOdd.toLocaleString('pt-BR') +
+              ' a ' +
+              rules.maxOdd.toLocaleString('pt-BR') +
+              ' · queda ' +
+              rules.maxOddDrop.toLocaleString('pt-BR') +
+              ' · fila 15 min',
+            'Limites · posições ' +
+              (rules.maxOpen || 'sem teto') +
+              ' · exposição ' +
+              (rules.maxExposure ? fmt(rules.maxExposure) : 'sem teto'),
+            'Venda a 99,9¢ ' +
+              (rules.autoSell999 === 1 ? 'ativa' : 'desligada') +
+              ' · piso de venda ' +
+              (100 * rules.minExitPrice).toLocaleString('pt-BR') +
+              '¢',
+          ].join('\n')
+        : undefined;
+    const queued = (
+      await client.query<{ n: number }>(
+        `select count(*)::int n from integration.polymarket_trial_pick where user_id=$1 and stage='queue'`,
+        [uid],
+      )
+    ).rows[0]!.n;
+    for (const [kind, span] of [
+      ['entry', step],
+      ['hourly', hour],
+      ['daily', day],
+    ] as const) {
+      if ((kind === 'hourly' && !onHour) || (kind === 'daily' && !midnight)) continue;
+      const from = Math.max(end - span, created);
+      const eventDay =
+        kind === 'entry'
+          ? undefined
+          : (
+              await client.query<{ n: number; net: number; degraded: number }>(
+                `select count(*)::int n,coalesce(sum((data->>'pnl')::numeric),0)::float8 net,
+      (select count(*)::int from integration.polymarket_trial_cycle where user_id=$1 and sampled_at>=to_timestamp($2::float8/1000) and sampled_at<to_timestamp($3::float8/1000)
+       and (outcome<>'ok' or book_failures>0 or metadata_failures>0)) degraded
+      from integration.polymarket_trial_pick where user_id=$1 and stage='closed' and settled_at<to_timestamp($3::float8/1000)
+       and coalesce((data->>'start')::timestamptz,opened_at)>=to_timestamp($2::float8/1000)
+       and coalesce((data->>'start')::timestamptz,opened_at)<to_timestamp($3::float8/1000)`,
+                [uid, end - span, end],
+              )
+            ).rows[0];
+      const declines = (
+        await client.query<{ total: number; reason: string }>(
+          `select (sum(count(*))over())::int total,detail->>'reason' reason
       from integration.polymarket_trial_signal where user_id=$1 and stage='skipped' and signal_at>=$2 and signal_at<$3
       group by 2 order by count(*)desc,reason limit 1`,
-        [uid, Math.max(end - span, created), end],
-      )
-    ).rows[0];
-    const messages = trialDigest(
-      rows.rows.map((r) => r.data),
-      Math.max(end - span, created),
-      end,
-      kind,
-      size,
-      capital,
-      open,
-      missed_windows,
-      {
+          [uid, Math.max(end - span, created), end],
+        )
+      ).rows[0];
+      const messages = trialDigest(picks, from, end, kind, size, capital, open, missed_windows, {
         queued,
+        bank: capital * size + total,
+        profile: (wallet) => new URL('/#pm-bot-results?tipster=' + wallet, config.siteUrl).href,
+        ...(kind === 'daily' ? { strategy: strategyLines(picks, from, end) } : {}),
         skipped: declines?.total ?? 0,
         url: new URL(
           '/#pm-bot-results?lab=day' + (kind === 'daily' ? '&day=' + dateKey : ''),
@@ -424,28 +521,80 @@ export async function sendTrialReports(
           : {}),
         ...(ruleSnapshot && kind === 'daily' ? { rulesText: ruleSnapshot } : {}),
         ...(declines?.reason ? { reason: declines.reason } : {}),
-        ...(eventDay ? { eventNet: eventDay.net, eventCount: eventDay.n } : {}),
-      },
-    );
-    for (const [index, body] of messages.entries())
-      notifications.push({
-        kind,
-        part: index + 1,
-        body:
-          messages.length > 1
-            ? 'Parte ' + (index + 1) + ' de ' + messages.length + '\n' + body
-            : body,
-        key: createHash('sha256')
-          .update(['trial', created, end, kind, index].join(':'))
-          .digest('hex'),
+        ...(eventDay
+          ? { eventNet: eventDay.net, eventCount: eventDay.n, degraded: eventDay.degraded }
+          : {}),
       });
+      if (!messages.length && !picks.length) continue;
+      const { amounts } = reportFigures(picks, from, end, kind === 'entry');
+      const differences = await checkTrialFigures(
+        client,
+        uid,
+        from,
+        end,
+        kind === 'entry',
+        amounts,
+      );
+      if (!messages.length) {
+        if (!differences.length) continue;
+        messages.push(
+          '🧪 SIMULAÇÃO · Entradas entre ' +
+            clock.format(from) +
+            ' e ' +
+            clock.format(end) +
+            ' BRT com horário inconsistente.',
+        );
+      }
+      const audit: TrialAudit = {
+        id: createHash('sha256')
+          .update([uid, created, end, kind].join(':'))
+          .digest('hex')
+          .slice(0, 12)
+          .toUpperCase(),
+        from,
+        parts: messages.length,
+        ...amounts,
+        open,
+        eventNet: eventDay?.net ?? null,
+        eventCount: eventDay?.n ?? null,
+        differences,
+      };
+      for (const [index, body] of messages.entries())
+        notifications.push({
+          kind,
+          part: index + 1,
+          audit,
+          body:
+            'Teste · Lote ' +
+            audit.id +
+            ' · Parte ' +
+            (index + 1) +
+            ' de ' +
+            messages.length +
+            '\nFonte · StakeFrame · Simulação Polymarket' +
+            (audit.differences.length
+              ? '\n⚠️ Conferir divergência no painel · ' + audit.differences.join(', ')
+              : '') +
+            '\n' +
+            body,
+          key: createHash('sha256')
+            .update(['trial', created, end, kind, index].join(':'))
+            .digest('hex'),
+        });
+    }
+    await client.query('commit');
+  } catch (error) {
+    await client.query('rollback');
+    throw error;
+  } finally {
+    client.release();
   }
   await db.pool.query(
     `with advanced as (
  update integration.polymarket_trial set last_report=$3 where user_id=$1 and last_report=$2 and
  floor(extract(epoch from created_at)*1000)::bigint=$6 returning user_id)
- insert into integration.polymarket_paper_telegram_delivery(user_id,event_key,event_kind,chat_id,message_text,delivery_state,trial_created,trial_window,trial_part)
- select user_id,m.key,m.kind,$4,m.body,'pending',$6,$3,m.part from advanced cross join jsonb_to_recordset($5::jsonb) m(key text,kind text,body text,part int)
+ insert into integration.polymarket_paper_telegram_delivery(user_id,event_key,event_kind,chat_id,message_text,delivery_state,trial_created,trial_window,trial_part,trial_audit)
+ select user_id,m.key,m.kind,$4,m.body,'pending',$6,$3,m.part,m.audit from advanced cross join jsonb_to_recordset($5::jsonb) m(key text,kind text,body text,part int,audit jsonb)
  on conflict(user_id,event_key)do nothing`,
     [
       uid,

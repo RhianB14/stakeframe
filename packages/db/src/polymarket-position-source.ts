@@ -62,13 +62,22 @@ export async function readPolymarketProfile(
   };
 }
 
+// A caller with its own shared backoff can defer the whole scan.
+export class PolymarketReadDeferred extends Error {
+  constructor(public readonly until: number) {
+    super('POLYMARKET_READ_DEFERRED');
+    this.name = 'PolymarketReadDeferred';
+  }
+}
+
 export async function fetchPolymarketRead(url: URL, fetchImpl: typeof fetch = fetch) {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let response: Response;
     try {
       response = await fetchImpl(url, { signal: AbortSignal.timeout(3_500), redirect: 'error' });
     } catch (error) {
-      if (attempt > 0) throw error;
+      if (attempt > 0 || (error instanceof Error && error.name === 'PolymarketReadDeferred'))
+        throw error;
       await delay(250);
       continue;
     }

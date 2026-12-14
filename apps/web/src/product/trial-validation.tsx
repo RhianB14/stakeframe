@@ -752,7 +752,7 @@ function Health({ d, seen, gaps }: { d: Data; seen: string | null; gaps: number 
         <div className="lab-line" key={h.kind + h.state}>
           <span>
             {types[h.kind] ?? h.kind} · {types[h.state] ?? h.state}
-            <small>Atualização mais recente · {stamp(h.latest)}</small>
+            <small>Última janela · {stamp(h.latest)}</small>
           </span>
           <b>{h.count}</b>
         </div>

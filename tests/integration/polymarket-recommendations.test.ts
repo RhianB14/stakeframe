@@ -160,6 +160,18 @@ describe('catálogo de recomendações no Postgres', () => {
       'update integration.polymarket_recommendation_profile set next_check_at=now() where wallet=$1',
       [wallet],
     );
+    const limited = (await store.claim(2)).find((item) => item.wallet === wallet)!;
+    await store.defer(limited, Date.now() + 90000);
+    await store.fail(limited);
+    expect(await store.list(filters, [], now)).toMatchObject({
+      total: 1,
+      items: [{ wallet, metrics: { positions: 21 } }],
+    });
+    expect((await store.claim(2)).some((p) => p.wallet === wallet)).toBe(false);
+    await database.pool.query(
+      'update integration.polymarket_recommendation_profile set next_check_at=now() where wallet=$1',
+      [wallet],
+    );
     const retry = (await store.claim(2)).find((item) => item.wallet === wallet)!;
     await store.fail(retry);
     expect(await store.list({ ...filters, view: 'all' }, [], now)).toMatchObject({

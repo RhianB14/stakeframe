@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { TrialReport } from '@stakeframe/shared';
 import { numberBR as n, trialRead, stamp } from './trial-model.js';
 import './trial-lab.css';
-import './trial-health.css';
+import { DeliveryBatches } from './trial-deliveries.js';
 
 type Status = NonNullable<TrialReport['health']>;
 type Sample = Status['incidents'][number];
@@ -108,9 +108,14 @@ export default function TrialHealth({ owner }: { owner: string }) {
                   : !r.entries
                     ? 'Coleta ativa · sem entradas recentes'
                     : 'Coleta ativa');
-  const unknown = h.delivery
-    .filter((m) => m.state === 'unconfirmed' || m.state === 'failed')
-    .reduce((v, m) => v + m.count, 0);
+  const unknown = h.batches
+    ? h.batches
+        .flatMap((b) => b.items)
+        .filter((p) => p.state === 'failed' || (p.state === 'unconfirmed' && p.reviewed === null))
+        .length
+    : h.delivery
+        .filter((m) => m.state === 'unconfirmed' || m.state === 'failed')
+        .reduce((v, m) => v + m.count, 0);
   const failures = hour.failed + hour.partial;
   const offline = !h.active || !last || h.now - last.at > 90000;
   const load = offline ? null : infra;
@@ -306,7 +311,7 @@ export default function TrialHealth({ owner }: { owner: string }) {
         {!!unknown && (
           <b className="th-warn">
             {unknown === 1 ? '1 parte para conferir.' : n(unknown) + ' partes para conferir.'} Uma
-            mensagem sem confirmação pode ter chegado. Confira antes de reenviar.
+            mensagem sem confirmação pode ter chegado. O bot não repete envios incertos.
           </b>
         )}
         {h.delivery.map((m) => (
@@ -319,7 +324,8 @@ export default function TrialHealth({ owner }: { owner: string }) {
           </div>
         ))}
         {!h.delivery.length && <small>Sem mensagens registradas no período.</small>}
-        {!!h.windows.length && (
+        {!!h.batches?.length && <DeliveryBatches batches={h.batches} />}
+        {!h.batches?.length && !!h.windows.length && (
           <details>
             <summary>Conferir janelas e partes</summary>
             <small>Até 16 partes, com falhas e entregas incertas primeiro.</small>
