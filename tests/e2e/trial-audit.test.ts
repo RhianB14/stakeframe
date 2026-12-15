@@ -2,6 +2,7 @@ import { test, expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { riskBook } from '../../packages/db/src/trial-risk.js';
 import { trialReplay } from '../../packages/db/src/trial-replay.js';
+import { specialtiesFixture } from './specialties-fixture.js';
 import { enabledProduct } from './product-fixtures.js';
 
 async function trialFixture(page: Page, audit = false, now = Date.now()) {
@@ -310,6 +311,7 @@ async function trialFixture(page: Page, audit = false, now = Date.now()) {
             }),
           },
         }),
+        ...(params.has('specialties') && { specialties: specialtiesFixture(params, now) }),
         ...(params.has('validation') && {
           validation: {
             start: now - 86400000,
@@ -459,6 +461,55 @@ async function trialFixture(page: Page, audit = false, now = Date.now()) {
   return { btc, requests, view: page.locator('.tr-view') };
 }
 
+test('audits specialties, filters independent accounts and compares frozen groups', async ({
+  page,
+}) => {
+  const { view, requests } = await trialFixture(page, false, Date.parse('2026-12-16T10:00:00Z'));
+  await page.goto('/#pm-bot-results?lab=specialties');
+  const board = view.locator('.sp-board');
+  await expect(board.getByRole('heading', { name: 'Especialidades', exact: true })).toBeVisible();
+  await expect(board.locator('tbody tr')).toHaveCount(8);
+  await expect(page.getByRole('link', { name: 'Especialidades · Teste' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
+    true,
+  );
+  await test.info().attach('Matriz de especialidades', {
+    body: await board.screenshot({ animations: 'disabled', scale: 'css' }),
+    contentType: 'image/png',
+  });
+  await board.getByLabel('Ordenar por').selectOption('roi');
+  await board.getByLabel('Buscar tipster').fill('esporte');
+  await board.getByRole('button', { name: /Esporte Clube · Basquete/ }).click();
+  await expect(board.getByRole('region', { name: 'Ficha da especialidade' })).toContainText(
+    'Maior queda',
+  );
+  await expect(board.getByRole('link', { name: 'Histórico da sessão · Basquete' })).toHaveAttribute(
+    'href',
+    /categoria=Basquete/,
+  );
+  await board.getByRole('button', { name: 'Fechar ficha' }).click();
+  await board.getByRole('combobox', { name: 'Modalidade', exact: true }).selectOption('Basquete');
+  await board.getByRole('button', { name: 'Comparar listas →' }).click();
+  await expect(board.locator('.sp-duel')).toContainText('Basquete');
+  await expect(board.locator('.sp-duel')).toContainText('Top 20 geral');
+  await board.getByLabel('Exigir livro na comparação').check();
+  await expect(board.locator('.sp-duel')).toContainText('0 de 0 encerradas');
+  await board.getByRole('combobox', { name: 'Liga', exact: true }).selectOption('NBA');
+  await board.getByLabel('Tipo de mercado').selectOption('Handicap');
+  await expect(board.locator('tbody tr')).toHaveCount(1);
+  const down = page.waitForEvent('download');
+  await board.getByRole('button', { name: 'Exportar CSV' }).click();
+  const csv = await readFile(await (await down).path(), 'utf8');
+  expect(csv).toContain('Basquete');
+  expect(csv).not.toContain('Futebol');
+  await board.getByRole('button', { name: 'Cripto' }).click();
+  await board.locator('.sp-clock summary').click();
+  await expect(board.locator('.sp-clock')).toContainText('Tempo restante mediano');
+  expect(requests.every((m) => m === 'GET')).toBe(true);
+});
 test('keeps the ranking filters after a keyboard visit to a profile and opens the underlying entries', async ({
   page,
 }) => {

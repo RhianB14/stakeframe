@@ -757,7 +757,7 @@ function ProductShell({
   });
   const available = modern && !!trialState?.settings.paperUniverse;
   const trialLink =
-    /^pm-bot-results\?.*\b(?:tipster=0x[\da-f]{40}|lab=(?:day|week|run|validation|health))(?:&|$)/i.test(
+    /^pm-bot-results\?.*\b(?:tipster=0x[\da-f]{40}|lab=(?:day|week|run|validation|health|specialties))(?:&|$)/i.test(
       centralHash,
     );
   const trialView =
@@ -1080,7 +1080,9 @@ function ProductShell({
               <button onClick={() => void refreshWebSettings()}>Recarregar preferências</button>
             </div>
           )}
-          {modern && (!center || trialSection) && <SectionNav route={centralHash} />}
+          {modern && (!center || trialSection) && (
+            <SectionNav route={centralHash} trialAvailable={available} />
+          )}
           {trialView && !trialSection && page !== 'pm-bot-activate' && (
             <div className="tr-shared" role="note">
               <b>Teste</b> Esta área é compartilhada com a conta. Alterações em favoritos,

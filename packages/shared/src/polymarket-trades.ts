@@ -322,7 +322,12 @@ export const polymarketBotUptimeSchema = z.object({
 import { trialLabSchema, entryAuditSchema } from './trial-lab.js';
 import { clutchReportSchema } from './clutch-trial.js';
 import { trialValidationSchema, validationLimitSchema } from './trial-validation.js';
+import { specialtyFamilies, trialSpecialtiesSchema } from './trial-specialties.js';
 export const trialQuerySchema = z.strictObject({
+  specialties: z.literal('1').optional(),
+  family: z.enum(specialtyFamilies).optional(),
+  league: z.string().trim().min(1).max(100).optional(),
+  marketKind: z.string().trim().min(1).max(100).optional(),
   health: z.literal('1').optional(),
   validation: z.literal('1').optional(),
   freeze: z.iso.date().optional(),
@@ -446,6 +451,7 @@ export const trialReportSchema = z.object({
   clutch: clutchReportSchema.optional(),
   experiment: trialLabSchema.optional(),
   validation: trialValidationSchema.optional(),
+  specialties: trialSpecialtiesSchema.optional(),
   seen: z.string().nullable(),
   started: z.string().optional(),
   gaps: z.number(),

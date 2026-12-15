@@ -12,7 +12,7 @@ import type { Database } from './index.js';
 
 const day = 86400000;
 // Neither the cursor nor the frozen group stores credentials or Telegram identifiers.
-async function scan(
+export async function scanTrial(
   client: PoolClient,
   user: string,
   start: number,
@@ -130,7 +130,7 @@ export async function captureTrialGroup(db: Database, user: string) {
     const rules = validationRules.parse(session.settings);
     const global = riskBook(cut, false, rules.paperCapital),
       byCategory = new Map<string, ReturnType<typeof riskBook>>();
-    await scan(
+    await scanTrial(
       client,
       user,
       start,
@@ -184,21 +184,7 @@ export async function captureTrialGroup(db: Database, user: string) {
   }
 }
 
-export async function readValidation(
-  client: PoolClient,
-  user: string,
-  query: TrialQuery,
-  session: {
-    created_at: Date;
-    snapshot: Date;
-    capital: number;
-    roster_id: string;
-    feed: number;
-    roster: { wallet: string; userName?: string }[];
-    settings: unknown;
-  },
-): Promise<TrialValidation> {
-  const now = session.snapshot.getTime();
+export async function readTrialGroup(client: PoolClient, user: string, query: TrialQuery) {
   const dates = (
     await client.query<{ date: string }>(
       'select cutoff::text date from integration.polymarket_trial_cohort where user_id=$1 order by cutoff desc limit 60',
@@ -214,6 +200,25 @@ export async function readValidation(
       ).rows[0]?.snapshot
     : undefined;
   const group = raw ? trialGroupSchema.parse(raw) : undefined;
+  return { dates, group };
+}
+
+export async function readValidation(
+  client: PoolClient,
+  user: string,
+  query: TrialQuery,
+  session: {
+    created_at: Date;
+    snapshot: Date;
+    capital: number;
+    roster_id: string;
+    feed: number;
+    roster: { wallet: string; userName?: string }[];
+    settings: unknown;
+  },
+): Promise<TrialValidation> {
+  const now = session.snapshot.getTime();
+  const { dates, group } = await readTrialGroup(client, user, query);
   const start = group?.captured ?? Math.max(session.created_at.getTime(), now - 7 * day);
   // PostgreSQL retains microseconds but the JS snapshot is truncated to ms.
   // Include the snapshot millisecond (visible rows only) without admitting a
@@ -239,7 +244,7 @@ export async function readValidation(
     !!query.verified,
   );
   const categories = new Set<string>(group?.specialists.map((c) => c.category));
-  await scan(
+  await scanTrial(
     client,
     user,
     start,
