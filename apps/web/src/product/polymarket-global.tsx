@@ -1,3 +1,4 @@
+import { ResponsiveTable } from './responsive-table.js';
 import { recommendationSportOf, recommendationSports } from './polymarket-sports.js';
 import { LoadingStatus } from '../components/ui/loading-status.js';
 import { useSavedFilter } from './saved-filter.js';
@@ -1261,7 +1262,7 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
             </div>
             {status === 'CLOSED' && showSimulation ? <TraderSimulation rows={closedRows} /> : null}
             <div className="pm-position-table pm-profile-positions">
-              <table className="product-table">
+              <ResponsiveTable className="product-table">
                 <thead>
                   <tr>
                     <th>Atividade</th>
@@ -1349,7 +1350,7 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
                     );
                   })}
                 </tbody>
-              </table>
+              </ResponsiveTable>
             </div>
             <p className="panel-footnote">
               A confiança é estimada pelo tamanho da posição em relação a até 30 posições encerradas
@@ -1652,7 +1653,7 @@ function TraderSimulation({ rows }: { rows: PolymarketProfile['positions'] }) {
       )}
       {periodComparisons.length > 0 && (
         <div className="table-scroll">
-          <table className="product-table">
+          <ResponsiveTable className="product-table">
             <caption>Comparação dos modelos · {periodComparisons.length} posições em comum</caption>
             <thead>
               <tr>
@@ -1672,7 +1673,7 @@ function TraderSimulation({ rows }: { rows: PolymarketProfile['positions'] }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </ResponsiveTable>
         </div>
       )}
       <details>

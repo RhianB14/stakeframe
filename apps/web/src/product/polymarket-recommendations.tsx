@@ -1,3 +1,4 @@
+import { ResponsiveTable } from './responsive-table.js';
 import { Badge } from './central-ui.js';
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -760,7 +761,7 @@ export default function PolymarketRecommendationsPage() {
           aria-label="Resultados de recomendações"
           tabIndex={0}
         >
-          <table className="product-table recommendation-table">
+          <ResponsiveTable className="product-table recommendation-table">
             <thead>
               <tr>
                 <th scope="col">Tipster</th>
@@ -880,7 +881,7 @@ export default function PolymarketRecommendationsPage() {
                 );
               })}
             </tbody>
-          </table>
+          </ResponsiveTable>
         </div>
       )}
       {data && data.total > 0 && (

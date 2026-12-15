@@ -1,3 +1,4 @@
+import { expectTableFits } from './table-layout.js';
 import { expect, test, type Page } from '@playwright/test';
 import { mockPolymarketRanking } from './polymarket-ranking-fixture.js';
 
@@ -120,6 +121,7 @@ test('o perfil abre posições reais do contrato e troca para o histórico', asy
   await expect(page.getByRole('heading', { name: 'Trader do teste' })).toBeVisible();
   await expect(page.getByText('Mercado aberto')).toBeVisible();
   await expect(page.getByText('Mercado resolvido no OPEN', { exact: true })).toHaveCount(0);
+  await expectTableFits(page.locator('.pm-profile-positions table'));
   const openPosition = page.getByRole('row').filter({ hasText: 'Mercado aberto' });
   await expect(openPosition.locator('td[data-label="Odd de entrada"]')).toHaveText('2,00');
   await expect(openPosition.locator('td[data-label="Odd atual"]')).toHaveText('1,67');
@@ -292,6 +294,7 @@ test('recomendações pesquisa, filtra, compara e pede confirmação para ativar
   await expect(firstLevel).toHaveAttribute('aria-pressed', 'true');
   await firstLevel.click();
   await expect(firstLevel).toHaveAttribute('aria-pressed', 'false');
+  await expectTableFits(section.locator('.recommendation-table'));
   await section.getByLabel('Comparar Perfil Alpha').check();
   await section.getByLabel('Comparar Perfil Beta').check();
   await section.getByRole('button', { name: 'Comparar 2/3' }).click();

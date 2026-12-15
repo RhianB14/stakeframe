@@ -1,3 +1,4 @@
+import { expectTableFits } from './table-layout.js';
 import { expect, test, type Page } from '@playwright/test';
 import { todayBet } from './product-fixtures.js';
 import { readFileSync } from 'node:fs';
@@ -688,15 +689,10 @@ test('bets page exposes game, market, ticket kind and result details responsivel
       .poll(() => page.evaluate(() => navigator.clipboard.readText()))
       .toBe(scheduledBet.id);
   }
-  const horizontal = await table.evaluate((element) => {
-    element.scrollLeft = element.scrollWidth;
-    return { left: element.scrollLeft, max: element.scrollWidth - element.clientWidth };
-  });
-  expect(horizontal.max).toBeGreaterThan(0);
-  expect(horizontal.left).toBe(horizontal.max);
-  await table.evaluate((element) => {
-    element.scrollLeft = 0;
-  });
+  await expectTableFits(table.locator('table'));
+  await expect(
+    table.getByRole('button', { name: 'Ver aposta Bandeirantes x Litoral' }),
+  ).toBeVisible();
   await page.screenshot({ path: info.outputPath('bets-list.png'), fullPage: true });
 });
 
@@ -786,19 +782,12 @@ test('bet-history filters stay as drafts until applied and active chips can be r
     historyTable.getByRole('columnheader', { name: 'Data e hora do evento' }),
   ).toHaveCount(1);
   await expect(historyTable.getByRole('columnheader')).toHaveCount(13);
-  const historyRegion = page.locator('.bets-history-table-wrap');
-  const overflow = await historyRegion.evaluate((element) => {
-    element.scrollLeft = element.scrollWidth;
-    return { available: element.clientWidth, scrolled: element.scrollLeft };
-  });
-  if (isMobile) {
-    expect(overflow.scrolled).toBeGreaterThan(0);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
-      true,
-    );
-  } else {
-    expect(overflow.available).toBeGreaterThanOrEqual(1090);
-    expect(overflow.scrolled).toBeGreaterThanOrEqual(0);
+  await expectTableFits(historyTable);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  if (!isMobile) {
+    expect(
+      await page.locator('.bets-history-table-wrap').evaluate((el) => el.clientWidth),
+    ).toBeGreaterThanOrEqual(1090);
   }
   const initialRequestCount = historyRequests.length;
 

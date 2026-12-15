@@ -1,3 +1,4 @@
+import { ResponsiveTable } from './responsive-table.js';
 import { readSavedFilter, useSavedFilter } from './saved-filter.js';
 import { displayLocale, formatDisplayMoney } from './preferences.js';
 import { dailyLimitStateSchema } from './daily-limit.js';
@@ -194,7 +195,7 @@ function Evolution({ report }: { report: PerformanceReport }) {
       <details className="report-definitions">
         <summary>Ver valores por {report.granularity === 'day' ? 'dia' : 'mês'}</summary>
         <div className="table-scroll">
-          <table className="product-table report-table">
+          <ResponsiveTable className="product-table report-table">
             <caption className="sr-only">
               Resultados exatos por data, inclusive períodos sem movimento
             </caption>
@@ -218,7 +219,7 @@ function Evolution({ report }: { report: PerformanceReport }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </ResponsiveTable>
         </div>
       </details>
     </div>
@@ -1124,7 +1125,7 @@ export default function AnalyticsPage({
               <p className="muted">Nenhuma aposta incluída.</p>
             ) : (
               <div className="table-scroll">
-                <table className="product-table report-table">
+                <ResponsiveTable className="product-table report-table">
                   <thead>
                     <tr>
                       <th>Origem</th>
@@ -1165,7 +1166,7 @@ export default function AnalyticsPage({
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </ResponsiveTable>
               </div>
             )}
           </div>
@@ -1187,7 +1188,7 @@ export default function AnalyticsPage({
             ) : (
               <>
                 <div className="table-scroll">
-                  <table className="product-table report-table">
+                  <ResponsiveTable className="product-table report-table">
                     <thead>
                       <tr>
                         <th>Último evento</th>
@@ -1233,7 +1234,7 @@ export default function AnalyticsPage({
                         );
                       })}
                     </tbody>
-                  </table>
+                  </ResponsiveTable>
                 </div>
                 {bets.data.total === 0 ? (
                   <p className="muted">Nenhuma aposta corresponde a estes filtros.</p>

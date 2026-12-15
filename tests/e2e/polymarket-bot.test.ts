@@ -1,3 +1,4 @@
+import { expectTableFits } from './table-layout.js';
 import { expect, test } from '@playwright/test';
 import { bet, enabledProduct, fixture } from './product-fixtures.js';
 
@@ -125,6 +126,7 @@ test('keeps real entries, residuals and fee-inclusive costs consistent across th
   await page.goto('/#pm-bot-activate');
   const activity = page.getByRole('region', { name: 'Atividade do bot' });
   await expect(activity.locator('tbody tr')).toHaveCount(3);
+  await expectTableFits(activity.locator('table'));
   await activity.getByLabel('Situação').selectOption('residual');
   await expect(activity.locator('tbody tr')).toHaveCount(1);
   await expect(activity.locator('tbody tr')).toContainText('0,005 cotas em aberto');

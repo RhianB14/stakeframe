@@ -1,3 +1,4 @@
+import { expectTableFits } from './table-layout.js';
 import { test, expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { riskBook } from '../../packages/db/src/trial-risk.js';
@@ -469,6 +470,7 @@ test('audits specialties, filters independent accounts and compares frozen group
   const board = view.locator('.sp-board');
   await expect(board.getByRole('heading', { name: 'Especialidades', exact: true })).toBeVisible();
   await expect(board.locator('tbody tr')).toHaveCount(8);
+  await expectTableFits(board.locator('.sp-scroll table'));
   await expect(page.getByRole('link', { name: 'Especialidades · Teste' })).toHaveAttribute(
     'aria-current',
     'page',
@@ -510,6 +512,31 @@ test('audits specialties, filters independent accounts and compares frozen group
   await expect(board.locator('.sp-clock')).toContainText('Tempo restante mediano');
   expect(requests.every((m) => m === 'GET')).toBe(true);
 });
+test('keeps all tipster metrics and audit controls inside the ranking as it resizes', async ({
+  page,
+  isMobile,
+}) => {
+  const { view } = await trialFixture(page);
+  await page.goto('/#central/painel');
+  const table = view.locator('.tr-table');
+  const row = table.locator('tbody tr').first();
+  await expect(row.locator('td')).toHaveCount(13);
+  for (const width of isMobile ? [390, 320, 768] : [1920, 1280, 1140, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 920 });
+    await expectTableFits(table);
+    await expect(row.locator('[data-label="Líquido"]')).toBeVisible();
+    await expect(row.locator('[data-label="ROI"]')).toBeVisible();
+    await expect(row.getByRole('link', { name: /Auditar/ })).toBeVisible();
+  }
+  if (isMobile) {
+    await view.getByRole('button', { name: 'Mudar para ordem crescente' }).click();
+    await expect(view.getByRole('button', { name: 'Mudar para ordem decrescente' })).toBeVisible();
+  } else {
+    await table.getByRole('button', { name: 'ROI' }).click();
+    await expect(view.getByLabel('Ordenar tipsters')).toHaveValue('roi');
+  }
+});
+
 test('keeps the ranking filters after a keyboard visit to a profile and opens the underlying entries', async ({
   page,
 }) => {
@@ -656,6 +683,7 @@ test('compares fixed lists, requires recorded liquidity and separates the revise
   await view.getByRole('button', { name: 'Estratégias', exact: true }).click();
   await view.getByRole('button', { name: 'Usar lista mais recente' }).click();
   await expect(view.locator('.tv-cohort')).toHaveCount(2);
+  await expectTableFits(view.locator('.lab-scroll table').first());
   await expect(view.getByText(/1 em comum/)).toBeVisible();
   await expect(view.getByText('Sem entradas', { exact: true })).toBeVisible();
   await view.getByLabel('Mostrar participantes').selectOption('overlap');
@@ -805,6 +833,7 @@ test('compares laboratory scenarios and CLUTCH from the trial and the Telegram l
   const lab = view.locator('.lab-layout');
   await expect(lab.getByText('Banca compartilhada', { exact: true })).toBeVisible();
   await expect(lab.getByText('Bancas individuais · referência')).toBeVisible();
+  await expectTableFits(lab.locator('table').first());
   await lab.getByLabel('Período do laboratório').selectOption('week');
   await lab.getByLabel('Categoria do laboratório').selectOption(btc);
   await expect(lab.getByText('Banca compartilhada', { exact: true })).toBeVisible();

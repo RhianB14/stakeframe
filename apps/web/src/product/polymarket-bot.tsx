@@ -1,3 +1,4 @@
+import { ResponsiveTable } from './responsive-table.js';
 import { DeclinedSignals } from './polymarket-decisions.js';
 import { PolymarketProfit } from './polymarket-profit.js';
 import { DeliveryReceipts } from './polymarket-delivery.js';
@@ -1247,7 +1248,7 @@ export function PolymarketBot({
     if (!rows.length) return <p className="paper-empty">{empty}</p>;
     return (
       <div className="table-scroll">
-        <table
+        <ResponsiveTable
           className="product-table paper-position-history"
           aria-labelledby={activity ? 'paper-activity-title' : 'paper-closed-positions'}
         >
@@ -1429,7 +1430,7 @@ export function PolymarketBot({
               </tr>
             ))}
           </tbody>
-        </table>
+        </ResponsiveTable>
       </div>
     );
   }

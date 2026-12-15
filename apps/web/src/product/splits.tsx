@@ -1,3 +1,4 @@
+import { ResponsiveTable } from './responsive-table.js';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { analyticsSplitsSchema, type SplitDimensionId } from '@stakeframe/shared';
@@ -61,7 +62,7 @@ export function SplitsPanel({ search, version }: { search: string; version: numb
       ) : null}
       {dimension.note ? <p className="muted">{dimension.note}</p> : null}
       <div className="table-scroll">
-        <table className="product-table report-table">
+        <ResponsiveTable className="product-table report-table">
           <thead>
             <tr>
               <th>{dimension.label}</th>
@@ -85,7 +86,7 @@ export function SplitsPanel({ search, version }: { search: string; version: numb
               </tr>
             ))}
           </tbody>
-        </table>
+        </ResponsiveTable>
       </div>
       {rows.length === 0 ? <p className="muted">Nenhuma aposta incluída.</p> : null}
     </div>

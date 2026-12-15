@@ -129,7 +129,7 @@ export function Ranking({
     </th>
   );
   return (
-    <div>
+    <div className="tr-ranking">
       <div className="tr-toolbar" onChange={() => setPage(1)}>
         <input
           aria-label="Buscar tipster ou carteira"
@@ -194,6 +194,17 @@ export function Ranking({
         </button>
       </div>
       <div className="tr-line tr-note">
+        <button
+          className="tr-direction"
+          type="button"
+          aria-label={asc ? 'Mudar para ordem decrescente' : 'Mudar para ordem crescente'}
+          onClick={() => {
+            setPage(1);
+            setAsc(!asc);
+          }}
+        >
+          {asc ? '↑ Crescente' : '↓ Decrescente'}
+        </button>
         <small>{numberBR(list.length)} perfis · Selecione um tipster para auditar</small>
         <small>Saldo livre da carteira inteira · valores em US$</small>
       </div>
