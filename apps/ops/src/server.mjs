@@ -14,7 +14,7 @@ import {
   readRestoreTestHealth,
 } from './config.mjs';
 import { backup, restic } from './backup.mjs';
-import { replicate } from './replicate.mjs';
+import { replicate, SCHEDULED_COPY_MS } from './replicate.mjs';
 import { sample } from './sample.mjs';
 import { restore } from './restore.mjs';
 
@@ -170,13 +170,17 @@ async function main() {
       } catch {
         console.warn('OPS_BACKUP_FAILED');
       }
+      // A mirror that spans a scheduled boundary must not skip another slot.
+      const due = nextBackupAt(Date.now());
       try {
-        const replicated = await replicate(config, controller.signal);
+        const replicated = await replicate(config, controller.signal, {
+          copyTimeoutMs: SCHEDULED_COPY_MS,
+        });
         if (replicated) console.info('OPS_REPLICATION_VERIFIED');
       } catch {
         console.warn('OPS_REPLICATION_FAILED');
       }
-      const wait = nextBackupAt(Date.now()) - Date.now();
+      const wait = due - Date.now();
       await delay(Math.max(1, wait), undefined, { signal: controller.signal }).catch(() => {});
     }
   } finally {
