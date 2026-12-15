@@ -381,6 +381,7 @@ async function trialFixture(page: Page, audit = false, now = Date.now()) {
                 net: 4.9,
                 fees: 0.2,
                 fallback: 1,
+                otherMonths: [{ month: '2026-04', entries: 1 }],
               },
             ],
           }),
@@ -479,6 +480,17 @@ test('queries the selected calendar month or day in Brasilia and drills down to 
   expect((await april).url()).not.toContain('day=');
   await expect(calendar).toContainText('0 entradas');
   await expect(calendar.locator('.e9-day')).toHaveCount(0);
+  await calendar.getByText('1 entrada deste mês aparece em outro mês').click();
+  // This day's report may still be fresh in the query cache.
+  await calendar.getByRole('button', { name: '31/03/2026 · 1 entrada', exact: true }).click();
+  await expect(
+    calendar.getByRole('button', { name: /^31\/03\/2026 · 2 entradas/ }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  await expect(view.getByText('Entradas de 31/03/2026')).toBeVisible();
+  await expect(calendar.locator('.tr-calendar-dates')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
+    true,
+  );
   await page.goto('/#central/relatorio');
   await view.getByLabel('Comparar categorias por').selectOption('fees');
   await view

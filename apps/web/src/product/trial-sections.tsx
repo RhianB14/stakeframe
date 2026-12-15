@@ -77,6 +77,11 @@ export function CalendarTrial({
 
   const { net, entries, fallback, closed, fees } = calendarTotals(data, month);
   const detail = value ? dates.get(value) : undefined;
+  const elsewhere = (data.days ?? []).flatMap(({ day, otherMonths }) => {
+    const entries = otherMonths?.find((o) => o.month === month)?.entries;
+    return entries && !day.startsWith(month) ? [{ day, entries }] : [];
+  });
+  const moved = elsewhere.reduce((sum, r) => sum + r.entries, 0);
   return (
     <section className="tr-reconcile e9-calendar">
       <div className="tr-line">
@@ -183,6 +188,33 @@ export function CalendarTrial({
             : numberBR(fallback) + ' sem data de evento usam a data da entrada. ')}
         Horário de Brasília.
       </small>
+      {!value && moved > 0 && (
+        <details className="tr-calendar-dates">
+          <summary>
+            {numberBR(moved)}{' '}
+            {moved === 1 ? 'entrada deste mês aparece' : 'entradas deste mês aparecem'} em outro mês
+          </summary>
+          <small>
+            O calendário usa o início do evento informado pela Polymarket. Abra a data para conferir
+            as entradas do dia.
+          </small>
+          <div>
+            {elsewhere.map(({ day, entries }) => (
+              <button
+                type="button"
+                key={day}
+                onClick={() => {
+                  change(day.slice(0, 7));
+                  set(day);
+                }}
+              >
+                {day.split('-').reverse().join('/')} · {numberBR(entries)}{' '}
+                {entries === 1 ? 'entrada' : 'entradas'}
+              </button>
+            ))}
+          </div>
+        </details>
+      )}
       {value && (
         <div className="tr-line e9-day">
           <span>

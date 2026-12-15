@@ -492,6 +492,14 @@ export const trialReportSchema = z.object({
         net: z.number(),
         fees: z.number(),
         fallback: z.number(),
+        otherMonths: z
+          .array(
+            z.object({
+              month: z.string().regex(/^\d{4}-(?:0[1-9]|1[0-2])$/),
+              entries: z.number().int().positive(),
+            }),
+          )
+          .optional(),
       }),
     )
     .optional(),

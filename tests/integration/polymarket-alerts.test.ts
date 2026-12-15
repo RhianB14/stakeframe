@@ -871,7 +871,7 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       expect(skipped.queued).toBe(0);
       await database.pool.query(
         `insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage,opened_at)
-        select user_id,wallet,i::text,(data-'pnl'-'reason'-'settled'-'received')||jsonb_build_object('token',i::text,'category','Futebol','start','2026-12-14T02:00:00Z'),'open',opened_at
+        select user_id,wallet,i::text,(data-'pnl'-'reason'-'settled'-'received')||jsonb_build_object('token',i::text,'category','Futebol','start','2026-12-14T02:00:00Z'),'open',case when i=1000 then timestamptz '2027-01-01T03:00:00Z' else timestamptz '2027-01-01T02:59:59Z' end
         from integration.polymarket_trial_pick cross join generate_series(1000,1050)i where user_id=$1 and wallet=$2 and token='123'`,
         [uid, wallet],
       );
@@ -906,6 +906,9 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       const inMonth = await service.trialReport(account, { ...december, stage: 'open', page: 2 });
       expect(inMonth.matched).toBe(51);
       expect(inMonth.latest).toHaveLength(1);
+      expect(inMonth.days?.[0]?.otherMonths).toEqual([{ month: '2027-01', entries: 1 }]);
+      const beyond = await service.trialReport(account, { ...december, page: 3 });
+      expect(beyond).toMatchObject({ matched: 51, latest: [] });
       const outside = await service.trialReport(account, { ...december, month: '2027-01' });
       expect(outside).toMatchObject({
         matched: 0,

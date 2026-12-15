@@ -225,13 +225,23 @@ export async function readTrialReport(
   );
   const stage = query.stage ?? null;
   const offset = ((query.page ?? 1) - 1) * TRIAL_PAGE_SIZE;
-  const dateExpr = `to_char(coalesce((data->>'start')::timestamptz,opened_at) at time zone 'America/Sao_Paulo','YYYY-MM-DD')`;
+  // Filter on the original pick before the optional Bitcoin category enrichment.
+  const dateExpr = `to_char(event_at at time zone 'America/Sao_Paulo','YYYY-MM-DD')`;
   const calendar = query.calendar
     ? await client.query(
-        `select ${dateExpr} as day,count(*)::int entries,
-    count(*)filter(where stage='closed')::int closed,coalesce(sum((data->>'pnl')::numeric),0)::float8 net,
-    sum((data->>'fees')::numeric)::float8 fees,count(*)filter(where data->>'start' is null)::int fallback
-    from ${timeline} where ${filter} and stage<>'queue' group by 1 order by 1`,
+        `select day,sum(entries)::int entries,sum(closed)::int closed,sum(net)::float8 net,
+    sum(fees)::float8 fees,sum(fallback)::int fallback,
+    coalesce(jsonb_agg(jsonb_build_object('month',placed,'entries',entries) order by placed)
+      filter(where placed<>left(day,7)), '[]'::jsonb) as "otherMonths"
+    from (
+      select to_char(coalesce(x.start,opened_at) at time zone 'America/Sao_Paulo','YYYY-MM-DD') as day,
+        to_char(opened_at at time zone 'America/Sao_Paulo','YYYY-MM') as placed,
+        count(*) entries,count(*)filter(where stage='closed') closed,coalesce(sum(x.pnl),0) net,
+        sum(x.fees) fees,count(*)filter(where x.start is null) fallback
+      from ${timeline}
+      cross join lateral jsonb_to_record(data) as x(start timestamptz,pnl numeric,fees numeric)
+      where ${filter} and stage<>'queue' group by 1,2
+    ) calendar_days group by day order by day`,
         [userId, wallet, category],
       )
     : null;
@@ -283,26 +293,29 @@ export async function readTrialReport(
         : stage === 'queue'
           ? queued
           : openCount + closedCount;
-  const entries = showSignals
-    ? { rows: [] }
-    : await client.query(
-        `select data #- '{lab,leader}' #- '{lab,follow}' #- '{lab,target}' #- '{lab,snapshot}' as data,
+  // The unsearched count is an upper bound even when a search narrows the page.
+  // An empty period must not scan the full enriched ledger just to return [].
+  const entries =
+    showSignals || offset >= pageCount
+      ? { rows: [] }
+      : await client.query(
+          `select data #- '{lab,leader}' #- '{lab,follow}' #- '{lab,target}' #- '{lab,snapshot}' as data,
       ${useSummary ? 'null' : 'count(*)over()::int'} matched from ${trialPicks}
     where ${filter} and (case when $4::text is null then stage<>'queue' else stage=$4 end)
     and ($7::text is null or ${month ? 'left(' + dateExpr + ',7)' : dateExpr}=$7)
     and ($8::text is null or strpos(lower(concat_ws(' ',data->>'market',data->>'side',data->>'category',data->>'name',wallet)),lower($8))>0)
     order by opened_at desc,(data->>'signal')::bigint desc,wallet,token limit $5 offset $6`,
-        [
-          userId,
-          wallet,
-          category,
-          stage,
-          TRIAL_PAGE_SIZE,
-          offset,
-          period ?? null,
-          query.search ?? null,
-        ],
-      );
+          [
+            userId,
+            wallet,
+            category,
+            stage,
+            TRIAL_PAGE_SIZE,
+            offset,
+            period ?? null,
+            query.search ?? null,
+          ],
+        );
   return {
     seen: session.heartbeat?.toISOString() ?? null,
     started: session.created_at.toISOString(),

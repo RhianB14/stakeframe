@@ -213,6 +213,14 @@ type Market = {
   payout: number | undefined;
   start?: string;
 };
+class PublicDataError extends Error {
+  readonly transient: boolean;
+  constructor(reply: Response) {
+    super('TRIAL_PUBLIC_DATA_' + reply.status);
+    this.transient =
+      [408, 500, 502, 503, 504].includes(reply.status) && !reply.headers.has('retry-after');
+  }
+}
 export async function read(url: string, signal: AbortSignal, body?: string) {
   const reply = await fetch(url, {
     redirect: 'error',
@@ -221,7 +229,7 @@ export async function read(url: string, signal: AbortSignal, body?: string) {
   });
   if (!reply.ok) {
     await reply.body?.cancel();
-    throw Error('TRIAL_PUBLIC_DATA_' + reply.status);
+    throw new PublicDataError(reply);
   }
   return reply.json();
 }
@@ -229,11 +237,32 @@ export async function marketData(tokens: string[], signal: AbortSignal, pulse?: 
   const markets = new Map<string, Market>();
   const books = new Map<string, Book>();
   const bookTimes = new Map<string, number>();
+  // Give the mass trial a single extra public GET per cycle. A provider outage
+  // must not multiply the timeout by the number of batches or replay books.
+  let retryAvailable = !!pulse;
+  async function metadata(url: string) {
+    try {
+      return await read(url, signal);
+    } catch (error) {
+      const transient =
+        error instanceof PublicDataError
+          ? error.transient
+          : error instanceof TypeError || (error instanceof Error && error.name === 'TimeoutError');
+      if (!retryAvailable || signal.aborted || !transient) throw error;
+      retryAvailable = false;
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(1100)]);
+      await delay(120, undefined, { signal: deadline });
+      deadline.throwIfAborted();
+      const response = await read(url, deadline);
+      if (Array.isArray(response)) console.info('POLYMARKET_TRIAL_METADATA_RECOVERED');
+      return response;
+    }
+  }
   for (let i = 0; i < tokens.length; i += 40) {
     const slice = tokens.slice(i, i + 40);
     let observed = 0;
     const [gamma, levels] = await Promise.allSettled([
-      read(gammaMarketsUrl(slice), signal),
+      metadata(gammaMarketsUrl(slice)),
       read(
         'https://clob.polymarket.com/books',
         signal,

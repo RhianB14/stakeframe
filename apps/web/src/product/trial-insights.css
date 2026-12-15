@@ -226,6 +226,27 @@
   color: var(--sf-text);
   padding-left: 4px;
 }
+.tr-calendar-dates {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--sf-line);
+  border-radius: 9px;
+  font-size: 13px;
+}
+.tr-calendar-dates summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.tr-calendar-dates > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 9px;
+}
+#product-main .tr-entries small.tr-other-month,
+.tr-calendar-dates summary {
+  color: var(--sf-tone);
+}
 .e9-calendar .tr-calendar {
   margin: 12px 0;
 }

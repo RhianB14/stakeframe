@@ -10,6 +10,7 @@ const validatedRounds = `left join (
   group by token having min(data->>'slug')=max(data->>'slug')
  ) r on p.token=r.token and p.user_id=$1`;
 export const trialPicks = `(select p.user_id,p.wallet,p.token,p.stage,p.opened_at,p.settled_at,
+ coalesce((p.data->>'start')::timestamptz,p.opened_at) as event_at,
  case when r.slug is not null and p.data->>'category' in ('Bitcoin','Outros mercados')
  and coalesce(p.data->>'slug','')='' then p.data||jsonb_build_object('category','Bitcoin · 5 min','slug',r.slug,'inferred',true)
  else p.data end as data from integration.polymarket_trial_pick p ${validatedRounds} where p.user_id=$1) picks`;
