@@ -95,6 +95,22 @@ describe('specialties in the virtual trial', () => {
     expect(d.total.cost).toBeCloseTo(10.2);
     expect(d.total.net).toBeCloseTo(-0.3);
   });
+  it('keeps the captured list even when no specialist qualifies under the new rules', () => {
+    const s = specialties({}, now, { ...group, specialistsByDiscipline: [] });
+    s.push(win);
+    expect(s.finish().categories[0]?.duel).toBeUndefined();
+    const old = specialties({}, now, group);
+    old.push(win);
+    old.push({ ...win, market: 'Will Boston win the 2027 NBA Finals?' });
+    const columns = old.finish().categories;
+    expect(columns.find((c) => c.category === 'Basquete')?.duel?.specialists.entries).toBe(1);
+    expect(columns.find((c) => c.category === 'Mercados futuros')?.duel).toBeUndefined();
+    expect(
+      discipline(
+        fill({ market: 'What is the future of space?', slug: '', category: 'Outros mercados' }),
+      ).family,
+    ).toBe('Outros');
+  });
   it('compares independent banks after capture and rejects unverified copies only in the duel', () => {
     for (const strict of [false, true]) {
       const s = specialties(strict ? { verified: '1' } : {}, now, group);

@@ -66,6 +66,7 @@ export const validationRules = z.object({
   maxOpen: n,
   maxExposure: n,
 });
+const specialistLists = z.array(z.object({ category: z.string(), wallets: z.array(z.string()) }));
 export const trialGroupSchema = z.object({
   version: z.literal(1),
   start: n,
@@ -78,7 +79,9 @@ export const trialGroupSchema = z.object({
   origins: z.array(z.object({ wallet: z.string(), groups: z.array(z.string()) })),
   old: z.array(z.string()),
   selected: z.array(z.string()),
-  specialists: z.array(z.object({ category: z.string(), wallets: z.array(z.string()) })),
+  specialists: specialistLists,
+  // Older snapshots only recorded the categories supplied by the worker.
+  specialistsByDiscipline: specialistLists.optional(),
 });
 export type TrialGroup = z.infer<typeof trialGroupSchema>;
 export const validationLimits = [

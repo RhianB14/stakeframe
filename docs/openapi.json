@@ -25116,6 +25116,18 @@
                                 "required": ["category", "wallets"],
                                 "additionalProperties": false
                               }
+                            },
+                            "specialistsByDiscipline": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "category": { "type": "string" },
+                                  "wallets": { "type": "array", "items": { "type": "string" } }
+                                },
+                                "required": ["category", "wallets"],
+                                "additionalProperties": false
+                              }
                             }
                           },
                           "required": [
@@ -25272,6 +25284,7 @@
                         "excluded": { "type": "number" },
                         "capital": { "type": "number" },
                         "drift": { "type": "boolean" },
+                        "legacyLists": { "type": "boolean" },
                         "leagues": { "type": "array", "items": { "type": "string" } },
                         "markets": { "type": "array", "items": { "type": "string" } },
                         "total": {

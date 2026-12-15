@@ -64,6 +64,7 @@ export const trialSpecialtiesSchema = z.object({
   excluded: n,
   capital: n,
   drift: z.boolean(),
+  legacyLists: z.boolean().optional(),
   leagues: z.array(z.string()),
   markets: z.array(z.string()),
   total: stats,

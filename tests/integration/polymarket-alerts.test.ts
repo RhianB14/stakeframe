@@ -610,6 +610,109 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     ).toBeUndefined();
   });
 
+  it('freezes the same exclusive disciplines that are replayed without replacing the original groups', async () => {
+    const account = await organizationFor('disciplines');
+    const uid = account.userId;
+    const midnight = Math.floor((Date.now() - 10800000) / 86400000) * 86400000 + 10800000;
+    const startedAt = midnight - 86400000;
+    const settings = {
+      paperUniverse: 2,
+      paperCapital: 1000,
+      stake: 5,
+      minOdd: 1.15,
+      maxOdd: 3.5,
+      maxOddDrop: 0.15,
+      autoSell999: 1,
+      minExitPrice: 0,
+      maxOpen: 0,
+      maxExposure: 0,
+    };
+    await service.paperState(account, {
+      revision: 0,
+      state: { settings, startedAt, entries: [], real: { entries: [], requestedAt: null } },
+    });
+    const roster = [wallet(1), wallet(2)].map((w) => ({ wallet: w, groups: ['global'] }));
+    await database.pool.query(
+      'insert into integration.polymarket_trial(user_id,roster,created_at) values($1,$2,to_timestamp($3::float8/1000))',
+      [uid, JSON.stringify(roster), startedAt],
+    );
+    const markets = [
+      [
+        wallet(1),
+        'Basquete',
+        'nba-final',
+        'Will Boston win the 2027 NBA Finals?',
+        'Mercados futuros',
+      ],
+      [wallet(2), 'Outros mercados', 'eth-updown', 'Ethereum Up or Down', 'Outras criptos'],
+    ] as const;
+    for (const [w, category, slug, market] of markets) {
+      const pick = {
+        market,
+        category,
+        price: 0.5,
+        stake: 5,
+        entryFee: 0.1,
+        fees: 0.1,
+        odd: 2,
+        signal: midnight - 60000,
+        side: 'A',
+        received: 10,
+        pnl: 4.9,
+      };
+      await database.pool.query(
+        `insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage,opened_at,settled_at)
+         select $1,$2,i::text,$3::jsonb || jsonb_build_object('slug',$4::text||'-'||i),
+          'closed',to_timestamp(($5::bigint-60000)/1000),to_timestamp(($5::bigint-50000)/1000)
+         from generate_series(1,20)i`,
+        [uid, w, JSON.stringify(pick), slug, midnight],
+      );
+    }
+    const group = (await captureTrialGroup(database, uid))!;
+    for (const [w, category, slug, market, classified] of markets) {
+      expect(group.specialists).toContainEqual({ category, wallets: [w] });
+      expect(group.specialistsByDiscipline).toContainEqual({ category: classified, wallets: [w] });
+      await database.pool.query(
+        `insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage,opened_at)
+         values($1,$2,'21',$3::jsonb,'open',clock_timestamp())`,
+        [
+          uid,
+          w,
+          JSON.stringify({
+            category,
+            slug: slug + '-21',
+            market,
+            side: 'A',
+            signal: group.captured,
+            stake: 5,
+            entryFee: 0.1,
+            fees: 0.1,
+            price: 0.5,
+            odd: 2,
+          }),
+        ],
+      );
+    }
+    const freeze = new Date(midnight).toISOString().slice(0, 10);
+    const result = trialReportSchema.parse(
+      await service.trialReport(account, { specialties: '1', freeze }),
+    ).specialties!;
+    expect(result.legacyLists).toBe(false);
+    expect(result.categories).toHaveLength(2);
+    for (const [w, , , , category] of markets) {
+      const c = result.categories.find((item) => item.category === category)!;
+      expect(c.duel?.specialists).toMatchObject({ members: 1, entries: 1 });
+      expect(c.duel?.general).toMatchObject({ members: 2, entries: 1 });
+      expect(result.rows.find((item) => item.wallet === w)?.cells[0]).toMatchObject({
+        category,
+        specialist: true,
+      });
+    }
+    expect(
+      (await service.trialReport(account, { validation: '1', freeze })).validation?.group,
+    ).toEqual(group);
+  });
+
   it('preserves day seven with partial sales and separates late outcomes, extensions and book filters', async () => {
     const account = await organizationFor('sealed'),
       uid = account.userId;
@@ -728,6 +831,7 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
         await service.trialReport(account, { specialties: '1', freeze: date, ...extra }),
       ).specialties!;
     const fixed = await specialty();
+    expect(fixed.legacyLists).toBe(true);
     expect(fixed.total).toMatchObject({ open: 1, closed: 0, net: 0, exposure: 5.1 });
     expect(fixed.total.fees).toBeCloseTo(0.15);
     expect(fixed.categories[0]?.duel?.specialists).toMatchObject({

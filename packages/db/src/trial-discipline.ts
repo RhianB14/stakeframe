@@ -29,6 +29,11 @@ const athletics = new Set([
 export const five = 'Bitcoin · 5 min';
 export const unclear = 'Bitcoin · rodada incerta';
 
+// Only allow a verified, unexpired five-minute contract to influence a frozen comparison.
+export function comparable(p: Observation, category: string) {
+  return category !== unclear && (category !== five || (!!p.round && p.at < p.round + 300000));
+}
+
 // A displayed interval is not a verified contract. Never manufacture a round ID from a title.
 function looksLikeFive(title: string) {
   const m = title.match(
@@ -52,7 +57,7 @@ export function discipline(p: Observation) {
     family: SpecialtyFamily = 'Outros';
   const unknown = !category || ['Outros mercados', 'Sem categoria'].includes(category);
   const future =
-    /\b(?:futures?|champion(?:ship)? winner|outright|win (?:the )?(?:20\d\d(?:[-/]\d+)? )?.*(?:championship|super bowl|stanley cup|world cup|pgl major|premier league|nba finals|mvp|ballon d.or|champions league)|win (?:the )?.{1,55} (?:season|tournament|major) 20\d\d)\b/i.test(
+    /\b(?:futures|champion(?:ship)? winner|outright|win (?:the )?(?:20\d\d(?:[-/]\d+)? )?.*(?:championship|super bowl|stanley cup|world cup|pgl major|premier league|nba finals|mvp|ballon d.or|champions league)|win (?:the )?.{1,55} (?:season|tournament|major) 20\d\d)\b/i.test(
       title,
     );
   const bitcoin =

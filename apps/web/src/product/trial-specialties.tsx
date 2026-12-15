@@ -545,6 +545,12 @@ export default function Specialties({ owner }: { owner: string }) {
               : 'Nenhuma sessão de teste disponível.'}
         </p>
       )}
+      {d?.legacyLists && (
+        <p className="sp-tip">
+          Esta lista usa as categorias originais do bot. Na data do corte, mercados futuros e outras
+          criptos ainda não tinham listas próprias. Os participantes foram preservados.
+        </p>
+      )}
       {d?.drift && (
         <p className="sp-tip">
           As regras ou participantes mudaram desde a captura. Confira as diferenças em Validação.

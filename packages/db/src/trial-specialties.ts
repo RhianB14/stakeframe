@@ -10,7 +10,7 @@ import type { PoolClient } from 'pg';
 import { brDay, eventKey, type Observation } from './trial-risk.js';
 import { scanTrial, readTrialGroup } from './trial-validation.js';
 import { simulate } from './trial-strategies.js';
-import { discipline, five, unclear } from './trial-discipline.js';
+import { comparable, discipline, five, unclear } from './trial-discipline.js';
 
 function bitcoinClock() {
   const recent: NonNullable<SpecialtyStats['bitcoin']>['recent'] = [];
@@ -171,7 +171,9 @@ function accumulator() {
 type Stats = ReturnType<typeof accumulator>;
 function comparison(group: TrialGroup, category: string, strict: boolean) {
   const regular = new Set(group.selected.slice(0, 20));
-  const chosen = new Set(group.specialists.find((c) => c.category === category)?.wallets ?? []);
+  // Never infer new memberships from old snapshots or fall back per category.
+  const lists = group.specialistsByDiscipline ?? group.specialists;
+  const chosen = new Set(lists.find((c) => c.category === category)?.wallets ?? []);
   if (!regular.size || !chosen.size) return;
   const cap = group.rules.paperCapital;
   const general = simulate('top20', cap, regular, [], '', strict),
@@ -195,8 +197,7 @@ function comparison(group: TrialGroup, category: string, strict: boolean) {
   return {
     chosen,
     push(p: Observation) {
-      if ((category === five && (!p.round || p.at >= p.round + 300000)) || category === unclear)
-        return;
+      if (!comparable(p, category)) return;
       general.push(p);
       specialists.push(p);
     },
@@ -332,6 +333,7 @@ export async function readSpecialties(
     dates,
     capital: group?.rules.paperCapital ?? session.capital,
     drift,
+    legacyLists: !!group && group.specialistsByDiscipline === undefined,
     ...board.finish(),
   };
 }
