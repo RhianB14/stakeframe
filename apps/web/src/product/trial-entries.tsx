@@ -1,4 +1,5 @@
 import { type TrialReport } from '@stakeframe/shared';
+import { dateOf } from './central-model.js';
 import { odds, shortTipster } from './polymarket-paper-engine.js';
 import { cash, linkTo, signed, stamp, tone, type Entry } from './trial-model.js';
 
@@ -198,6 +199,13 @@ export function Entries({
                 · {r.category}
                 {!individual && ' · ' + shortTipster(r.name)}
               </small>
+              {r.start &&
+                Number.isFinite(Date.parse(r.start)) &&
+                dateOf(Date.parse(r.start)).slice(0, 7) !== dateOf(r.at).slice(0, 7) && (
+                  <small className="tr-other-month">
+                    Entrada em {dateOf(r.at).split('-').reverse().join('/')} · outro mês
+                  </small>
+                )}
             </span>
             <span>
               {cash(r.stake)}

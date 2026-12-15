@@ -69,6 +69,61 @@ describe('trial diagnostics', () => {
     fetcher.mockResolvedValueOnce(Response.json({ error: 'unavailable' }));
     await expect(collect(new Map(), 95, 100000, signal)).rejects.toThrow('TRIAL_FEED_INVALID');
   });
+  it('recovers a transient metadata failure once without repeating the book or any trade', async () => {
+    const p = pulse();
+    const log = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const fetcher = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(
+        Response.json([{ clobTokenIds: '["123","456"]', closed: false, feesEnabled: false }]),
+      );
+    const result = await marketData(['123'], signal, p);
+    expect(result.markets.get('123')?.closed).toBe(false);
+    expect(p.metadata).toBe(0);
+    expect(log).toHaveBeenCalledWith('POLYMARKET_TRIAL_METADATA_RECOVERED');
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(fetcher.mock.calls[2]![0]).toEqual(fetcher.mock.calls[0]![0]);
+    expect(fetcher.mock.calls.filter(([, opt]) => opt?.method === 'POST')).toHaveLength(1);
+  });
+  it('does not retry a rate limit, a permanent error or a provider-directed delay', async () => {
+    const p = pulse();
+    const fetcher = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 429 }))
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(new Response(null, { status: 400 }))
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(new Response(null, { status: 503, headers: { 'Retry-After': '2' } }))
+      .mockResolvedValueOnce(Response.json([]));
+    await marketData(
+      Array.from({ length: 81 }, (_, i) => String(i)),
+      signal,
+      p,
+    );
+    expect(fetcher).toHaveBeenCalledTimes(6);
+    expect(p.metadata).toBe(3);
+  });
+  it('limits retries across batches and stops when the trial is cancelled', async () => {
+    const p = pulse();
+    const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (String(url).includes('gamma-api')) throw new TypeError('fetch failed');
+      return Response.json([]);
+    });
+    await marketData(
+      Array.from({ length: 41 }, (_, i) => String(i)),
+      signal,
+      p,
+    );
+    expect(fetcher).toHaveBeenCalledTimes(5);
+    expect(p.metadata).toBe(2);
+    const controller = new AbortController();
+    const run = marketData(['123'], controller.signal, pulse());
+    controller.abort();
+    await run;
+    expect(fetcher).toHaveBeenCalledTimes(7);
+  });
   it('separates unavailable order books from empty markets and retries without trading', async () => {
     const p = pulse();
     const fetcher = vi
@@ -80,7 +135,8 @@ describe('trial diagnostics', () => {
     expect(p).toMatchObject({ books: 1, metadata: 0 });
     fetcher
       .mockResolvedValueOnce(new Response(null, { status: 503 }))
-      .mockResolvedValueOnce(Response.json([]));
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
     await marketData(['123'], signal, p);
     expect(p).toMatchObject({ books: 1, metadata: 1 });
     expect(

@@ -25341,7 +25341,27 @@
                           "closed": { "type": "number" },
                           "net": { "type": "number" },
                           "fees": { "type": "number" },
-                          "fallback": { "type": "number" }
+                          "fallback": { "type": "number" },
+                          "otherMonths": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "month": {
+                                  "type": "string",
+                                  "pattern": "^\\d{4}-(?:0[1-9]|1[0-2])$"
+                                },
+                                "entries": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "exclusiveMinimum": true,
+                                  "maximum": 9007199254740991
+                                }
+                              },
+                              "required": ["month", "entries"],
+                              "additionalProperties": false
+                            }
+                          }
                         },
                         "required": ["day", "entries", "closed", "net", "fees", "fallback"],
                         "additionalProperties": false

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { readTrialReport } from '../../packages/db/src/trial-report.js';
 import type { TrialReport } from '../../packages/shared/src/index.js';
 import { calendarTotals, differs, trialChecks } from '../../apps/web/src/product/trial-checks.js';
 import { emptyStat } from '../../apps/web/src/product/trial-model.js';
@@ -59,6 +60,36 @@ describe('trial report cross checks', () => {
     );
     expect(checks).toHaveLength(10);
     expect(checks.filter(differs)).toEqual([]);
+  });
+  it('does not fetch an enriched ledger page when the calendar rules out every match', async () => {
+    const now = new Date();
+    const queries: string[] = [];
+    const client = {
+      query: async (sql: string) => {
+        queries.push(sql);
+        if (sql.includes('now() as snapshot'))
+          return {
+            rows: [{ snapshot: now, created_at: now, heartbeat: now, capital: 1000, roster: [] }],
+          };
+        if (sql.includes('as "otherMonths"')) return { rows: report.days };
+        return { rows: [] };
+      },
+    } as unknown as Parameters<typeof readTrialReport>[0];
+    const empty = await readTrialReport(client, 'u', 'o', {
+      calendar: '1',
+      month: '2026-06',
+      search: 'time',
+    });
+    expect(empty).toMatchObject({ matched: 0, latest: [], days: report.days });
+    const next = await readTrialReport(client, 'u', 'o', {
+      calendar: '1',
+      month: '2026-04',
+      page: 2,
+    });
+    expect(next).toMatchObject({ matched: 2, latest: [] });
+    expect(queries.some((sql) => sql.includes('order by opened_at desc'))).toBe(false);
+    await readTrialReport(client, 'u', 'o', { calendar: '1', month: '2026-06', day: '2026-04-30' });
+    expect(queries.filter((sql) => sql.includes('order by opened_at desc'))).toHaveLength(1);
   });
   it('computes calendar totals for the month, a day or an empty period', () => {
     expect(calendarTotals(report, '2026-04')).toEqual({
