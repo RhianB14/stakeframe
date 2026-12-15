@@ -422,6 +422,34 @@ test('keeps the ranking filters after a keyboard visit to a profile and opens th
   expect(requests.every((m) => m === 'GET')).toBe(true);
 });
 
+test('clearing the trial category retires the previous search before the next input', async ({
+  page,
+}) => {
+  const { btc, view } = await trialFixture(page);
+  await page.goto('/#pm-bot-activate?categoria=' + encodeURIComponent(btc));
+  await expect(view.getByLabel('Categoria do teste')).toHaveValue(btc);
+  const search = view.getByLabel('Buscar tipster ou carteira');
+  await expect(search).toBeEditable();
+  // Observe the gap before the router processes the new URL, without adding a wait to the search.
+  const oldSearchAvailable = await view
+    .getByRole('button', { name: /Limpar categoria/ })
+    .evaluate(async (button) => {
+      (button as HTMLButtonElement).click();
+      await Promise.resolve();
+      const category = document.querySelector<HTMLSelectElement>(
+        '[aria-label="Categoria do teste"]',
+      );
+      const input = document.querySelector<HTMLInputElement>(
+        '[aria-label="Buscar tipster ou carteira"]',
+      );
+      return !!category?.value && !!input && !input.disabled;
+    });
+  expect(oldSearchAvailable).toBe(false);
+  await search.fill('Outro');
+  await expect(view.getByRole('link', { name: /Outro perfil/ }).first()).toBeVisible();
+  await expect(search).toHaveValue('Outro');
+});
+
 test('queries the selected calendar month or day in Brasilia and drills down to category costs', async ({
   page,
 }) => {
