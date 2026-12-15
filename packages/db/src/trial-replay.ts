@@ -138,6 +138,7 @@ export function bank(name: Scenario['name'], capital: number, policy?: ReplayPol
         ...(policy ? { item: p } : {}),
       });
     }
+    return true;
   }
   return {
     visit,

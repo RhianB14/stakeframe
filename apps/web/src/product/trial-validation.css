@@ -1,3 +1,97 @@
+.tv-duel .lab-line,
+.tv-board .lab-card > .lab-line:has(button) {
+  flex-wrap: wrap;
+}
+.tv-progress {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+  font-size: 13px;
+}
+.tv-progress progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  border: none;
+  border-radius: 5px;
+  appearance: none;
+  background: var(--sf-line);
+  overflow: hidden;
+}
+.tv-progress progress::-webkit-progress-bar {
+  background: var(--sf-line);
+}
+.tv-progress progress::-webkit-progress-value {
+  background: var(--sf-tone);
+}
+.tv-progress progress::-moz-progress-bar {
+  background: var(--sf-tone);
+}
+.tv-cohort {
+  border-radius: 12px;
+  border: 1px solid var(--sf-line);
+  padding: 16px;
+  background: var(--sf-base);
+  min-width: 0;
+}
+.tv-cohort h4 {
+  font-size: 15px;
+  margin: 0;
+}
+.tv-cohort > strong {
+  display: block;
+  margin: 12px 0 4px;
+  font-size: 24px;
+  overflow-wrap: anywhere;
+}
+.tv-duel .tv-cohort dl {
+  display: grid;
+  grid-template-columns: 1fr minmax(0, auto);
+  gap: 10px;
+  margin: 12px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--sf-line);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.tv-cohort dt {
+  color: var(--sf-dim);
+}
+.tv-cohort dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 600;
+}
+.tv-depth {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.tv-depth small {
+  display: block;
+  margin-top: 5px;
+}
+#product-main .tv-depth input[type='checkbox'] {
+  min-height: 0;
+  min-width: 0;
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--sf-tone);
+  margin: 0;
+}
+@media (max-width: 730px) {
+  .tv-duel .lab-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .tv-cohort {
+    padding: 12px;
+  }
+}
 .tv-exposure {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

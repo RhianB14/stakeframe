@@ -284,6 +284,77 @@ describe('trial validation', () => {
     });
     expect(r.scenarios.find((v) => v.name === 'previous')?.entries).toBe(0);
   });
+  it('audits unmatched depth, blocked capital and the best event without spending hypothetical returns', () => {
+    const s = simulate('pool', 6, undefined);
+    s.push(win);
+    s.push({ ...loss, token: '2', at: base + 500 });
+    s.push({ ...loss, token: '3', slug: 'another', at: base + 2000, settled: base + 2100 });
+    s.push(pick({ token: '4', at: base + 3000 }));
+    const result = s.finish();
+    expect(result).toMatchObject({
+      entries: 3,
+      closed: 2,
+      rejectedCash: 1,
+      audit: {
+        considered: 4,
+        withoutBook: 4,
+        unverifiedEntries: 3,
+        skippedClosed: 1,
+        skippedNet: -5.1,
+        skippedCost: 5.1,
+      },
+    });
+    expect(result.audit!.committed).toBeCloseTo(5.1);
+    expect(result.audit!.withoutBestEvent).toBeCloseTo(-5.1);
+    expect(result.cash).toBeCloseTo(0.5);
+  });
+
+  it('compares the same book across groups without reusing volume within a scenario', () => {
+    const selected = Array.from({ length: 50 }, (_, i) => 'w' + i);
+    const group = {
+      captured: base - 5000,
+      selected,
+      old: ['w1', 'w49'],
+      specialists: [],
+    } as unknown as TrialGroup;
+    const s = strategies(1000, [], group, '', new Map(), true);
+    const lab = {
+      snapshot: 'snap',
+      capacity: 1,
+      bookAt: base,
+      seen: base - 2,
+      attempts: 1,
+      quotes: [],
+      credits: [],
+      minOdd: 1,
+      maxOdd: 5,
+      drop: 0.1,
+    };
+    s.push({ ...loss, wallet: 'w0' });
+    s.push({ ...win, wallet: 'w1', lab });
+    s.push({ ...win, wallet: 'w2', lab });
+    s.push({ ...win, wallet: 'w49', lab: { ...lab, bookAt: base + 1 } });
+    const result = s.finish();
+    expect(result.forward).toHaveLength(50);
+    expect(result.forward[49]).toMatchObject({ rank: 50, old: 2, entries: 1 });
+    expect(result.scenarios.find((r) => r.name === 'top20')).toMatchObject({
+      entries: 1,
+      missing: 1,
+      rejectedBook: 1,
+      net: 4.7,
+      audit: { considered: 3, withoutBook: 1, unverifiedEntries: 0 },
+    });
+    expect(result.scenarios.find((r) => r.name === 'previous')).toMatchObject({
+      entries: 1,
+      missing: 1,
+      net: 4.7,
+    });
+    expect(result.scenarios.find((r) => r.name === 'top50')).toMatchObject({
+      entries: 1,
+      missing: 2,
+      rejectedBook: 1,
+    });
+  });
   it('validates limits and separates old positions in the digest', () => {
     expect(
       trialQuerySchema.safeParse({ validation: '1', caps: '-1,0,0,0,0,0,0,0,0' }).success,
