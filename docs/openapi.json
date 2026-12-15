@@ -25128,7 +25128,8 @@
                                 "required": ["category", "wallets"],
                                 "additionalProperties": false
                               }
-                            }
+                            },
+                            "disciplineVersion": { "type": "number", "enum": [2] }
                           },
                           "required": [
                             "version",

@@ -65,6 +65,87 @@ describe('specialties in the virtual trial', () => {
     expect(s.finish().total).toMatchObject({ closed: 1, open: 0, net: -5.1 });
     expect(trialQuerySchema.safeParse({ specialties: '1', family: 'Other' }).success).toBe(false);
   });
+  it.each([
+    ['efl-mnc-bra-2026-12-15-halftime-result', 'Futebol', 'EFL'],
+    ['cdr-zar-fcb-2026-12-15-more-markets', 'Futebol', 'CDR'],
+    ['BKEUROCUP-BAS-BAH-2026-12-15', 'Basquete', 'BKEUROCUP'],
+    ['cricilt20-dub-emi-2026-12-13', 'Críquete', 'CRICILT20'],
+    ['setkameua-player1-player2-2026-12-13', 'Tênis de mesa', 'SETKAMEUA'],
+    ['liiga-tps-luk-2026-12-14', 'Hóquei', 'LIIGA'],
+    ['pdcdarts-smi-klinge-2026-12-14', 'Dardos', 'PDCDARTS'],
+  ])(
+    'recognizes the date and competition in %s without a sport in the title',
+    (slug, category, league) => {
+      const p = fill({ slug, market: 'Spread: Team A (-1.5)', category: 'Outros mercados' });
+      expect(discipline(p)).toEqual({ family: 'Esportes', category, league, market: 'Handicap' });
+      const b = specialties({ family: 'Esportes', league, marketKind: 'Handicap' }, now);
+      b.push(p);
+      expect(b.finish().rows[0]?.cells[0]).toMatchObject({ category, original: false });
+    },
+  );
+  it.each([
+    ['what-price-will-ethereum-hit-on-december-12-2026', 'Outras criptos', 'Cripto'],
+    ['uefa-champions-league-team-to-advance-to-2027-round-of-16', 'Mercados futuros', 'Futuros'],
+    ['highest-temperature-in-manila-on-december-14-2026', 'Clima', 'Outros'],
+    ['next-french-presidential-election', 'Política e eleições', 'Outros'],
+    ['bank-of-canada-decision-in-march-2027', 'Economia', 'Outros'],
+    ['h100-average-rental-price-in-january-2027', 'Tecnologia e IA', 'Outros'],
+    ['us-iran-effective-ceasefire-continues', 'Geopolítica', 'Outros'],
+    ['which-math-problems-will-be-solved-by-end-of-2027', 'Ciência', 'Outros'],
+    ['oscars-2026-best-actor-nominations', 'Cinema e entretenimento', 'Outros'],
+    ['elon-musk-of-tweets-december-14', 'Redes sociais', 'Outros'],
+    ['isr-elections-2026', 'Política e eleições', 'Outros'],
+    ['nor-will-it-work', 'Sem identificação', 'Outros'],
+    ['what-is-next-for-ethan', 'Sem identificação', 'Outros'],
+  ])('uses conservative topic evidence for %s', (slug, category, family) => {
+    const pick = fill({ slug, market: 'Yes or no?', category: 'Sem categoria' });
+    expect(discipline(pick)).toMatchObject({ category, family });
+    expect(discipline({ ...pick, category: 'Tênis' }).category).toBe('Tênis');
+  });
+  it('keeps classification of frozen lists and applies the expanded rules to new captures', () => {
+    const p = fill({
+      slug: 'efl-mnc-bra-2026-12-15',
+      market: 'Spread: Team A (-1.5)',
+      category: 'Outros mercados',
+    });
+    const lists = [{ category: 'Futebol', wallets: ['alice'] }];
+    for (const version of [1, 2]) {
+      const b = specialties({}, now, {
+        ...group,
+        specialistsByDiscipline: lists,
+        ...(version === 2 ? { disciplineVersion: 2 as const } : {}),
+      });
+      b.push(p);
+      const c = b.finish().categories[0]!;
+      expect(c.category).toBe(version === 2 ? 'Futebol' : 'Sem identificação');
+      expect(c.duel?.specialists.entries).toBe(version === 2 ? 1 : undefined);
+    }
+    expect(
+      discipline({ ...p, slug: '', market: 'Will Solana dip to $150 on December 12?' }).category,
+    ).toBe('Outras criptos');
+    expect(discipline({ ...p, slug: '', market: 'Will Solana be mentioned?' }).category).toBe(
+      'Sem identificação',
+    );
+  });
+  it('isolates repeated labels by event, category and verified round', () => {
+    const b = specialties({}, now);
+    const p = fill({
+      slug: 'efl-mnc-bra-2026-12-15',
+      market: 'Spread: Home (-1.5)',
+      category: 'Outros mercados',
+    });
+    b.push(p);
+    b.push({ ...p, slug: 'bkaba-abc-xyz-2026-12-15' });
+    b.push({ ...p, category: 'Tênis' });
+    const btc = fill({ category: five, slug: '', market: 'Bitcoin Up or Down' });
+    b.push(btc);
+    b.push({ ...btc, round: now - 60000 });
+    const result = b.finish();
+    expect(result.categories.map((c) => c.category).sort()).toEqual(
+      ['Basquete', 'Futebol', 'Tênis', five, unclear].sort(),
+    );
+    expect(result.total).toMatchObject({ open: 5, bitcoin: { known: 1, unknown: 1 } });
+  });
   it('reconciles totals, settlement order, missing links, grouping and pending days across categories', () => {
     const s = specialties({}, now);
     s.push({ ...win, slug: win.slug + '-more-markets' });

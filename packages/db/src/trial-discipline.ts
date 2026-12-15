@@ -1,4 +1,5 @@
 import { classifyRecommendationMarket, type SpecialtyFamily } from '@stakeframe/shared';
+import { cryptoPrice, fixtureSport, otherTopic, seasonMarket } from './trial-topics.js';
 import type { Observation } from './trial-risk.js';
 
 const otherFootball = new Set(['ere', 'nor', 'ukr1', 'cdr', 'aze1', 'gre1']);
@@ -15,6 +16,7 @@ const athletics = new Set([
   'Futebol',
   'Basquete',
   'Tênis',
+  'Tênis de mesa',
   'Futebol americano',
   'Hóquei',
   'Beisebol',
@@ -44,7 +46,7 @@ function looksLikeFive(title: string) {
     ((Number(m[i]) % 12) + (m[i + 2]?.toLowerCase() === 'pm' ? 12 : 0)) * 60 + Number(m[i + 1]);
   return (mins(4) - mins(1) + 1440) % 1440 === 5;
 }
-export function discipline(p: Observation) {
+export function discipline(p: Observation, expanded = true) {
   const title = p.market ?? '',
     slug = p.slug?.trim().toLowerCase() ?? '',
     prefix = slug.split('-')[0]!;
@@ -52,11 +54,15 @@ export function discipline(p: Observation) {
   const football =
     otherFootball.has(prefix) &&
     / vs\.? |halftime|both teams to score|exact score| win on \d{4}-/i.test(title);
-  const league = meta.leagueLabel || (football ? prefix.toUpperCase() : 'Liga não identificada');
+  const fixture = expanded ? fixtureSport(slug) : undefined;
+  const league =
+    meta.leagueLabel || (football || fixture ? prefix.toUpperCase() : 'Liga não identificada');
   let category = p.category,
     family: SpecialtyFamily = 'Outros';
   const unknown = !category || ['Outros mercados', 'Sem categoria'].includes(category);
+  const fillGap = expanded && unknown && !meta.sportLabel && !football && !fixture;
   const future =
+    (fillGap && seasonMarket(slug)) ||
     /\b(?:futures|champion(?:ship)? winner|outright|win (?:the )?(?:20\d\d(?:[-/]\d+)? )?.*(?:championship|super bowl|stanley cup|world cup|pgl major|premier league|nba finals|mvp|ballon d.or|champions league)|win (?:the )?.{1,55} (?:season|tournament|major) 20\d\d)\b/i.test(
       title,
     );
@@ -74,7 +80,9 @@ export function discipline(p: Observation) {
         : 'Bitcoin';
   } else if (
     unknown &&
-    (digital.test(prefix) || /^(?:ethereum|solana|xrp|bnb|dogecoin|hyperliquid)\b/i.test(title))
+    ((fillGap && cryptoPrice(slug, title)) ||
+      digital.test(prefix) ||
+      /^(?:ethereum|solana|xrp|bnb|dogecoin|hyperliquid)\b/i.test(title))
   ) {
     family = 'Cripto';
     category = 'Outras criptos';
@@ -82,7 +90,13 @@ export function discipline(p: Observation) {
     family = 'Futuros';
     category = 'Mercados futuros';
   } else {
-    if (unknown) category = meta.sportLabel || (football ? 'Futebol' : 'Sem identificação');
+    if (unknown)
+      category =
+        meta.sportLabel ||
+        fixture ||
+        (football ? 'Futebol' : undefined) ||
+        (fillGap && otherTopic(slug)) ||
+        'Sem identificação';
     if (game.has(category)) family = 'E-sports';
     else if (athletics.has(category)) family = 'Esportes';
   }
