@@ -223,11 +223,13 @@ function Board({
     // A profile filter belongs to this visit. Back must return to the source list.
     if (wallet && origin?.owner === owner && origin.target === location.hash) {
       history.replaceState({ ...history.state, trialOrigin: { owner, target } }, '', target);
-      setScope(current());
-      setPage(1);
-      return;
+    } else {
+      location.hash = target;
     }
-    location.hash = target;
+    // Commit the scope in this click. Otherwise the old search can accept
+    // input before hashchange remounts the ranking for the new category.
+    setScope(current());
+    setPage(1);
   }
   if (lab === 'health' && canCompare)
     return (
