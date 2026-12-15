@@ -8,11 +8,12 @@ import {
 } from '@stakeframe/shared';
 import { brDate, brDay, riskBook, eventKey, byScore, type Observation } from './trial-risk.js';
 import { strategies } from './trial-strategies.js';
+import { comparable, discipline } from './trial-discipline.js';
 import type { Database } from './index.js';
 
 const day = 86400000;
 // Neither the cursor nor the frozen group stores credentials or Telegram identifiers.
-async function scan(
+export async function scanTrial(
   client: PoolClient,
   user: string,
   start: number,
@@ -128,18 +129,30 @@ export async function captureTrialGroup(db: Database, user: string) {
       return;
     }
     const rules = validationRules.parse(session.settings);
-    const global = riskBook(cut, false, rules.paperCapital),
-      byCategory = new Map<string, ReturnType<typeof riskBook>>();
-    await scan(
+    const global = riskBook(cut, false, rules.paperCapital);
+    type Books = Map<string, typeof global>;
+    const byCategory: Books = new Map(),
+      byDiscipline: Books = new Map();
+    function record(books: Books, key: string, item: Observation) {
+      let book = books.get(key);
+      if (!book) {
+        book = riskBook(cut, false, rules.paperCapital);
+        books.set(key, book);
+      }
+      book.push(item);
+    }
+    await scanTrial(
       client,
       user,
       start,
       cut,
-      (p) => {
+      (p, traded) => {
         global.push(p);
-        const book = byCategory.get(p.category) ?? riskBook(cut, false, rules.paperCapital);
-        book.push(p);
-        byCategory.set(p.category, book);
+        // Validation keeps its original buckets. Specialties uses the same evidence
+        // and exclusive discipline as replay, with no lookup after the cutoff.
+        record(byCategory, p.category, p);
+        const { category } = discipline(traded);
+        if (comparable(traded, category)) record(byDiscipline, category, traded);
       },
       true,
     );
@@ -149,6 +162,11 @@ export async function captureTrialGroup(db: Database, user: string) {
         .filter((r) => r.score !== null)
         .slice(0, 50)
         .map((r) => r.wallet);
+    const lists = (books: Books) =>
+      [...books].map(([category, b]) => ({
+        category,
+        wallets: choose(b.ranking()).slice(0, 20),
+      }));
     const snapshot: TrialGroup = {
       version: 1,
       start,
@@ -165,10 +183,8 @@ export async function captureTrialGroup(db: Database, user: string) {
         .sort(byScore('legacy'))
         .slice(0, 20)
         .map((r) => r.wallet),
-      specialists: [...byCategory].map(([category, b]) => ({
-        category,
-        wallets: choose(b.ranking()).slice(0, 20),
-      })),
+      specialists: lists(byCategory),
+      specialistsByDiscipline: lists(byDiscipline),
     };
     await client.query(
       `insert into integration.polymarket_trial_cohort(user_id,cutoff,snapshot) values($1,$2,$3) on conflict do nothing`,
@@ -182,6 +198,25 @@ export async function captureTrialGroup(db: Database, user: string) {
   } finally {
     client.release();
   }
+}
+
+export async function readTrialGroup(client: PoolClient, user: string, query: TrialQuery) {
+  const dates = (
+    await client.query<{ date: string }>(
+      'select cutoff::text date from integration.polymarket_trial_cohort where user_id=$1 order by cutoff desc limit 60',
+      [user],
+    )
+  ).rows.map((r) => r.date);
+  const raw = query.freeze
+    ? (
+        await client.query(
+          'select snapshot from integration.polymarket_trial_cohort where user_id=$1 and cutoff=$2',
+          [user, query.freeze],
+        )
+      ).rows[0]?.snapshot
+    : undefined;
+  const group = raw ? trialGroupSchema.parse(raw) : undefined;
+  return { dates, group };
 }
 
 export async function readValidation(
@@ -199,21 +234,7 @@ export async function readValidation(
   },
 ): Promise<TrialValidation> {
   const now = session.snapshot.getTime();
-  const dates = (
-    await client.query<{ date: string }>(
-      'select cutoff::text date from integration.polymarket_trial_cohort where user_id=$1 order by cutoff desc limit 60',
-      [user],
-    )
-  ).rows.map((r) => r.date);
-  const raw = query.freeze
-    ? (
-        await client.query(
-          'select snapshot from integration.polymarket_trial_cohort where user_id=$1 and cutoff=$2',
-          [user, query.freeze],
-        )
-      ).rows[0]?.snapshot
-    : undefined;
-  const group = raw ? trialGroupSchema.parse(raw) : undefined;
+  const { dates, group } = await readTrialGroup(client, user, query);
   const start = group?.captured ?? Math.max(session.created_at.getTime(), now - 7 * day);
   // PostgreSQL retains microseconds but the JS snapshot is truncated to ms.
   // Include the snapshot millisecond (visible rows only) without admitting a
@@ -239,7 +260,7 @@ export async function readValidation(
     !!query.verified,
   );
   const categories = new Set<string>(group?.specialists.map((c) => c.category));
-  await scan(
+  await scanTrial(
     client,
     user,
     start,

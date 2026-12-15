@@ -28,6 +28,7 @@ import './trial-insights.css';
 import { ClutchTrial } from './clutch-trial.js';
 
 const RankedProfiles = memo(Ranking);
+const Specialties = lazy(() => import('./trial-specialties.js'));
 const ValidationBoard = lazy(() => import('./trial-validation.js'));
 const TrialHealth = lazy(() => import('./trial-health.js'));
 const TrialLaboratory = lazy(() =>
@@ -51,6 +52,7 @@ type Tab =
   'ranking' | 'all' | 'queue' | 'closed' | 'open' | 'signals' | 'skipped' | 'entered' | 'repeat';
 function linkedView() {
   const lab = new URLSearchParams(location.hash.split('?')[1]).get('lab');
+  if (lab === 'specialties') return 'specialties';
   return lab === 'health'
     ? 'health'
     : lab === 'validation'
@@ -82,10 +84,9 @@ function Board({
   active: boolean;
   section?: string;
 }) {
-  const [lab, showLab] = useTrialField<'regular' | 'clutch' | 'lab' | 'validation' | 'health'>(
-    'lab',
-    () => linkedView(),
-  );
+  const [lab, showLab] = useTrialField<
+    'regular' | 'clutch' | 'lab' | 'validation' | 'health' | 'specialties'
+  >('lab', () => linkedView());
   const [scope, setScope] = useState(current);
   const { wallet, category } = scope;
   const [impact, compare] = useState('');
@@ -115,6 +116,13 @@ function Board({
         }}
       >
         Por tipster
+      </button>
+      <button
+        type="button"
+        aria-pressed={lab === 'specialties'}
+        onClick={() => showLab('specialties')}
+      >
+        Especialidades
       </button>
       <button type="button" aria-pressed={lab === 'clutch'} onClick={() => showLab('clutch')}>
         Estratégias CLUTCH
@@ -231,6 +239,15 @@ function Board({
     setScope(current());
     setPage(1);
   }
+  if (lab === 'specialties' && canCompare)
+    return (
+      <div className="tr-view">
+        {toggle}
+        <Suspense fallback={<p role="status">Carregando especialidades…</p>}>
+          <Specialties owner={owner} />
+        </Suspense>
+      </div>
+    );
   if (lab === 'health' && canCompare)
     return (
       <div className="tr-view">

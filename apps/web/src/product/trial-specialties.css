@@ -1,0 +1,305 @@
+.sp-board,
+.sp-controls,
+.sp-matrix,
+.sp-detail,
+.sp-duel,
+.sp-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.sp-controls,
+.sp-matrix,
+.sp-summary,
+.sp-duel {
+  background: var(--tr-panel);
+  border: 1px solid var(--sf-line);
+  padding: 18px;
+  border-radius: 16px;
+}
+.sp-line,
+.sp-families,
+.sp-clock summary,
+.sp-pair h4 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+}
+.sp-line h3 span,
+.sp-clock summary span {
+  font-weight: 500;
+  color: var(--sf-dim);
+  font-size: 12px;
+}
+.sp-families {
+  justify-content: flex-start;
+  gap: 6px;
+}
+#product-main .sp-families button {
+  background: transparent;
+  min-height: 33px;
+  border: 1px solid transparent;
+  color: var(--sf-dim);
+}
+#product-main .sp-families button[aria-pressed='true'],
+#product-main .sp-scroll th button[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--sf-blue) 17%, transparent);
+  color: var(--sf-tone);
+}
+#product-main .sp-line label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+#product-main .sp-line input[type='checkbox'] {
+  appearance: auto;
+  min-height: auto;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--sf-blue);
+}
+.sp-filters {
+  display: grid;
+  grid-template-columns: 1.3fr 1fr 1fr 1fr;
+  gap: 10px;
+  align-items: end;
+}
+#product-main .sp-filters label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  color: var(--sf-dim);
+  font-size: 12px;
+}
+#product-main .sp-filters :is(select, input) {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+#product-main .sp-filters > button {
+  color: var(--sf-tone);
+}
+.sp-metrics {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  row-gap: 15px;
+}
+.sp-metrics div {
+  border-left: 1px solid var(--sf-line);
+  padding: 0 12px;
+}
+.sp-metrics div:first-child {
+  border: 0;
+  padding-left: 0;
+}
+#product-main .sp-metrics dd {
+  font-size: clamp(14px, 1.3vw, 19px);
+  letter-spacing: -0.02em;
+  font-weight: 660;
+  overflow-wrap: anywhere;
+}
+.sp-clock {
+  border-top: 1px solid var(--sf-line);
+  padding-top: 12px;
+}
+.sp-clock summary {
+  cursor: pointer;
+  justify-content: start;
+  font-weight: 640;
+}
+.sp-clock summary:before {
+  content: '›';
+  color: var(--sf-tone);
+  font-size: 18px;
+}
+.sp-clock[open] summary:before {
+  transform: rotate(90deg);
+}
+#product-main .sp-clock dl {
+  margin-block: 14px;
+}
+.sp-tip {
+  color: var(--sf-warn);
+  font-size: 13px;
+}
+.sp-pair {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 1fr 1fr;
+}
+.sp-pair > div {
+  background: var(--sf-base);
+  border: 1px solid var(--sf-line);
+  padding: 14px;
+  border-radius: 12px;
+  display: grid;
+  gap: 6px;
+}
+.sp-pair h4 {
+  margin: 0;
+}
+.sp-pair strong {
+  font-size: 24px;
+}
+.sp-scroll {
+  overflow: auto;
+  container-type: inline-size;
+  isolation: isolate;
+  scroll-padding-inline-start: 180px;
+}
+#product-main .sp-scroll table {
+  table-layout: auto;
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+  background: none;
+  text-align: left;
+  font-size: 13px;
+}
+#product-main .sp-scroll :is(td, th) {
+  background: var(--tr-panel);
+  padding: 5px;
+  border: 0;
+  border-bottom: 1px solid var(--sf-line);
+  white-space: normal;
+  text-align: center;
+  vertical-align: middle;
+  min-width: 128px;
+}
+#product-main .sp-scroll th:first-child {
+  position: sticky;
+  z-index: 1;
+  left: 0;
+  text-align: left;
+  width: 185px;
+  min-width: 185px;
+  max-width: 185px;
+  border-right: 1px solid var(--sf-line);
+  box-shadow: 6px 0 12px -10px #0008;
+  padding: 6px 10px 6px 0;
+}
+#product-main .sp-scroll th:first-child span {
+  display: inline-block;
+  color: var(--sf-dim);
+  font-size: 12px;
+  margin-right: 5px;
+  font-weight: 500;
+}
+#product-main .sp-scroll th:first-child b {
+  overflow-wrap: anywhere;
+}
+#product-main .sp-scroll :is(th button, .sp-cell) {
+  width: 100%;
+  margin: 0;
+  display: block;
+  background: transparent;
+  border: 1px solid transparent;
+  padding: 7px 5px;
+}
+#product-main .sp-scroll .sp-cell.up {
+  background: color-mix(in srgb, var(--sf-positive) 9%, transparent);
+}
+#product-main .sp-scroll .sp-cell.down {
+  background: color-mix(in srgb, var(--sf-negative) 9%, transparent);
+}
+#product-main .sp-scroll .sp-cell:is([aria-expanded='true'], :hover) {
+  border-color: var(--sf-tone);
+  background: var(--sf-hover);
+}
+#product-main .sp-scroll .sp-cell small {
+  font-size: 12px;
+}
+#product-main .sp-scroll td > span {
+  color: var(--sf-dim);
+}
+#product-main .sp-scroll .sp-expanded td {
+  text-align: left;
+  padding: 10px 0;
+}
+.sp-detail {
+  position: sticky;
+  left: 0;
+  width: min(100%, 100cqw);
+  padding: 16px;
+  background: var(--sf-base);
+  border-radius: 14px;
+  border: 1px solid var(--sf-line);
+}
+@media (max-width: 1050px) {
+  .sp-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .sp-metrics div:nth-child(3n + 1) {
+    border-left: none;
+    padding-left: 0;
+  }
+}
+@media (max-width: 760px) {
+  .sp-controls,
+  .sp-matrix,
+  .sp-summary,
+  .sp-duel,
+  .sp-detail {
+    padding: 12px;
+    gap: 12px;
+  }
+  .sp-filters,
+  .sp-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sp-metrics div:nth-child(2n + 1),
+  .sp-metrics div {
+    border: none;
+    padding: 0;
+  }
+  .sp-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #product-main .sp-scroll th:first-child {
+    min-width: 125px;
+    width: 125px;
+    max-width: 125px;
+  }
+  #product-main .sp-scroll :is(th, td) {
+    min-width: 102px;
+    font-size: 12px;
+    padding: 3px;
+  }
+  #product-main .sp-scroll :is(th button, .sp-cell) {
+    padding: 7px 2px;
+    font-size: 12px;
+  }
+  #product-main .sp-scroll th:first-child small {
+    font-size: 12px;
+  }
+  .sp-scroll {
+    scroll-padding-inline-start: 125px;
+  }
+  #product-main .sp-line > button {
+    padding: 7px 10px;
+  }
+}
+.sp-rounds {
+  margin-block: 12px;
+  font-size: 13px;
+}
+.sp-rounds > div {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr auto;
+  gap: 6px;
+  align-items: center;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--sf-line);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 520px) {
+  .sp-rounds > div {
+    grid-template-columns: 1.25fr 1fr;
+  }
+  .sp-rounds > div > span:last-child {
+    grid-column: 1/-1;
+    color: var(--sf-tone);
+  }
+}

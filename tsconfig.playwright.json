@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.tests.json",
+  "compilerOptions": {
+    "paths": { "@stakeframe/shared": ["./packages/shared/src/index.ts"] }
+  }
+}

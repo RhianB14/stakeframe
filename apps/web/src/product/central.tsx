@@ -122,6 +122,11 @@ function searchKey(value: string) {
     .toLocaleLowerCase('pt-BR');
 }
 function pageKey(route: string) {
+  if (
+    route.startsWith('pm-bot-results?') &&
+    new URLSearchParams(route.split('?')[1]).get('lab') === 'specialties'
+  )
+    return 'pm-recommendations';
   if (route === 'overview?mensal') return route;
   const key = route.split('?')[0]!;
   if (key.startsWith('/polymarket/tipster/') || key === 'ranking') return 'pm-global';
@@ -129,14 +134,21 @@ function pageKey(route: string) {
   if (key.startsWith('bets/')) return 'bets';
   return key;
 }
-export function SectionNav({ route }: { route: string }) {
+export function SectionNav({ route, trialAvailable }: { route: string; trialAvailable?: boolean }) {
+  const specialties =
+    route.startsWith('pm-bot-results?') &&
+    new URLSearchParams(route.split('?')[1]).get('lab') === 'specialties';
   const local = pageKey(route);
   const group = groups.find((items) => items.some((item) => item === local));
   if (!group) return null;
   return (
     <nav className="sf-ui sf-links sf-section-nav" data-group={group[0]} aria-label="Nesta seção">
       {group.map((id) => (
-        <a key={id} href={'#' + id} aria-current={local === id ? 'page' : undefined}>
+        <a
+          key={id}
+          href={'#' + id}
+          aria-current={!specialties && local === id ? 'page' : undefined}
+        >
           {group[0] === 'settings' &&
             (id === 'settings' ? (
               <MarkIcon icon="gear" />
@@ -151,6 +163,11 @@ export function SectionNav({ route }: { route: string }) {
           {localLabels[id] ?? choices.find((x) => x[0] === id)?.[1]}
         </a>
       ))}
+      {trialAvailable && group[0] === 'pm-recommendations' && (
+        <a href="#pm-bot-results?lab=specialties" aria-current={specialties ? 'page' : undefined}>
+          Especialidades · Teste
+        </a>
+      )}
     </nav>
   );
 }

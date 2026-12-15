@@ -1,6 +1,7 @@
 import { TRIAL_PAGE_SIZE, type TrialQuery, type TrialReport } from '@stakeframe/shared';
 import type { PoolClient } from 'pg';
 import { readLab, trialPicks, trialSignals } from './trial-lab.js';
+import { readSpecialties } from './trial-specialties.js';
 import { readValidation } from './trial-validation.js';
 import { readTrialHealth } from './trial-health.js';
 import { clutchReport } from './clutch-trial.js';
@@ -77,9 +78,19 @@ export async function readTrialReport(
         and coalesce(c.polymarket_paper_state#>>'{state,settings,paperUniverse}','0')::int>0) active
      from integration.polymarket_trial t join core.onboarding_state c using(user_id)
      where t.user_id=$1 and c.organization_id=$2`,
-    [userId, org, !!query.validation],
+    [userId, org, !!query.validation || !!query.specialties],
   );
   if (!session) return none;
+  if (query.specialties) {
+    return {
+      ...none,
+      seen: session.heartbeat?.toISOString() ?? null,
+      started: session.created_at.toISOString(),
+      gaps: session.missed_windows,
+      total: session.roster.length,
+      specialties: await readSpecialties(client, userId, query, session),
+    };
+  }
   if (query.health) {
     const health = await readTrialHealth(client, userId, session);
     return {

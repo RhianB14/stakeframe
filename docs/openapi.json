@@ -23890,6 +23890,33 @@
           {
             "schema": { "type": "string", "enum": ["1"] },
             "in": "query",
+            "name": "specialties",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": ["Esportes", "E-sports", "Cripto", "Futuros", "Outros"]
+            },
+            "in": "query",
+            "name": "family",
+            "required": false
+          },
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "in": "query",
+            "name": "league",
+            "required": false
+          },
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "in": "query",
+            "name": "marketKind",
+            "required": false
+          },
+          {
+            "schema": { "type": "string", "enum": ["1"] },
+            "in": "query",
             "name": "health",
             "required": false
           },
@@ -25089,6 +25116,18 @@
                                 "required": ["category", "wallets"],
                                 "additionalProperties": false
                               }
+                            },
+                            "specialistsByDiscipline": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "category": { "type": "string" },
+                                  "wallets": { "type": "array", "items": { "type": "string" } }
+                                },
+                                "required": ["category", "wallets"],
+                                "additionalProperties": false
+                              }
                             }
                           },
                           "required": [
@@ -25232,6 +25271,528 @@
                         "excluded",
                         "scenarios",
                         "forward"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "specialties": {
+                      "type": "object",
+                      "properties": {
+                        "start": { "type": "number" },
+                        "now": { "type": "number" },
+                        "until": { "type": "number" },
+                        "dates": { "type": "array", "items": { "type": "string" } },
+                        "excluded": { "type": "number" },
+                        "capital": { "type": "number" },
+                        "drift": { "type": "boolean" },
+                        "legacyLists": { "type": "boolean" },
+                        "leagues": { "type": "array", "items": { "type": "string" } },
+                        "markets": { "type": "array", "items": { "type": "string" } },
+                        "total": {
+                          "type": "object",
+                          "properties": {
+                            "closed": { "type": "number" },
+                            "open": { "type": "number" },
+                            "cost": { "type": "number" },
+                            "fees": { "type": "number" },
+                            "net": { "type": "number" },
+                            "exposure": { "type": "number" },
+                            "days": { "type": "number" },
+                            "profitable": { "type": "number" },
+                            "pending": { "type": "number" },
+                            "drawdown": { "type": "number" },
+                            "concentration": { "nullable": true, "type": "number" },
+                            "unlinked": { "type": "number" },
+                            "events": { "type": "number" },
+                            "bitcoin": {
+                              "type": "object",
+                              "properties": {
+                                "known": { "type": "number" },
+                                "unknown": { "type": "number" },
+                                "late": { "type": "number" },
+                                "nearEnd": { "type": "number" },
+                                "rounds": { "type": "number" },
+                                "secondsLeft": { "nullable": true, "type": "number" },
+                                "delay": { "nullable": true, "type": "number" },
+                                "quoted": { "type": "number" },
+                                "tradable": { "type": "number" },
+                                "recent": {
+                                  "maxItems": 5,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "round": { "type": "number" },
+                                      "name": { "type": "string" },
+                                      "side": { "type": "string" },
+                                      "at": { "type": "number" },
+                                      "delay": { "nullable": true, "type": "number" },
+                                      "left": { "type": "number" },
+                                      "status": {
+                                        "type": "string",
+                                        "enum": [
+                                          "Cotada",
+                                          "Sem cotação",
+                                          "Rodada encerrada",
+                                          "Encerrada",
+                                          "Fora do prazo"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "round",
+                                      "name",
+                                      "side",
+                                      "at",
+                                      "delay",
+                                      "left",
+                                      "status"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                }
+                              },
+                              "required": [
+                                "known",
+                                "unknown",
+                                "late",
+                                "nearEnd",
+                                "rounds",
+                                "secondsLeft",
+                                "delay",
+                                "quoted",
+                                "tradable",
+                                "recent"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "closed",
+                            "open",
+                            "cost",
+                            "fees",
+                            "net",
+                            "exposure",
+                            "days",
+                            "profitable",
+                            "pending",
+                            "drawdown",
+                            "concentration",
+                            "unlinked",
+                            "events"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "categories": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "category": { "type": "string" },
+                              "family": {
+                                "type": "string",
+                                "enum": ["Esportes", "E-sports", "Cripto", "Futuros", "Outros"]
+                              },
+                              "stats": {
+                                "type": "object",
+                                "properties": {
+                                  "closed": { "type": "number" },
+                                  "open": { "type": "number" },
+                                  "cost": { "type": "number" },
+                                  "fees": { "type": "number" },
+                                  "net": { "type": "number" },
+                                  "exposure": { "type": "number" },
+                                  "days": { "type": "number" },
+                                  "profitable": { "type": "number" },
+                                  "pending": { "type": "number" },
+                                  "drawdown": { "type": "number" },
+                                  "concentration": { "nullable": true, "type": "number" },
+                                  "unlinked": { "type": "number" },
+                                  "events": { "type": "number" },
+                                  "bitcoin": {
+                                    "type": "object",
+                                    "properties": {
+                                      "known": { "type": "number" },
+                                      "unknown": { "type": "number" },
+                                      "late": { "type": "number" },
+                                      "nearEnd": { "type": "number" },
+                                      "rounds": { "type": "number" },
+                                      "secondsLeft": { "nullable": true, "type": "number" },
+                                      "delay": { "nullable": true, "type": "number" },
+                                      "quoted": { "type": "number" },
+                                      "tradable": { "type": "number" },
+                                      "recent": {
+                                        "maxItems": 5,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "round": { "type": "number" },
+                                            "name": { "type": "string" },
+                                            "side": { "type": "string" },
+                                            "at": { "type": "number" },
+                                            "delay": { "nullable": true, "type": "number" },
+                                            "left": { "type": "number" },
+                                            "status": {
+                                              "type": "string",
+                                              "enum": [
+                                                "Cotada",
+                                                "Sem cotação",
+                                                "Rodada encerrada",
+                                                "Encerrada",
+                                                "Fora do prazo"
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "round",
+                                            "name",
+                                            "side",
+                                            "at",
+                                            "delay",
+                                            "left",
+                                            "status"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "known",
+                                      "unknown",
+                                      "late",
+                                      "nearEnd",
+                                      "rounds",
+                                      "secondsLeft",
+                                      "delay",
+                                      "quoted",
+                                      "tradable",
+                                      "recent"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "closed",
+                                  "open",
+                                  "cost",
+                                  "fees",
+                                  "net",
+                                  "exposure",
+                                  "days",
+                                  "profitable",
+                                  "pending",
+                                  "drawdown",
+                                  "concentration",
+                                  "unlinked",
+                                  "events"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "duel": {
+                                "type": "object",
+                                "properties": {
+                                  "specialists": {
+                                    "type": "object",
+                                    "properties": {
+                                      "members": { "type": "number" },
+                                      "active": { "type": "number" },
+                                      "entries": { "type": "number" },
+                                      "closed": { "type": "number" },
+                                      "net": { "type": "number" },
+                                      "cost": { "type": "number" },
+                                      "fees": { "type": "number" },
+                                      "cash": { "type": "number" },
+                                      "drawdown": { "type": "number" },
+                                      "withoutBook": { "type": "number" },
+                                      "rejected": { "type": "number" }
+                                    },
+                                    "required": [
+                                      "members",
+                                      "active",
+                                      "entries",
+                                      "closed",
+                                      "net",
+                                      "cost",
+                                      "fees",
+                                      "cash",
+                                      "drawdown",
+                                      "withoutBook",
+                                      "rejected"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "general": {
+                                    "type": "object",
+                                    "properties": {
+                                      "members": { "type": "number" },
+                                      "active": { "type": "number" },
+                                      "entries": { "type": "number" },
+                                      "closed": { "type": "number" },
+                                      "net": { "type": "number" },
+                                      "cost": { "type": "number" },
+                                      "fees": { "type": "number" },
+                                      "cash": { "type": "number" },
+                                      "drawdown": { "type": "number" },
+                                      "withoutBook": { "type": "number" },
+                                      "rejected": { "type": "number" }
+                                    },
+                                    "required": [
+                                      "members",
+                                      "active",
+                                      "entries",
+                                      "closed",
+                                      "net",
+                                      "cost",
+                                      "fees",
+                                      "cash",
+                                      "drawdown",
+                                      "withoutBook",
+                                      "rejected"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "common": { "type": "number" }
+                                },
+                                "required": ["specialists", "general", "common"],
+                                "additionalProperties": false
+                              }
+                            },
+                            "required": ["category", "family", "stats"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "rows": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "wallet": { "type": "string" },
+                              "name": { "type": "string" },
+                              "total": {
+                                "type": "object",
+                                "properties": {
+                                  "closed": { "type": "number" },
+                                  "open": { "type": "number" },
+                                  "cost": { "type": "number" },
+                                  "fees": { "type": "number" },
+                                  "net": { "type": "number" },
+                                  "exposure": { "type": "number" },
+                                  "days": { "type": "number" },
+                                  "profitable": { "type": "number" },
+                                  "pending": { "type": "number" },
+                                  "drawdown": { "type": "number" },
+                                  "concentration": { "nullable": true, "type": "number" },
+                                  "unlinked": { "type": "number" },
+                                  "events": { "type": "number" },
+                                  "bitcoin": {
+                                    "type": "object",
+                                    "properties": {
+                                      "known": { "type": "number" },
+                                      "unknown": { "type": "number" },
+                                      "late": { "type": "number" },
+                                      "nearEnd": { "type": "number" },
+                                      "rounds": { "type": "number" },
+                                      "secondsLeft": { "nullable": true, "type": "number" },
+                                      "delay": { "nullable": true, "type": "number" },
+                                      "quoted": { "type": "number" },
+                                      "tradable": { "type": "number" },
+                                      "recent": {
+                                        "maxItems": 5,
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "round": { "type": "number" },
+                                            "name": { "type": "string" },
+                                            "side": { "type": "string" },
+                                            "at": { "type": "number" },
+                                            "delay": { "nullable": true, "type": "number" },
+                                            "left": { "type": "number" },
+                                            "status": {
+                                              "type": "string",
+                                              "enum": [
+                                                "Cotada",
+                                                "Sem cotação",
+                                                "Rodada encerrada",
+                                                "Encerrada",
+                                                "Fora do prazo"
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "round",
+                                            "name",
+                                            "side",
+                                            "at",
+                                            "delay",
+                                            "left",
+                                            "status"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "known",
+                                      "unknown",
+                                      "late",
+                                      "nearEnd",
+                                      "rounds",
+                                      "secondsLeft",
+                                      "delay",
+                                      "quoted",
+                                      "tradable",
+                                      "recent"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "closed",
+                                  "open",
+                                  "cost",
+                                  "fees",
+                                  "net",
+                                  "exposure",
+                                  "days",
+                                  "profitable",
+                                  "pending",
+                                  "drawdown",
+                                  "concentration",
+                                  "unlinked",
+                                  "events"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "cells": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "category": { "type": "string" },
+                                    "stats": {
+                                      "type": "object",
+                                      "properties": {
+                                        "closed": { "type": "number" },
+                                        "open": { "type": "number" },
+                                        "cost": { "type": "number" },
+                                        "fees": { "type": "number" },
+                                        "net": { "type": "number" },
+                                        "exposure": { "type": "number" },
+                                        "days": { "type": "number" },
+                                        "profitable": { "type": "number" },
+                                        "pending": { "type": "number" },
+                                        "drawdown": { "type": "number" },
+                                        "concentration": { "nullable": true, "type": "number" },
+                                        "unlinked": { "type": "number" },
+                                        "events": { "type": "number" },
+                                        "bitcoin": {
+                                          "type": "object",
+                                          "properties": {
+                                            "known": { "type": "number" },
+                                            "unknown": { "type": "number" },
+                                            "late": { "type": "number" },
+                                            "nearEnd": { "type": "number" },
+                                            "rounds": { "type": "number" },
+                                            "secondsLeft": { "nullable": true, "type": "number" },
+                                            "delay": { "nullable": true, "type": "number" },
+                                            "quoted": { "type": "number" },
+                                            "tradable": { "type": "number" },
+                                            "recent": {
+                                              "maxItems": 5,
+                                              "type": "array",
+                                              "items": {
+                                                "type": "object",
+                                                "properties": {
+                                                  "round": { "type": "number" },
+                                                  "name": { "type": "string" },
+                                                  "side": { "type": "string" },
+                                                  "at": { "type": "number" },
+                                                  "delay": { "nullable": true, "type": "number" },
+                                                  "left": { "type": "number" },
+                                                  "status": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "Cotada",
+                                                      "Sem cotação",
+                                                      "Rodada encerrada",
+                                                      "Encerrada",
+                                                      "Fora do prazo"
+                                                    ]
+                                                  }
+                                                },
+                                                "required": [
+                                                  "round",
+                                                  "name",
+                                                  "side",
+                                                  "at",
+                                                  "delay",
+                                                  "left",
+                                                  "status"
+                                                ],
+                                                "additionalProperties": false
+                                              }
+                                            }
+                                          },
+                                          "required": [
+                                            "known",
+                                            "unknown",
+                                            "late",
+                                            "nearEnd",
+                                            "rounds",
+                                            "secondsLeft",
+                                            "delay",
+                                            "quoted",
+                                            "tradable",
+                                            "recent"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      },
+                                      "required": [
+                                        "closed",
+                                        "open",
+                                        "cost",
+                                        "fees",
+                                        "net",
+                                        "exposure",
+                                        "days",
+                                        "profitable",
+                                        "pending",
+                                        "drawdown",
+                                        "concentration",
+                                        "unlinked",
+                                        "events"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "original": { "type": "boolean" },
+                                    "specialist": { "type": "boolean" }
+                                  },
+                                  "required": ["category", "stats", "original", "specialist"],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": ["wallet", "name", "total", "cells"],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "start",
+                        "now",
+                        "until",
+                        "dates",
+                        "excluded",
+                        "capital",
+                        "drift",
+                        "leagues",
+                        "markets",
+                        "total",
+                        "categories",
+                        "rows"
                       ],
                       "additionalProperties": false
                     },

@@ -610,6 +610,109 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     ).toBeUndefined();
   });
 
+  it('freezes the same exclusive disciplines that are replayed without replacing the original groups', async () => {
+    const account = await organizationFor('disciplines');
+    const uid = account.userId;
+    const midnight = Math.floor((Date.now() - 10800000) / 86400000) * 86400000 + 10800000;
+    const startedAt = midnight - 86400000;
+    const settings = {
+      paperUniverse: 2,
+      paperCapital: 1000,
+      stake: 5,
+      minOdd: 1.15,
+      maxOdd: 3.5,
+      maxOddDrop: 0.15,
+      autoSell999: 1,
+      minExitPrice: 0,
+      maxOpen: 0,
+      maxExposure: 0,
+    };
+    await service.paperState(account, {
+      revision: 0,
+      state: { settings, startedAt, entries: [], real: { entries: [], requestedAt: null } },
+    });
+    const roster = [wallet(1), wallet(2)].map((w) => ({ wallet: w, groups: ['global'] }));
+    await database.pool.query(
+      'insert into integration.polymarket_trial(user_id,roster,created_at) values($1,$2,to_timestamp($3::float8/1000))',
+      [uid, JSON.stringify(roster), startedAt],
+    );
+    const markets = [
+      [
+        wallet(1),
+        'Basquete',
+        'nba-final',
+        'Will Boston win the 2027 NBA Finals?',
+        'Mercados futuros',
+      ],
+      [wallet(2), 'Outros mercados', 'eth-updown', 'Ethereum Up or Down', 'Outras criptos'],
+    ] as const;
+    for (const [w, category, slug, market] of markets) {
+      const pick = {
+        market,
+        category,
+        price: 0.5,
+        stake: 5,
+        entryFee: 0.1,
+        fees: 0.1,
+        odd: 2,
+        signal: midnight - 60000,
+        side: 'A',
+        received: 10,
+        pnl: 4.9,
+      };
+      await database.pool.query(
+        `insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage,opened_at,settled_at)
+         select $1,$2,i::text,$3::jsonb || jsonb_build_object('slug',$4::text||'-'||i),
+          'closed',to_timestamp(($5::bigint-60000)/1000),to_timestamp(($5::bigint-50000)/1000)
+         from generate_series(1,20)i`,
+        [uid, w, JSON.stringify(pick), slug, midnight],
+      );
+    }
+    const group = (await captureTrialGroup(database, uid))!;
+    for (const [w, category, slug, market, classified] of markets) {
+      expect(group.specialists).toContainEqual({ category, wallets: [w] });
+      expect(group.specialistsByDiscipline).toContainEqual({ category: classified, wallets: [w] });
+      await database.pool.query(
+        `insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage,opened_at)
+         values($1,$2,'21',$3::jsonb,'open',clock_timestamp())`,
+        [
+          uid,
+          w,
+          JSON.stringify({
+            category,
+            slug: slug + '-21',
+            market,
+            side: 'A',
+            signal: group.captured,
+            stake: 5,
+            entryFee: 0.1,
+            fees: 0.1,
+            price: 0.5,
+            odd: 2,
+          }),
+        ],
+      );
+    }
+    const freeze = new Date(midnight).toISOString().slice(0, 10);
+    const result = trialReportSchema.parse(
+      await service.trialReport(account, { specialties: '1', freeze }),
+    ).specialties!;
+    expect(result.legacyLists).toBe(false);
+    expect(result.categories).toHaveLength(2);
+    for (const [w, , , , category] of markets) {
+      const c = result.categories.find((item) => item.category === category)!;
+      expect(c.duel?.specialists).toMatchObject({ members: 1, entries: 1 });
+      expect(c.duel?.general).toMatchObject({ members: 2, entries: 1 });
+      expect(result.rows.find((item) => item.wallet === w)?.cells[0]).toMatchObject({
+        category,
+        specialist: true,
+      });
+    }
+    expect(
+      (await service.trialReport(account, { validation: '1', freeze })).validation?.group,
+    ).toEqual(group);
+  });
+
   it('preserves day seven with partial sales and separates late outcomes, extensions and book filters', async () => {
     const account = await organizationFor('sealed'),
       uid = account.userId;
@@ -654,7 +757,7 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       origins: [{ wallet: member, groups: ['global'] }],
       selected: [member],
       old: [member],
-      specialists: [],
+      specialists: [{ category: 'Dota', wallets: [member] }],
     };
     await database.pool.query(
       'insert into integration.polymarket_trial_cohort(user_id,cutoff,snapshot) values($1,$2,$3)',
@@ -723,6 +826,35 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       closed: 1,
       net: 4.7,
     });
+    const specialty = async (extra: { extend?: '1'; revised?: '1'; verified?: '1' } = {}) =>
+      trialReportSchema.parse(
+        await service.trialReport(account, { specialties: '1', freeze: date, ...extra }),
+      ).specialties!;
+    const fixed = await specialty();
+    expect(fixed.legacyLists).toBe(true);
+    expect(fixed.total).toMatchObject({ open: 1, closed: 0, net: 0, exposure: 5.1 });
+    expect(fixed.total.fees).toBeCloseTo(0.15);
+    expect(fixed.categories[0]?.duel?.specialists).toMatchObject({
+      cash: 994.9,
+      net: 0,
+      entries: 1,
+      closed: 0,
+    });
+    expect((await specialty({ revised: '1' })).total).toMatchObject({
+      open: 0,
+      closed: 1,
+      net: 4.7,
+    });
+    const expanded = await specialty({ extend: '1', verified: '1' });
+    expect(expanded.total).toMatchObject({ open: 1, closed: 1, net: 4.7 });
+    expect(expanded.categories[0]?.duel?.general).toMatchObject({
+      entries: 1,
+      withoutBook: 1,
+      rejected: 1,
+    });
+    expect(
+      (await service.trialReport(otherContext, { specialties: '1', freeze: date })).specialties,
+    ).toBeUndefined();
     const longer = await read({ extend: '1', verified: '1' });
     expect(longer.totals).toMatchObject({ entries: 2, closed: 1, net: 4.7 });
     expect(longer.scenarios.find((r) => r.name === 'top20')).toMatchObject({
@@ -912,6 +1044,25 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       await trialTick(database, config, signal);
       const settled = await service.trialReport(account);
       expect(settled.results).toHaveLength(2);
+      const spec = trialReportSchema.parse(
+        await service.trialReport(account, { specialties: '1' }),
+      ).specialties!;
+      expect(spec.total).toMatchObject({ closed: 2, open: 0, net: -10.2, fees: 0.2 });
+      expect(spec.rows).toHaveLength(2);
+      expect(spec.categories.reduce((sum, col) => sum + col.stats.net, 0)).toBeCloseTo(
+        spec.total.net,
+      );
+      expect(
+        (await service.trialReport(otherContext, { specialties: '1' })).specialties,
+      ).toBeUndefined();
+      expect(
+        (await service.trialReport(account, { specialties: '1', freeze: '2001-01-01' }))
+          .specialties,
+      ).toBeUndefined();
+      expect(
+        (await service.trialReport(account, { specialties: '1', league: 'inexistente' }))
+          .specialties?.rows,
+      ).toEqual([]);
       const finished = (await service.trialReport(account, { lab: 'week' })).experiment!;
       expect(finished.base.net).toBeCloseTo(-10.2);
       expect(finished.scenarios.find((s) => s.name === 'pool')?.drawdown).toBeCloseTo(10.2);
@@ -1154,18 +1305,40 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
         });
         expect(validation.validation?.totals.net).toBeCloseTo(-2454.1);
         expect(validation.validation?.totals.buyFees).toBeCloseTo(2449.1);
+        const validationEnd = Date.now(),
+          rssEnd = process.memoryUsage().rss;
+        const startSpecialties = Date.now();
+        const board = trialReportSchema.parse(
+          await service.trialReport(account, { specialties: '1' }),
+        ).specialties!;
+        // The session also includes the two wallets created before the load fixture.
+        const scale = board.categories.find((c) => c.category === 'Escala')!.stats;
+        expect(board.rows.filter((r) => r.cells.some((c) => c.category === 'Escala'))).toHaveLength(
+          2412,
+        );
+        expect(scale).toMatchObject({ closed: 24491, open: 4156 });
+        expect(scale.net).toBeCloseTo(-2454.1);
+        expect(scale.fees).toBeCloseTo(n * 0.1);
+        const specialtyMs = Date.now() - startSpecialties;
+        const all = await service.trialReport(account);
+        for (const key of ['net', 'closed', 'open', 'fees', 'exposure', 'cost'] as const) {
+          expect(board.total[key]).toBeCloseTo(
+            all.results.reduce((sum, t) => sum + (t[key] ?? 0), 0),
+          );
+        }
+        console.info('SPECIALTIES_MS_BYTES', specialtyMs, Buffer.byteLength(JSON.stringify(board)));
         console.info(
           'VALIDATION_START_END_RSS_MiB',
           beforeValidation,
-          Date.now(),
+          validationEnd,
           Math.round(rssBefore / 1048576),
-          Math.round(process.memoryUsage().rss / 1048576),
+          Math.round(rssEnd / 1048576),
         );
         console.info(
           'TRIAL_LOAD_MS',
           normal - startAt,
           beforeValidation - normal,
-          Date.now() - beforeValidation,
+          validationEnd - beforeValidation,
         );
       }
     } finally {
