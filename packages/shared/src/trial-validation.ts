@@ -82,6 +82,8 @@ export const trialGroupSchema = z.object({
   specialists: specialistLists,
   // Older snapshots only recorded the categories supplied by the worker.
   specialistsByDiscipline: specialistLists.optional(),
+  // A saved list must be replayed with the classification used at capture.
+  disciplineVersion: z.literal(2).optional(),
 });
 export type TrialGroup = z.infer<typeof trialGroupSchema>;
 export const validationLimits = [

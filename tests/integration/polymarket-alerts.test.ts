@@ -1,4 +1,9 @@
-import { captureTrialGroup } from '../../packages/db/src/trial-validation.js';
+import { specialties } from '../../packages/db/src/trial-specialties.js';
+import {
+  captureTrialGroup,
+  scanSpecialtySession,
+  scanTrial,
+} from '../../packages/db/src/trial-validation.js';
 import { trialReportSchema } from '../../packages/shared/src/index.js';
 import { sendTrialReports } from '../../apps/worker/src/trial-reports.js';
 import { trialTick } from '../../apps/worker/src/polymarket-trial.js';
@@ -669,6 +674,7 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       );
     }
     const group = (await captureTrialGroup(database, uid))!;
+    expect(group.disciplineVersion).toBe(2);
     for (const [w, category, slug, market, classified] of markets) {
       expect(group.specialists).toContainEqual({ category, wallets: [w] });
       expect(group.specialistsByDiscipline).toContainEqual({ category: classified, wallets: [w] });
@@ -711,6 +717,88 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     expect(
       (await service.trialReport(account, { validation: '1', freeze })).validation?.group,
     ).toEqual(group);
+  });
+
+  it('matches the audit cursor across batches and respects token conflicts, owner and evidence time', async () => {
+    const uid = (await organizationFor('compact')).userId;
+    const outsider = (await organizationFor('other-history')).userId;
+    const now = Date.now(),
+      start = now - 200000,
+      round = Math.floor((now - 210000) / 1000);
+    const client = await database.pool.connect();
+    try {
+      await client.query('begin isolation level repeatable read');
+      await client.query(
+        `insert into integration.polymarket_trial(user_id,roster) values($1,'[{}]'),($2,'[{}]')`,
+        [uid, outsider],
+      );
+      const data = {
+        category: 'Outros mercados',
+        name: 'Sample',
+        market: 'Spread: Team A (-1.5)',
+        side: 'Yes',
+        signal: start - 500,
+        stake: 5,
+        entryFee: 0.12,
+        fees: 0.15,
+        price: 0.5,
+        odd: 2,
+        pnl: -1.15,
+        received: 4,
+        start: '2026-12-10T23:00:00Z',
+      };
+      await client.query(
+        `insert into integration.polymarket_trial_pick(user_id,wallet,token,stage,opened_at,settled_at,data)
+       select $1, $2, i::text, 'closed', to_timestamp(($3::float8+i)/1000),to_timestamp(($3::float8+i+5000)/1000),
+       $4::jsonb || jsonb_build_object('slug','efl-abc-xyz-2026-12-10','lab',jsonb_build_object('leader',repeat('q',3000))) from generate_series(1,750)i`,
+        [uid, wallet(1), start, JSON.stringify(data)],
+      );
+      const btc = 'btc-updown-5m-' + round;
+      const extras = [
+        [uid, 2, '1', {}],
+        [uid, 2, '2', { auditMarket: { observed: now - 1, event: 'conflict' } }],
+        [uid, 2, '751', { auditMarket: { observed: now + 1, event: btc } }],
+        [
+          uid,
+          2,
+          '752',
+          { auditMarket: { observed: now, event: btc }, exitQuote: { at: now, proceeds: 4.2 } },
+        ],
+        [uid, 2, '753', {}],
+        [outsider, 3, '753', { slug: btc }],
+        [uid, 2, '754', { slug: btc }],
+      ] as const;
+      for (const [owner, w, token, extra] of extras) {
+        await client.query(
+          `insert into integration.polymarket_trial_pick(user_id,wallet,token,stage,opened_at,data)
+         values($1,$2,$3,'open',to_timestamp($4::float8/1000),$5)`,
+          [
+            owner,
+            wallet(w),
+            token,
+            start + 6000,
+            JSON.stringify({ ...data, pnl: undefined, ...extra }),
+          ],
+        );
+      }
+      const full = specialties({}, now),
+        compact = specialties({}, now);
+      await scanTrial(client, uid, 0, now + 1, full.push);
+      await scanSpecialtySession(client, uid, now + 1, compact.push);
+      const result = compact.finish();
+      expect(result).toEqual(full.finish());
+      expect(result.total).toMatchObject({
+        closed: 750,
+        open: 6,
+        unlinked: 3,
+        bitcoin: { known: 2, quoted: 1 },
+      });
+      expect(result.categories.find((c) => c.category === 'Futebol')?.stats.open).toBe(1);
+      expect(result.categories.find((c) => c.category === 'Sem identificação')?.stats.open).toBe(3);
+    } finally {
+      await client.query('rollback');
+      client.release();
+    }
   });
 
   it('preserves day seven with partial sales and separates late outcomes, extensions and book filters', async () => {

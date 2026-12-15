@@ -8,7 +8,7 @@ import {
 } from '@stakeframe/shared';
 import type { PoolClient } from 'pg';
 import { brDay, eventKey, type Observation } from './trial-risk.js';
-import { scanTrial, readTrialGroup } from './trial-validation.js';
+import { scanTrial, scanSpecialtySession, readTrialGroup } from './trial-validation.js';
 import { simulate } from './trial-strategies.js';
 import { comparable, discipline, five, unclear } from './trial-discipline.js';
 
@@ -112,16 +112,13 @@ function accumulator() {
     unlinked = 0;
   return {
     original: () => original,
-    push(p: Observation, category: string, now: number) {
+    push(p: Observation, category: string, now: number, day: number, event: string) {
       if (p.category !== category || p.inferred) original = false;
-      const date = p.start ? Date.parse(p.start) : NaN;
-      const day = brDay(Number.isFinite(date) ? date : p.at);
       if (!days.has(day)) days.set(day, 0);
       if (day >= brDay(now)) pending.add(day);
       if (category === five || category === unclear) (clock ??= bitcoinClock()).push(p, now);
       const amount = p.stake + p.entryFee;
       fees += p.fees ?? p.entryFee;
-      const event = eventKey(p);
       if (event) events.set(event, (events.get(event) ?? 0) + amount);
       else unlinked++;
       if (p.settled != null && p.pnl != null) {
@@ -217,6 +214,18 @@ export function specialties(query: TrialQuery, now: number, group?: TrialGroup) 
   const leagues = new Set<string>(),
     markets = new Set<string>(),
     total = accumulator();
+  // Many wallets buy the same market. Keep a bounded cache within this
+  // snapshot, keyed by every input used to classify a pick.
+  const labels = new Map<string, ReturnType<typeof discipline>>();
+  function classify(p: Observation) {
+    const key = JSON.stringify([p.category, p.slug, p.market, !!p.round]);
+    const saved = labels.get(key);
+    if (saved) return saved;
+    const result = discipline(p, !group || group.disciplineVersion === 2);
+    if (labels.size >= 2048) labels.clear();
+    labels.set(key, result);
+    return result;
+  }
   let excluded = 0;
   return {
     push(p: Observation) {
@@ -224,7 +233,7 @@ export function specialties(query: TrialQuery, now: number, group?: TrialGroup) 
         excluded++;
         return;
       }
-      const { category, family, league, market } = discipline(p);
+      const { category, family, league, market } = classify(p);
       if (query.family && family !== query.family) return;
       leagues.add(league);
       markets.add(market);
@@ -248,7 +257,10 @@ export function specialties(query: TrialQuery, now: number, group?: TrialGroup) 
         cells: new Map<string, Stats>(),
       };
       const cell = row.cells.get(category) ?? accumulator();
-      for (const a of [total, col.stats, row.total, cell]) a.push(p, category, now);
+      const date = p.start ? Date.parse(p.start) : NaN;
+      const day = brDay(Number.isFinite(date) ? date : p.at);
+      const event = eventKey(p);
+      for (const a of [total, col.stats, row.total, cell]) a.push(p, category, now, day, event);
       col.duel?.push(p);
       row.cells.set(category, cell);
       wallets.set(p.wallet, row);
@@ -310,15 +322,17 @@ export async function readSpecialties(
   const historical = !!group && until <= now && !query.revised;
   const board = specialties(query, historical ? until - 1 : now, group);
   // In the live matrix, use recovered metadata. For fixed cohorts never let later tags select fills.
-  await scanTrial(
-    client,
-    user,
-    group ? start : 0,
-    until,
-    (resolved, traded) => board.push(group ? traded : resolved),
-    false,
-    historical,
-  );
+  if (group)
+    await scanTrial(
+      client,
+      user,
+      start,
+      until,
+      (_, traded) => board.push(traded),
+      false,
+      historical,
+    );
+  else await scanSpecialtySession(client, user, until, board.push);
   const current = validationRules.safeParse(session.settings);
   const drift =
     !!group &&

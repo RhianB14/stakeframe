@@ -12,6 +12,69 @@ import { comparable, discipline } from './trial-discipline.js';
 import type { Database } from './index.js';
 
 const day = 86400000;
+// Resolve only unambiguous links for this account and time window. Unpack each
+// JSONB document once instead of decompressing it for every aggregate.
+async function trialLinks(client: PoolClient, user: string, start: number, until: number) {
+  const { rows } = await client.query<{ token: string; slug: string }>(
+    `
+   select token,min(coalesce(slug,verified)) slug from (
+    select p.token,nullif(regexp_replace(lower(trim(x.slug)),'-more-markets$',''),'') slug,
+    case when (x."auditMarket"->>'observed')::bigint < $3::bigint
+     then nullif(x."auditMarket"->>'event','') end verified
+    from integration.polymarket_trial_pick p cross join lateral jsonb_to_record(p.data) as x(slug text,"auditMarket" jsonb)
+    where user_id=$1 and stage in ('open','closed')
+    and opened_at>=to_timestamp($2::float8/1000) and opened_at<to_timestamp($3::float8/1000)
+   ) known group by token having count(slug)<count(*)
+    and min(least(slug,verified))=max(greatest(slug,verified))`,
+    [user, start, until],
+  );
+  return new Map(rows.map((r) => [r.token, r.slug]));
+}
+function linked(p: Observation, slug: string | undefined) {
+  if (!slug) return p;
+  const item: Observation = { ...p, slug, inferred: true };
+  if (/^btc-updown-5m-[0-9]{10}$/.test(slug)) {
+    item.round = Number(slug.slice(-10)) * 1000;
+    if (p.category === 'Bitcoin' || p.category === 'Outros mercados')
+      item.category = 'Bitcoin · 5 min';
+  }
+  return item;
+}
+
+// The session matrix does not replay a wallet or consume its order book.
+// Keep the cursor in execution order and avoid rebuilding the full audit JSON.
+export async function scanSpecialtySession(
+  client: PoolClient,
+  user: string,
+  until: number,
+  visit: (p: Observation) => void,
+) {
+  const matched = await trialLinks(client, user, 0, until);
+  await client.query(
+    `declare trial_specialties no scroll cursor for
+ select p.wallet,p.token,floor(extract(epoch from p.opened_at)*1000)::float8 as at,
+   case when p.stage='closed' then floor(extract(epoch from p.settled_at)*1000)::float8 end as settled,
+   case when p.stage='closed' then x.pnl end as pnl,
+   x.name,x.market,x.side,x.slug,x.start,coalesce(x.category,'Sem categoria') category,
+   x.stake,x."entryFee",x.fees,x.signal,x.price,x.odd,x."exitQuote",
+   case when x.slug ~ '^btc-updown-5m-[0-9]{10}$' then right(x.slug,10)::float8*1000 end as round
+ from integration.polymarket_trial_pick p
+ cross join lateral jsonb_to_record(p.data) as x(
+   name text,market text,side text,slug text,start text,category text,stake float8,
+   "entryFee" float8,fees float8,signal float8,price float8,odd float8,pnl float8,"exitQuote" jsonb)
+ where p.user_id=$1 and p.stage in ('open','closed') and p.opened_at>=to_timestamp(0)
+   and p.opened_at<to_timestamp($2::float8/1000)
+ order by p.opened_at,p.wallet,p.token`,
+    [user, until],
+  );
+  for (;;) {
+    const { rows } = await client.query<Observation>('fetch forward 750 from trial_specialties');
+    for (const p of rows) visit(eventKey(p) ? p : linked(p, matched.get(p.token)));
+    if (rows.length < 750) break;
+  }
+  await client.query('close trial_specialties');
+}
+
 // Neither the cursor nor the frozen group stores credentials or Telegram identifiers.
 export async function scanTrial(
   client: PoolClient,
@@ -24,30 +87,8 @@ export async function scanTrial(
 ) {
   // Retrospective risk can use a unique match as of the cut. Replay can
   // only use evidence available at the time of each original execution.
-  const links = await client.query<{ token: string; slug: string }>(
-    `
-   select token,min(coalesce(slug,verified)) slug from (
-    select token,nullif(regexp_replace(lower(trim(data->>'slug')),'-more-markets$',''),'') slug,
-    case when (data#>>'{auditMarket,observed}')::bigint < $3::bigint
-     then nullif(data#>>'{auditMarket,event}','') end verified
-    from integration.polymarket_trial_pick where user_id=$1 and stage in ('open','closed')
-    and opened_at>=to_timestamp($2::float8/1000) and opened_at<to_timestamp($3::float8/1000)
-   ) known group by token having count(slug)<count(*)
-    and min(least(slug,verified))=max(greatest(slug,verified))`,
-    [user, start, until],
-  );
-  const matched = new Map(links.rows.map((r) => [r.token, r.slug]));
+  const matched = await trialLinks(client, user, start, until);
   const prior = new Map<string, string>();
-  function linked(p: Observation, slug: string | undefined) {
-    if (!slug) return p;
-    const item: Observation = { ...p, slug, inferred: true };
-    if (/^btc-updown-5m-[0-9]{10}$/.test(slug)) {
-      item.round = Number(slug.slice(-10)) * 1000;
-      if (p.category === 'Bitcoin' || p.category === 'Outros mercados')
-        item.category = 'Bitcoin · 5 min';
-    }
-    return item;
-  }
   await client.query(
     `declare trial_validation no scroll cursor for
  select jsonb_build_object('wallet',wallet,'token',token,'at',floor(extract(epoch from opened_at)*1000),
@@ -185,6 +226,7 @@ export async function captureTrialGroup(db: Database, user: string) {
         .map((r) => r.wallet),
       specialists: lists(byCategory),
       specialistsByDiscipline: lists(byDiscipline),
+      disciplineVersion: 2,
     };
     await client.query(
       `insert into integration.polymarket_trial_cohort(user_id,cutoff,snapshot) values($1,$2,$3) on conflict do nothing`,
