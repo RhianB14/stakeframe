@@ -183,7 +183,7 @@
 #product-main .sp-scroll th:first-child span {
   display: inline-block;
   color: var(--sf-dim);
-  font-size: 11px;
+  font-size: 12px;
   margin-right: 5px;
   font-weight: 500;
 }
@@ -209,7 +209,7 @@
   background: var(--sf-hover);
 }
 #product-main .sp-scroll .sp-cell small {
-  font-size: 11px;
+  font-size: 12px;
 }
 #product-main .sp-scroll td > span {
   color: var(--sf-dim);
@@ -272,7 +272,7 @@
     font-size: 12px;
   }
   #product-main .sp-scroll th:first-child small {
-    font-size: 10px;
+    font-size: 12px;
   }
   .sp-scroll {
     scroll-padding-inline-start: 125px;

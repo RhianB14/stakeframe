@@ -2,6 +2,8 @@ import { defineConfig, devices } from '@playwright/test';
 
 export default defineConfig({
   testDir: './tests/e2e',
+  // CI builds the app in containers. Playwright runs the fixtures from source on the host.
+  tsconfig: './tsconfig.playwright.json',
   fullyParallel: true,
   workers: 2,
   expect: { timeout: 15_000 },
