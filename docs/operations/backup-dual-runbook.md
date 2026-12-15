@@ -39,6 +39,17 @@ descreve o repositório primário, o daemon, o ensaio mensal e o monitor.
   alimenta os checks `backupSync` ("sincronização do backup") e
   `backupIntegrity` ("integridade do backup") na API e no monitor externo.
 
+No ciclo automático, o `copy` tem até 20 minutos. Se a transferência exceder
+esse limite, a retenção do espelho fica para o próximo ciclo. Quando a
+replicação ultrapassa o próximo horário agendado, o daemon inicia o próximo
+backup assim que o ciclo termina. O comando manual de recuperação mantém o
+limite de uma hora. A verificação semanal conserva seu prazo próprio.
+
+Em falhas, verifique `sync.phase` (cópia, retenção em cada destino ou medição),
+`sync.reason` (`timeout`, `shutdown` ou `command`) e `sync.lastReadyAt` quando
+disponível. A data em `sync.at` registra a tentativa. Confirme o estado
+`ready` antes de considerar a nova cópia concluída.
+
 ## 2. Provisão inicial (proprietário)
 
 Pré-requisitos (não versionados):

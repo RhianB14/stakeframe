@@ -131,6 +131,71 @@ async function trialFixture(page: Page, audit = false, now = Date.now()) {
       causes: [Number(blocked), 0, 0, 0, 0, 0, 0, 0, 0],
     };
     const sample = { ...picks[0]!, slug: 'btc-updown-5m-1797000000', round: now - 410000 };
+    const fixed = params.has('freeze')
+      ? {
+          group: {
+            start: now - 8 * 86400000,
+            cut: now - 86400000,
+            captured: now - 86400000,
+            version: 1,
+            gaps: 0,
+            roster: 2,
+            rosterId: 'test',
+            origins: roster,
+            old: [b, a],
+            selected: [a],
+            specialists: [],
+            rules: {
+              paperCapital: 1000,
+              stake: 5,
+              minOdd: 1.2,
+              maxOdd: 3.5,
+              maxOddDrop: 0.15,
+              autoSell999: 1,
+              minExitPrice: 0,
+              maxExposure: 0,
+              maxOpen: 0,
+            },
+          },
+          forward: [
+            {
+              wallet: a,
+              name: trader.name,
+              old: 2,
+              rank: 1,
+              entries: 1,
+              closed: 1,
+              net: 4.9,
+              cost: 5.1,
+            },
+            {
+              wallet: b,
+              name: 'Sem entradas',
+              old: 1,
+              rank: 0,
+              entries: 0,
+              closed: 0,
+              net: 0,
+              cost: 0,
+            },
+          ],
+          scenarios: ['top20', 'previous'].map((name, i) => ({
+            ...limits,
+            name,
+            members: i + 1,
+            audit: {
+              considered: 1,
+              withoutBook: 0,
+              unverifiedEntries: 0,
+              committed: 0,
+              skippedCost: 0,
+              skippedClosed: 0,
+              skippedNet: 0,
+              withoutBestEvent: 0,
+            },
+          })),
+        }
+      : {};
     book.push(sample);
     return r.fulfill({
       json: {
@@ -252,7 +317,7 @@ async function trialFixture(page: Page, audit = false, now = Date.now()) {
             cut: now,
             scope: cat ?? '',
             categories: [btc],
-            dates: [],
+            dates: ['2026-12-14'],
             queued: 1,
             scopeQueued: 1,
             queueStake: 5,
@@ -266,6 +331,7 @@ async function trialFixture(page: Page, audit = false, now = Date.now()) {
             scenarios: [limits],
             forward: [],
             excluded: 0,
+            ...fixed,
           },
         }),
         ...(params.has('lab') && {
@@ -528,6 +594,51 @@ test('keeps the last report marked as stale and recovers on refresh', async ({ p
   unavailable = false;
   await refresh.click();
   await expect(view.getByText('Dados desatualizados', { exact: true })).toHaveCount(0);
+});
+
+test('compares fixed lists, requires recorded liquidity and separates the revised closing', async ({
+  page,
+}) => {
+  const { view, requests } = await trialFixture(page, false, Date.parse('2026-12-15T03:00:00Z'));
+  await page.goto('/#pm-bot-activate');
+  await view.getByRole('button', { name: 'Validação', exact: true }).click();
+  await view.getByRole('button', { name: 'Estratégias', exact: true }).click();
+  await view.getByRole('button', { name: 'Usar lista mais recente' }).click();
+  await expect(view.locator('.tv-cohort')).toHaveCount(2);
+  await expect(view.getByText(/1 em comum/)).toBeVisible();
+  await expect(view.getByText('Sem entradas', { exact: true })).toBeVisible();
+  await view.getByLabel('Mostrar participantes').selectOption('overlap');
+  await expect(view.getByText('Sem entradas', { exact: true })).toHaveCount(0);
+  await view.getByLabel('Acompanhamento').selectOption('11');
+  await expect(view.getByText('Confirmação · 11 dias')).toBeVisible();
+  await view.getByLabel('Liquidações da lista').selectOption('revised');
+  await expect(view.getByText(/Revisão com liquidações até a consulta/)).toBeVisible();
+  const sent = page.waitForRequest((req) => {
+    const q = new URL(req.url()).searchParams;
+    return (
+      q.get('verified') === '1' &&
+      q.get('freeze') === '2026-12-14' &&
+      q.get('extend') === '1' &&
+      q.get('revised') === '1'
+    );
+  });
+  await view.getByRole('checkbox', { name: /Exigir livro de ofertas/ }).check();
+  await sent;
+  await expect(view.getByRole('checkbox', { name: /Exigir livro de ofertas/ })).toBeChecked();
+  await expect(view.locator('.tv-duel')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
+    true,
+  );
+  await test.info().attach('Comparação dos grupos', {
+    body: await view.locator('.tv-duel').screenshot({ animations: 'disabled', scale: 'css' }),
+    contentType: 'image/png',
+  });
+  const download = page.waitForEvent('download');
+  await view.getByRole('button', { name: 'Exportar estratégias em CSV' }).click();
+  const csv = await download;
+  expect(csv.suggestedFilename()).toBe('estrategias-stakeframe.csv');
+  expect(await readFile(await csv.path(), 'utf8')).toContain('Top 20 anterior');
+  expect(requests.every((m) => m === 'GET')).toBe(true);
 });
 
 test('audits risk, cost, ranking, virtual caps and delivery health without changing the bot', async ({

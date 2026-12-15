@@ -272,8 +272,46 @@ test('records a failed sync without touching the last integrity evidence', async
   );
   assert.equal(saved.length, 1);
   assert.equal(saved[0].sync.state, 'failed');
+  assert.equal(saved[0].sync.phase, 'copy');
+  assert.equal(saved[0].sync.reason, 'command');
+  assert.equal(saved[0].sync.lastReadyAt, previous.sync.at);
   assert.deepEqual(saved[0].integrity, previous.integrity);
   assert.deepEqual(saved[0].dedup, previous.dedup);
+});
+
+test('a stuck scheduled copy is stopped before retention and can recover on the next cycle', async () => {
+  let status = { version: 1, sync: { state: 'ready', at: new Date().toISOString() } };
+  const previous = status.sync.at;
+  const config = {
+    resticEnv: { RESTIC_REPOSITORY: 's3:primary' },
+    b2: { repository: 'b2:secondary', env: {} },
+  };
+  const calls = [];
+  const hooks = {
+    readStatus: async () => status,
+    saveStatus: async (s) => {
+      status = s;
+    },
+    copyTimeoutMs: 15,
+    run: async (_, args, { signal }) => {
+      calls.push(args);
+      const { setTimeout: sleep } = await import('node:timers/promises');
+      await sleep(1000, undefined, { signal });
+      throw new Error('stalled');
+    },
+  };
+  await assert.rejects(replicate(config, undefined, hooks), /OPS_REPLICATION_FAILED/);
+  assert.equal(calls.length, 1);
+  assert.ok(calls[0].includes('copy'));
+  assert.equal(status.sync.reason, 'timeout');
+  assert.equal(status.sync.phase, 'copy');
+  assert.equal(status.sync.lastReadyAt, previous);
+  await replicate(config, undefined, {
+    ...hooks,
+    run: async () => ({ stdout: '{"total_size":42}' }),
+  });
+  assert.equal(status.sync.state, 'ready');
+  assert.equal(status.sync.reason, undefined);
 });
 
 test('flags sync freshness and dedup anomalies without leaking repository details', () => {

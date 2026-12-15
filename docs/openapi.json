@@ -23916,6 +23916,18 @@
             "required": false
           },
           {
+            "schema": { "type": "string", "enum": ["1"] },
+            "in": "query",
+            "name": "revised",
+            "required": false
+          },
+          {
+            "schema": { "type": "string", "enum": ["1"] },
+            "in": "query",
+            "name": "verified",
+            "required": false
+          },
+          {
             "schema": { "type": "string", "pattern": "^(?:\\d{1,7}(?:\\.\\d{1,2})?,){8}\\d{1,7}$" },
             "in": "query",
             "name": "caps",
@@ -25117,7 +25129,31 @@
                               "blocked": { "type": "number" },
                               "missing": { "type": "number" },
                               "causes": { "type": "array", "items": { "type": "number" } },
-                              "membersActive": { "type": "number" }
+                              "membersActive": { "type": "number" },
+                              "audit": {
+                                "type": "object",
+                                "properties": {
+                                  "considered": { "type": "number" },
+                                  "withoutBook": { "type": "number" },
+                                  "unverifiedEntries": { "type": "number" },
+                                  "committed": { "type": "number" },
+                                  "skippedCost": { "type": "number" },
+                                  "skippedClosed": { "type": "number" },
+                                  "skippedNet": { "type": "number" },
+                                  "withoutBestEvent": { "nullable": true, "type": "number" }
+                                },
+                                "required": [
+                                  "considered",
+                                  "withoutBook",
+                                  "unverifiedEntries",
+                                  "committed",
+                                  "skippedCost",
+                                  "skippedClosed",
+                                  "skippedNet",
+                                  "withoutBestEvent"
+                                ],
+                                "additionalProperties": false
+                              }
                             },
                             "required": [
                               "name",

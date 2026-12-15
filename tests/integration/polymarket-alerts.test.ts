@@ -610,6 +610,129 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     ).toBeUndefined();
   });
 
+  it('preserves day seven with partial sales and separates late outcomes, extensions and book filters', async () => {
+    const account = await organizationFor('sealed'),
+      uid = account.userId;
+    const day = 86400000,
+      start = Date.now() - 9 * day,
+      end = start + 7 * day;
+    const date = new Date(start).toISOString().slice(0, 10);
+    const member = wallet(6);
+    const rules = {
+      paperCapital: 1000,
+      stake: 5,
+      minOdd: 1.2,
+      maxOdd: 3.5,
+      maxOddDrop: 0.15,
+      autoSell999: 1,
+      minExitPrice: 0,
+      maxOpen: 0,
+      maxExposure: 0,
+    };
+    await service.paperState(account, {
+      revision: 0,
+      state: {
+        settings: { ...rules, paperUniverse: 1 },
+        startedAt: start - day,
+        entries: [],
+        real: { entries: [], requestedAt: null },
+      },
+    });
+    const { rows } = await database.pool.query(
+      'insert into integration.polymarket_trial(user_id,roster,created_at) values($1,$2,to_timestamp($3::float8/1000)) returning md5(roster::text) id',
+      [uid, JSON.stringify([{ wallet: member, userName: 'Teste' }]), start - day],
+    );
+    const group = {
+      version: 1,
+      start: start - day,
+      cut: start,
+      captured: start,
+      gaps: 0,
+      rules,
+      roster: 1,
+      rosterId: rows[0].id,
+      origins: [{ wallet: member, groups: ['global'] }],
+      selected: [member],
+      old: [member],
+      specialists: [],
+    };
+    await database.pool.query(
+      'insert into integration.polymarket_trial_cohort(user_id,cutoff,snapshot) values($1,$2,$3)',
+      [uid, date, JSON.stringify(group)],
+    );
+    const data = {
+      category: 'Dota',
+      market: 'A vs B',
+      name: 'Teste',
+      side: 'A',
+      signal: start + 100,
+      price: 0.5,
+      stake: 5,
+      entryFee: 0.1,
+      fees: 0.3,
+      odd: 2,
+      received: 10,
+      pnl: 4.7,
+      slug: 'map1',
+      lab: {
+        bookAt: start + 200,
+        seen: start + 110,
+        snapshot: 'snap1',
+        capacity: 1,
+        credits: [
+          { at: end - 10, shares: 2, fee: 0.05, gross: 2 },
+          { at: end, shares: 8, fee: 0.15, gross: 8 },
+        ],
+      },
+    };
+    await database.pool.query(
+      `insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage,opened_at,settled_at)
+    values ($1,$2,'1',$3,'closed',to_timestamp($4::float8/1000),to_timestamp($5::float8/1000)),
+    ($1,$2,'2',$6,'open',to_timestamp($5::float8/1000),null)`,
+      [
+        uid,
+        member,
+        JSON.stringify(data),
+        start + 300,
+        end,
+        JSON.stringify({
+          ...data,
+          lab: undefined,
+          signal: end,
+          fees: 0.1,
+          received: 0,
+          pnl: undefined,
+        }),
+      ],
+    );
+    const read = async (extra: { extend?: '1'; revised?: '1'; verified?: '1' } = {}) =>
+      trialReportSchema.parse(
+        await service.trialReport(account, { validation: '1', freeze: date, ...extra }),
+      ).validation!;
+    const first = await read();
+    expect(first.totals).toMatchObject({ entries: 1, open: 1, closed: 0, partial: 2, net: 0 });
+    expect(first.totals.openFees).toBeCloseTo(0.15);
+    expect(first.scenarios.find((r) => r.name === 'top20')).toMatchObject({
+      cash: 994.9,
+      closed: 0,
+      net: 0,
+    });
+    expect(first.forward[0]).toMatchObject({ closed: 0, net: 0 });
+    expect((await read({ revised: '1' })).totals).toMatchObject({
+      entries: 1,
+      closed: 1,
+      net: 4.7,
+    });
+    const longer = await read({ extend: '1', verified: '1' });
+    expect(longer.totals).toMatchObject({ entries: 2, closed: 1, net: 4.7 });
+    expect(longer.scenarios.find((r) => r.name === 'top20')).toMatchObject({
+      entries: 1,
+      missing: 1,
+      audit: { withoutBook: 1 },
+    });
+    expect((await read()).scenarios).toEqual(first.scenarios);
+  });
+
   it('isolates trial balances and produces idempotent digests without real orders', async () => {
     const account = await organizationFor('mass');
     const uid = account.userId;

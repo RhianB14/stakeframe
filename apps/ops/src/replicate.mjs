@@ -15,6 +15,9 @@ export const INCOMPLETE_RETENTION = '48h';
 export const CHECK_INTERVAL_MS = 7 * 86400_000;
 export const CHECK_RETRY_MS = 6 * 3600_000;
 export const REPLICATION_TIMEOUT_MS = 60 * 60_000;
+// A stuck scheduled transfer must not occupy two primary backup slots.
+// Keep the full budget for manual catch-up and never cut a prune short.
+export const SCHEDULED_COPY_MS = 20 * 60_000;
 export const CHECK_TIMEOUT_MS = 2 * 60 * 60_000;
 export const CHECK_SUBSET = '10%';
 
@@ -107,6 +110,11 @@ export async function replicate(config, parentSignal, dependencies = {}) {
   const secondary = secondProviderEnv(config);
   const invoke = (env, args, options = {}) => resticAt(env, signal, { execute })(args, options);
   const timestamp = () => new Date().toISOString();
+  const copyBudget =
+    dependencies.copyTimeoutMs == null
+      ? undefined
+      : AbortSignal.timeout(dependencies.copyTimeoutMs);
+  let phase = 'copy';
   let ratio;
   try {
     await invoke(
@@ -116,11 +124,14 @@ export async function replicate(config, parentSignal, dependencies = {}) {
         RESTIC_FROM_PASSWORD: primary.RESTIC_PASSWORD,
       },
       ['copy'],
+      copyBudget ? { signal: AbortSignal.any([signal, copyBudget]) } : {},
     );
     for (const env of [secondary, primary]) {
+      phase = env === secondary ? 'retention-secondary' : 'retention-primary';
       await invoke(env, retentionForgetArgs(false));
       await invoke(env, retentionForgetArgs(true));
     }
+    phase = 'stats';
     const raw = JSON.parse(
       (await invoke(primary, ['stats', '--json', '--mode', 'raw-data'])).stdout,
     );
@@ -132,7 +143,19 @@ export async function replicate(config, parentSignal, dependencies = {}) {
     ratio =
       raw.total_size > 0 ? Math.round((restore.total_size / raw.total_size) * 100) / 100 : null;
   } catch (cause) {
-    await saveStatus({ ...previous, version: 1, sync: { state: 'failed', at: timestamp() } });
+    // Only stable labels may reach status. Provider errors can contain secrets.
+    const reason = parentSignal?.aborted
+      ? 'shutdown'
+      : signal.aborted || (phase === 'copy' && copyBudget?.aborted)
+        ? 'timeout'
+        : 'command';
+    const lastReadyAt =
+      previous?.sync?.state === 'ready' ? previous.sync.at : previous?.sync?.lastReadyAt;
+    await saveStatus({
+      ...previous,
+      version: 1,
+      sync: { state: 'failed', at: timestamp(), phase, reason, lastReadyAt },
+    });
     throw new Error('OPS_REPLICATION_FAILED', { cause });
   }
   const checkSignal = AbortSignal.any([controller.signal, AbortSignal.timeout(CHECK_TIMEOUT_MS)]);

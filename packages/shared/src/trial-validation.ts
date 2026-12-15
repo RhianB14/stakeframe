@@ -138,6 +138,18 @@ export const trialValidationSchema = z.object({
       missing: n,
       causes: z.array(n),
       membersActive: n,
+      audit: z
+        .object({
+          considered: n,
+          withoutBook: n,
+          unverifiedEntries: n,
+          committed: n,
+          skippedCost: n,
+          skippedClosed: n,
+          skippedNet: n,
+          withoutBestEvent: n.nullable(),
+        })
+        .optional(),
     }),
   ),
   forward: z.array(

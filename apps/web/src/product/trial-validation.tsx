@@ -19,6 +19,7 @@ import {
   linkTo,
 } from './trial-model.js';
 import { shortTipster } from './polymarket-paper-engine.js';
+import { TrialComparison, exportStrategies } from './trial-comparison.js';
 import './trial-lab.css';
 import './trial-validation.css';
 
@@ -503,8 +504,28 @@ function Scores({ d }: { d: Data }) {
     </section>
   );
 }
-function Strategies({ d, limits, apply }: { d: Data; limits: string; apply: (s: string) => void }) {
+function Strategies({
+  d,
+  limits,
+  apply,
+  verified,
+  revised,
+}: {
+  d: Data;
+  limits: string;
+  apply: (s: string) => void;
+  verified: boolean;
+  revised: boolean;
+}) {
   const [forward, order] = useTrialField('strategy.order', 'rank');
+  const [list, chooseList] = useTrialField('strategy.list', 'both');
+  const members = d.forward.filter((r) => {
+    const current = r.rank > 0 && r.rank <= 20;
+    if (list === 'both') return current || r.old > 0;
+    if (list === 'old') return r.old > 0;
+    if (list === 'overlap') return current && r.old > 0;
+    return r.rank > 0 && r.rank <= Number(list);
+  });
   const [inputs, edit] = useState(limits ? limits.split(',') : validationLimits.map(() => '0'));
   const v = inputs.map((i) => i.trim().replace(',', '.')).join(',');
   const valid = validationLimitSchema.safeParse(v).success;
@@ -550,7 +571,16 @@ function Strategies({ d, limits, apply }: { d: Data; limits: string; apply: (s: 
         )}
       </section>
       <section className="lab-card">
-        <h3>Uma banca compartilhada por estratégia</h3>
+        <div className="lab-line">
+          <h3>Uma banca compartilhada por estratégia</h3>
+          <button
+            type="button"
+            className="ui-button ui-button-secondary"
+            onClick={() => exportStrategies(d, names, verified, revised, limits)}
+          >
+            Exportar estratégias em CSV
+          </button>
+        </div>
         <small>
           Reprodução das compras aceitas, na ordem de execução. Resultado sobre encerradas. O caixa
           só recebe o retorno no encerramento. Faltas de dados e de liquidez não viram compras.
@@ -574,6 +604,10 @@ function Strategies({ d, limits, apply }: { d: Data; limits: string; apply: (s: 
                   'Sem caixa',
                   'Sem volume',
                   'Sem dados',
+                  'Compras sem livro',
+                  'Comprometido',
+                  'Custo omitido',
+                  'Líquido omitido',
                 ].map((h) => (
                   <th key={h}>{h}</th>
                 ))}
@@ -598,11 +632,20 @@ function Strategies({ d, limits, apply }: { d: Data; limits: string; apply: (s: 
                   <td>{s.rejectedCash}</td>
                   <td>{s.rejectedBook}</td>
                   <td>{s.missing}</td>
+                  <td>{s.audit ? n(s.audit.unverifiedEntries) : '—'}</td>
+                  <td>{s.audit ? cash(s.audit.committed) : '—'}</td>
+                  <td>{s.audit ? cash(s.audit.skippedCost) : '—'}</td>
+                  <td>{s.audit?.skippedClosed ? <Amount v={s.audit.skippedNet} /> : '—'}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+        <small>
+          O custo omitido soma as compras recusadas por regra, saldo ou volume. O líquido omitido
+          mostra o histórico das recusadas já encerradas, apenas como referência. Esses valores
+          ficam fora do caixa. Compras sem dados suficientes ficam separadas.
+        </small>
         {d.scenarios
           .filter((s) => s.causes.some(Boolean))
           .map((s) => (
@@ -623,7 +666,7 @@ function Strategies({ d, limits, apply }: { d: Data; limits: string; apply: (s: 
       </section>
       {group ? (
         <section className="lab-card">
-          <h3>Top 20 fixo · versão {group.version}</h3>
+          <h3>Participantes da lista fixa · versão {group.version}</h3>
           <small>
             Seleção formada de {stamp(group.start)} até {stamp(group.cut)} BRT. Sinais aceitos a
             partir de {stamp(group.captured, true)} · {d.excluded} entradas de sinais anteriores
@@ -635,6 +678,17 @@ function Strategies({ d, limits, apply }: { d: Data; limits: string; apply: (s: 
             {num(group.rules.maxOddDrop)} · {group.roster} participantes · {group.gaps} lacunas até
             o corte.
           </small>
+          <label className="tr-line">
+            Mostrar participantes
+            <select value={list} onChange={(e) => chooseList(e.target.value)}>
+              <option value="both">Os dois Top 20</option>
+              <option value="10">Top 10 atual</option>
+              <option value="20">Top 20 atual</option>
+              <option value="50">Top 50 atual</option>
+              <option value="old">Top 20 anterior</option>
+              <option value="overlap">Em comum nos dois Top 20</option>
+            </select>
+          </label>
           <label className="tr-line">
             Ordenar após a seleção
             <select value={forward} onChange={(e) => order(e.target.value)}>
@@ -662,10 +716,13 @@ function Strategies({ d, limits, apply }: { d: Data; limits: string; apply: (s: 
                 </tr>
               </thead>
               <tbody>
-                {[...d.forward]
+                {members
                   .sort((a, b) => {
                     if (forward === 'volume') return b.entries - a.entries;
-                    if (forward === 'rank') return (a.rank || Infinity) - (b.rank || Infinity);
+                    if (forward === 'rank')
+                      return list === 'old'
+                        ? a.old - b.old
+                        : (a.rank || Infinity) - (b.rank || Infinity) || a.old - b.old;
                     const metric = (r: typeof a) =>
                       forward === 'net'
                         ? r.closed
@@ -695,7 +752,7 @@ function Strategies({ d, limits, apply }: { d: Data; limits: string; apply: (s: 
               </tbody>
             </table>
           </div>
-          {!d.forward.length && <small>Sem perfis elegíveis neste corte.</small>}
+          {!members.length && <small>Sem perfis nesta seleção.</small>}
         </section>
       ) : (
         <small>
@@ -820,6 +877,8 @@ export default function ValidationBoard({
       () => new URLSearchParams(location.hash.split('?')[1]).get('extend') === '1',
     ),
     [limits, apply] = useTrialField('validation.limits', ''),
+    [verified, setVerified] = useTrialField('validation.verified', false),
+    [revised, setRevised] = useTrialField('validation.revised', false),
     [tab, show] = useTrialField('validation.tab', initialTab);
   const { data, error, isFetching, refetch } = useQuery({
     ...trialRead(
@@ -828,6 +887,8 @@ export default function ValidationBoard({
         validation: '1',
         ...(category ? { category } : {}),
         ...(freeze ? { freeze, ...(extend ? { extend: '1' as const } : {}) } : {}),
+        ...(freeze && revised ? { revised: '1' as const } : {}),
+        ...(tab === 3 && verified ? { verified: '1' as const } : {}),
         ...(limits ? { caps: limits } : {}),
       },
       active,
@@ -853,7 +914,10 @@ export default function ValidationBoard({
           <select
             aria-label="Período de validação"
             value={freeze}
-            onChange={(e) => select(e.target.value)}
+            onChange={(e) => {
+              select(e.target.value);
+              setRevised(false);
+            }}
           >
             <option value="">Últimos 7 dias</option>
             {[...new Set([...(d?.dates ?? []), freeze])].filter(Boolean).map((s) => (
@@ -870,6 +934,16 @@ export default function ValidationBoard({
             >
               <option value="7">Primeiros 7 dias</option>
               <option value="11">7 dias + 4 de confirmação</option>
+            </select>
+          )}
+          {freeze && (
+            <select
+              aria-label="Liquidações da lista"
+              value={revised ? 'revised' : 'cut'}
+              onChange={(e) => setRevised(e.target.value === 'revised')}
+            >
+              <option value="cut">Até o fim da janela</option>
+              <option value="revised">Revisão até agora</option>
             </select>
           )}
           <select
@@ -932,7 +1006,10 @@ export default function ValidationBoard({
               {d.group
                 ? 'Até ' +
                   (extend ? '11' : '7') +
-                  ' dias de novas entradas após a seleção. Liquidações atualizadas até a consulta.'
+                  ' dias de novas entradas após a seleção. ' +
+                  (revised
+                    ? 'Revisão com liquidações até a consulta.'
+                    : 'Apenas liquidações dentro da janela. Créditos parciais históricos dependem dos registros disponíveis.')
                 : 'A seleção diária fica disponível após a primeira virada de dia do teste.'}
             </small>
             {!!(t.missing || t.mismatch || d.drift || data?.gaps) && (
@@ -956,7 +1033,26 @@ export default function ValidationBoard({
             ) : tab === 2 ? (
               <Scores d={d} />
             ) : tab === 3 ? (
-              <Strategies d={d} limits={limits} apply={apply} />
+              <>
+                <TrialComparison
+                  d={d}
+                  extend={extend}
+                  revised={revised}
+                  latest={() => {
+                    select(d.dates[0]!);
+                    setRevised(false);
+                  }}
+                  verified={verified}
+                  setVerified={setVerified}
+                />
+                <Strategies
+                  d={d}
+                  limits={limits}
+                  apply={apply}
+                  verified={verified}
+                  revised={revised}
+                />
+              </>
             ) : (
               <Health d={d} seen={data?.seen ?? null} gaps={data?.gaps ?? 0} />
             )}

@@ -19,6 +19,7 @@ async function scan(
   until: number,
   visit: (item: Observation, traded: Observation) => void,
   training = false,
+  historical = false,
 ) {
   // Retrospective risk can use a unique match as of the cut. Replay can
   // only use evidence available at the time of each original execution.
@@ -54,14 +55,19 @@ async function scan(
  'signal',data->'signal','name',data->'name','price',data->'price','odd',data->'odd','stake',data->'stake','entryFee',data->'entryFee',
  'category',coalesce(data->>'category','Sem categoria'),'market',data->>'market','side',data->>'side','slug',data->>'slug','start',data->>'start',
  'round',case when data->>'slug' ~ '^btc-updown-5m-[0-9]{10}$' then right(data->>'slug',10)::bigint*1000 end)
- ||case when $4 then '{}'::jsonb else jsonb_build_object('exitQuote',data->'exitQuote','lab',case when data?'lab' then jsonb_build_object('capacity',data#>'{lab,capacity}','snapshot',data#>'{lab,snapshot}','seen',data#>'{lab,seen}') end) end
- ||case when stage='closed' and (not $4 or settled_at<to_timestamp($3::float8/1000))
+ ||case when $4 then '{}'::jsonb else jsonb_build_object('exitQuote',case when not $5 then data->'exitQuote' end,'lab',case when data?'lab' then jsonb_build_object('capacity',data#>'{lab,capacity}','snapshot',data#>'{lab,snapshot}','seen',data#>'{lab,seen}','bookAt',data#>'{lab,bookAt}') end) end
+ ||case when stage='closed' and (not ($4 or $5) or settled_at<to_timestamp($3::float8/1000))
  then jsonb_build_object('settled',floor(extract(epoch from settled_at)*1000),'pnl',data->'pnl','fees',data->'fees','received',data->'received')
  when $4 then jsonb_build_object('fees',data->'entryFee')
+ when $5 then (select jsonb_build_object(
+   'filled',coalesce(sum((credit->>'shares')::float8),0),
+   'fees',(data->>'entryFee')::float8 + coalesce(sum((credit->>'fee')::float8),0),
+   'received',coalesce(sum((credit->>'gross')::float8),0))
+   from jsonb_array_elements(data#>'{lab,credits}') credit where (credit->>'at')::bigint<$3::bigint)
  else jsonb_build_object('fees',data->'fees','received',data->'received') end item
  from integration.polymarket_trial_pick where user_id=$1 and stage in ('open','closed') and opened_at>=to_timestamp($2::float8/1000)
  and opened_at<to_timestamp($3::float8/1000) order by opened_at,wallet,token`,
-    [user, start, until, training],
+    [user, start, until, training, historical],
   );
   for (;;) {
     const { rows } = await client.query<{ item: Observation }>(
@@ -216,15 +222,37 @@ export async function readValidation(
   const scope = query.category ?? '';
   const caps = query.caps?.split(',').map(Number) ?? [];
   const roster = new Map(session.roster.map((r) => [r.wallet, r.userName || r.wallet]));
-  const book = riskBook(now, true, group?.rules.paperCapital ?? session.capital);
-  const sim = strategies(group?.rules.paperCapital ?? session.capital, caps, group, scope, roster);
+  // A fixed study ends at an exclusive instant. Keep later settlements out
+  // unless the reader explicitly asks for the revised outcomes.
+  const historical = !!group && until <= now && !query.revised;
+  const book = riskBook(
+    historical ? until - 1 : now,
+    true,
+    group?.rules.paperCapital ?? session.capital,
+  );
+  const sim = strategies(
+    group?.rules.paperCapital ?? session.capital,
+    caps,
+    group,
+    scope,
+    roster,
+    !!query.verified,
+  );
   const categories = new Set<string>(group?.specialists.map((c) => c.category));
-  await scan(client, user, start, until, (p, traded) => {
-    categories.add(p.category);
-    categories.add(traded.category);
-    if ((!scope || p.category === scope) && (!group || p.signal >= group.captured)) book.push(p);
-    if (!scope || traded.category === scope) sim.push(traded);
-  });
+  await scan(
+    client,
+    user,
+    start,
+    until,
+    (p, traded) => {
+      categories.add(p.category);
+      categories.add(traded.category);
+      if ((!scope || p.category === scope) && (!group || p.signal >= group.captured)) book.push(p);
+      if (!scope || traded.category === scope) sim.push(traded);
+    },
+    false,
+    historical,
+  );
   const queue = (
     await client.query<{ queued: number; oldest: Date | null; scoped: number }>(
       `select count(*)::int queued,min(to_timestamp((data->>'signal')::float8/1000)) oldest,

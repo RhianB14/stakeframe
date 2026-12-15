@@ -327,6 +327,8 @@ export const trialQuerySchema = z.strictObject({
   validation: z.literal('1').optional(),
   freeze: z.iso.date().optional(),
   extend: z.literal('1').optional(),
+  revised: z.literal('1').optional(),
+  verified: z.literal('1').optional(),
   caps: validationLimitSchema.optional(),
   lab: z.enum(['day', 'week', 'run']).optional(),
   compare: z
