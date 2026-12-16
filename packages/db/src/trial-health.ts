@@ -12,7 +12,13 @@ const cycles = `from integration.polymarket_trial_cycle where user_id=$1 and sam
 export async function readTrialHealth(
   client: PoolClient,
   user: string,
-  session: { snapshot: Date; created_at: Date; feed: number; active: boolean },
+  session: {
+    snapshot: Date;
+    created_at: Date;
+    feed: number;
+    active: boolean;
+    coverage: TrialReport['coverage'] | null;
+  },
 ): Promise<Health> {
   const now = session.snapshot.getTime(),
     start = session.created_at.getTime();
@@ -49,6 +55,22 @@ export async function readTrialHealth(
       [user, Math.max(start, now - 3600000)],
     )
   ).rows[0]!;
+  // Count events in the observed window, not the session's cumulative gaps.
+  // A recovery may refer to a gap that predates the rolling window.
+  const from = Math.max(start, now - 86400000, session.coverage?.since ?? 0);
+  const recoveryDay = session.coverage
+    ? (
+        await client.query<NonNullable<Health['recoveryDay']>>(
+          `select $2::float8 as "from", count(*)::int cycles,
+      count(*)filter(where outcome in ('cursor','pagination','both'))::int incomplete,
+      count(*)filter(where outcome in ('processing','feed','timeout'))::int failed,
+      count(*)filter(where recovery_failed)::int retries,
+      coalesce(sum(repaired),0)::int repaired,coalesce(sum(unresolved),0)::int unresolved
+      ${cycles} and sampled_at<=now()`,
+          [user, from],
+        )
+      ).rows[0]
+    : undefined;
   const recent = (
     await client.query<Health['recent']>(
       `select * from (
@@ -94,6 +116,7 @@ export async function readTrialHealth(
     active: session.active,
     feed: session.feed ? session.feed * 1000 : null,
     observedSince: hour.since,
+    recoveryDay,
     last: latest ?? null,
     incidents,
     hour,

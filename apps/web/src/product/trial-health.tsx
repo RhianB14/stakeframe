@@ -255,6 +255,30 @@ export default function TrialHealth({ owner }: { owner: string }) {
             {prior > 0 && n(prior) + ' lacunas anteriores sem rastreamento. '}A releitura recupera o
             histórico. Entradas só podem ser simuladas com oferta atual e prazo válido.
           </small>
+          {h.recoveryDay && (
+            <div className="tr-line tr-note">
+              <small>
+                <b>
+                  {h.now - h.recoveryDay.from >= 86400000
+                    ? 'Últimas 24 h'
+                    : 'Desde ' + time(h.recoveryDay.from)}
+                </b>
+                {h.recoveryDay.cycles ? (
+                  <>
+                    {' · '}
+                    {n(h.recoveryDay.cycles)} ciclos · {n(h.recoveryDay.incomplete)} incompletos ·{' '}
+                    {n(h.recoveryDay.failed)} com falha
+                    <br />
+                    {n(h.recoveryDay.repaired)} janelas recuperadas no período ·{' '}
+                    {n(h.recoveryDay.unresolved)} sem recuperação · {n(h.recoveryDay.retries)}{' '}
+                    falhas de releitura
+                  </>
+                ) : (
+                  ' · Aguardando o primeiro ciclo registrado.'
+                )}
+              </small>
+            </div>
+          )}
           {coverage.lastFailure && (
             <small>Última falha de releitura em {time(coverage.lastFailure)}</small>
           )}

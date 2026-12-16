@@ -449,6 +449,147 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     }
   });
 
+  it('keeps the lightweight ranking in sync through settlement, repricing, reclassification and session reset', async () => {
+    const owner = await organizationFor('incremental-ranking');
+    const uid = owner.userId;
+    const a = wallet(1),
+      b = wallet(2);
+    const roster = [
+      { wallet: a, groups: ['global'] },
+      { wallet: b, groups: ['btc5m'] },
+    ];
+    const create = () =>
+      database.pool.query(
+        `insert into integration.polymarket_trial(user_id,roster,created_at)
+      values ($1,$2,now()-interval '1 day')`,
+        [uid, JSON.stringify(roster)],
+      );
+    await service.paperState(owner, {
+      revision: 0,
+      state: {
+        settings: {
+          paperUniverse: 2,
+          paperCapital: 1000,
+          stake: 5,
+          minOdd: 1.15,
+          maxOdd: 3.5,
+          maxOddDrop: 0.15,
+          autoSell999: 1,
+          minExitPrice: 0,
+          maxOpen: 0,
+          maxExposure: 0,
+        },
+        startedAt: Date.now() - 10000,
+        entries: [],
+        real: { entries: [], requestedAt: null },
+      },
+    });
+    await create();
+    const now = Date.now() - 2000;
+    const record = {
+      wallet: a,
+      token: '77',
+      name: 'Perfil',
+      category: 'Bitcoin',
+      slug: '',
+      market: 'A vs B',
+      side: 'A',
+      signal: now - 1700,
+      at: now,
+      odd: 1.87,
+      price: 0.54,
+      stake: 5.011,
+      entryFee: 0.044,
+      fees: 0.044,
+      exitQuote: { at: now, proceeds: 4.101 },
+      start: '2026-12-10T02:30:00Z',
+    };
+    const insert = (w: string, data: object) =>
+      database.pool.query(
+        `insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage,opened_at)
+      values($1,$2,'77',$3,'open',now())`,
+        [uid, w, JSON.stringify(data)],
+      );
+    await insert(a, record);
+    const initial = trialReportSchema.parse(
+      await service.trialReport(owner, { ranking: 'start', calendar: '1' }),
+    );
+    const revision = initial.transfer!.revision;
+    expect(initial.valuation?.priced).toBe(1);
+    expect(initial.latest).toHaveLength(0);
+    expect(initial.days?.[0]?.day).toBe('2026-12-09');
+    expect(initial.results[0]!.cash).toBeCloseTo(994.945, 8);
+    await insert(b, {
+      ...record,
+      wallet: b,
+      slug: 'btc-updown-5m-1790900000',
+      category: 'Bitcoin · 5 min',
+    });
+    const unchanged = await service.trialReport(owner, {
+      ranking: 'finish',
+      calendar: '1',
+      revision,
+    });
+    expect(unchanged.results).toHaveLength(1);
+    const subset = await service.trialReport(owner, {
+      ranking: 'finish',
+      calendar: '1',
+      category: 'Bitcoin · 5 min',
+      revision,
+    });
+    expect(subset.results).toHaveLength(2);
+    expect(subset.days?.[0]?.entries).toBe(2);
+    expect(subset.results.every((r) => r.btc === 1)).toBe(true);
+    await database.pool.query(
+      `update integration.polymarket_trial_pick set stage='closed',settled_at=now(),
+       data=data||'{"fees":0.059,"pnl":4.93,"received":10}'::jsonb where user_id=$1 and wallet=$2`,
+      [uid, a],
+    );
+    const fresh = trialReportSchema.parse(
+      await service.trialReport(owner, { ranking: 'refresh', revision, calendar: '1' }),
+    );
+    expect(fresh.transfer?.patch?.base).toBe(revision);
+    expect(fresh.results.find((r) => r.wallet === a)).toMatchObject({
+      closed: 1,
+      open: 0,
+      fees: 0.059,
+      net: 4.93,
+    });
+    expect(fresh.valuation?.priced).toBe(1);
+    expect(fresh.curve?.[0]?.net).toBe(4.93);
+    const same = await service.trialReport(owner, {
+      ranking: 'refresh',
+      revision: fresh.transfer!.revision,
+      calendar: '1',
+    });
+    expect(same.results).toEqual([]);
+    expect(same.members).toEqual([]);
+    await database.pool.query(
+      'delete from integration.polymarket_trial_pick where user_id=$1 and wallet=$2',
+      [uid, b],
+    );
+    const reverted = await service.trialReport(owner, { ranking: 'refresh' });
+    expect(reverted.results).toHaveLength(1);
+    expect(reverted.categories?.[0]?.category).toBe('Bitcoin');
+    const facts = await database.pool.query(
+      `(select * from integration.trial_pick_fields where user_id=$1
+       except all select * from integration.trial_pick_fact where user_id=$1)
+       union all (select * from integration.trial_pick_fact where user_id=$1
+       except all select * from integration.trial_pick_fields where user_id=$1)`,
+      [uid],
+    );
+    expect(facts.rowCount).toBe(0);
+    await database.pool.query('delete from integration.polymarket_trial where user_id=$1', [uid]);
+    await create();
+    const restarted = await service.trialReport(owner, {
+      ranking: 'finish',
+      revision,
+      calendar: '1',
+    });
+    expect(restarted.results).toEqual([]);
+    expect(restarted.transfer?.revision).not.toBe(revision);
+  });
+
   it('recovers exact closed market evidence without editing the original execution or moving queued money', async () => {
     const account = await organizationFor('market-evidence'),
       uid = account.userId;
@@ -844,12 +985,15 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     }
     const group = (await captureTrialGroup(database, uid))!;
     expect(group.disciplineVersion).toBe(2);
+    // Publication rounds up to the next millisecond. On fast databases a
+    // subsequent clock_timestamp() can still be just before the published cut.
+    // Exercise the inclusive boundary for both disciplines on the same instant.
     for (const [w, category, slug, market, classified] of markets) {
       expect(group.specialists).toContainEqual({ category, wallets: [w] });
       expect(group.specialistsByDiscipline).toContainEqual({ category: classified, wallets: [w] });
       await database.pool.query(
         `insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage,opened_at)
-         values($1,$2,'21',$3::jsonb,'open',clock_timestamp())`,
+         values($1,$2,'21',$3::jsonb,'open',to_timestamp($4::float8/1000))`,
         [
           uid,
           w,
@@ -865,9 +1009,20 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
             price: 0.5,
             odd: 2,
           }),
+          group.captured,
         ],
       );
     }
+    // The report uses the database clock as its upper bound.
+    await expect
+      .poll(async () => {
+        const { rows } = await database.pool.query<{ ready: boolean }>(
+          'select now() >= to_timestamp($1::float8/1000) as ready',
+          [group.captured],
+        );
+        return rows[0]?.ready;
+      })
+      .toBe(true);
     const freeze = new Date(midnight).toISOString().slice(0, 10);
     const result = trialReportSchema.parse(
       await service.trialReport(account, { specialties: '1', freeze }),
@@ -1248,6 +1403,14 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       const done = await health();
       expect(done.coverage).toMatchObject({ pending: 0, repaired: 1, unresolved: 0 });
       expect(done.health?.last).toMatchObject({ outcome: 'ok', repaired: 1 });
+      expect(done.health?.recoveryDay).toMatchObject({
+        cycles: 3,
+        incomplete: 1,
+        failed: 0,
+        retries: 1,
+        repaired: 1,
+        unresolved: 0,
+      });
       await trialTick(database, config, signal);
       const data = trialReportSchema.parse(
         await service.trialReport(owner, { wallet, stage: 'signals' }),

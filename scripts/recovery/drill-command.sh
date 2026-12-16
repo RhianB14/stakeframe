@@ -4,7 +4,8 @@ case "${1:-}" in
   init) restic init --repository-version 2 --json ;;
   seed)
     source_connection
-    for migration in /migrations/*.sql; do sql --file="$migration" >/dev/null; done
+    # As in the app, keep each migration and its table locks in one transaction.
+    for migration in /migrations/*.sql; do sql --single-transaction --file="$migration" >/dev/null; done
     sql --file=/fixtures/seed.sql >/dev/null
     echo RECOVERY_FIXTURE_CREATED
     ;;

@@ -328,6 +328,8 @@ import {
 } from './trial-validation.js';
 import { specialtyFamilies, trialSpecialtiesSchema } from './trial-specialties.js';
 export const trialQuerySchema = z.strictObject({
+  ranking: z.enum(['start', 'finish', 'refresh']).optional(),
+  revision: z.uuid().optional(),
   specialties: z.literal('1').optional(),
   family: z.enum(specialtyFamilies).optional(),
   league: z.string().trim().min(1).max(100).optional(),
@@ -393,6 +395,17 @@ const trialHealthSchema = z.object({
   active: z.boolean(),
   feed: z.number().nullable(),
   observedSince: z.number().nullable(),
+  recoveryDay: z
+    .object({
+      from: z.number(),
+      cycles: z.number(),
+      incomplete: z.number(),
+      repaired: z.number(),
+      unresolved: z.number(),
+      retries: z.number(),
+      failed: z.number(),
+    })
+    .optional(),
   last: pulseSchema.nullable(),
   incidents: z.array(pulseSchema),
   infrastructure: z.object({
@@ -454,6 +467,21 @@ const trialHealthSchema = z.object({
     .optional(),
 });
 export const trialReportSchema = z.object({
+  // Only opt-in ranking reads can carry a preview or a patch. A negative
+  // reference points into this response (-1 = first new row), others into base.
+  transfer: z
+    .object({
+      revision: z.uuid(),
+      preview: z.number().int().nonnegative().optional(),
+      patch: z
+        .object({
+          base: z.uuid(),
+          results: z.array(z.number().int()),
+          members: z.array(z.number().int()),
+        })
+        .optional(),
+    })
+    .optional(),
   health: trialHealthSchema.optional(),
   coverage: z
     .object({

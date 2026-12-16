@@ -236,6 +236,15 @@ async function trialFixture(
             active: true,
             feed: now - 1000,
             observedSince: now - 500000,
+            recoveryDay: {
+              from: now - 86400000,
+              cycles: 305,
+              incomplete: 4,
+              failed: 0,
+              repaired: 2,
+              unresolved: 1,
+              retries: 1,
+            },
             last: {
               at: now,
               ms: 740,
@@ -569,6 +578,110 @@ test('audits specialties, filters independent accounts and compares frozen group
   await expect(board.locator('.sp-clock')).toContainText('Tempo restante mediano');
   expect(requests.every((m) => m === 'GET')).toBe(true);
 });
+test('shows a 25-row preview then applies only changed rows and recovers a lost base', async ({
+  page,
+  isMobile,
+}) => {
+  const { view } = await trialFixture(page);
+  let release!: () => void;
+  const ready = new Promise<void>((done) => {
+    release = done;
+  });
+  const versions = [
+    '71000000-1111-4555-a001-000000000000',
+    '71000000-1111-4555-a001-000000000001',
+    '71000000-1111-4555-a001-000000000002',
+  ];
+  const roster = Array.from({ length: 56 }, (_, i) => ({
+    wallet: '0x' + String(i).padStart(40, '0'),
+    name: 'Perfil ' + i,
+    groups: ['global'],
+  }));
+  const rows = roster.map(({ wallet, name }, i) => ({
+    wallet,
+    name,
+    net: 100 - i,
+    cost: 110,
+    fees: 0.2,
+    open: 0,
+    closed: 40,
+    wins: 25,
+    btc: 0,
+    cash: 1100 - i,
+  }));
+  const indexes = rows.map((_, i) => i);
+  const common = {
+    seen: new Date().toISOString(),
+    total: rows.length,
+    gaps: 0,
+    queued: 0,
+    latest: [],
+  };
+  const calls: string[] = [];
+  await page.route('**/api/v1/polymarket/paper-trial*', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const kind = params.get('ranking');
+    if (!kind) return route.fallback();
+    const revision = params.get('revision');
+    calls.push(kind);
+    if (kind === 'start')
+      return route.fulfill({
+        json: {
+          ...common,
+          results: rows.slice(0, 25),
+          transfer: { revision: versions[0], preview: rows.length },
+        },
+      });
+    if (kind === 'finish') {
+      expect(revision).toBe(versions[0]);
+      await ready;
+      return route.fulfill({
+        json: { ...common, results: rows, members: roster, transfer: { revision: versions[0] } },
+      });
+    }
+    if (revision) {
+      const second = revision === versions[1];
+      return route.fulfill({
+        json: {
+          ...common,
+          results: [{ ...rows[0], name: 'Atualizado' }],
+          members: [],
+          transfer: {
+            revision: versions[second ? 2 : 1],
+            patch: { base: versions[0], members: indexes, results: [-1, ...indexes.slice(1)] },
+          },
+        },
+      });
+    }
+    return route.fulfill({
+      json: {
+        ...common,
+        results: [{ ...rows[0], name: 'Recarregado' }, ...rows.slice(1)],
+        members: roster,
+        transfer: { revision: versions[2] },
+      },
+    });
+  });
+  await page.goto('/#pm-bot-results');
+  const preview = view.getByRole('region', { name: 'Prévia do ranking' });
+  try {
+    await expect(preview.getByRole('link')).toHaveCount(25);
+    await expect(preview).toContainText('25 de 56 perfis');
+    await expect(view.getByLabel('Exportar ranking filtrado em CSV')).toHaveCount(0);
+    if (isMobile) await page.setViewportSize({ width: 320, height: 740 });
+    expect(await preview.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  } finally {
+    release();
+  }
+  await expect(view.getByText(/56 perfis · Selecione/)).toBeVisible();
+  await view.getByRole('button', { name: 'Atualizar relatório' }).click();
+  await expect(view.getByRole('link', { name: /Auditar Atualizado/ })).toBeVisible();
+  await view.getByRole('button', { name: 'Atualizar relatório' }).click();
+  await expect(view.getByRole('link', { name: /Auditar Recarregado/ })).toBeVisible();
+  await view.getByLabel('Buscar tipster ou carteira').fill('Perfil 55');
+  await expect(view.getByRole('link', { name: /Auditar Perfil 55/ })).toBeVisible();
+  expect(calls).toEqual(['start', 'finish', 'refresh', 'refresh', 'refresh']);
+});
 test('keeps all tipster metrics and audit controls inside the ranking as it resizes', async ({
   page,
   isMobile,
@@ -611,6 +724,8 @@ test('explains recovered signals without claiming complete coverage or hiding ot
   const health = page.getByRole('region', { name: 'Cobertura da coleta' });
   await expect(health).toContainText('4 lacunas anteriores sem rastreamento');
   await expect(health).toContainText('Janelas recuperadas');
+  await expect(health).toContainText('Últimas 24 h · 305 ciclos · 4 incompletos');
+  await expect(health).toContainText('2 janelas recuperadas no período');
   if (isMobile) await page.setViewportSize({ width: 320, height: 720 });
   expect(await health.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   expect(requests.every((m) => m === 'GET')).toBe(true);
