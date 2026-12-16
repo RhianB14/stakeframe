@@ -985,12 +985,15 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     }
     const group = (await captureTrialGroup(database, uid))!;
     expect(group.disciplineVersion).toBe(2);
+    // Publication rounds up to the next millisecond. On fast databases a
+    // subsequent clock_timestamp() can still be just before the published cut.
+    // Exercise the inclusive boundary for both disciplines on the same instant.
     for (const [w, category, slug, market, classified] of markets) {
       expect(group.specialists).toContainEqual({ category, wallets: [w] });
       expect(group.specialistsByDiscipline).toContainEqual({ category: classified, wallets: [w] });
       await database.pool.query(
         `insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage,opened_at)
-         values($1,$2,'21',$3::jsonb,'open',clock_timestamp())`,
+         values($1,$2,'21',$3::jsonb,'open',to_timestamp($4::float8/1000))`,
         [
           uid,
           w,
@@ -1006,9 +1009,20 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
             price: 0.5,
             odd: 2,
           }),
+          group.captured,
         ],
       );
     }
+    // The report uses the database clock as its upper bound.
+    await expect
+      .poll(async () => {
+        const { rows } = await database.pool.query<{ ready: boolean }>(
+          'select now() >= to_timestamp($1::float8/1000) as ready',
+          [group.captured],
+        );
+        return rows[0]?.ready;
+      })
+      .toBe(true);
     const freeze = new Date(midnight).toISOString().slice(0, 10);
     const result = trialReportSchema.parse(
       await service.trialReport(account, { specialties: '1', freeze }),
