@@ -21,7 +21,7 @@ test('shows separate cash per trial wallet and blocks activation of real orders'
       },
     }),
   );
-  await page.route('**/api/v1/polymarket/paper-trial', (route) =>
+  await page.route('**/api/v1/polymarket/paper-trial?ranking=start', (route) =>
     route.fulfill({
       json: {
         seen: new Date().toISOString(),
