@@ -533,8 +533,8 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     expect(filtered).toMatchObject({ scopeQueued: 0, queueStake: 0, queued: 1 });
   });
 
-  it('freezes only pre-cut results and never mixes cohorts or Telegram history across users', async () => {
-    const account = await organizationFor('cohort'),
+  async function seedTrialRun(key: string) {
+    const account = await organizationFor(key),
       uid = account.userId;
     const roster = [{ wallet: wallet(9), userName: 'C', groups: ['global'] }];
     const settings = {
@@ -563,6 +563,113 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       'insert into integration.polymarket_trial(user_id,roster,created_at) values($1,$2,to_timestamp($3::float8/1000))',
       [uid, JSON.stringify(roster), midnight - 86400000],
     );
+
+    return { account, uid, roster, midnight };
+  }
+
+  it.each(['heartbeat', 'roster', 'reset', 'settings'])(
+    'publishes only the same run after a concurrent %s during scoring',
+    async (change) => {
+      const { uid } = await seedTrialRun('concurrent-' + change);
+      // Hold the first pick scan until the worker has taken its session snapshot.
+      const other = await database.pool.connect();
+      let capture: ReturnType<typeof captureTrialGroup> | undefined;
+      try {
+        await other.query('begin');
+        await other.query('lock table integration.polymarket_trial_pick in access exclusive mode');
+        capture = captureTrialGroup(database, uid);
+        await expect
+          .poll(
+            async () =>
+              (
+                await other.query(
+                  "select count(*)::int n from pg_locks where relation='integration.polymarket_trial_pick'::regclass and not granted and mode='AccessShareLock'",
+                )
+              ).rows[0].n,
+          )
+          .toBe(1);
+        await other.query(
+          "update integration.polymarket_trial set heartbeat=clock_timestamp(), created_at=created_at + case when $2='reset' then interval '1 microsecond' else interval '0' end, roster=case when $2='roster' then roster || roster else roster end where user_id=$1",
+          [uid, change],
+        );
+        if (change === 'settings')
+          await other.query(
+            "update core.onboarding_state set polymarket_paper_state=jsonb_set(polymarket_paper_state,'{state,settings,stake}','8') where user_id=$1",
+            [uid],
+          );
+        await other.query('commit');
+        const result = await capture;
+        const stored = await database.pool.query(
+          'select snapshot from integration.polymarket_trial_cohort where user_id=$1',
+          [uid],
+        );
+        if (change === 'heartbeat') {
+          expect(result?.roster).toBe(1);
+          expect(stored.rows).toEqual([{ snapshot: result }]);
+        } else {
+          expect(result).toBeUndefined();
+          expect(stored.rowCount).toBe(0);
+        }
+      } finally {
+        await other.query('rollback');
+        other.release();
+        await capture;
+      }
+    },
+  );
+
+  it('keeps a single daily cohort when two workers publish together', async () => {
+    const { uid } = await seedTrialRun('duel');
+    const results = await Promise.all([
+      captureTrialGroup(database, uid),
+      captureTrialGroup(database, uid),
+    ]);
+    const published = results.filter(Boolean);
+    expect(published).toHaveLength(1);
+    const stored = await database.pool.query(
+      'select snapshot from integration.polymarket_trial_cohort where user_id=$1',
+      [uid],
+    );
+    expect(stored.rows).toEqual([{ snapshot: published[0] }]);
+  });
+
+  it('includes missed and recovered selections in their hourly summaries only', async () => {
+    const { uid, midnight } = await seedTrialRun('hourly');
+    const config = {
+      recipientUserId: uid,
+      token: 'unused',
+      chatId: 17,
+      siteUrl: 'https://example.test',
+    };
+    async function digest(hour: number) {
+      const end = midnight + hour * 3600000,
+        prior = end - 300000;
+      await database.pool.query(
+        'update integration.polymarket_trial set last_report=$2 where user_id=$1',
+        [uid, prior],
+      );
+      await sendTrialReports(database, config, prior, midnight - 86400000, end, 0, 1000, 1);
+      return (
+        await database.pool.query(
+          "select message_text from integration.polymarket_paper_telegram_delivery where user_id=$1 and trial_window=$2 and event_kind='hourly'",
+          [uid, end],
+        )
+      ).rows
+        .map((r) => r.message_text)
+        .join(' ');
+    }
+    expect(await digest(1)).toContain('Seleção diária em atraso');
+    await captureTrialGroup(database, uid);
+    await database.pool.query(
+      "update integration.polymarket_trial_cohort set snapshot=jsonb_set(snapshot,'{captured}',to_jsonb($2::bigint)) where user_id=$1",
+      [uid, midnight + 5400000],
+    );
+    expect(await digest(2)).toContain('Seleção diária recuperada às 01:30 BRT');
+    expect(await digest(3)).not.toContain('Seleção diária');
+  });
+
+  it('freezes only pre-cut results and never mixes cohorts or Telegram history across users', async () => {
+    const { account, uid, roster, midnight } = await seedTrialRun('cohort');
     await database.pool.query(
       `insert into integration.polymarket_trial_pick (user_id,wallet,token,data,stage,opened_at,settled_at)
  select $1,$2,i::text,jsonb_build_object('category','Dota','market','A vs B','name','C','side','A','signal',$3::bigint-60000,'price',0.5,'stake',5,'entryFee',0.1,'fees',0.1,'odd',2,'received',10,'pnl',4.9,'slug','event-'||i),
@@ -576,6 +683,18 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     const report = trialReportSchema.parse(await service.trialReport(account, { validation: '1' }));
     expect(report.validation?.totals).toMatchObject({ closed: 20, open: 0, mismatch: 0 });
     expect(report.validation?.dates).toHaveLength(1);
+    expect(report.selection?.latest).toEqual({
+      date: report.validation!.dates[0],
+      captured: group!.captured,
+      current: 1,
+      previous: 1,
+    });
+    expect((await service.trialReport(account, {})).selection?.latest).toEqual(
+      report.selection?.latest,
+    );
+    expect((await service.trialReport(account, { health: '1' })).selection?.latest).toEqual(
+      report.selection?.latest,
+    );
     const date = report.validation!.dates[0]!;
     const compare = () => service.trialReport(account, { validation: '1', freeze: date });
     expect((await compare()).validation?.forward[0]?.entries).toBe(0);

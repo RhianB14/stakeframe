@@ -1,0 +1,103 @@
+.sf-modern .ts-selection {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--sf-line);
+  background: var(--sf-card);
+  padding: 16px 18px;
+  font-size: 14px;
+  line-height: 1.45;
+  flex-wrap: wrap;
+}
+.ts-selection .ts-icon {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--sf-hover);
+  color: var(--sf-tone);
+}
+.ts-icon svg {
+  width: 20px;
+  height: 20px;
+}
+.ts-copy {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.ts-copy > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.sf-modern .ts-selection h3 {
+  font: inherit;
+  font-size: 15px;
+  font-weight: 680;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--sf-text);
+  margin: 0;
+}
+.sf-modern .ts-selection p {
+  font-size: 13px;
+  color: var(--sf-dim);
+  margin: 4px 0 0;
+}
+.ts-selection b {
+  color: var(--sf-text);
+  font-variant-numeric: tabular-nums;
+}
+.ts-state {
+  color: var(--sf-positive);
+  font-size: 12px;
+  font-weight: 620;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.ts-state::before {
+  content: '';
+  background: currentColor;
+  height: 6px;
+  width: 6px;
+  border-radius: 50%;
+}
+.ts-state[data-warn='true'] {
+  color: var(--sf-warn);
+}
+.ts-state[data-muted='true'] {
+  color: var(--sf-dim);
+}
+.sf-modern .ts-selection :is(a, button) {
+  color: var(--sf-tone);
+  background: none;
+  border: 1px solid var(--sf-line);
+  padding: 10px 12px;
+  min-height: 40px;
+  cursor: pointer;
+  text-decoration: none;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 10px;
+}
+.sf-modern .ts-selection :is(a, button):hover {
+  background: var(--sf-hover);
+}
+@media (max-width: 620px) {
+  .sf-modern .ts-selection {
+    gap: 10px;
+    padding: 14px;
+  }
+  .ts-selection .ts-icon {
+    display: none;
+  }
+  .sf-modern .ts-selection :is(a, button) {
+    width: 100%;
+    text-align: center;
+  }
+}

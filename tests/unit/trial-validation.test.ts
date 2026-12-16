@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { riskBook, brDay, eventKey, type Observation } from '../../packages/db/src/trial-risk.js';
 import { simulate, strategies } from '../../packages/db/src/trial-strategies.js';
-import { trialQuerySchema, type TrialGroup } from '../../packages/shared/src/index.js';
-import { trialDigest } from '../../apps/worker/src/trial-reports.js';
+import {
+  trialSelectionTiming,
+  trialQuerySchema,
+  type TrialGroup,
+} from '../../packages/shared/src/index.js';
+import { trialDigest, selectionAlert } from '../../apps/worker/src/trial-reports.js';
 import { trialMarkets } from '../../apps/worker/src/trial-markets.js';
 
 const base = Date.parse('2026-12-13T02:59:00Z');
@@ -374,5 +378,42 @@ describe('trial validation', () => {
     ).join('');
     expect(body).toContain('Entradas anteriores encerradas agora · 1');
     expect(body).toContain('Bruto das encerradas');
+  });
+});
+
+describe('daily selection timing in Brasília', () => {
+  const cut = Date.parse('2026-12-16T03:00:00Z'),
+    hour = 3600000,
+    created = cut - hour;
+  it('distinguishes the first day, grace, missing, captured and paused runs', () => {
+    expect(trialSelectionTiming(cut - 1, created, true)).toMatchObject({
+      expected: '2026-12-15',
+      state: 'first',
+    });
+    expect(trialSelectionTiming(cut + 600000, created, true, cut - 1).state).toBe('pending');
+    expect(trialSelectionTiming(cut + 600001, created, true, cut - 1).state).toBe('overdue');
+    expect(trialSelectionTiming(cut + hour, created, true, cut + 600000).state).toBe('ready');
+    expect(trialSelectionTiming(cut + hour, created, false).state).toBe('paused');
+  });
+  it('warns on missing hourly closes and reports recovery once', () => {
+    expect(selectionAlert(created, cut, cut + hour)).toContain('em atraso');
+    expect(selectionAlert(cut, cut, cut + hour)).toBe('');
+    expect(selectionAlert(created, cut, cut + hour, cut + 300000)).toBe('');
+    const late = cut + hour + 300000;
+    const notice = selectionAlert(created, cut + hour, cut + 2 * hour, late);
+    expect(notice).toContain('01:05 BRT');
+    const nextDay = cut + 24 * hour;
+    expect(selectionAlert(created, nextDay - hour, nextDay, nextDay - 60000)).toContain(
+      '23:59 BRT',
+    );
+    expect(selectionAlert(created, nextDay - hour, nextDay)).toContain('16/12/2026');
+    expect(selectionAlert(created, cut + 2 * hour, cut + 3 * hour, late)).toBe('');
+    const messages = trialDigest([], cut + hour, cut + 2 * hour, 'hourly', 2, 1000, 0, 0, {
+      url: 'https://example.org',
+      queued: 0,
+      skipped: 0,
+      selectionWarning: notice,
+    });
+    expect(messages.join(' ')).toContain(notice);
   });
 });

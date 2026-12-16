@@ -1,0 +1,198 @@
+.product-shell.sf-modern .sf-head .sf-primary-nav:has(.sf-direct) {
+  overflow: visible;
+}
+.sf-modern .sf-direct {
+  display: flex;
+  align-items: center;
+  gap: inherit;
+  position: relative;
+  min-width: 0;
+  height: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.product-shell.sf-modern .sf-head .sf-primary-nav button.sf-more {
+  padding-inline: 10px 5px;
+  flex: none;
+}
+.product-shell.sf-modern .sf-primary-nav button.sf-more[aria-expanded='true'] {
+  color: var(--sf-tone);
+  border-color: currentColor;
+}
+.sf-modern .sf-sheet:has(.sf-directory) {
+  width: min(720px, 100vw);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0 22px;
+}
+.sf-modern .sf-sheet:has(.sf-directory) > .sf-line:first-child {
+  border: 0;
+  margin: 0;
+  flex: none;
+}
+.sf-modern .sf-sheet .sf-menu.sf-directory {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  margin: 0;
+  gap: 16px;
+}
+.sf-dir-filter {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex: none;
+}
+.sf-dir-filter form {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 0 12px;
+  background: var(--sf-base);
+  border: 1px solid var(--sf-line);
+  color: var(--sf-dim);
+  border-radius: 11px;
+  min-width: 0;
+  flex: 1;
+}
+.sf-dir-filter form:focus-within {
+  border-color: var(--sf-tone);
+}
+.sf-modern .sf-directory .sf-dir-filter input {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  outline: 0;
+  color: var(--sf-text);
+  box-shadow: none;
+  min-width: 0;
+  flex: 1;
+  min-height: 44px;
+  font-size: 15px;
+}
+.sf-modern .sf-dir-filter form button {
+  padding: 2px 0;
+  min-height: 36px;
+  border: 0;
+  font-size: 13px;
+  color: var(--sf-tone);
+  background: transparent;
+}
+.sf-dir-filter > span {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--sf-dim);
+}
+.sf-dir-groups {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 24px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding: 0 4px max(22px, env(safe-area-inset-bottom));
+  margin: 0 -4px;
+  scrollbar-color: var(--sf-line) transparent;
+}
+.sf-dir-groups section {
+  min-width: 0;
+  padding: 14px 0 0;
+  border-top: 1px solid var(--sf-line);
+}
+.sf-modern .sf-dir-groups h3 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--sf-text);
+  text-transform: none;
+  letter-spacing: normal;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 680;
+  margin: 0 0 7px;
+  padding: 0 10px;
+}
+.sf-dir-groups h3 svg {
+  color: var(--sf-tone);
+}
+.sf-modern .sf-sheet .sf-directory .sf-dir-groups a {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  align-items: center;
+  color: var(--sf-dim);
+  min-height: 39px;
+  padding: 7px 11px;
+  text-decoration: none;
+  font-size: 14px;
+  line-height: 1.3;
+  font-weight: 500;
+  border-radius: 9px;
+}
+.sf-modern .sf-sheet .sf-directory .sf-dir-groups a:is([aria-current], :hover, :focus-visible) {
+  background: var(--sf-hover);
+  color: var(--sf-text);
+}
+.sf-modern .sf-directory .sf-dir-groups a[aria-current] span {
+  color: var(--sf-tone);
+  font-size: 12px;
+  opacity: 1;
+}
+.sf-dir-groups a span {
+  font-size: 18px;
+  line-height: 1;
+  opacity: 0.65;
+}
+.sf-dir-groups .sf-dir-trial {
+  border-radius: 14px;
+  grid-column: 1/-1;
+  padding: 14px 6px 6px;
+  background: color-mix(in srgb, var(--sf-tone) 7%, var(--sf-card));
+  border: 1px solid color-mix(in srgb, var(--sf-tone) 22%, var(--sf-card));
+}
+.sf-dir-trial > div {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 24px;
+}
+.sf-dir-empty {
+  grid-column: 1/-1;
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  padding: 40px 12px;
+  color: var(--sf-dim);
+  font-size: 14px;
+}
+.sf-dir-empty strong {
+  color: var(--sf-text);
+}
+@media (max-width: 580px) {
+  .sf-modern .sf-sheet:has(.sf-directory) {
+    padding: 0 14px;
+  }
+  .sf-modern .sf-directory .sf-dir-filter input {
+    font-size: 16px;
+  }
+  .sf-dir-groups,
+  .sf-dir-trial > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sf-modern .sf-sheet .sf-directory .sf-dir-groups a {
+    min-height: 44px;
+  }
+  .sf-dir-filter > span {
+    position: absolute;
+    clip-path: inset(50%);
+    height: 1px;
+    width: 1px;
+    overflow: hidden;
+  }
+  .product-shell.sf-modern .sf-head .sf-primary-nav button.sf-more {
+    border-left: 1px solid var(--sf-line);
+    padding-left: 14px;
+  }
+}

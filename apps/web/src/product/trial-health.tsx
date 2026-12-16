@@ -1,3 +1,4 @@
+import { DailySelection } from './trial-selection.js';
 import { useQuery } from '@tanstack/react-query';
 import type { TrialReport } from '@stakeframe/shared';
 import { numberBR as n, trialRead, stamp } from './trial-model.js';
@@ -143,6 +144,7 @@ export default function TrialHealth({ owner }: { owner: string }) {
           {isFetching ? 'Atualizando…' : 'Atualizar'}
         </button>
       </div>
+      <DailySelection selection={data.selection} gaps={data.gaps} stale={stale || late} />
       <section className="lab-card th-banner" aria-label="Estado da coleta">
         <div>
           <strong

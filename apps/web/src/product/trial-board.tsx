@@ -1,3 +1,4 @@
+import { DailySelection } from './trial-selection.js';
 import { memo, lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { TRIAL_PAGE_SIZE, type TrialQuery } from '@stakeframe/shared';
@@ -561,6 +562,13 @@ function Board({
               ' janelas de coleta incompletas desde o início. Os resultados podem ser parciais.'}{' '}
           <a href="#pm-bot-results?lab=health">Ver saúde do bot →</a>
         </div>
+      )}
+      {!wallet && section === 'Painel' && (
+        <DailySelection
+          selection={data.selection}
+          gaps={data.gaps}
+          stale={!!error || (active && !fresh)}
+        />
       )}
       <TrialAuditBar
         report={data}

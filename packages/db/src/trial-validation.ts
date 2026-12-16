@@ -137,10 +137,12 @@ export async function scanTrial(
 export async function captureTrialGroup(db: Database, user: string) {
   const client = await db.pool.connect();
   try {
-    await client.query('begin isolation level repeatable read');
+    await client.query('begin isolation level repeatable read read only');
     const session = (
       await client.query<{
         created_at: Date;
+        session_id: string;
+        started: string;
         observed: Date;
         settings: unknown;
         missed_windows: number;
@@ -149,7 +151,7 @@ export async function captureTrialGroup(db: Database, user: string) {
         roster_id: string;
       }>(
         `
- select t.created_at,now() observed,s->'settings' settings,missed_windows,jsonb_array_length(t.roster) members,t.roster,md5(t.roster::text) roster_id
+ select t.created_at,t.created_at::text session_id,s->>'startedAt' started,now() observed,s->'settings' settings,missed_windows,jsonb_array_length(t.roster) members,t.roster,md5(t.roster::text) roster_id
  from integration.polymarket_trial t join core.onboarding_state c using(user_id)
  cross join lateral(select c.polymarket_paper_state->'state' s)v
  where t.user_id=$1 and s->>'startedAt' is not null and s#>>'{real,requestedAt}' is null
@@ -197,6 +199,9 @@ export async function captureTrialGroup(db: Database, user: string) {
       },
       true,
     );
+    // Release the scoring snapshot before the FK check. Each heartbeat changes
+    // the parent row, so an insert under that old snapshot could fail forever.
+    await client.query('commit');
     const list = global.ranking();
     const choose = (b: typeof list) =>
       b
@@ -228,12 +233,38 @@ export async function captureTrialGroup(db: Database, user: string) {
       specialistsByDiscipline: lists(byDiscipline),
       disciplineVersion: 2,
     };
-    await client.query(
-      `insert into integration.polymarket_trial_cohort(user_id,cutoff,snapshot) values($1,$2,$3) on conflict do nothing`,
-      [user, brDate(cut), JSON.stringify(snapshot)],
+    // A short, fresh statement locks the matching session only while publishing.
+    // Never attach a delayed calculation to a reset, a changed bot or a new day.
+    // Use the publication time, not the start of the scan, for forward testing.
+    const result = await client.query<{ captured: number }>(
+      `with current_run as materialized (
+        select t.user_id from integration.polymarket_trial t
+        join core.onboarding_state c using(user_id)
+        cross join lateral(select c.polymarket_paper_state->'state' s)v
+        where t.user_id=$1 and t.created_at=$4::timestamptz and md5(t.roster::text)=$5
+          and s->>'startedAt'=$6 and s#>>'{real,requestedAt}' is null
+          and s->'settings'=$7::jsonb
+        for share of t,c
+      ), publication as materialized (
+        select user_id,clock_timestamp() as published from current_run
+      )
+      insert into integration.polymarket_trial_cohort(user_id,cutoff,snapshot)
+      select user_id,$2::date,jsonb_set($3::jsonb,'{captured}',to_jsonb(ceil(extract(epoch from published)*1000)::bigint))
+      from publication where (published at time zone 'America/Sao_Paulo')::date=$2::date
+      on conflict (user_id,cutoff) do nothing
+      returning (snapshot->>'captured')::float8 as captured`,
+      [
+        user,
+        brDate(cut),
+        JSON.stringify(snapshot),
+        session.session_id,
+        session.roster_id,
+        session.started,
+        JSON.stringify(session.settings),
+      ],
     );
-    await client.query('commit');
-    return snapshot;
+    const published = result.rows[0];
+    return published ? { ...snapshot, captured: published.captured } : undefined;
   } catch (e) {
     await client.query('rollback');
     throw e;

@@ -1,3 +1,5 @@
+import { TRIAL_COMPARISON_CUT } from '@stakeframe/shared';
+import { StudyPlan } from './trial-selection.js';
 import { ResponsiveTable } from './responsive-table.js';
 import { useState } from 'react';
 import { useTrialField } from './trial-navigation.js';
@@ -880,7 +882,9 @@ export default function ValidationBoard({
     [limits, apply] = useTrialField('validation.limits', ''),
     [verified, setVerified] = useTrialField('validation.verified', false),
     [revised, setRevised] = useTrialField('validation.revised', false),
-    [tab, show] = useTrialField('validation.tab', initialTab);
+    [tab, show] = useTrialField('validation.tab', () =>
+      new URLSearchParams(location.hash.split('?')[1]).get('strategy') === '1' ? 3 : initialTab,
+    );
   const { data, error, isFetching, refetch } = useQuery({
     ...trialRead(
       owner,
@@ -969,6 +973,30 @@ export default function ValidationBoard({
       )}
       {!d && !error && (
         <p role="status">{isFetching ? 'Conferindo as entradas…' : 'Nenhuma sessão disponível.'}</p>
+      )}
+      {d && (
+        <StudyPlan
+          data={d}
+          selected={
+            freeze === TRIAL_COMPARISON_CUT &&
+            !!d.group &&
+            tab === 3 &&
+            !extend &&
+            !category &&
+            !limits &&
+            !revised &&
+            !verified
+          }
+          open={() => {
+            choose('');
+            select(TRIAL_COMPARISON_CUT);
+            setExtend(false);
+            setRevised(false);
+            setVerified(false);
+            apply('');
+            show(3);
+          }}
+        />
       )}
       {d &&
         t &&

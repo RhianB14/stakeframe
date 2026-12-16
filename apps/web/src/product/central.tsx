@@ -18,6 +18,7 @@ import { Layout, Register } from './central-bets.js';
 import { Audit, Watch } from './central-monitor.js';
 import { Home } from './central-home.js';
 import './central.css';
+import { MoreMenu, searchKey } from './central-more.js';
 
 import { Bank, BotDesk } from './central-operations.js';
 export const sections = {
@@ -115,12 +116,6 @@ const localLabels: Record<string, string> = {
   'pm-telegram': 'Telegram',
   'overview?mensal': 'Resumo mensal',
 };
-function searchKey(value: string) {
-  return value
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLocaleLowerCase('pt-BR');
-}
 function pageKey(route: string) {
   if (
     route.startsWith('pm-bot-results?') &&
@@ -234,7 +229,7 @@ export function CentralNav({
   canCreate: boolean;
 }) {
   const [search, set] = useState(''),
-    [menu, show] = useState(false);
+    [menu, show] = useState<false | 'account' | 'more'>(false);
   const input = useRef<HTMLInputElement>(null);
   const local = pageKey(route);
   const active = groups.find((items) => items.some((item) => item === local))?.[0] ?? local;
@@ -448,20 +443,31 @@ export function CentralNav({
                 className="sf-account"
                 aria-label="Minha conta"
                 title={name}
-                onClick={() => show(true)}
+                aria-haspopup="dialog"
+                aria-expanded={menu === 'account'}
+                onClick={() => show('account')}
               >
                 {initials}
               </button>
             </div>
           </div>
           <nav className="sf-links sf-primary-nav" aria-label="Principal">
-            {nav.map(([id, label]) => (
-              <a key={id} href={'#' + id} aria-current={active === id ? 'page' : undefined}>
-                {id === 'settings' && <MarkIcon icon="gear" />}
-                {label}
-              </a>
-            ))}
-            <button className="sf-more" aria-label="Mais opções" onClick={() => show(true)}>
+            <div className="sf-direct">
+              {nav.map(([id, label]) => (
+                <a key={id} href={'#' + id} aria-current={active === id ? 'page' : undefined}>
+                  {id === 'settings' && <MarkIcon icon="gear" />}
+                  {label}
+                </a>
+              ))}
+            </div>
+            <button
+              type="button"
+              className="sf-more"
+              aria-label="Mais opções"
+              aria-haspopup="dialog"
+              aria-expanded={menu === 'more'}
+              onClick={() => show('more')}
+            >
               Mais <MarkIcon icon="down" />
             </button>
           </nav>
@@ -483,16 +489,32 @@ export function CentralNav({
           </a>
         ))}
       </nav>
-      {menu && (
+      {menu === 'more' && (
+        <Sheet title="Mais opções" close={() => show(false)}>
+          <MoreMenu
+            pages={pages}
+            labels={localLabels}
+            active={local}
+            route={route}
+            trial={!!trial}
+            close={() => show(false)}
+          />
+        </Sheet>
+      )}
+      {menu === 'account' && (
         <Sheet title={name} close={() => show(false)}>
           <div className="sf-menu">
-            {pages.map(([id, label]) => (
-              <a href={'#' + id} key={id} onClick={() => show(false)}>
-                {label}
-              </a>
-            ))}
+            {pages
+              .filter(([id]) =>
+                ['profile', 'settings', 'central/personalizar', 'central/avisos'].includes(id),
+              )
+              .map(([id, label]) => (
+                <a href={'#' + id} key={id} onClick={() => show(false)}>
+                  {label}
+                </a>
+              ))}
             <button disabled={signingOut} onClick={logout}>
-              Sair da conta
+              <NavGlyph icon="exit" size={16} /> Sair da conta
             </button>
           </div>
         </Sheet>
