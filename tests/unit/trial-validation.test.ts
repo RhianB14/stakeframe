@@ -3,6 +3,8 @@ import { riskBook, brDay, eventKey, type Observation } from '../../packages/db/s
 import { simulate, strategies } from '../../packages/db/src/trial-strategies.js';
 import {
   trialSelectionTiming,
+  reconcileTrialLot,
+  trialReconciliation,
   trialQuerySchema,
   type TrialGroup,
 } from '../../packages/shared/src/index.js';
@@ -31,6 +33,127 @@ function pick(change: Partial<Observation> = {}): Observation {
 }
 const loss = pick({ pnl: -5.1, settled: base + 1000, received: 0 });
 const win = pick({ pnl: 4.7, settled: base + 1000, received: 10, fees: 0.3 });
+const credit = { at: base + 1000, gross: 10, shares: 10, fee: 0.2, kind: 'Tipster' };
+const recorded = {
+  ...win,
+  lab: {
+    credits: [credit],
+    seen: base,
+    quotes: [],
+    attempts: 1,
+    minOdd: 1,
+    maxOdd: 5,
+    drop: 0.1,
+    snapshot: '1',
+    capacity: 1,
+    bookAt: base,
+  },
+};
+describe('shared Top 20 reconciliation', () => {
+  it('reserves partial credits, audits fees and never spends a blocked purchase', () => {
+    const s = simulate('top20', 11, new Set(['alice', 'bob', 'carl']));
+    s.push(recorded);
+    s.push(
+      pick({
+        token: '2',
+        wallet: 'bob',
+        received: 2,
+        fees: 0.15,
+        lab: {
+          ...recorded.lab,
+          credits: [{ ...credit, gross: 2, fee: 0.05, shares: 2 }],
+        },
+      }),
+    );
+    s.push({ ...recorded, token: '3', wallet: 'carl', at: base + 500 });
+    const r = s.finish();
+    expect(r).toMatchObject({
+      entries: 2,
+      rejectedCash: 1,
+      closed: 1,
+      reconciliation: {
+        checked: 2,
+        divergent: 0,
+        incomplete: 0,
+        active: ['alice', 'bob'],
+        flagged: [],
+        differences: [],
+      },
+    });
+    expect(r.reconciliation?.expected?.cash).toBeCloseTo(10.6);
+    expect(r.reconciliation?.expected?.fees).toBeCloseTo(0.45);
+    expect(r.reconciliation?.expected?.net).toBeCloseTo(4.7);
+    expect(r.reconciliation?.expected?.committed).toBeCloseTo(5.1);
+  });
+  it('flags offsetting errors per lot even when the totals agree', () => {
+    const s = simulate('previous', 1000, new Set(['alice', 'bob']));
+    s.push({ ...recorded, pnl: 4.8 });
+    s.push({ ...recorded, wallet: 'bob', token: 'other', pnl: 4.6 });
+    expect(s.finish().reconciliation).toMatchObject({
+      divergent: 2,
+      flagged: ['alice', 'bob'],
+      differences: [],
+    });
+    const broken = simulate('top20', 1000, new Set(['alice']));
+    broken.push({ ...recorded, fees: 0.2, pnl: 4.8 });
+    expect(broken.finish().reconciliation).toMatchObject({
+      divergent: 1,
+      differences: ['cash', 'net', 'fees'],
+    });
+  });
+  it('requires evidence even at zero, verifies losses, and checks scenario accounting', () => {
+    expect(reconcileTrialLot(loss)).toBeUndefined();
+    expect(reconcileTrialLot({ ...loss, lab: { credits: [] } })).toBeUndefined();
+    expect(
+      reconcileTrialLot({ ...loss, lab: { credits: [{ ...credit, at: base - 100 }] } }),
+    ).toBeUndefined();
+    expect(
+      reconcileTrialLot({ ...loss, lab: { credits: [{ ...credit, fee: 0, gross: 0 }] } }),
+    ).toMatchObject({ net: -5.1, divergent: false });
+    const c = trialReconciliation(1000);
+    c.accept(recorded);
+    expect(
+      c.finish({
+        entries: 1,
+        closed: 1,
+        considered: 2,
+        accounted: 1,
+        cost: 5.1,
+        fees: 0.3,
+        net: 4.7,
+        committed: 0,
+        cash: 1000,
+      }).differences,
+    ).toEqual(['cash', 'counts']);
+  });
+  it('alerts once for a common member, ignores the old signal and other members', () => {
+    const p = { ...recorded, slug: 'event', name: 'A', pnl: 9 };
+    const text = trialDigest(
+      [p, { ...p, wallet: 'bob' }, { ...p, signal: base - 6000 }],
+      base - 3000,
+      base + 2000,
+      'hourly',
+      3,
+      1000,
+      0,
+      0,
+      {
+        url: 'local',
+        queued: 0,
+        skipped: 0,
+        selection: {
+          captured: base - 3000,
+          date: '2026-12-12',
+          version: 1,
+          selected: ['alice'],
+          old: ['alice'],
+          url: 'local',
+        },
+      },
+    ).join('');
+    expect(text).toContain('1 com divergência · 0 sem dados suficientes');
+  });
+});
 describe('trial validation', () => {
   const condition = '0x' + 'c'.repeat(64);
   const market = {

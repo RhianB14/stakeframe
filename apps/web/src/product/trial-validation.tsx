@@ -527,6 +527,7 @@ function Strategies({
     if (list === 'both') return current || r.old > 0;
     if (list === 'old') return r.old > 0;
     if (list === 'overlap') return current && r.old > 0;
+    if (list === 'inactive') return (current || r.old > 0) && !r.entries;
     return r.rank > 0 && r.rank <= Number(list);
   });
   const [inputs, edit] = useState(limits ? limits.split(',') : validationLimits.map(() => '0'));
@@ -678,8 +679,8 @@ function Strategies({
           <small>
             {cash(group.rules.paperCapital)} iniciais · {cash(group.rules.stake)} por entrada +
             taxas · odds {num(group.rules.minOdd)} a {num(group.rules.maxOdd)} · queda máxima{' '}
-            {num(group.rules.maxOddDrop)} · {group.roster} participantes · {group.gaps} lacunas até
-            o corte.
+            {num(group.rules.maxOddDrop)} · {group.roster} participantes · {group.gaps} lacunas
+            acumuladas antes da seleção.
           </small>
           <label className="tr-line">
             Mostrar participantes
@@ -690,6 +691,7 @@ function Strategies({
               <option value="50">Top 50 atual</option>
               <option value="old">Top 20 anterior</option>
               <option value="overlap">Em comum nos dois Top 20</option>
+              <option value="inactive">Sem entradas individuais nos Top 20</option>
             </select>
           </label>
           <label className="tr-line">
@@ -987,9 +989,9 @@ export default function ValidationBoard({
             !revised &&
             !verified
           }
-          open={() => {
+          open={(date) => {
             choose('');
-            select(TRIAL_COMPARISON_CUT);
+            select(date);
             setExtend(false);
             setRevised(false);
             setVerified(false);
@@ -1041,11 +1043,21 @@ export default function ValidationBoard({
                     : 'Apenas liquidações dentro da janela. Créditos parciais históricos dependem dos registros disponíveis.')
                 : 'A seleção diária fica disponível após a primeira virada de dia do teste.'}
             </small>
-            {!!(t.missing || t.mismatch || d.drift || data?.gaps) && (
+            {!!(
+              t.missing ||
+              t.mismatch ||
+              d.drift ||
+              (d.group ? d.windowGaps !== 0 : data?.gaps)
+            ) && (
               <p className="tr-alert" role="status">
                 {d.drift ? 'Regras ou participantes mudaram desde o corte. ' : ''}
-                {data?.gaps || 0} lacunas de coleta · {t.missing} dados incompletos · {t.mismatch}{' '}
-                divergências. Interprete os totais como parciais.
+                {d.group
+                  ? d.windowGaps == null
+                    ? 'Lacunas do período indisponíveis'
+                    : d.windowGaps + ' lacunas no período'
+                  : (data?.gaps || 0) + ' lacunas desde o início do teste'}{' '}
+                · {t.missing} dados incompletos · {t.mismatch} divergências. Interprete os totais
+                como parciais.
               </p>
             )}
             <div role="group" aria-label="Seções da validação" className="tr-tabs">

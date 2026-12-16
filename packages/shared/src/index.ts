@@ -299,6 +299,7 @@ export * from './polymarket-trades.js';
 export * from './clutch-trial.js';
 export * from './trial-lab.js';
 export * from './trial-validation.js';
+export * from './trial-reconciliation.js';
 export * from './trial-specialties.js';
 export * from './polymarket-paper-fill.js';
 export * from './polymarket-results.js';

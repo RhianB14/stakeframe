@@ -25179,6 +25179,12 @@
                           ],
                           "additionalProperties": false
                         },
+                        "windowGaps": {
+                          "nullable": true,
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
                         "drift": { "type": "boolean" },
                         "excluded": { "type": "number" },
                         "scenarios": {
@@ -25202,6 +25208,58 @@
                               "missing": { "type": "number" },
                               "causes": { "type": "array", "items": { "type": "number" } },
                               "membersActive": { "type": "number" },
+                              "reconciliation": {
+                                "type": "object",
+                                "properties": {
+                                  "checked": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "incomplete": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "divergent": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "active": { "type": "array", "items": { "type": "string" } },
+                                  "flagged": { "type": "array", "items": { "type": "string" } },
+                                  "differences": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string",
+                                      "enum": ["cash", "committed", "net", "fees", "cost", "counts"]
+                                    }
+                                  },
+                                  "expected": {
+                                    "nullable": true,
+                                    "type": "object",
+                                    "properties": {
+                                      "cash": { "type": "number" },
+                                      "committed": { "type": "number" },
+                                      "net": { "type": "number" },
+                                      "fees": { "type": "number" },
+                                      "cost": { "type": "number" }
+                                    },
+                                    "required": ["cash", "committed", "net", "fees", "cost"],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "checked",
+                                  "incomplete",
+                                  "divergent",
+                                  "active",
+                                  "flagged",
+                                  "differences",
+                                  "expected"
+                                ],
+                                "additionalProperties": false
+                              },
                               "audit": {
                                 "type": "object",
                                 "properties": {

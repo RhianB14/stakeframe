@@ -634,7 +634,7 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
   });
 
   it('includes missed and recovered selections in their hourly summaries only', async () => {
-    const { uid, midnight } = await seedTrialRun('hourly');
+    const { uid, midnight, roster } = await seedTrialRun('hourly');
     const config = {
       recipientUserId: uid,
       token: 'unused',
@@ -664,8 +664,44 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       "update integration.polymarket_trial_cohort set snapshot=jsonb_set(snapshot,'{captured}',to_jsonb($2::bigint)) where user_id=$1",
       [uid, midnight + 5400000],
     );
-    expect(await digest(2)).toContain('Seleção diária recuperada às 01:30 BRT');
-    expect(await digest(3)).not.toContain('Seleção diária');
+    const member = roster[0]!.wallet;
+    await database.pool.query(
+      `update integration.polymarket_trial_cohort set snapshot=snapshot ||
+        jsonb_build_object('selected',jsonb_build_array($2::text),'old',jsonb_build_array($2::text)) where user_id=$1`,
+      [uid, member],
+    );
+    const at = midnight + 5500000;
+    const closed = {
+      wallet: member,
+      token: 'hourly-test',
+      signal: at - 1000,
+      at,
+      settled: at + 1000,
+      name: 'Teste',
+      market: 'Evento',
+      side: 'A',
+      category: 'Futebol',
+      slug: 'evento',
+      price: 0.5,
+      odd: 2,
+      stake: 5,
+      entryFee: 0.1,
+      fees: 0.1,
+      received: 10,
+      pnl: 4.9,
+      lab: { credits: [{ at: at + 1000, gross: 9, shares: 10, fee: 0, kind: 'Resolução' }] },
+    };
+    await database.pool.query(
+      `insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage,opened_at,settled_at)
+        values($1,$2,$3,$4,'closed',to_timestamp($5::float8/1000),to_timestamp($6::float8/1000))`,
+      [uid, member, closed.token, JSON.stringify(closed), at, closed.settled],
+    );
+    const second = await digest(2);
+    expect(second).toContain('Seleção diária recuperada às 01:30 BRT');
+    expect(second).toContain('1 com divergência · 0 sem dados suficientes');
+    const third = await digest(3);
+    expect(third).not.toContain('Seleção diária');
+    expect(third).not.toContain('confira as liquidações');
   });
 
   it('freezes only pre-cut results and never mixes cohorts or Telegram history across users', async () => {
@@ -707,6 +743,20 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     const updated = trialReportSchema.parse(await compare()).validation!;
     expect(updated.group).toEqual(group);
     expect(updated.excluded).toBe(1);
+    expect(updated.windowGaps).toBe(0);
+    await database.pool.query(
+      'update integration.polymarket_trial set missed_windows=missed_windows+2 where user_id=$1',
+      [uid],
+    );
+    expect((await compare()).validation?.windowGaps).toBe(2);
+    for (const name of ['top20', 'previous']) {
+      expect(updated.scenarios.find((s) => s.name === name)?.reconciliation).toMatchObject({
+        incomplete: 1,
+        divergent: 0,
+        expected: null,
+        active: [roster[0]!.wallet],
+      });
+    }
     expect(updated.totals.open).toBe(1);
     expect(updated.forward[0]).toMatchObject({ entries: 1, closed: 0 });
     // Later evidence helps the audit without changing the earlier decision.
@@ -1022,6 +1072,31 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     const first = await read();
     expect(first.totals).toMatchObject({ entries: 1, open: 1, closed: 0, partial: 2, net: 0 });
     expect(first.totals.openFees).toBeCloseTo(0.15);
+    const audit = first.scenarios.find((s) => s.name === 'top20')!.reconciliation!;
+    expect(audit).toMatchObject({
+      checked: 1,
+      divergent: 0,
+      differences: [],
+      expected: { cash: 994.9, net: 0, committed: 5.1 },
+    });
+    expect(audit.expected?.fees).toBeCloseTo(0.15);
+    const revisedAudit = (await read({ revised: '1' })).scenarios.find(
+      (s) => s.name === 'previous',
+    )!.reconciliation!;
+    expect(revisedAudit).toMatchObject({ checked: 1, differences: [], expected: { committed: 0 } });
+    expect(revisedAudit.expected?.net).toBeCloseTo(4.7);
+    expect(revisedAudit.expected?.fees).toBeCloseTo(0.3);
+    // A later gap cannot be assigned to the historical interval without a checkpoint.
+    await database.pool.query(
+      'update integration.polymarket_trial set missed_windows=3 where user_id=$1',
+      [uid],
+    );
+    expect((await read({ revised: '1' })).windowGaps).toBeNull();
+    await database.pool.query(
+      'insert into integration.polymarket_trial_cohort(user_id,cutoff,snapshot) values($1,$2::date+7,$3)',
+      [uid, date, JSON.stringify({ ...group, captured: end, gaps: 1 })],
+    );
+    expect((await read()).windowGaps).toBe(1);
     expect(first.scenarios.find((r) => r.name === 'top20')).toMatchObject({
       cash: 994.9,
       closed: 0,

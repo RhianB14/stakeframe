@@ -84,6 +84,7 @@ export async function scanTrial(
   visit: (item: Observation, traded: Observation) => void,
   training = false,
   historical = false,
+  auditWallets: string[] = [],
 ) {
   // Retrospective risk can use a unique match as of the cut. Replay can
   // only use evidence available at the time of each original execution.
@@ -97,7 +98,16 @@ export async function scanTrial(
  'signal',data->'signal','name',data->'name','price',data->'price','odd',data->'odd','stake',data->'stake','entryFee',data->'entryFee',
  'category',coalesce(data->>'category','Sem categoria'),'market',data->>'market','side',data->>'side','slug',data->>'slug','start',data->>'start',
  'round',case when data->>'slug' ~ '^btc-updown-5m-[0-9]{10}$' then right(data->>'slug',10)::bigint*1000 end)
- ||case when $4 then '{}'::jsonb else jsonb_build_object('exitQuote',case when not $5 then data->'exitQuote' end,'lab',case when data?'lab' then jsonb_build_object('capacity',data#>'{lab,capacity}','snapshot',data#>'{lab,snapshot}','seen',data#>'{lab,seen}','bookAt',data#>'{lab,bookAt}') end) end
+ ||case when $4 then '{}'::jsonb else jsonb_build_object(
+   'exitQuote',case when not $5 then data->'exitQuote' end,
+   'lab',case when data?'lab' then jsonb_build_object('capacity',data#>'{lab,capacity}',
+      'snapshot',data#>'{lab,snapshot}','seen',data#>'{lab,seen}','bookAt',data#>'{lab,bookAt}')
+ ||case when wallet=any($6::text[]) and jsonb_typeof(data#>'{lab,credits}')='array'
+ then jsonb_build_object('credits',case when $5 then
+   (select coalesce(jsonb_agg(c),'[]'::jsonb) from jsonb_array_elements(data#>'{lab,credits}') c
+    where (c->>'at')::bigint<$3::bigint)
+   else data#>'{lab,credits}' end) else '{}'::jsonb end
+   end) end
  ||case when stage='closed' and (not ($4 or $5) or settled_at<to_timestamp($3::float8/1000))
  then jsonb_build_object('settled',floor(extract(epoch from settled_at)*1000),'pnl',data->'pnl','fees',data->'fees','received',data->'received')
  when $4 then jsonb_build_object('fees',data->'entryFee')
@@ -109,7 +119,7 @@ export async function scanTrial(
  else jsonb_build_object('fees',data->'fees','received',data->'received') end item
  from integration.polymarket_trial_pick where user_id=$1 and stage in ('open','closed') and opened_at>=to_timestamp($2::float8/1000)
  and opened_at<to_timestamp($3::float8/1000) order by opened_at,wallet,token`,
-    [user, start, until, training, historical],
+    [user, start, until, training, historical, auditWallets],
   );
   for (;;) {
     const { rows } = await client.query<{ item: Observation }>(
@@ -236,9 +246,9 @@ export async function captureTrialGroup(db: Database, user: string) {
     // A short, fresh statement locks the matching session only while publishing.
     // Never attach a delayed calculation to a reset, a changed bot or a new day.
     // Use the publication time, not the start of the scan, for forward testing.
-    const result = await client.query<{ captured: number }>(
+    const result = await client.query<{ captured: number; gaps: number }>(
       `with current_run as materialized (
-        select t.user_id from integration.polymarket_trial t
+        select t.user_id,t.missed_windows from integration.polymarket_trial t
         join core.onboarding_state c using(user_id)
         cross join lateral(select c.polymarket_paper_state->'state' s)v
         where t.user_id=$1 and t.created_at=$4::timestamptz and md5(t.roster::text)=$5
@@ -246,13 +256,13 @@ export async function captureTrialGroup(db: Database, user: string) {
           and s->'settings'=$7::jsonb
         for share of t,c
       ), publication as materialized (
-        select user_id,clock_timestamp() as published from current_run
+        select user_id,missed_windows,clock_timestamp() as published from current_run
       )
       insert into integration.polymarket_trial_cohort(user_id,cutoff,snapshot)
-      select user_id,$2::date,jsonb_set($3::jsonb,'{captured}',to_jsonb(ceil(extract(epoch from published)*1000)::bigint))
+      select user_id,$2::date,$3::jsonb || jsonb_build_object('captured',ceil(extract(epoch from published)*1000)::bigint,'gaps',missed_windows)
       from publication where (published at time zone 'America/Sao_Paulo')::date=$2::date
       on conflict (user_id,cutoff) do nothing
-      returning (snapshot->>'captured')::float8 as captured`,
+      returning (snapshot->>'captured')::float8 as captured,(snapshot->>'gaps')::int as gaps`,
       [
         user,
         brDate(cut),
@@ -264,7 +274,7 @@ export async function captureTrialGroup(db: Database, user: string) {
       ],
     );
     const published = result.rows[0];
-    return published ? { ...snapshot, captured: published.captured } : undefined;
+    return published ? { ...snapshot, ...published } : undefined;
   } catch (e) {
     await client.query('rollback');
     throw e;
@@ -292,6 +302,31 @@ export async function readTrialGroup(client: PoolClient, user: string, query: Tr
   return { dates, group };
 }
 
+// The counter is cumulative. For an expired window only report an exact
+// difference if the snapshots bracketing its end agree, even in revised mode.
+async function windowGaps(
+  client: PoolClient,
+  user: string,
+  group: TrialGroup,
+  until: number,
+  now: number,
+  total: number,
+) {
+  if (total < group.gaps) return null;
+  if (until > now || total === group.gaps) return total - group.gaps;
+  const { rows } = await client.query<{ before: number; after: number }>(
+    `select coalesce(max(gaps) filter(where captured <= $2),$3)::int as before,
+      coalesce(min(gaps) filter(where captured >= $2),$4)::int as after
+     from (select (snapshot->>'captured')::bigint captured,(snapshot->>'gaps')::int gaps
+       from integration.polymarket_trial_cohort where user_id=$1) snapshots`,
+    [user, until, group.gaps, total],
+  );
+  const point = rows[0]!;
+  return point.before === point.after && point.before >= group.gaps
+    ? point.before - group.gaps
+    : null;
+}
+
 export async function readValidation(
   client: PoolClient,
   user: string,
@@ -299,6 +334,7 @@ export async function readValidation(
   session: {
     created_at: Date;
     snapshot: Date;
+    missed_windows: number;
     capital: number;
     roster_id: string;
     feed: number;
@@ -346,6 +382,7 @@ export async function readValidation(
     },
     false,
     historical,
+    group ? [...new Set([...group.selected.slice(0, 20), ...group.old.slice(0, 20)])] : [],
   );
   const queue = (
     await client.query<{ queued: number; oldest: Date | null; scoped: number }>(
@@ -391,7 +428,12 @@ export async function readValidation(
     scope,
     categories: [...categories].sort(),
     dates,
-    ...(group ? { group } : {}),
+    ...(group
+      ? {
+          group,
+          windowGaps: await windowGaps(client, user, group, until, now, session.missed_windows),
+        }
+      : {}),
     drift,
     queued: queue.queued,
     scopeQueued: queue.scoped,

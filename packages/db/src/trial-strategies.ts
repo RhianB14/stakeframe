@@ -1,5 +1,6 @@
 import {
   classifyRecommendationMarket,
+  trialReconciliation,
   validationLimits,
   type TrialValidation,
   type TrialGroup,
@@ -16,6 +17,8 @@ export function simulate(
   category = '',
   verifiedOnly = false,
 ) {
+  const reconciliation =
+    name === 'top20' || name === 'previous' ? trialReconciliation(capital) : undefined;
   const held = new Map<string, number>(),
     outcomes = new Map<string, number>(),
     active = new Set<string>(),
@@ -155,6 +158,7 @@ export function simulate(
       if (name !== 'confirm' || p.lab) skipped(p);
       return;
     }
+    reconciliation?.accept(p);
     if (!verified) unverifiedEntries++;
     if (p.settled && p.pnl !== undefined) {
       const key = eventKey(p);
@@ -164,15 +168,33 @@ export function simulate(
   }
   function finish(): Scenario {
     const r = b.finish();
+    const committed = Math.max(0, held.get('total') ?? 0);
     let best = 0;
     for (const value of eventNet.values()) best = Math.max(best, value);
     return {
       name,
+      ...(reconciliation
+        ? {
+            reconciliation: reconciliation.finish({
+              ...r,
+              committed,
+              considered,
+              accounted:
+                r.entries +
+                r.rejectedCash +
+                r.rejectedBook +
+                r.excluded +
+                filtered +
+                missing +
+                r.missing,
+            }),
+          }
+        : {}),
       audit: {
         considered,
         withoutBook,
         unverifiedEntries,
-        committed: Math.max(0, held.get('total') ?? 0),
+        committed,
         skippedCost,
         skippedClosed,
         skippedNet,

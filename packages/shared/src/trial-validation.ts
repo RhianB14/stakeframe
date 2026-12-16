@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { trialReconciliationSchema } from './trial-reconciliation.js';
 
 const n = z.number();
 export const TRIAL_COMPARISON_CUT = '2026-12-21';
@@ -162,6 +163,7 @@ export const trialValidationSchema = z.object({
   health: z.array(z.object({ state: z.string(), kind: z.string(), count: n, latest: n })),
   dates: z.array(z.string()),
   group: trialGroupSchema.optional(),
+  windowGaps: n.int().nonnegative().nullable().optional(),
   drift: z.boolean(),
   excluded: n,
   scenarios: z.array(
@@ -182,6 +184,7 @@ export const trialValidationSchema = z.object({
       missing: n,
       causes: z.array(n),
       membersActive: n,
+      reconciliation: trialReconciliationSchema.optional(),
       audit: z
         .object({
           considered: n,
