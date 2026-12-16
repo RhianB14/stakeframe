@@ -1,3 +1,4 @@
+import { ResponsiveTable } from './responsive-table.js';
 import { useState } from 'react';
 import { useTrialField } from './trial-navigation.js';
 import { useQuery } from '@tanstack/react-query';
@@ -586,7 +587,7 @@ function Strategies({
           só recebe o retorno no encerramento. Faltas de dados e de liquidez não viram compras.
         </small>
         <div className="lab-scroll">
-          <table>
+          <ResponsiveTable>
             <thead>
               <tr>
                 {[
@@ -639,7 +640,7 @@ function Strategies({
                 </tr>
               ))}
             </tbody>
-          </table>
+          </ResponsiveTable>
         </div>
         <small>
           O custo omitido soma as compras recusadas por regra, saldo ou volume. O líquido omitido
@@ -699,7 +700,7 @@ function Strategies({
             </select>
           </label>
           <div className="lab-scroll">
-            <table>
+            <ResponsiveTable>
               <thead>
                 <tr>
                   {[
@@ -750,7 +751,7 @@ function Strategies({
                     </tr>
                   ))}
               </tbody>
-            </table>
+            </ResponsiveTable>
           </div>
           {!members.length && <small>Sem perfis nesta seleção.</small>}
         </section>

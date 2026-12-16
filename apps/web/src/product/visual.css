@@ -139,6 +139,19 @@
   ):not(:has(.sf-central)) {
   max-width: 1176px !important;
 }
+/* Give data-heavy screens the same horizontal space as the navigation. */
+.product-shell.sf-modern
+  #product-main.product-main:has(
+    :is(
+      .tr-view,
+      .bets-history-table,
+      .recommendation-table,
+      .sf-scroll table,
+      .paper-position-history
+    )
+  ) {
+  max-width: 1336px !important;
+}
 .product-shell.sf-modern #product-main :is(.page-heading h1, .sf-page-title h1) {
   font-size: 26px;
   line-height: 1.28;
@@ -990,7 +1003,7 @@
   font-weight: 530;
   color: var(--sf-dim);
 }
-.sf-modern #product-main .product-table tr:nth-child(odd) td {
+.sf-modern #product-main .product-table:where(:not([data-stacked])) tr:nth-child(odd) td {
   background: var(--sf-zebra);
 }
 .sf-modern #product-main .product-table td:first-child {
@@ -999,7 +1012,7 @@
 .sf-modern #product-main .product-table td:last-child {
   border-radius: 0 10px 10px 0;
 }
-.sf-modern #product-main .product-table tr:hover td {
+.sf-modern #product-main .product-table:where(:not([data-stacked])) tr:hover td {
   background: var(--sf-hover);
 }
 .sf-modern #product-main .product-table .ui-button {

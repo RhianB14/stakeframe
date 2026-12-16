@@ -61,16 +61,14 @@
   flex-wrap: wrap;
 }
 .lab-scroll {
-  overflow-x: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--sf-line) transparent;
+  min-width: 0;
   padding-bottom: 6px;
 }
 #product-main .tr-view .lab-scroll table {
   width: 100%;
   border-collapse: collapse;
   font-size: 13px;
-  white-space: nowrap;
+  white-space: normal;
 }
 #product-main .tr-view .lab-scroll :is(td, th) {
   padding: 13px 11px;
@@ -85,15 +83,12 @@
 }
 #product-main .tr-view .lab-scroll :is(td, th):first-child {
   text-align: left;
-  position: sticky;
-  left: 0;
   padding-left: 0;
   box-shadow: 1px 0 var(--sf-line);
 }
 #product-main .tr-view .lab-scroll td small {
   margin-top: 3px;
   white-space: normal;
-  min-width: 148px;
 }
 .lab-bar {
   display: block;
@@ -126,15 +121,7 @@
   flex-wrap: wrap;
   gap: 8px;
 }
-.lab-swipe {
-  display: none;
-}
 @media (max-width: 740px) {
-  #product-main .tr-view .lab-swipe {
-    display: block;
-    color: var(--sf-dim);
-    font-size: 12px;
-  }
   #product-main .tr-view .tr-tabs[aria-label='Área de teste'],
   #product-main .tr-view .lab-layout .tr-tabs {
     display: flex;
@@ -162,13 +149,6 @@
   .lab-base {
     gap: 8px;
     font-size: 13px;
-  }
-  #product-main .tr-view .lab-scroll :is(td, th):first-child {
-    max-width: 142px;
-    white-space: normal;
-  }
-  #product-main .tr-view .lab-scroll td small {
-    min-width: 105px;
   }
   #product-main .tr-view .lab-layout .tr-control {
     display: grid;

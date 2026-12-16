@@ -1,3 +1,4 @@
+import { ResponsiveTable } from './responsive-table.js';
 import { useState, type FormEvent } from 'react';
 import { Button } from '../components/ui/button.js';
 import { useQuery } from '@tanstack/react-query';
@@ -183,7 +184,7 @@ export function PolymarketBankrollMovements() {
           aria-label="Histórico de depósitos e saques"
           tabIndex={0}
         >
-          <table className="product-table">
+          <ResponsiveTable className="product-table">
             <thead>
               <tr>
                 <th scope="col">Registro</th>
@@ -208,7 +209,7 @@ export function PolymarketBankrollMovements() {
                   </tr>
                 ))}
             </tbody>
-          </table>
+          </ResponsiveTable>
         </div>
       ) : (
         <p>Nenhuma movimentação registrada.</p>
@@ -478,7 +479,7 @@ export function PolymarketRealSummary({
           aria-label="Resultados reais por tipster"
           tabIndex={0}
         >
-          <table className="product-table">
+          <ResponsiveTable className="product-table">
             <thead>
               <tr>
                 <th scope="col">Tipster</th>
@@ -516,7 +517,7 @@ export function PolymarketRealSummary({
                   </tr>
                 ))}
             </tbody>
-          </table>
+          </ResponsiveTable>
         </div>
       )}
       <a href="#pm-bot-results">Ver resultados do bot</a>

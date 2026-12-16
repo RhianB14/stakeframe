@@ -144,10 +144,7 @@
   font-size: 24px;
 }
 .sp-scroll {
-  overflow: auto;
-  container-type: inline-size;
-  isolation: isolate;
-  scroll-padding-inline-start: 180px;
+  min-width: 0;
 }
 #product-main .sp-scroll table {
   table-layout: auto;
@@ -169,9 +166,6 @@
   min-width: 128px;
 }
 #product-main .sp-scroll th:first-child {
-  position: sticky;
-  z-index: 1;
-  left: 0;
   text-align: left;
   width: 185px;
   min-width: 185px;
@@ -219,9 +213,7 @@
   padding: 10px 0;
 }
 .sp-detail {
-  position: sticky;
-  left: 0;
-  width: min(100%, 100cqw);
+  width: 100%;
   padding: 16px;
   background: var(--sf-base);
   border-radius: 14px;
@@ -274,9 +266,6 @@
   #product-main .sp-scroll th:first-child small {
     font-size: 12px;
   }
-  .sp-scroll {
-    scroll-padding-inline-start: 125px;
-  }
   #product-main .sp-line > button {
     padding: 7px 10px;
   }
@@ -302,4 +291,34 @@
     grid-column: 1/-1;
     color: var(--sf-tone);
   }
+}
+
+/* The modality selector above the matrix also sorts the compact view. */
+.sf-modern #product-main .sp-scroll table[data-stacked] thead {
+  display: none;
+}
+.sf-modern #product-main .sp-scroll table[data-stacked] th[scope='row'] {
+  grid-column: 1 / -1;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+  background: none;
+}
+.sf-modern #product-main .sp-scroll table[data-stacked] td[data-empty] {
+  display: none;
+}
+.sf-modern #product-main .sp-scroll table[data-stacked] td:not([colspan]) {
+  text-align: center;
+  align-self: end;
+}
+.sf-modern #product-main .sp-scroll table[data-stacked] .sp-expanded {
+  display: block;
+  padding: 0;
+  border: 0;
+}
+.sf-modern #product-main .sp-scroll table[data-stacked] .sp-expanded td {
+  padding: 0;
 }

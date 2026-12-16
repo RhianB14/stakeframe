@@ -1,3 +1,4 @@
+import { ResponsiveTable } from './responsive-table.js';
 import { useState } from 'react';
 import { type CentralPreferences } from '@stakeframe/shared';
 import { entryStatus, format, type Entry } from './central-model.js';
@@ -295,7 +296,7 @@ export function Register({ ctx, archive }: { ctx: Context; archive: (r: Entry) =
         Nenhuma ordem é enviada.
       </p>
       <div className="sf-scroll">
-        <table>
+        <ResponsiveTable>
           <thead>
             <tr>
               {cols.map((k) => (
@@ -340,7 +341,7 @@ export function Register({ ctx, archive }: { ctx: Context; archive: (r: Entry) =
               </tr>
             ))}
           </tbody>
-        </table>
+        </ResponsiveTable>
       </div>
       {!candidates.length && <p>Nenhuma entrada neste filtro.</p>}
       {candidates.length > count && <button onClick={() => more(count + 50)}>Ver mais</button>}

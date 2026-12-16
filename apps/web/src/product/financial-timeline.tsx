@@ -1,3 +1,4 @@
+import { ResponsiveTable } from './responsive-table.js';
 import { financialTimelineSchema, formatBRL, type FinancialTimelineKind } from '@stakeframe/shared';
 import { useQuery } from '@tanstack/react-query';
 import { AnalyticsErrorCard } from './analytics-error.js';
@@ -61,7 +62,7 @@ export function FinancialTimelinePanel({ from, to }: { from: string; to: string 
             aria-label="Movimentações financeiras por dia"
             tabIndex={0}
           >
-            <table className="product-table report-table">
+            <ResponsiveTable className="product-table report-table">
               <thead>
                 <tr>
                   <th>Data efetiva</th>
@@ -97,7 +98,7 @@ export function FinancialTimelinePanel({ from, to }: { from: string; to: string 
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ResponsiveTable>
           </div>
         </>
       )}

@@ -1,3 +1,4 @@
+import { ResponsiveTable } from './responsive-table.js';
 import { useState } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import {
@@ -222,7 +223,7 @@ function SimulationResult({ simulation }: { simulation: PolymarketSimulation }) 
         <>
           <h4>Número indicativo</h4>
           <div className="table-scroll" role="region" aria-label="Número indicativo" tabIndex={0}>
-            <table className="product-table">
+            <ResponsiveTable className="product-table">
               <caption className="sr-only">
                 Número indicativo apurado, com cada premissa descontada separadamente
               </caption>
@@ -272,7 +273,7 @@ function SimulationResult({ simulation }: { simulation: PolymarketSimulation }) 
                   </td>
                 </tr>
               </tbody>
-            </table>
+            </ResponsiveTable>
           </div>
           <p className="muted">
             Faixa de incerteza por dados ausentes: {view.indicative.band}.{' '}

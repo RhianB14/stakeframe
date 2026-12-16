@@ -1,3 +1,4 @@
+import { ResponsiveTable } from './responsive-table.js';
 import { Fragment, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -276,7 +277,7 @@ function Matrix({ d, q }: { d: TrialSpecialties; q: TrialQuery }) {
         </div>
         {rows.length ? (
           <div className="sp-scroll" role="region" aria-label="Matriz por modalidade" tabIndex={0}>
-            <table>
+            <ResponsiveTable>
               <thead>
                 <tr>
                   <th scope="col">Tipster</th>
@@ -305,7 +306,7 @@ function Matrix({ d, q }: { d: TrialSpecialties; q: TrialQuery }) {
                           const s = stats(p, c);
                           const chosen = open && pick.category === c;
                           return (
-                            <td key={c}>
+                            <td key={c} data-empty={!s || undefined}>
                               {s ? (
                                 <button
                                   type="button"
@@ -348,7 +349,7 @@ function Matrix({ d, q }: { d: TrialSpecialties; q: TrialQuery }) {
                   );
                 })}
               </tbody>
-            </table>
+            </ResponsiveTable>
           </div>
         ) : (
           <div className="tr-blank">

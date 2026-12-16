@@ -1,3 +1,4 @@
+import { ResponsiveTable } from './responsive-table.js';
 import { useSavedFilter } from './saved-filter.js';
 import { formatDisplayDate, formatDisplayMoney } from './preferences.js';
 import { useState } from 'react';
@@ -74,7 +75,7 @@ function BreakdownTable({ payload }: { payload: ReportSnapshotPayload }) {
     );
   return (
     <div className="table-scroll" role="region" aria-label="Comparação por dimensão" tabIndex={0}>
-      <table className="product-table">
+      <ResponsiveTable className="product-table">
         <caption className="sr-only">
           Resultado e número de apostas por casa, esporte e tipster
         </caption>
@@ -111,7 +112,7 @@ function BreakdownTable({ payload }: { payload: ReportSnapshotPayload }) {
             )),
           )}
         </tbody>
-      </table>
+      </ResponsiveTable>
     </div>
   );
 }
@@ -440,7 +441,7 @@ export function ReportsPage() {
               aria-label="Histórico de relatórios"
               tabIndex={0}
             >
-              <table className="product-table">
+              <ResponsiveTable className="product-table">
                 <thead>
                   <tr>
                     <th>Período</th>
@@ -472,7 +473,7 @@ export function ReportsPage() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </ResponsiveTable>
             </div>
           ) : null}
         </section>

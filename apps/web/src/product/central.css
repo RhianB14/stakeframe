@@ -442,10 +442,7 @@
   color: var(--sf-tone);
 }
 .sf-modern .sf-scroll {
-  overflow: auto;
-  max-height: 68dvh;
-  scrollbar-width: thin;
-  scrollbar-color: var(--sf-line) transparent;
+  min-width: 0;
 }
 .sf-modern .sf-ui table {
   width: 100%;
@@ -461,9 +458,6 @@
   white-space: nowrap;
 }
 .sf-modern .sf-ui th {
-  position: sticky;
-  top: 0;
-  z-index: 1;
   background: var(--sf-card);
   color: var(--sf-dim);
   font-weight: 500;

@@ -1,3 +1,4 @@
+import { ResponsiveTable } from './responsive-table.js';
 import { useTrialField } from './trial-navigation.js';
 import { useQuery } from '@tanstack/react-query';
 import type { TrialLab, TrialQuery } from '@stakeframe/shared';
@@ -103,9 +104,8 @@ function Banks({ d, category }: { d: TrialLab; category: string }) {
           Cada linha começa com {cash(d.capital)} para todos os tipsters deste recorte. O filtro
           reinicia a simulação. As bancas originais continuam separadas.
         </small>
-        <small className="lab-swipe">Deslize a tabela para ver os demais indicadores →</small>
         <div className="lab-scroll" tabIndex={0} role="region" aria-label="Cenários virtuais">
-          <table>
+          <ResponsiveTable>
             <thead>
               <tr>
                 {[
@@ -147,7 +147,7 @@ function Banks({ d, category }: { d: TrialLab; category: string }) {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </ResponsiveTable>
         </div>
         <div className="lab-base">
           <span>Bancas individuais · referência</span>
@@ -256,9 +256,8 @@ function Execution({ d }: { d: TrialLab }) {
         Primeira leitura disponível até 10 s após cada alvo. A diferença compara o custo por cota,
         com taxa, no mesmo sinal e com as mesmas regras. Valor positivo significa preço maior.
       </small>
-      <small className="lab-swipe">Deslize a tabela para ver os demais indicadores →</small>
       <div className="lab-scroll" tabIndex={0} role="region" aria-label="Execução por atraso">
-        <table>
+        <ResponsiveTable>
           <thead>
             <tr>
               {[
@@ -287,7 +286,7 @@ function Execution({ d }: { d: TrialLab }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </ResponsiveTable>
       </div>
       <small>
         Sem leitura dentro do prazo, o preço permanece desconhecido. As observações não movimentam o
@@ -308,9 +307,8 @@ function Bitcoin({ d }: { d: TrialLab }) {
         {countLabel(d.btcMatched, 'entrada identificada', 'entradas identificadas')} por
         correspondência exata do token. Uma rodada pode aparecer em mais de uma fase.
       </small>
-      <small className="lab-swipe">Deslize a tabela para ver os demais indicadores →</small>
       <div className="lab-scroll" tabIndex={0} role="region" aria-label="Fases da rodada">
-        <table>
+        <ResponsiveTable>
           <thead>
             <tr>
               {['Fase', 'Rodadas', 'Entradas', 'Encerradas', 'Taxas', 'Líquido', 'ROI'].map((h) => (
@@ -336,7 +334,7 @@ function Bitcoin({ d }: { d: TrialLab }) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </ResponsiveTable>
       </div>
       <div className="lab-figures">
         <div>

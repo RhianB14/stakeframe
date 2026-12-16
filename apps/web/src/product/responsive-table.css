@@ -1,0 +1,119 @@
+/* Preserve row order, links, controls and expanded details in both layouts. */
+.sf-modern #product-main :has(> table[data-responsive]) {
+  min-width: 0;
+  max-width: 100%;
+}
+.sf-modern #product-main .bets-history-table-wrap:has(> table[data-stacked]) {
+  border: none;
+}
+.sf-modern #product-main table[data-stacked] tbody tr:hover {
+  border-color: var(--sf-dim);
+}
+.sf-modern #product-main table[data-responsive] :is(td, th) {
+  white-space: normal;
+  overflow-wrap: break-word;
+  position: static;
+}
+.sf-modern #product-main table[data-responsive] .recommendation-actions {
+  flex-wrap: wrap;
+}
+.sf-modern #product-main table[data-stacked],
+.sf-modern #product-main table[data-stacked] tbody {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  border-spacing: 0;
+}
+.sf-modern #product-main table[data-stacked] colgroup {
+  display: none;
+}
+/* Keep column associations for screen readers. Interactive headings stay visible. */
+.sf-modern #product-main table[data-stacked] thead:not(:has(button)) {
+  position: absolute;
+  display: block;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.sf-modern #product-main table[data-stacked] thead:has(button),
+.sf-modern #product-main table[data-stacked] thead:has(button) tr {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.sf-modern #product-main table[data-stacked] tbody tr {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(110px, 100%), 1fr));
+  align-items: start;
+  gap: 12px 14px;
+  background: var(--sf-card);
+  padding: 15px;
+  border: 1px solid var(--sf-line);
+  border-radius: 12px;
+}
+.sf-modern #product-main table[data-stacked] tbody tr + tr {
+  margin-top: 10px;
+}
+.sf-modern #product-main table[data-stacked] tbody tr td {
+  display: block;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  height: auto;
+  overflow-wrap: anywhere;
+  background: none;
+  box-shadow: none;
+  border: 0;
+  text-align: left;
+  white-space: normal;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.sf-modern #product-main table[data-stacked] td::before {
+  content: attr(data-label);
+  display: block;
+  color: var(--sf-dim);
+  font-weight: 450;
+  font-size: 12px;
+  margin-bottom: 3px;
+  letter-spacing: normal;
+  text-transform: none;
+}
+.sf-modern #product-main table[data-stacked] tbody td:first-child,
+.sf-modern
+  #product-main
+  table[data-stacked]
+  td:has(.recommendation-actions, .bets-history-row-actions, .sf-actions) {
+  grid-column: 1 / -1;
+}
+.sf-modern #product-main table[data-stacked] tbody td:first-child:not([colspan]) {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--sf-line);
+  font-weight: 600;
+}
+.sf-modern #product-main table[data-stacked] td[colspan]::before,
+.sf-modern
+  #product-main
+  table[data-stacked]
+  td:has(.recommendation-actions, .bets-history-row-actions, .sf-actions)::before {
+  display: none;
+}
+.sf-modern
+  #product-main
+  table[data-stacked]
+  td
+  :is(.recommendation-actions, .bets-history-row-actions, .sf-actions) {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
+.sf-modern #product-main table[data-stacked] td :is(small, a, button, span) {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

@@ -1,3 +1,4 @@
+import { ResponsiveTable } from './responsive-table.js';
 import { PositionTimeline } from './polymarket-position-timeline.js';
 import {
   botPositionHref,
@@ -768,7 +769,10 @@ export function BetsPage({
   const historyColumns = BET_HISTORY_COLUMNS.filter((column) =>
     visibleHistoryColumns.includes(column.key),
   );
-  const historyColumnsWidth = historyColumns.reduce((total, column) => total + column.width, 0);
+  const historyColumnsWidth = historyColumns.reduce(
+    (total, column) => total + column.width,
+    betHistoryActionsWidth,
+  );
   const toggleHistoryColumn = (key: BetHistoryColumnKey) => {
     setVisibleHistoryColumns((current) => {
       const nextSet = new Set(current);
@@ -920,24 +924,6 @@ export function BetsPage({
       draftHistoryFilters[key as keyof HistoryFilters] !==
       activeHistoryFilters[key as keyof HistoryFilters],
   );
-  // STK-F2-18 (PR-3): a dica de rolagem passa a ser medida, não estimada.
-  // Antes ela dependia de `columns.length > 8`, um proxy que mentia: oito
-  // colunas cabem na largura útil em algumas janelas e não cabem em outras,
-  // e o piso de largura do CSS não era consultado por ninguém. Agora o aviso
-  // aparece quando `scrollWidth` realmente passa de `clientWidth`, que é a
-  // condição de fato. Redimensionar a janela ou trocar colunas reavalia.
-  const historyScrollRef = useRef<HTMLDivElement>(null);
-  const [historyOverflows, setHistoryOverflows] = useState(false);
-  useEffect(() => {
-    const table = historyScrollRef.current;
-    if (!table) return;
-    const measure = () => setHistoryOverflows(table.scrollWidth > table.clientWidth);
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(table);
-    return () => observer.disconnect();
-  }, [historyColumnsWidth, historyQueryRows.length, botBets.data?.length]);
-
   if (!compact) {
     const today = saoPauloDate(new Date());
     const outcomeFor = (bet: Bet) => {
@@ -1217,21 +1203,20 @@ export function BetsPage({
     const renderBetTable = () => {
       return (
         <div
-          ref={historyScrollRef}
           className="bets-reference-table-wrap bet-table-desktop bets-history-table-wrap"
           role="region"
           aria-label="Tabela de apostas"
           tabIndex={0}
         >
-          <table
-            className="product-table bet-detail-table bets-reference-table bets-history-table"
-            style={{ minWidth: historyColumnsWidth + betHistoryActionsWidth }}
-          >
+          <ResponsiveTable className="product-table bet-detail-table bets-reference-table bets-history-table">
             <colgroup>
               {historyColumns.map((column) => (
-                <col key={column.key} style={{ width: column.width }} />
+                <col
+                  key={column.key}
+                  style={{ width: (100 * column.width) / historyColumnsWidth + '%' }}
+                />
               ))}
-              <col style={{ width: betHistoryActionsWidth }} />
+              <col style={{ width: (100 * betHistoryActionsWidth) / historyColumnsWidth + '%' }} />
             </colgroup>
             <thead>
               <tr>
@@ -1607,7 +1592,7 @@ export function BetsPage({
                 );
               })}
             </tbody>
-          </table>
+          </ResponsiveTable>
         </div>
       );
     };
@@ -1985,9 +1970,6 @@ export function BetsPage({
             </button>
           </div>
         </div>
-        {historyOverflows ? (
-          <p className="bet-table-scroll-hint">Deslize na tabela para ver as demais colunas.</p>
-        ) : null}
         {botBets.isError && <p role="status">Não foi possível consultar as apostas Polymarket.</p>}
         {viewingBotOrder && !viewingBotBet && !botBets.isPending && (
           <p role="status">
@@ -2292,7 +2274,7 @@ export function BetsPage({
               aria-label="Tabela de apostas"
               tabIndex={0}
             >
-              <table
+              <ResponsiveTable
                 className={`product-table${compact ? '' : ' bet-detail-table'}`}
                 // O CSS dimensiona o piso da tabela a partir desta contagem.
                 style={
@@ -2477,7 +2459,7 @@ export function BetsPage({
                     );
                   })}
                 </tbody>
-              </table>
+              </ResponsiveTable>
             </div>
             {!compact ? (
               <Pagination page={page} total={query.data.total} size={25} change={setPage} />
@@ -3913,7 +3895,7 @@ export function FinancePage({
               />
             ) : (
               <div className="table-scroll">
-                <table className="product-table">
+                <ResponsiveTable className="product-table">
                   <thead>
                     <tr>
                       <th>Casa</th>
@@ -3944,7 +3926,7 @@ export function FinancePage({
                       </tr>
                     ))}
                   </tbody>
-                </table>
+                </ResponsiveTable>
               </div>
             )}
           </section>
@@ -3969,7 +3951,7 @@ export function FinancePage({
               ) : (
                 <>
                   <div className="table-scroll">
-                    <table className="product-table journal-table bankroll-transactions-table">
+                    <ResponsiveTable className="product-table journal-table bankroll-transactions-table">
                       <caption className="sr-only">
                         Movimentações do razão, da mais recente para a mais antiga
                       </caption>
@@ -4044,7 +4026,7 @@ export function FinancePage({
                           );
                         })}
                       </tbody>
-                    </table>
+                    </ResponsiveTable>
                   </div>
                   <Pagination page={page} size={25} total={journal.data.total} change={setPage} />
                 </>
@@ -4438,7 +4420,7 @@ export function SettingsPage({ workspace, open }: { workspace: Workspace; open: 
           />
         ) : (
           <div className="table-scroll">
-            <table className="product-table">
+            <ResponsiveTable className="product-table">
               <thead>
                 <tr>
                   <th>Mês</th>
@@ -4467,7 +4449,7 @@ export function SettingsPage({ workspace, open }: { workspace: Workspace; open: 
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </ResponsiveTable>
           </div>
         )}
         <p className="panel-footnote">

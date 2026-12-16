@@ -1,3 +1,4 @@
+import { ResponsiveTable } from './responsive-table.js';
 import { useState } from 'react';
 import {
   by,
@@ -149,7 +150,7 @@ export function Internal({ rows, open, coin, data }: Context) {
       </details>
       {data.ranking.isError && <p>ROI público indisponível.</p>}
       <div className="sf-scroll">
-        <table>
+        <ResponsiveTable>
           <thead>
             <tr>
               {[
@@ -194,7 +195,7 @@ export function Internal({ rows, open, coin, data }: Context) {
               </tr>
             ))}
           </tbody>
-        </table>
+        </ResponsiveTable>
       </div>
       {!groups.length && <p>Sem resultados.</p>}
     </section>

@@ -281,13 +281,9 @@
   text-underline-offset: 3px;
 }
 
-.paper-position-history :is(th, td):first-child {
-  width: 1%;
-}
-
-.paper-position-history :is(th, td):nth-child(2) {
-  width: 1%;
-  white-space: nowrap;
+.paper-position-history :is(th, td):nth-child(-n + 2) {
+  width: 12%;
+  min-width: 104px;
 }
 
 .paper-position-history :is(th, td):nth-child(n + 5) {
