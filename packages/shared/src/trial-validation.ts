@@ -1,6 +1,45 @@
 import { z } from 'zod';
 
 const n = z.number();
+export const TRIAL_COMPARISON_CUT = '2026-12-21';
+const latestSelection = z.object({
+  date: z.iso.date(),
+  captured: n,
+  current: n.int().min(0).max(20),
+  previous: n.int().min(0).max(20),
+});
+export const trialSelectionSchema = z.object({
+  expected: z.iso.date(),
+  checked: n,
+  state: z.enum(['paused', 'first', 'pending', 'overdue', 'late', 'ready']),
+  latest: latestSelection.optional(),
+});
+export type TrialSelection = z.infer<typeof trialSelectionSchema>;
+
+// A trial starts collecting today and first ranks completed days tomorrow.
+// A short grace period allows the midnight scan to finish without a false alarm.
+export function trialSelectionTiming(
+  checked: number,
+  created: number,
+  active: boolean,
+  captured?: number,
+): Omit<TrialSelection, 'latest'> {
+  const midnight = Math.floor((checked - 10800000) / 86400000) * 86400000 + 10800000;
+  const expected = new Date(midnight).toISOString().slice(0, 10);
+  const deadline = midnight + 10 * 60000;
+  const state = !active
+    ? 'paused'
+    : created >= midnight
+      ? 'first'
+      : captured !== undefined && captured >= midnight && captured <= checked
+        ? captured > deadline
+          ? 'late'
+          : 'ready'
+        : checked > deadline
+          ? 'overdue'
+          : 'pending';
+  return { expected, checked, state };
+}
 const openRisk = z.object({
   atRisk: n,
   offset: n,

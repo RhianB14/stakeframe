@@ -320,7 +320,10 @@ async function trialFixture(page: Page, audit = false, now = Date.now()) {
             cut: now,
             scope: cat ?? '',
             categories: [btc],
-            dates: ['2026-12-14'],
+            dates:
+              now >= Date.parse('2026-12-21T03:00:00Z')
+                ? ['2026-12-21', '2026-12-14']
+                : ['2026-12-14'],
             queued: 1,
             scopeQueued: 1,
             queueStake: 5,
@@ -352,6 +355,17 @@ async function trialFixture(page: Page, audit = false, now = Date.now()) {
           },
         }),
         seen: new Date(now).toISOString(),
+        selection: {
+          expected: '2026-12-14',
+          checked: now,
+          state: 'late',
+          latest: {
+            date: '2026-12-14',
+            captured: Date.parse('2026-12-14T10:37:06Z'),
+            current: 20,
+            previous: 20,
+          },
+        },
         ...(params.has('clutch') && {
           clutch: {
             since: now - 90000,
@@ -974,5 +988,89 @@ test('audits a trial tipster, preserving the category, global cash and virtual-o
   await page.goto('/#central/relatorio');
   await view.getByRole('button', { name: 'Validação', exact: true }).click();
   await expect(view.getByText('Do bruto ao líquido', { exact: true })).toBeVisible();
+  expect(requests.every((m) => m === 'GET')).toBe(true);
+});
+
+test('daily selection links to the exact saved Top 20 and Mais keeps test links accessible', async ({
+  page,
+  isMobile,
+}) => {
+  const { view, requests } = await trialFixture(page);
+  await page.goto('/#central/painel');
+  const daily = view.getByRole('region', { name: 'Seleção diária' });
+  await expect(daily).toContainText('Gravada com atraso');
+  await expect(daily).toContainText('07:37:06 BRT');
+  await test.info().attach('selecao-diaria', {
+    body: await daily.screenshot({ scale: 'css', animations: 'disabled' }),
+    contentType: 'image/png',
+  });
+  const more = page.getByRole('button', { name: 'Mais opções' });
+  await expect(more).toBeInViewport({ ratio: 0.98 });
+  await more.click();
+  const menu = page.getByRole('dialog', { name: 'Mais opções' });
+  await expect(menu.getByRole('link', { name: 'Saúde do bot' })).toBeVisible();
+  await expect(menu.getByRole('link', { name: 'Comparar Top 20' })).toHaveAttribute(
+    'href',
+    /#pm-bot-results\?lab=validation&strategy=1/,
+  );
+  await test.info().attach(isMobile ? 'mais-celular' : 'mais-computador', {
+    body: await menu.screenshot({ scale: 'css', animations: 'disabled' }),
+    contentType: 'image/png',
+  });
+  await page.keyboard.press('Escape');
+  await daily.getByRole('link', { name: 'Comparar Top 20' }).click();
+  await expect(view.getByRole('button', { name: 'Estratégias', exact: true })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(view.locator('.tv-cohort')).toHaveCount(2);
+  await expect(view.getByLabel('Período de validação')).toHaveValue('2026-12-14');
+  expect(requests.every((m) => m === 'GET')).toBe(true);
+});
+
+test('planned comparison selects 21 December without substituting another cohort', async ({
+  page,
+}) => {
+  const { view } = await trialFixture(page, false, Date.parse('2026-12-22T03:00:00Z'));
+  await page.goto('/#pm-bot-results?lab=validation&freeze=2026-12-14&extend=1');
+  await view.getByRole('button', { name: 'Comparar 21/12 →' }).click();
+  await expect(view.getByLabel('Período de validação')).toHaveValue('2026-12-21');
+  await expect(view.getByText('Avaliação · 7 dias')).toBeVisible();
+  await expect(view.locator('.tv-cohort')).toHaveCount(2);
+});
+
+test('explicit Top 20 links replace the retained tab, date and filters in results', async ({
+  page,
+}) => {
+  const { view, requests } = await trialFixture(page, false, Date.parse('2026-12-22T03:00:00Z'));
+  await page.goto('/#pm-bot-results?lab=validation&freeze=2026-12-14&extend=1');
+  const period = view.getByLabel('Período de validação');
+  const strategy = view.getByRole('button', { name: 'Estratégias', exact: true });
+  await expect(period).toHaveValue('2026-12-14');
+  await expect(view.getByLabel('Acompanhamento')).toHaveValue('11');
+  await view.getByLabel('Liquidações da lista').selectOption('revised');
+  await view.getByRole('button', { name: 'Custos', exact: true }).click();
+  const open = async () => {
+    await page.getByRole('button', { name: 'Mais opções' }).click();
+    await page
+      .getByRole('dialog', { name: 'Mais opções' })
+      .getByRole('link', { name: 'Comparar Top 20' })
+      .click();
+  };
+  await open();
+  await expect(strategy).toHaveAttribute('aria-pressed', 'true', { timeout: 5000 });
+  await expect(period).toHaveValue('');
+  await period.selectOption('2026-12-14');
+  await view.getByRole('button', { name: 'Custos', exact: true }).click();
+  await open();
+  await expect(strategy).toHaveAttribute('aria-pressed', 'true');
+  await expect(period).toHaveValue('');
+  await period.selectOption('2026-12-14');
+  await view.getByRole('button', { name: 'Custos', exact: true }).click();
+  await page.goto('/#pm-bot-results?lab=validation&strategy=1&freeze=2026-12-21');
+  await expect(strategy).toHaveAttribute('aria-pressed', 'true');
+  await expect(period).toHaveValue('2026-12-21');
+  await expect(view.getByLabel('Acompanhamento')).toHaveValue('7');
+  await expect(view.getByLabel('Liquidações da lista')).toHaveValue('cut');
   expect(requests.every((m) => m === 'GET')).toBe(true);
 });

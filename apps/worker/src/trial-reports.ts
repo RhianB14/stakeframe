@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { checkTrialFigures, type Database } from '@stakeframe/db';
-import type { TrialAudit } from '@stakeframe/shared';
+import { TRIAL_COMPARISON_CUT, trialSelectionTiming, type TrialAudit } from '@stakeframe/shared';
 import type { PickRow, Rules } from './polymarket-trial.js';
 import type { PolymarketTelegramConfig } from './polymarket-telegram.js';
 const step = 300000,
@@ -13,6 +13,22 @@ const clock = new Intl.DateTimeFormat('pt-BR', {
   hourCycle: 'h23',
   timeZone: zone,
 });
+export function selectionAlert(created: number, from: number, end: number, captured?: number) {
+  const status = trialSelectionTiming(end - 1, created, true, captured);
+  if (status.state === 'overdue')
+    return (
+      '⚠️ Seleção diária em atraso · ' +
+      date.format(end - 1) +
+      ' · lista ausente no fechamento desta hora. Confira Saúde do bot.'
+    );
+  if (status.state === 'late' && captured !== undefined && captured >= from && captured < end)
+    return (
+      'Seleção diária recuperada às ' +
+      clock.format(captured) +
+      ' BRT. Só entram na comparação os sinais a partir da gravação.'
+    );
+  return '';
+}
 const date = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeZone: zone });
 const usd = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' });
 const fmt = (x: number) => usd.format(x);
@@ -81,6 +97,7 @@ export function trialDigest(
     degraded?: number;
     bank?: number;
     strategy?: string[];
+    selectionWarning?: string;
     profile?: (wallet: string) => string;
     selection?: {
       date: string;
@@ -308,6 +325,7 @@ export function trialDigest(
                   ' até o corte',
               ]
             : []),
+          ...(context.selectionWarning ? [context.selectionWarning] : []),
           ...(cohort
             ? [
                 'Lista fixa de ' +
@@ -419,7 +437,18 @@ export async function sendTrialReports(
     );
     const { open, missed_windows, total } = summary.rows[0]!;
     const picks = rows.rows.map((r) => r.data);
-    // Follow the oldest still-active list for eleven days. The eligibility
+    // Evaluate the closed report window, even when replaying a backlog.
+    const lastCapture = onHour
+      ? (
+          await client.query<{ captured: number }>(
+            `select (snapshot->>'captured')::float8 captured from integration.polymarket_trial_cohort
+       where user_id=$1 and cutoff=(to_timestamp(($2::bigint-1)::float8/1000) at time zone 'America/Sao_Paulo')::date
+       and (snapshot->>'captured')::bigint<$2::bigint`,
+            [uid, end],
+          )
+        ).rows[0]?.captured
+      : undefined;
+    // Follow the planned cohort when available, otherwise the oldest active list. The eligibility
     // window includes only signals observed after the original capture.
     const cohort = onHour
       ? (
@@ -433,8 +462,8 @@ export async function sendTrialReports(
             `select cutoff::text date,(snapshot->>'captured')::float8 captured,(snapshot->>'version')::int version,
    snapshot->'selected' as selected,snapshot->'old' as old from integration.polymarket_trial_cohort
    where user_id=$1 and (snapshot->>'captured')::bigint >=$2 and (snapshot->>'captured')::bigint<$3
-   and jsonb_array_length(snapshot->'selected')>0 order by cutoff limit 1`,
-            [uid, end - 11 * day, end],
+   and jsonb_array_length(snapshot->'selected')>0 order by (cutoff=$4::date) desc, cutoff limit 1`,
+            [uid, end - 11 * day, end, TRIAL_COMPARISON_CUT],
           )
         ).rows[0]
       : undefined;
@@ -498,6 +527,9 @@ export async function sendTrialReports(
       ).rows[0];
       const messages = trialDigest(picks, from, end, kind, size, capital, open, missed_windows, {
         queued,
+        ...(kind === 'hourly'
+          ? { selectionWarning: selectionAlert(created, from, end, lastCapture) }
+          : {}),
         bank: capital * size + total,
         profile: (wallet) => new URL('/#pm-bot-results?tipster=' + wallet, config.siteUrl).href,
         ...(kind === 'daily' ? { strategy: strategyLines(picks, from, end) } : {}),
@@ -513,6 +545,7 @@ export async function sendTrialReports(
                 url: new URL(
                   '/#pm-bot-results?lab=validation&freeze=' +
                     cohort.date +
+                    '&strategy=1' +
                     (end > cohort.captured + 7 * day ? '&extend=1' : ''),
                   config.siteUrl,
                 ).href,

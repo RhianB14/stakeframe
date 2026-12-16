@@ -3475,3 +3475,40 @@ test.describe('STK-G0-23-R2 versao encadeada no salvamento completo', () => {
     await expect(page.getByText('Alterações salvas')).toHaveCount(0);
   });
 });
+
+test('Mais agrupa as páginas, respeita o modo e busca sem acentos', async ({ page, isMobile }) => {
+  await enabledProduct(page);
+  await page.goto('/#overview');
+  await page.getByRole('button', { name: 'Tema claro' }).click();
+  if (isMobile) await page.setViewportSize({ width: 320, height: 720 });
+  const more = page.getByRole('button', { name: 'Mais opções' });
+  await expect(more).toBeInViewport({ ratio: 0.98 });
+  await more.click();
+  const menu = page.getByRole('dialog', { name: 'Mais opções' });
+  await expect(menu.locator('a[aria-current=page]')).toHaveText(/Painel/);
+  await expect(menu.getByText('Laboratório de teste')).toHaveCount(0);
+  const hrefs = await menu
+    .getByRole('link')
+    .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('href')));
+  expect(new Set(hrefs).size).toBe(hrefs.length);
+  expect(hrefs.length).toBeGreaterThan(25);
+  await test.info().attach('mais-claro', {
+    body: await menu.screenshot({ scale: 'css', animations: 'disabled' }),
+    contentType: 'image/png',
+  });
+  expect(await menu.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  const search = menu.getByLabel('Buscar em Mais');
+  await search.fill('zzzzzzzzz');
+  await expect(menu.getByText('Nenhuma página encontrada')).toBeVisible();
+  await menu.getByRole('button', { name: 'Limpar' }).click();
+  await expect(search).toBeFocused();
+  await search.fill('conciliacao');
+  await expect(menu.getByRole('link')).toHaveCount(1);
+  await search.press('Enter');
+  await expect(page).toHaveURL(/#central\/conciliacao$/);
+  await expect(menu).toHaveCount(0);
+  await page.getByRole('button', { name: 'Minha conta' }).click();
+  await expect(
+    page.getByRole('dialog').getByRole('button', { name: 'Sair da conta' }),
+  ).toBeVisible();
+});

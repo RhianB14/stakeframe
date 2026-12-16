@@ -1,3 +1,4 @@
+import { DailySelection } from './trial-selection.js';
 import { memo, lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { TRIAL_PAGE_SIZE, type TrialQuery } from '@stakeframe/shared';
@@ -66,9 +67,22 @@ function subscribe(listener: () => void) {
   return () => window.removeEventListener('hashchange', listener);
 }
 export function TrialBoard(props: Parameters<typeof Board>[0]) {
-  const wallet = useSyncExternalStore(subscribe, () => current().wallet);
+  // Each explicit laboratory link starts its own set of filters. The same
+  // history entry can still restore its filters on return from a profile.
+  const scope = useSyncExternalStore(subscribe, () =>
+    linkedView() === 'regular' ? current().wallet : location.hash,
+  );
+  const [visit, reopen] = useState(0);
+  useEffect(() => {
+    const reset = () => reopen((n) => n + 1);
+    window.addEventListener('stakeframe:reopen-lab', reset);
+    return () => window.removeEventListener('stakeframe:reopen-lab', reset);
+  }, []);
   return (
-    <TrialNavigation key={props.owner + wallet + (props.section ?? '')} owner={props.owner}>
+    <TrialNavigation
+      key={JSON.stringify([props.owner, scope, props.section, visit])}
+      owner={props.owner}
+    >
       <Board {...props} />
     </TrialNavigation>
   );
@@ -561,6 +575,13 @@ function Board({
               ' janelas de coleta incompletas desde o início. Os resultados podem ser parciais.'}{' '}
           <a href="#pm-bot-results?lab=health">Ver saúde do bot →</a>
         </div>
+      )}
+      {!wallet && section === 'Painel' && (
+        <DailySelection
+          selection={data.selection}
+          gaps={data.gaps}
+          stale={!!error || (active && !fresh)}
+        />
       )}
       <TrialAuditBar
         report={data}

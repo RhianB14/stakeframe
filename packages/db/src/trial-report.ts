@@ -1,4 +1,10 @@
-import { TRIAL_PAGE_SIZE, type TrialQuery, type TrialReport } from '@stakeframe/shared';
+import {
+  trialSelectionTiming,
+  type TrialSelection,
+  TRIAL_PAGE_SIZE,
+  type TrialQuery,
+  type TrialReport,
+} from '@stakeframe/shared';
 import type { PoolClient } from 'pg';
 import { readLab, trialPicks, trialSignals } from './trial-lab.js';
 import { readSpecialties } from './trial-specialties.js';
@@ -91,11 +97,36 @@ export async function readTrialReport(
       specialties: await readSpecialties(client, userId, query, session),
     };
   }
+  // Only read the timestamp and the sizes of the two Top 20 lists.
+  const latest =
+    !wallet && !query.lab
+      ? (
+          await client.query<NonNullable<TrialSelection['latest']>>(
+            `select cutoff::text as date,(snapshot->>'captured')::float8 as captured,
+      least(20,jsonb_array_length(snapshot->'selected')) as current,
+      least(20,jsonb_array_length(snapshot->'old')) as previous
+     from integration.polymarket_trial_cohort
+     where user_id=$1 and cutoff<=(now() at time zone 'America/Sao_Paulo')::date
+     order by cutoff desc limit 1`,
+            [userId],
+          )
+        ).rows[0]
+      : undefined;
+  const selection = {
+    ...trialSelectionTiming(
+      session.snapshot.getTime(),
+      session.created_at.getTime(),
+      session.active,
+      latest?.captured,
+    ),
+    ...(latest ? { latest } : {}),
+  };
   if (query.health) {
     const health = await readTrialHealth(client, userId, session);
     return {
       ...none,
       health,
+      selection,
       queued: health.recent.queue,
       seen: session.heartbeat?.toISOString() ?? null,
       started: session.created_at.toISOString(),
@@ -112,6 +143,7 @@ export async function readTrialReport(
       gaps: session.missed_windows,
       total: session.roster.length,
       validation,
+      selection,
     };
   }
   const members = session.roster
@@ -328,6 +360,7 @@ export async function readTrialReport(
           ],
         );
   return {
+    ...(!wallet ? { selection } : {}),
     seen: session.heartbeat?.toISOString() ?? null,
     started: session.created_at.toISOString(),
     gaps: session.missed_windows,

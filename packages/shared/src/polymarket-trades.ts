@@ -321,7 +321,11 @@ export const polymarketBotUptimeSchema = z.object({
 
 import { trialLabSchema, entryAuditSchema } from './trial-lab.js';
 import { clutchReportSchema } from './clutch-trial.js';
-import { trialValidationSchema, validationLimitSchema } from './trial-validation.js';
+import {
+  trialSelectionSchema,
+  trialValidationSchema,
+  validationLimitSchema,
+} from './trial-validation.js';
 import { specialtyFamilies, trialSpecialtiesSchema } from './trial-specialties.js';
 export const trialQuerySchema = z.strictObject({
   specialties: z.literal('1').optional(),
@@ -450,6 +454,7 @@ export const trialReportSchema = z.object({
   health: trialHealthSchema.optional(),
   clutch: clutchReportSchema.optional(),
   experiment: trialLabSchema.optional(),
+  selection: trialSelectionSchema.optional(),
   validation: trialValidationSchema.optional(),
   specialties: trialSpecialtiesSchema.optional(),
   seen: z.string().nullable(),
