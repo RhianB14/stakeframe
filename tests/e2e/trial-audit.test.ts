@@ -6,7 +6,13 @@ import { trialReplay } from '../../packages/db/src/trial-replay.js';
 import { specialtiesFixture } from './specialties-fixture.js';
 import { enabledProduct } from './product-fixtures.js';
 
-async function trialFixture(page: Page, audit = false, now = Date.now(), incorrectNet = false) {
+async function trialFixture(
+  page: Page,
+  audit = false,
+  now = Date.now(),
+  incorrectNet = false,
+  recovery = false,
+) {
   let reviewed: number | null = null;
   if (audit)
     await page.route(
@@ -83,7 +89,14 @@ async function trialFixture(page: Page, audit = false, now = Date.now(), incorre
     },
   ];
   const roster = [
-    { wallet: a, name: trader.name, groups: ['global', 'favoritos'] },
+    {
+      wallet: a,
+      name: trader.name,
+      groups: ['global', 'favoritos'],
+      ...(recovery
+        ? { recovery: { signals: 3, entered: 1, skipped: 2, repeated: 0, queued: 0 } }
+        : {}),
+    },
     { wallet: b, name: 'Outro perfil', groups: ['recomendacoes'] },
   ];
   const requests: string[] = [];
@@ -433,7 +446,21 @@ async function trialFixture(page: Page, audit = false, now = Date.now(), incorre
           },
         }),
         started: new Date(now - 2500000).toISOString(),
-        gaps: 0,
+        gaps: recovery ? 8 : 0,
+        ...(recovery
+          ? {
+              coverage: {
+                since: now - 650000,
+                repaired: 2,
+                pending: 1,
+                unresolved: 1,
+                oldest: now - 50000,
+                lastRepair: now - 30000,
+                lastLoss: now - 550000,
+                lastFailure: null,
+              },
+            }
+          : {}),
         total: 2,
         queued: 0,
         members: roster.filter((x) => !w || w === x.wallet),
@@ -565,6 +592,28 @@ test('keeps all tipster metrics and audit controls inside the ranking as it resi
     await table.getByRole('button', { name: 'ROI' }).click();
     await expect(view.getByLabel('Ordenar tipsters')).toHaveValue('roi');
   }
+});
+
+test('explains recovered signals without claiming complete coverage or hiding other metrics', async ({
+  page,
+  isMobile,
+}) => {
+  const { view, requests } = await trialFixture(page, false, Date.now(), false, true);
+  await page.goto('/#central/painel');
+  await view.getByLabel('Amostra por tipster').selectOption('recovered');
+  await expect(view.locator('.tr-table tbody tr')).toHaveCount(1);
+  await expect(view.getByText('Revisar · 3 na releitura')).toBeVisible();
+  await view.getByRole('link', { name: /Auditar Esporte Clube/ }).click();
+  const card = page.getByRole('region', { name: 'Cobertura do tipster' });
+  await expect(card).toContainText('2 descartados');
+  await expect(card).toContainText('períodos sem cobertura confirmada');
+  await page.goto('/#pm-bot-results?lab=health');
+  const health = page.getByRole('region', { name: 'Cobertura da coleta' });
+  await expect(health).toContainText('4 lacunas anteriores sem rastreamento');
+  await expect(health).toContainText('Janelas recuperadas');
+  if (isMobile) await page.setViewportSize({ width: 320, height: 720 });
+  expect(await health.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  expect(requests.every((m) => m === 'GET')).toBe(true);
 });
 
 test('keeps the ranking filters after a keyboard visit to a profile and opens the underlying entries', async ({

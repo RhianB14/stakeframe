@@ -323,7 +323,7 @@ export function TrialSection({
         <h3>{section} · ciclos e liquidações</h3>
         <div className="tr-formula">
           <span>
-            Janelas incompletas<b>{data.gaps}</b>
+            Lacunas detectadas<b>{data.gaps}</b>
           </span>
           <i>·</i>
           <span>
@@ -418,6 +418,7 @@ export function Decisions({ data, category }: { data: TrialReport; category: str
           <span>
             {labels[s.stage]}
             <small>
+              {s.recovered ? 'Sinal recuperado · ' : ''}
               {s.legacy
                 ? s.reason || s.at
                   ? 'Registro recuperado · '

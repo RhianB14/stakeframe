@@ -6,7 +6,7 @@ import {
   type TrialReport,
 } from '@stakeframe/shared';
 import type { PoolClient } from 'pg';
-import { readLab, trialPicks, trialSignals } from './trial-lab.js';
+import { readLab, trialPicks, trialSignals, recoveredSignals } from './trial-lab.js';
 import { readSpecialties } from './trial-specialties.js';
 import { readValidation } from './trial-validation.js';
 import { readTrialHealth } from './trial-health.js';
@@ -72,13 +72,19 @@ export async function readTrialReport(
     snapshot: Date;
     created_at: Date;
     missed_windows: number;
+    coverage: TrialReport['coverage'] | null;
     capital: number;
     roster_id: string;
     feed: number;
     settings: unknown;
     roster: { wallet: string; userName?: string; groups?: string[] }[];
   }>(
-    `select now() as snapshot,t.heartbeat,t.created_at,t.missed_windows,t.roster,case when $3 then md5(t.roster::text) end roster_id,t.feed_at::float8 feed,c.polymarket_paper_state#>'{state,settings}' settings,
+    `select now() as snapshot,t.heartbeat,t.created_at,t.missed_windows,t.roster,
+       case when t.feed_recovery is not null then jsonb_build_object(
+        'since',t.feed_recovery->'since','repaired',t.feed_recovery->'repaired',
+        'unresolved',t.feed_recovery->'unresolved','pending',jsonb_array_length(t.feed_recovery->'pending'),
+        'oldest',t.feed_recovery#>'{pending,-1,opened}','lastRepair',t.feed_recovery->'lastRepair',
+        'lastLoss',t.feed_recovery->'lastLoss','lastFailure',t.feed_recovery->'lastFailure') end coverage,case when $3 then md5(t.roster::text) end roster_id,t.feed_at::float8 feed,c.polymarket_paper_state#>'{state,settings}' settings,
        (c.polymarket_paper_state#>>'{state,settings,paperCapital}')::float8 capital,
        (c.polymarket_paper_state#>>'{state,startedAt}' is not null and c.polymarket_paper_state#>>'{state,real,requestedAt}' is null
         and coalesce(c.polymarket_paper_state#>>'{state,settings,paperUniverse}','0')::int>0) active
@@ -126,6 +132,7 @@ export async function readTrialReport(
     return {
       ...none,
       health,
+      coverage: session.coverage ?? undefined,
       selection,
       queued: health.recent.queue,
       seen: session.heartbeat?.toISOString() ?? null,
@@ -146,7 +153,7 @@ export async function readTrialReport(
       selection,
     };
   }
-  const members = session.roster
+  const members: NonNullable<TrialReport['members']> = session.roster
     .filter((m) => !wallet || m.wallet === wallet)
     .map((m) => ({ wallet: m.wallet, name: m.userName || m.wallet, groups: m.groups ?? [] }));
   if (wallet && !members.length) return none;
@@ -158,6 +165,22 @@ export async function readTrialReport(
       seen: session.heartbeat?.toISOString() ?? null,
       experiment: await readLab(client, userId, query, session),
     };
+  if (session.coverage) {
+    type Counts = NonNullable<(typeof members)[number]['recovery']>;
+    const late = await client.query<Counts & { wallet: string }>(
+      `
+      select wallet,count(*)::int signals,count(*)filter(where stage='entered')::int entered,
+        count(*)filter(where stage='queued')::int queued,count(*)filter(where stage='repeat')::int repeated,
+        count(*)filter(where stage='skipped')::int skipped from ${category ? recoveredSignals : 'integration.polymarket_trial_signal'}
+        where user_id=$1 and detail ? 'recovered' and ($2::text is null or wallet=$2) and ($3::text is null or detail->>'category'=$3) group by wallet`,
+      [userId, wallet, category],
+    );
+    const byWallet = new Map(late.rows.map(({ wallet, ...counts }) => [wallet, counts]));
+    for (const m of members) {
+      const evidence = byWallet.get(m.wallet);
+      if (evidence) m.recovery = evidence;
+    }
+  }
   const { rows } = await client.query<
     Bucket & {
       wallet: string;
@@ -291,6 +314,8 @@ export async function readTrialReport(
   const showSignals =
     stage === 'signals' || stage === 'skipped' || stage === 'repeat' || stage === 'entered';
   const signalWhere = `user_id=$1 and ($2::text is null or wallet=$2) and ($3::text is null or detail->>'category'=$3)`;
+  for (const member of members)
+    if (member.recovery) member.recovery.cash = results.get(member.wallet)?.cash ?? session.capital;
   const signalCategories =
     wallet || showSignals
       ? await client.query(
@@ -367,6 +392,7 @@ export async function readTrialReport(
     total: session.roster.length,
     queued,
     members,
+    coverage: session.coverage ?? undefined,
     curve: curve.rows,
     valuation,
     matched: showSignals

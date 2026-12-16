@@ -1,3 +1,7 @@
+#product-main .tr-view .tr-late {
+  color: var(--sf-warn);
+  font-variant-numeric: tabular-nums;
+}
 #product-main .page-heading[hidden] {
   display: none !important;
 }

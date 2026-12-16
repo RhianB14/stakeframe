@@ -49,8 +49,9 @@ describe('trial diagnostics', () => {
   });
   it('marks the pagination ceiling without reporting unknown profiles as entries', async () => {
     const p = pulse();
+    let page = 0;
     vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
-      Response.json({ data: [{ timestamp: 100 }], pagination: { next_cursor: 'more' } }),
+      Response.json({ data: [{ timestamp: 100 }], pagination: { next_cursor: 'more' + ++page } }),
     );
     expect(await collect(new Map(), 95, 100000, signal, p)).toMatchObject({
       complete: false,

@@ -24071,7 +24071,10 @@
                             "pages": { "type": "number" },
                             "books": { "type": "number" },
                             "metadata": { "type": "number" },
-                            "report": { "type": "boolean" }
+                            "report": { "type": "boolean" },
+                            "repaired": { "type": "number" },
+                            "unresolved": { "type": "number" },
+                            "recoveryFailed": { "type": "boolean" }
                           },
                           "required": [
                             "at",
@@ -24106,7 +24109,10 @@
                               "pages": { "type": "number" },
                               "books": { "type": "number" },
                               "metadata": { "type": "number" },
-                              "report": { "type": "boolean" }
+                              "report": { "type": "boolean" },
+                              "repaired": { "type": "number" },
+                              "unresolved": { "type": "number" },
+                              "recoveryFailed": { "type": "boolean" }
                             },
                             "required": [
                               "at",
@@ -24322,6 +24328,30 @@
                         "recent",
                         "delivery",
                         "windows"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "coverage": {
+                      "type": "object",
+                      "properties": {
+                        "since": { "type": "number" },
+                        "repaired": { "type": "number" },
+                        "unresolved": { "type": "number" },
+                        "pending": { "type": "number" },
+                        "oldest": { "nullable": true, "type": "number" },
+                        "lastRepair": { "nullable": true, "type": "number" },
+                        "lastLoss": { "nullable": true, "type": "number" },
+                        "lastFailure": { "nullable": true, "type": "number" }
+                      },
+                      "required": [
+                        "since",
+                        "repaired",
+                        "unresolved",
+                        "pending",
+                        "oldest",
+                        "lastRepair",
+                        "lastLoss",
+                        "lastFailure"
                       ],
                       "additionalProperties": false
                     },
@@ -25899,7 +25929,20 @@
                         "properties": {
                           "wallet": { "type": "string" },
                           "name": { "type": "string" },
-                          "groups": { "type": "array", "items": { "type": "string" } }
+                          "groups": { "type": "array", "items": { "type": "string" } },
+                          "recovery": {
+                            "type": "object",
+                            "properties": {
+                              "cash": { "type": "number" },
+                              "signals": { "type": "number" },
+                              "entered": { "type": "number" },
+                              "skipped": { "type": "number" },
+                              "queued": { "type": "number" },
+                              "repeated": { "type": "number" }
+                            },
+                            "required": ["signals", "entered", "skipped", "queued", "repeated"],
+                            "additionalProperties": false
+                          }
                         },
                         "required": ["wallet", "name", "groups"],
                         "additionalProperties": false
@@ -26088,6 +26131,7 @@
                           "at": { "nullable": true, "type": "number" },
                           "odd": { "nullable": true, "type": "number" },
                           "legacy": { "type": "boolean" },
+                          "recovered": { "type": "boolean" },
                           "seen": { "type": "number" },
                           "attempts": { "type": "number" },
                           "queuedAt": { "type": "number" }

@@ -35,6 +35,8 @@ function issue(p: Sample) {
     p.metadata ? 'Falha nos mercados' : '',
     p.books ? 'Livro indisponível' : '',
     p.report ? 'Falha ao preparar relatório' : '',
+    p.recoveryFailed ? 'Falha na releitura' : '',
+    p.unresolved ? 'Releitura inconclusiva' : '',
   ]
     .filter(Boolean)
     .join(' · ');
@@ -88,6 +90,10 @@ export default function TrialHealth({ owner }: { owner: string }) {
   const stale = !!error || Date.now() - dataUpdatedAt > 45000;
   const late = h.now - (seen ?? Date.parse(data.started ?? '')) > 90000;
   const feedLate = h.feed !== null && h.now - h.feed > 90000;
+  const coverage = data.coverage;
+  const prior = coverage
+    ? Math.max(0, data.gaps - coverage.pending - coverage.repaired - coverage.unresolved)
+    : 0;
   const problem = last ? issue(last) : '';
   const missingPulse = !!last && h.now - last.at > 90000;
   const critical = stale || late || feedLate || missingPulse || !!problem;
@@ -208,6 +214,52 @@ export default function TrialHealth({ owner }: { owner: string }) {
           </small>
         </div>
       </div>
+      {coverage && (
+        <section className="lab-card th-recovery" aria-label="Cobertura da coleta">
+          <div className="lab-line">
+            <h3>Recuperação de sinais</h3>
+            <small>Desde {time(coverage.since)}</small>
+          </div>
+          <div className="th-coverage">
+            <div>
+              <span>Na fila</span>
+              <strong className={coverage.pending ? 'th-warn' : ''}>{n(coverage.pending)}</strong>
+              <small>
+                {coverage.oldest
+                  ? 'Mais antiga há ' + elapsed(h.now - coverage.oldest)
+                  : 'Sem espera'}
+              </small>
+            </div>
+            <div>
+              <span>Janelas recuperadas</span>
+              <strong>{n(coverage.repaired)}</strong>
+              <small>
+                {coverage.lastRepair
+                  ? 'Última em ' + time(coverage.lastRepair)
+                  : 'Nenhuma releitura concluída'}
+              </small>
+            </div>
+            <div>
+              <span>Sem recuperação</span>
+              <strong className={coverage.unresolved ? 'th-warn' : ''}>
+                {n(coverage.unresolved)}
+              </strong>
+              <small>
+                {coverage.lastLoss
+                  ? 'Última em ' + time(coverage.lastLoss)
+                  : 'Nenhuma janela abandonada'}
+              </small>
+            </div>
+          </div>
+          <small>
+            {prior > 0 && n(prior) + ' lacunas anteriores sem rastreamento. '}A releitura recupera o
+            histórico. Entradas só podem ser simuladas com oferta atual e prazo válido.
+          </small>
+          {coverage.lastFailure && (
+            <small>Última falha de releitura em {time(coverage.lastFailure)}</small>
+          )}
+        </section>
+      )}
       <div className="lab-split">
         <section className="lab-card">
           <h3>Coleta · última hora</h3>
@@ -253,8 +305,8 @@ export default function TrialHealth({ owner }: { owner: string }) {
             </>
           )}
           <small>
-            {n(data.gaps)} janelas incompletas desde o início da sessão. Um ciclo pode ter duas
-            causas. A contagem não indica quantas apostas foram perdidas.
+            {n(data.gaps)} janelas inicialmente incompletas desde o início da sessão. Um ciclo pode
+            ter duas causas. A contagem não indica quantas apostas foram perdidas.
           </small>
         </section>
         <section className="lab-card">
@@ -293,7 +345,9 @@ export default function TrialHealth({ owner }: { owner: string }) {
           h.incidents.map((p) => (
             <div key={p.at} className="th-incident">
               <small>{stamp(p.at, true)}</small>
-              <b>{issue(p)}</b>
+              <b>
+                {[issue(p), p.repaired ? 'Releitura concluída' : ''].filter(Boolean).join(' · ')}
+              </b>
               <span>
                 {p.pages} pág. · {elapsed(p.ms)}
               </span>

@@ -19,6 +19,7 @@ import {
   classifyRecommendationMarket,
   type PaperFee,
 } from '@stakeframe/shared';
+import { liveWindow, recoverWindows, type Recovery } from './trial-recovery.js';
 import { sendTrialReports } from './trial-reports.js';
 import { savePulse, systemProbe, type Pulse } from './trial-pulse.js';
 import {
@@ -44,6 +45,8 @@ export type Rules = {
 };
 type Participant = { wallet: string; userName: string; groups: string[] };
 export type Trade = {
+  recovered?: boolean;
+  recoveryBlock?: string;
   observedAt?: number;
   transaction_hash?: string;
   size?: number | string;
@@ -69,6 +72,7 @@ export type PickRow = {
   signal: number;
   lab?: Audit;
   signalId?: string;
+  recovered?: boolean;
   auditMarket?: TrialMarket;
   waitReason?: string;
   price: number;
@@ -342,52 +346,16 @@ export async function collect(
   signal: AbortSignal,
   pulse?: Pulse,
 ) {
-  const rows: Trade[] = [];
-  let cursor = '',
-    complete = false,
-    head = 0;
-  for (let page = 0; page < 18; page++) {
-    const params = new URLSearchParams({
-      limit: '250',
-      taker_only: 'false',
-      start: String(since),
-      end: String(epoch(now)),
-    });
-    if (cursor) params.set('cursor', cursor);
-    const result = (await read('https://data-api.polymarket.com/v2/trades?' + params, signal)) as {
-      data: Trade[] | null;
-      pagination: { next_cursor: string | null };
-    };
-    if (
-      !Array.isArray(result.data) ||
-      !result.pagination ||
-      (result.pagination.next_cursor != null && typeof result.pagination.next_cursor !== 'string')
-    )
-      throw Error('TRIAL_FEED_INVALID');
-    if (pulse) pulse.pages++;
-    const batch = result.data;
-    for (const t of batch) {
-      if (!Number.isSafeInteger(t.timestamp) || t.timestamp > epoch(now) + 1) continue;
-      head = Math.max(head, t.timestamp);
-      if (
-        t.timestamp < since ||
-        !roster.has(t.proxy_wallet?.toLowerCase()) ||
-        !/^\d{1,78}$/.test(t.token_id) ||
-        !(t.price > 0 && t.price <= 1) ||
-        !['BUY', 'SELL'].includes(t.side)
-      )
-        continue;
-      rows.push({ ...t, observedAt: Date.now() });
-    }
-    cursor = result.pagination.next_cursor ?? '';
-    if (!cursor || !batch.length || batch.at(-1)!.timestamp < since) {
-      complete = true;
-      break;
-    }
-  }
-  return { rows: rows.sort((a, b) => a.timestamp - b.timestamp), complete, head };
+  return liveWindow(roster, since, epoch(now), signal, read, pulse);
 }
-type Session = { started: number; rules: Rules; seen: number; last: number; created: Date };
+type Session = {
+  recovery: Recovery | null;
+  started: number;
+  rules: Rules;
+  seen: number;
+  last: number;
+  created: Date;
+};
 type Cursor = { roster?: Map<string, Participant>; version?: number };
 export async function confirmTrialExits(
   wallet: string,
@@ -466,6 +434,11 @@ export async function trialTick(
   } finally {
     if (!signal.aborted && pulse.created !== undefined) {
       try {
+        // Do not report a repair from a rolled-back cycle.
+        if (['processing', 'timeout', 'feed'].includes(pulse.outcome)) {
+          delete pulse.repaired;
+          delete pulse.unresolved;
+        }
         await savePulse(db, config.recipientUserId, pulse, performance.now() - began, probe?.());
       } catch {
         console.warn('TRIAL_PULSE_UNAVAILABLE');
@@ -483,7 +456,7 @@ async function processTick(
 ) {
   const uid = config.recipientUserId;
   const selectSession = `select (s#>>'{startedAt}')::bigint::float8 started,s->'settings' rules,
- t.feed_at::float8 seen,t.last_report::float8 last,t.created_at created from integration.polymarket_trial t
+ t.feed_recovery recovery,t.feed_at::float8 seen,t.last_report::float8 last,t.created_at created from integration.polymarket_trial t
  join core.onboarding_state c using(user_id) cross join lateral(select c.polymarket_paper_state->'state' s) v
  where t.user_id=$1 and s->>'startedAt' is not null and s#>>'{real,requestedAt}' is null and (s#>>'{settings,paperUniverse}')::int>0`;
   const session = (await db.pool.query<Session>(selectSession, [uid])).rows[0];
@@ -530,15 +503,27 @@ async function processTick(
     pulse.reportFailed = true;
     console.warn('TRIAL_REPORT_RETRY');
   });
-  const from = Math.max(Math.ceil(started / 1000), seen - 6, epoch(now) - 900);
+  const cursor = Math.max(seen, session.recovery?.resumeAt ?? 0);
+  const from = Math.max(Math.ceil(started / 1000), cursor - 6, epoch(now) - 900);
   if (from > epoch(now)) return;
   pulse.outcome = 'feed';
   const feed = await collect(roster, from, now, signal, pulse);
   pulse.outcome = 'processing';
   // Pagination only covers the requested window. A stale cursor can leave a
   // hole before that window even if the provider returned every page.
-  const truncated = seen > 0 && seen < epoch(now) - 900;
+  const truncated = (cursor || Math.ceil(started / 1000)) < epoch(now) - 900;
   const gap = !feed.complete || truncated;
+  const { state: recovery, rows: recovered } = await recoverWindows(
+    session.recovery,
+    roster,
+    feed,
+    truncated ? Math.max(Math.ceil(started / 1000), cursor) : undefined,
+    from,
+    now,
+    pulse,
+    signal,
+    read,
+  );
   const missingBefore = feed.complete ? (epoch(now) - 900) * 1000 : now + 1000;
   const picks = new Map<string, PickRow>(),
     sales = new Map<string, number>();
@@ -574,6 +559,7 @@ async function processTick(
         price: p.price,
         at: p.at,
         odd: p.odd,
+        recovered: p.recovered,
         seen: p.lab?.seen,
         attempts: p.lab?.attempts,
         queuedAt: p.lab?.queuedAt,
@@ -583,14 +569,16 @@ async function processTick(
   }
   const buys: PickRow[] = [];
   const lots = new Map<string, Trade[]>();
-  for (const t of feed.rows) {
+  // Live candidates have priority over catch-up for the same selection.
+  const blocked = new Map<string, string>();
+  for (const t of [...feed.rows, ...recovered]) {
     const wallet = t.proxy_wallet.toLowerCase(),
       token = t.token_id;
     const key = wallet + ':' + token;
     if (!lots.has(key)) lots.set(key, []);
     lots.get(key)!.push(t);
     if (t.side === 'SELL') {
-      sales.set(key, t.timestamp * 1000);
+      sales.set(key, Math.max(sales.get(key) ?? 0, t.timestamp * 1000));
       continue;
     }
     if (
@@ -615,6 +603,10 @@ async function processTick(
         .update(JSON.stringify([t.timestamp, t.price, t.size, t.id, t.transaction_hash]))
         .digest('hex'),
     };
+    if (t.recovered) {
+      candidate.recovered = true;
+      if (t.recoveryBlock) blocked.set(key + ':' + candidate.signalId, t.recoveryBlock);
+    }
     startAudit(candidate, rules, t.observedAt ?? now);
     buys.push(candidate);
   }
@@ -633,6 +625,19 @@ async function processTick(
     for (const candidate of buys) {
       const key = id(candidate);
       if (seenSignals.has(key + ':' + candidate.signalId)) continue;
+      seenSignals.add(key + ':' + candidate.signalId);
+      if (candidate.recovered) {
+        const reason =
+          now - candidate.signal >= waits
+            ? 'Prazo encerrado antes da recuperação'
+            : now >= (btcRound(candidate.slug) ?? Infinity) + 300000
+              ? 'Rodada de Bitcoin encerrada'
+              : blocked.get(key + ':' + candidate.signalId);
+        if (reason) {
+          observe(candidate, 'skipped', reason);
+          continue;
+        }
+      }
       observe(candidate, 'repeat', 'Seleção já acompanhada nesta carteira');
       if (!picks.has(key)) picks.set(key, candidate);
     }
@@ -679,7 +684,7 @@ async function processTick(
       picks.delete(key);
       continue;
     }
-    if (p.at && sell && sell >= p.at - 999) p.lastSell = sell;
+    if (p.at && sell && sell >= p.at - 999) p.lastSell = Math.max(sell, p.lastSell ?? 0);
   }
   const queuedCount = new Map<string, number>();
   const walletQueue = await db.pool.query<{ wallet: string; n: number }>(
@@ -754,7 +759,7 @@ async function processTick(
     observeLots(
       p,
       lots.get(id(p)) ?? [],
-      feed.complete && (!truncated || p.signal >= missingBefore),
+      !p.recovered && feed.complete && (!truncated || p.signal >= missingBefore),
     );
     if (!p.at) {
       p.lab.attempts++;
@@ -764,7 +769,9 @@ async function processTick(
       shadowExit(p, m.closed ? undefined : book, m.payout, at, rules.minExitPrice);
     }
   }
-  for (const p of [...picks.values()].sort((a, b) => a.signal - b.signal)) {
+  for (const p of [...picks.values()].sort(
+    (a, b) => Number(!!a.recovered) - Number(!!b.recovered) || a.signal - b.signal,
+  )) {
     const m = markets.get(p.token),
       book = books.get(p.token);
     if (m?.start && !btcRound(p.slug)) p.start = m.start;
@@ -831,6 +838,7 @@ async function processTick(
       !locked ||
       locked.started !== started ||
       locked.seen !== seen ||
+      JSON.stringify(locked.recovery) !== JSON.stringify(session.recovery) ||
       locked.created.getTime() !== created.getTime() ||
       JSON.stringify(locked.rules) !== JSON.stringify(rules)
     ) {
@@ -882,8 +890,8 @@ async function processTick(
         [uid, missingBefore],
       );
     await client.query(
-      'update integration.polymarket_trial set heartbeat=now(),feed_at=greatest(feed_at,$2),missed_windows=missed_windows+$3 where user_id=$1',
-      [uid, feed.head, gap ? 1 : 0],
+      'update integration.polymarket_trial set heartbeat=now(),feed_at=greatest(feed_at,$2),missed_windows=missed_windows+$3,feed_recovery=$4::jsonb where user_id=$1',
+      [uid, feed.head, gap ? 1 : 0, JSON.stringify(recovery)],
     );
     signal.throwIfAborted();
     await client.query('COMMIT');

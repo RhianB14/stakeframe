@@ -1147,6 +1147,149 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     expect((await read()).scenarios).toEqual(first.scenarios);
   });
 
+  it('resumes a busy trial after restart, deduplicates overlap and never buys an expired Bitcoin round', async () => {
+    const owner = await organizationFor('recovery');
+    const uid = owner.userId;
+    const config = {
+      recipientUserId: uid,
+      token: 'unused',
+      chatId: 13,
+      siteUrl: 'https://example.test',
+    };
+    const signal = new AbortController().signal;
+    const wallet = '0x' + '8'.repeat(40);
+    const now = Math.floor(Date.now() / 1000);
+    const start = (now - 500) * 1000;
+    const settings = {
+      paperUniverse: 1,
+      paperCapital: 1000,
+      stake: 5,
+      minOdd: 1.15,
+      maxOdd: 3.5,
+      maxOddDrop: 0.15,
+      autoSell999: 1,
+      minExitPrice: 0,
+      maxOpen: 0,
+      maxExposure: 0,
+    };
+    await service.paperState(owner, {
+      revision: 0,
+      state: { settings, startedAt: start, entries: [], real: { entries: [], requestedAt: null } },
+    });
+    await database.pool.query(
+      "insert into integration.polymarket_trial(user_id,roster,created_at) values($1,$2,now()-interval '8 minutes')",
+      [uid, JSON.stringify([{ wallet, userName: 'Teste', groups: ['bitcoin'] }])],
+    );
+    const trade = (token: string, timestamp: number, btc = false) => ({
+      id: 'trade-' + token,
+      token_id: token,
+      timestamp,
+      size: 10,
+      price: 0.5,
+      title: 'BTC',
+      event_slug: btc ? 'btc-updown-5m-' + (now - 400) : 'bitcoin',
+      proxy_wallet: wallet,
+      side: 'BUY',
+      outcome: 'YES',
+    });
+    const current = trade('121', now - 1),
+      late = trade('122', now - 39),
+      expired = trade('123', now - 390, true);
+    const quote = (token: string) => ({
+      asset_id: token,
+      min_order_size: '1',
+      asks: [{ price: '0.5', size: '100' }],
+      bids: [{ price: '0.5', size: '50' }],
+    });
+    let first = true,
+      fail = true;
+    const mock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/v2/trades') {
+        const cursor = Number(url.searchParams.get('cursor'));
+        if (first)
+          return Response.json({
+            pagination: { next_cursor: String(cursor + 1) },
+            data: [current],
+          });
+        if (cursor === 18) {
+          if (fail) return new Response(null, { status: 503 });
+          return Response.json({
+            pagination: { next_cursor: null },
+            data: [current, late, late, expired],
+          });
+        }
+        return Response.json({ pagination: { next_cursor: null }, data: [current] });
+      }
+      if (url.pathname === '/markets')
+        return Response.json(
+          ['121', '122'].map((token) => ({
+            closed: false,
+            clobTokenIds: JSON.stringify([token, token + '9']),
+            feeSchedule: { rate: 0.04, exponent: 1 },
+          })),
+        );
+      if (url.pathname === '/books') return Response.json(['121', '122'].map(quote));
+      throw Error('UNEXPECTED_REQUEST');
+    });
+    try {
+      const health = async () =>
+        trialReportSchema.parse(await service.trialReport(owner, { health: '1' }));
+      await trialTick(database, config, signal);
+      expect((await health()).coverage).toMatchObject({ pending: 1, repaired: 0, unresolved: 0 });
+      first = false;
+      await trialTick(database, config, signal);
+      const retry = await health();
+      expect(retry.health?.last).toMatchObject({ outcome: 'ok', recoveryFailed: true });
+      expect(retry.coverage).not.toHaveProperty('sales');
+      expect(retry.coverage?.pending).toBe(1);
+      fail = false;
+      await trialTick(database, config, signal);
+      const done = await health();
+      expect(done.coverage).toMatchObject({ pending: 0, repaired: 1, unresolved: 0 });
+      expect(done.health?.last).toMatchObject({ outcome: 'ok', repaired: 1 });
+      await trialTick(database, config, signal);
+      const data = trialReportSchema.parse(
+        await service.trialReport(owner, { wallet, stage: 'signals' }),
+      );
+      expect(data.gaps).toBe(1);
+      expect(data.decisions).toMatchObject({ entered: 2, skipped: 1, repeat: 0 });
+      expect(data.members?.[0]?.recovery).toMatchObject({ signals: 2, entered: 1, skipped: 1 });
+      expect(data.signals?.find((s) => s.token === '123')).toMatchObject({
+        stage: 'skipped',
+        reason: 'Rodada de Bitcoin encerrada',
+        recovered: true,
+      });
+      expect(data.signals?.find((s) => s.token === '122')).toMatchObject({
+        stage: 'entered',
+        recovered: true,
+      });
+      expect(data.signals?.find((s) => s.token === '121')?.recovered).toBeUndefined();
+      expect(data.results[0]?.cash).toBeCloseTo(989.8);
+      expect(
+        (await service.trialReport(owner, { category: 'Bitcoin · 5 min' })).members?.[0]?.recovery,
+      ).toMatchObject({ signals: 1, entered: 0, skipped: 1 });
+      expect((await service.trialReport(otherContext, { health: '1' })).coverage).toBeUndefined();
+      // A single audited, virtual-only receipt even when an earlier batch is retried.
+      const end = Date.now() + 1000;
+      const created = Date.parse(data.started!);
+      await database.pool.query(
+        'update integration.polymarket_trial set last_report=$2 where user_id=$1',
+        [uid, end - 300000],
+      );
+      for (let i = 0; i < 2; i++)
+        await sendTrialReports(database, config, end - 300000, created, end, 0, 1000, 1);
+      const alerts = await database.pool.query(
+        "select message_text from integration.polymarket_paper_telegram_delivery where user_id=$1 and event_kind='entry' and trial_window=$2",
+        [uid, end],
+      );
+      expect(alerts.rows).toHaveLength(1);
+      expect(alerts.rows[0].message_text).toContain('relidas por completo');
+    } finally {
+      mock.mockRestore();
+    }
+  });
+
   it('isolates trial balances and produces idempotent digests without real orders', async () => {
     const account = await organizationFor('mass');
     const uid = account.userId;

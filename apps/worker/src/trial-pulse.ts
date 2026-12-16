@@ -9,6 +9,9 @@ export type Pulse = {
   metadata: number;
   books: number;
   reportFailed: boolean;
+  repaired?: number;
+  unresolved?: number;
+  recoveryFailed?: boolean;
 };
 
 type Load = { cpu: number | null; ram: number | null; disk: number | null; backup: string | null };
@@ -94,8 +97,8 @@ export async function savePulse(db: Database, uid: string, p: Pulse, elapsed: nu
     delete from integration.polymarket_trial_cycle where user_id=$1 and sampled_at in (select sampled_at from expired)
   )
   insert into integration.polymarket_trial_cycle
-  (user_id,outcome,elapsed_ms,pages,metadata_failures,book_failures,report_failed,backup,cpu_pct,ram_pct,disk_pct)
-  select t.user_id,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12 from integration.polymarket_trial t
+  (user_id,outcome,elapsed_ms,pages,metadata_failures,book_failures,report_failed,repaired,unresolved,recovery_failed,backup,cpu_pct,ram_pct,disk_pct)
+  select t.user_id,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15 from integration.polymarket_trial t
   where t.user_id=$1 and floor(extract(epoch from t.created_at)*1000)::bigint=$2`,
     [
       uid,
@@ -106,6 +109,9 @@ export async function savePulse(db: Database, uid: string, p: Pulse, elapsed: nu
       p.metadata,
       p.books,
       p.reportFailed,
+      p.repaired ?? 0,
+      p.unresolved ?? 0,
+      p.recoveryFailed ?? false,
       load?.backup,
       load?.cpu,
       load?.ram,
