@@ -1,11 +1,11 @@
 import { DailySelection } from './trial-selection.js';
 import { memo, lazy, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { TRIAL_PAGE_SIZE, type TrialQuery } from '@stakeframe/shared';
+import { TRIAL_PAGE_SIZE, type TrialQuery, type TrialReport } from '@stakeframe/shared';
 import { Badge } from './central-ui.js';
 import { shortTipster, odds, type defaults } from './polymarket-paper-engine.js';
 import { Entries } from './trial-entries.js';
-import { Ranking, Pager } from './trial-ranking.js';
+import { Ranking, Pager, RankingPreview } from './trial-ranking.js';
 import { CalendarTrial, Decisions, TrialSection } from './trial-sections.js';
 import { ExitEstimate, TrialSummary } from './trial-summary.js';
 import {
@@ -212,7 +212,9 @@ function Board({
       window.removeEventListener('hashchange', changed);
     };
   }, [wallet]);
+  const [preview, setPreview] = useState<{ scope: string; report: TrialReport }>();
   const query: TrialQuery = {};
+  if (tab === 'ranking' && !wallet) query.ranking = 'start';
   if (wallet) query.wallet = wallet;
   if (category) query.category = category;
   if (tab !== 'ranking' && tab !== 'all') query.stage = tab;
@@ -223,8 +225,12 @@ function Board({
     else query.month = month;
   }
   if (tab !== 'ranking' && keyword) query.search = keyword;
+  const previewKey = JSON.stringify([owner, section, query]);
   const { data, error, refetch, isFetching, isPlaceholderData } = useQuery({
-    ...trialRead(owner, query, active),
+    ...trialRead(owner, query, active, (report) => {
+      setPreview({ scope: previewKey, report });
+      return () => setPreview((current) => (current?.report === report ? undefined : current));
+    }),
     enabled: lab === 'regular' || !canCompare,
     placeholderData: (previous, source) => {
       if (!source || source.queryKey[2] !== owner) return;
@@ -312,6 +318,13 @@ function Board({
           capital={settings.paperCapital}
           stake={settings.stake}
         />
+      </div>
+    );
+  if (!data && !error && isFetching && preview?.scope === previewKey)
+    return (
+      <div className="tr-view">
+        {toggle}
+        <RankingPreview report={preview.report} category={category} />
       </div>
     );
   if (!data)

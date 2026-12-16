@@ -23888,6 +23888,22 @@
         "tags": ["Integrações"],
         "parameters": [
           {
+            "schema": { "type": "string", "enum": ["start", "finish", "refresh"] },
+            "in": "query",
+            "name": "ranking",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "in": "query",
+            "name": "revision",
+            "required": false
+          },
+          {
             "schema": { "type": "string", "enum": ["1"] },
             "in": "query",
             "name": "specialties",
@@ -24043,6 +24059,47 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "transfer": {
+                      "type": "object",
+                      "properties": {
+                        "revision": {
+                          "type": "string",
+                          "format": "uuid",
+                          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                        },
+                        "preview": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                        "patch": {
+                          "type": "object",
+                          "properties": {
+                            "base": {
+                              "type": "string",
+                              "format": "uuid",
+                              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                            },
+                            "results": {
+                              "type": "array",
+                              "items": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "members": {
+                              "type": "array",
+                              "items": {
+                                "type": "integer",
+                                "minimum": -9007199254740991,
+                                "maximum": 9007199254740991
+                              }
+                            }
+                          },
+                          "required": ["base", "results", "members"],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": ["revision"],
+                      "additionalProperties": false
+                    },
                     "health": {
                       "type": "object",
                       "properties": {
@@ -24050,6 +24107,28 @@
                         "active": { "type": "boolean" },
                         "feed": { "nullable": true, "type": "number" },
                         "observedSince": { "nullable": true, "type": "number" },
+                        "recoveryDay": {
+                          "type": "object",
+                          "properties": {
+                            "from": { "type": "number" },
+                            "cycles": { "type": "number" },
+                            "incomplete": { "type": "number" },
+                            "repaired": { "type": "number" },
+                            "unresolved": { "type": "number" },
+                            "retries": { "type": "number" },
+                            "failed": { "type": "number" }
+                          },
+                          "required": [
+                            "from",
+                            "cycles",
+                            "incomplete",
+                            "repaired",
+                            "unresolved",
+                            "retries",
+                            "failed"
+                          ],
+                          "additionalProperties": false
+                        },
                         "last": {
                           "nullable": true,
                           "type": "object",

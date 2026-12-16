@@ -391,6 +391,12 @@ describe('schema, migration e upgrade da 0013 (R10)', () => {
       'alter table if exists integration.polymarket_paper_telegram_delivery drop column if exists trial_created, drop column if exists trial_window, drop column if exists trial_part',
     );
     await database.pool.query(
+      `drop trigger if exists sync_trial_pick_fact on integration.polymarket_trial_pick;
+      drop function if exists integration.sync_trial_pick_fact();
+      drop view if exists integration.trial_pick_fields;
+      drop table if exists integration.trial_pick_fact`,
+    );
+    await database.pool.query(
       'drop table if exists integration.polymarket_trial_cycle, integration.polymarket_trial_cohort, integration.polymarket_trial_clutch, integration.polymarket_trial_signal, integration.polymarket_trial_pick, integration.polymarket_trial',
     );
     await database.pool.query('drop table integration.import_action_receipt');

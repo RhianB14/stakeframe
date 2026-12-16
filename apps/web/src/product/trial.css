@@ -1,3 +1,31 @@
+#product-main .tr-view .tr-preview > :is(a, .tr-preview-head) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(92px, auto);
+  gap: 12px;
+  align-items: center;
+  padding: 11px 14px;
+  border-top: 1px solid var(--sf-line);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  text-align: right;
+  color: var(--sf-text);
+}
+#product-main .tr-view .tr-preview > :is(a, .tr-preview-head) > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+#product-main .tr-view .tr-preview > .tr-preview-head,
+#product-main .tr-view .tr-preview > small {
+  display: grid;
+  font-size: 12px;
+  color: var(--sf-dim);
+  padding: 8px 14px;
+}
+#product-main .tr-view .tr-preview > a:hover {
+  background: var(--sf-hover);
+}
 #product-main .tr-view .tr-late {
   color: var(--sf-warn);
   font-variant-numeric: tabular-nums;

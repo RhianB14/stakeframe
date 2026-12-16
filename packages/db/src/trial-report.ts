@@ -6,7 +6,8 @@ import {
   type TrialReport,
 } from '@stakeframe/shared';
 import type { PoolClient } from 'pg';
-import { readLab, trialPicks, trialSignals, recoveredSignals } from './trial-lab.js';
+import { readLab, trialFacts, trialPicks, trialSignals, recoveredSignals } from './trial-lab.js';
+import { isRanking, type TrialRankings } from './trial-ranking.js';
 import { readSpecialties } from './trial-specialties.js';
 import { readValidation } from './trial-validation.js';
 import { readTrialHealth } from './trial-health.js';
@@ -59,6 +60,7 @@ export async function readTrialReport(
   userId: string,
   org: string,
   query: TrialQuery,
+  rankings?: TrialRankings,
 ): Promise<TrialReport> {
   const wallet = query.wallet?.toLowerCase() ?? null;
   const category = query.category ?? null;
@@ -93,6 +95,12 @@ export async function readTrialReport(
     [userId, org, !!query.validation || !!query.specialties],
   );
   if (!session) return none;
+  const ranking = isRanking(query) ? rankings : undefined;
+  const scope = JSON.stringify([org, userId, session.created_at, category, query.calendar]);
+  if (ranking && query.ranking === 'finish') {
+    const cached = ranking.finish(scope, query.revision);
+    if (cached) return cached;
+  }
   if (query.specialties) {
     return {
       ...none,
@@ -195,39 +203,34 @@ export async function readTrialReport(
       delaySum: number;
     }
   >(
-    // Unpack each enriched pick once. Repeating JSON operators here also repeats
-    // the inferred BTC round expression and decompresses the same wide row.
+    // The narrow projection is kept in the same transaction as each ledger
+    // change. Quotes still expire at the time of this repeatable-read snapshot.
     `select wallet, x.category, max(x.name) name,
        coalesce(sum(x.pnl),0)::float8 net,
        count(q.proceeds)::int priced,
-       count(*)filter(where stage<>'queue' and x.price>0 and x.odd>0)::int "copyCount",
-       coalesce(sum(100*((x.stake+x."entryFee")/nullif(x.stake*x.odd,0)-x.price))
-         filter(where stage<>'queue' and x.price>0),0)::float8 "copyCost",
-       coalesce(sum((x.at-x.signal)/1000.0)filter(where stage<>'queue' and x.price>0),0)::float8 "delaySum",
+       count(*)filter(where x.copied)::int "copyCount",
+       coalesce(sum(x.copy_cost),0)::float8 "copyCost",
+       coalesce(sum(x.delay),0)::float8 "delaySum",
        coalesce(sum(q.proceeds),0)::float8 proceeds,
-       coalesce(sum(q.proceeds + d.delta),0)::float8 as "markedNet",
+       coalesce(sum(q.proceeds + x.delta),0)::float8 as "markedNet",
        coalesce(sum(x.fees) filter(where stage='closed'),0)::float8 as "closedFees",
-       coalesce(sum(x.stake+x."entryFee") filter(where stage='closed'),0)::float8 cost,
-       coalesce(sum(x.stake+x."entryFee") filter(where stage='open'),0)::float8 exposure,
+       coalesce(sum(x.basis) filter(where stage='closed'),0)::float8 cost,
+       coalesce(sum(x.basis) filter(where stage='open'),0)::float8 exposure,
        coalesce(sum(x.stake),0)::float8 invested,
        coalesce(sum(x.fees),0)::float8 fees,
        coalesce(sum(x.odd),0)::float8 as "oddsSum",
-       coalesce(sum(d.delta),0)::float8 delta,
+       coalesce(sum(x.delta),0)::float8 delta,
        count(*)filter(where stage='open')::int open,count(*)filter(where stage='closed')::int closed,
        count(*)filter(where stage='queue')::int queued,
        count(*)filter(where x.pnl>0)::int wins,
        count(*)filter(where x.pnl<0)::int losses,
        count(*)filter(where stage<>'queue' and x.category='Bitcoin · 5 min')::int btc,
        max(x.at)::float8 last
-     from ${trialPicks}
-     cross join lateral jsonb_to_record(data) as x(
-       category text, name text, pnl numeric, price numeric, odd numeric, stake numeric,
-       "entryFee" numeric, fees numeric, received numeric, at bigint, signal bigint, "exitQuote" jsonb)
-     cross join lateral (select coalesce(x.received,0)-x.stake-x.fees as delta) d
+     from ${trialFacts}
      cross join lateral (select case when stage='open'
-       and (x."exitQuote"->>'at')::bigint > extract(epoch from now())*1000-300000
-       and (x."exitQuote"->>'at')::bigint <= extract(epoch from now())*1000
-       then (x."exitQuote"->>'proceeds')::numeric end as proceeds) q
+       and x.quote_at > extract(epoch from now())*1000-300000
+       and x.quote_at <= extract(epoch from now())*1000
+       then x.proceeds end as proceeds) q
      where user_id=$1 and ($2::text is null or wallet=$2)
      group by wallet,x.category order by wallet,x.category`,
     [userId, wallet],
@@ -275,13 +278,15 @@ export async function readTrialReport(
   const filter = `user_id=$1 and ($2::text is null or wallet=$2) and ($3::text is null or data->>'category'=$3)`;
   // Enrichment changes slug and category only. Time and P&L need that join
   // only when the user explicitly filters by the inferred category.
-  const timeline = category ? trialPicks : 'integration.polymarket_trial_pick';
+  const timeline = category ? trialFacts : 'integration.trial_pick_fact x';
+  const factFilter =
+    'user_id=$1 and ($2::text is null or wallet=$2) and ($3::text is null or x.category=$3)';
   const elapsed = Date.now() - session.created_at.getTime();
   const curve = await client.query<{ at: number; net: number; closed: number }>(
     `
     select (extract(epoch from max(settled_at))*1000)::float8 as at,
-      sum((data->>'pnl')::numeric)::float8 as net,count(*)::int closed
-    from ${timeline} where ${filter} and stage='closed' group by date_bin($4::interval,settled_at,timestamptz '2000-01-01 00:00:00-03') order by 1`,
+      sum(x.pnl)::float8 as net,count(*)::int closed
+    from ${timeline} where ${factFilter} and stage='closed' group by date_bin($4::interval,settled_at,timestamptz '2000-01-01 00:00:00-03') order by 1`,
     [
       userId,
       wallet,
@@ -300,13 +305,12 @@ export async function readTrialReport(
     coalesce(jsonb_agg(jsonb_build_object('month',placed,'entries',entries) order by placed)
       filter(where placed<>left(day,7)), '[]'::jsonb) as "otherMonths"
     from (
-      select to_char(coalesce(x.start,opened_at) at time zone 'America/Sao_Paulo','YYYY-MM-DD') as day,
+      select to_char(coalesce(x.event_start::timestamptz,opened_at) at time zone 'America/Sao_Paulo','YYYY-MM-DD') as day,
         to_char(opened_at at time zone 'America/Sao_Paulo','YYYY-MM') as placed,
         count(*) entries,count(*)filter(where stage='closed') closed,coalesce(sum(x.pnl),0) net,
-        sum(x.fees) fees,count(*)filter(where x.start is null) fallback
+        sum(x.fees) fees,count(*)filter(where x.event_start is null) fallback
       from ${timeline}
-      cross join lateral jsonb_to_record(data) as x(start timestamptz,pnl numeric,fees numeric)
-      where ${filter} and stage<>'queue' group by 1,2
+      where ${factFilter} and stage<>'queue' group by 1,2
     ) calendar_days group by day order by day`,
         [userId, wallet, category],
       )
@@ -316,31 +320,45 @@ export async function readTrialReport(
   const signalWhere = `user_id=$1 and ($2::text is null or wallet=$2) and ($3::text is null or detail->>'category'=$3)`;
   for (const member of members)
     if (member.recovery) member.recovery.cash = results.get(member.wallet)?.cash ?? session.capital;
-  const signalCategories =
-    wallet || showSignals
+  // Group once for the category selector and the audit counts. A plain page
+  // can now stop at its last signal rather than count every matching row again.
+  let signalCategories: string[] | undefined;
+  let decisions: TrialReport['decisions'];
+  let decisionCount = 0;
+  if (wallet || showSignals) {
+    const totals = await client.query<
+      NonNullable<TrialReport['decisions']> & { category: string | null }
+    >(
+      `
+      select detail->>'category' category,
+        count(*)filter(where stage='entered')::int entered,
+        count(*)filter(where stage='queued')::int queued,
+        count(*)filter(where stage='skipped')::int skipped,
+        count(*)filter(where stage='repeat')::int repeat
+      from ${trialSignals} where user_id=$1 and ($2::text is null or wallet=$2) group by 1`,
+      [userId, wallet],
+    );
+    decisions = { entered: 0, queued: 0, skipped: 0, repeat: 0 };
+    signalCategories = [];
+    for (const row of totals.rows) {
+      if (row.category !== null) signalCategories.push(row.category);
+      if (category !== null && row.category !== category) continue;
+      for (const key of ['entered', 'queued', 'skipped', 'repeat'] as const) {
+        decisions[key] += row[key];
+        if (stage === 'signals' || stage === key) decisionCount += row[key];
+      }
+    }
+  }
+  const signals =
+    showSignals && offset < decisionCount
       ? await client.query(
-          `select distinct detail->>'category' category from ${trialSignals} where user_id=$1 and ($2::text is null or wallet=$2) and detail->>'category' is not null`,
-          [userId, wallet],
-        )
-      : null;
-  const decisions =
-    wallet || showSignals
-      ? await client.query(
-          `select count(*)filter(where stage='entered')::int entered,
-    count(*)filter(where stage='queued')::int queued,count(*)filter(where stage='skipped')::int skipped,
-    count(*)filter(where stage='repeat')::int repeat from ${trialSignals} where ${signalWhere}`,
-          [userId, wallet, category],
-        )
-      : null;
-  const signals = showSignals
-    ? await client.query(
-        `select count(*)over()::int matched,wallet,token,signal_at::float8 signal,signal_id id,stage,detail
+          `select ${query.search ? 'count(*)over()::int' : 'null'} matched,wallet,token,signal_at::float8 signal,signal_id id,stage,detail
     from ${trialSignals} where ${signalWhere} and ($4::text='signals' or stage=$4)
     and ($7::text is null or strpos(lower(concat_ws(' ',detail->>'market',detail->>'side',detail->>'category',detail->>'reason',wallet)),lower($7))>0)
     order by signal_at desc,wallet,token,signal_id limit $5 offset $6`,
-        [userId, wallet, category, stage, TRIAL_PAGE_SIZE, offset, query.search ?? null],
-      )
-    : null;
+          [userId, wallet, category, stage, TRIAL_PAGE_SIZE, offset, query.search ?? null],
+        )
+      : null;
   // The summary already counted this scope in the same repeatable-read snapshot.
   // Without a window count PostgreSQL can stop the entry index scan at one page.
   // The grid and its ledger share the same event date (including the fallback)
@@ -364,7 +382,7 @@ export async function readTrialReport(
   // The unsearched count is an upper bound even when a search narrows the page.
   // An empty period must not scan the full enriched ledger just to return [].
   const entries =
-    showSignals || offset >= pageCount
+    ranking || showSignals || offset >= pageCount
       ? { rows: [] }
       : await client.query(
           `select data #- '{lab,leader}' #- '{lab,follow}' #- '{lab,target}' #- '{lab,snapshot}' as data,
@@ -384,7 +402,7 @@ export async function readTrialReport(
             query.search ?? null,
           ],
         );
-  return {
+  const report: TrialReport = {
     ...(!wallet ? { selection } : {}),
     seen: session.heartbeat?.toISOString() ?? null,
     started: session.created_at.toISOString(),
@@ -396,11 +414,13 @@ export async function readTrialReport(
     curve: curve.rows,
     valuation,
     matched: showSignals
-      ? (signals?.rows[0]?.matched ?? 0)
+      ? query.search
+        ? (signals?.rows[0]?.matched ?? 0)
+        : decisionCount
       : useSummary
         ? pageCount
         : (entries.rows[0]?.matched ?? 0),
-    signalCategories: signalCategories?.rows.map((r) => r.category),
+    signalCategories,
     bank: {
       open,
       priced,
@@ -414,8 +434,10 @@ export async function readTrialReport(
       ),
     },
     days: calendar?.rows,
-    decisions: decisions?.rows[0],
-    signals: signals?.rows.map(({ detail, ...row }) => ({ ...detail, ...row })),
+    decisions,
+    signals: showSignals
+      ? (signals?.rows ?? []).map(({ detail, ...row }) => ({ ...detail, ...row }))
+      : undefined,
     categories: [...categories.values()].sort(
       (a, b) => b.open + b.closed - a.open - a.closed || a.category.localeCompare(b.category),
     ),
@@ -430,4 +452,5 @@ export async function readTrialReport(
     latest: stage === 'queue' ? [] : entries.rows.map((r) => r.data),
     pending: stage === 'queue' ? entries.rows.map((r) => r.data) : [],
   };
+  return ranking ? ranking.send(scope, query, report) : report;
 }

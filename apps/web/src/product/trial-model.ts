@@ -1,4 +1,6 @@
 import { trialReportSchema, type TrialReport, type TrialQuery } from '@stakeframe/shared';
+import type { QueryClient } from '@tanstack/react-query';
+import { fetchRanking } from './trial-transfer.js';
 import { request } from './api.js';
 import { currency, odds } from './polymarket-paper-engine.js';
 
@@ -76,17 +78,25 @@ export function curveOf(points: NonNullable<TrialReport['curve']>) {
   });
   return { curve, drawdown };
 }
-export function trialRead(owner: string, query: TrialQuery = {}, active = true) {
+export function trialRead(
+  owner: string,
+  query: TrialQuery = {},
+  active = true,
+  preview?: (report: TrialReport) => () => void,
+) {
   const qs = new URLSearchParams();
   for (const [k, v] of Object.entries(query)) if (v != null && v !== '') qs.set(k, String(v));
+  const queryKey = ['polymarket', 'paper-trial', owner, qs.toString()];
   return {
-    queryKey: ['polymarket', 'paper-trial', owner, qs.toString()],
-    queryFn: ({ signal }: { signal: AbortSignal }) =>
-      request(
-        '/api/v1/polymarket/paper-trial' + (qs.size ? '?' + qs.toString() : ''),
-        trialReportSchema,
-        { signal },
-      ),
+    queryKey,
+    queryFn: ({ signal, client }: { signal: AbortSignal; client: QueryClient }) =>
+      query.ranking && preview
+        ? fetchRanking(qs, signal, client.getQueryData<TrialReport>(queryKey), preview)
+        : request(
+            '/api/v1/polymarket/paper-trial' + (qs.size ? '?' + qs.toString() : ''),
+            trialReportSchema,
+            { signal },
+          ),
     refetchInterval: active ? 30000 : (false as const),
     staleTime: 15000,
     gcTime: 90000,

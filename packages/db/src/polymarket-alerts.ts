@@ -1,6 +1,7 @@
 import type { PolymarketTipCategory } from '@stakeframe/shared';
 import type { TrialQuery, ClutchBatch } from '@stakeframe/shared';
 import { ingestClutch } from './clutch-trial.js';
+import { TrialRankings } from './trial-ranking.js';
 import { readTrialReport } from './trial-report.js';
 import {
   trackedBotRules,
@@ -110,6 +111,7 @@ function favoriteOf(row: FavoriteRow): PolymarketFavorite {
 export function createPolymarketAlertsService(database: Database, reportDatabase = database) {
   const tenant = createTenantContext(database);
   const reportTenant = createTenantContext(reportDatabase);
+  const rankings = new TrialRankings();
   const read = <T>(context: OrganizationContext, action: (client: PoolClient) => Promise<T>) =>
     tenant.withOrganizationTransaction(context, action, { isolation: 'repeatable read' });
   const write = <T>(context: OrganizationContext, action: (client: PoolClient) => Promise<T>) =>
@@ -402,7 +404,7 @@ export function createPolymarketAlertsService(database: Database, reportDatabase
   function trialReport(context: OrganizationContext, query: TrialQuery = {}) {
     return reportTenant.withOrganizationTransaction(
       context,
-      (client) => readTrialReport(client, context.userId, context.organizationId, query),
+      (client) => readTrialReport(client, context.userId, context.organizationId, query, rankings),
       { isolation: 'repeatable read' },
     );
   }

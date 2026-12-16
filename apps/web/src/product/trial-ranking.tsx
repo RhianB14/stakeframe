@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useTrialField } from './trial-navigation.js';
 import type { TrialReport } from '@stakeframe/shared';
 import { Badge } from './central-ui.js';
@@ -26,6 +27,38 @@ const fold = (s: string) =>
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase();
+export function RankingPreview({ report, category }: { report: TrialReport; category: string }) {
+  return (
+    <section className="tr-data tr-preview" aria-label="Prévia do ranking">
+      <div className="tr-line tr-data-title">
+        <h3>Tipsters por resultado líquido</h3>
+        <small role="status">
+          Carregando ranking · {report.results.length} de {numberBR(report.transfer!.preview!)}{' '}
+          perfis
+        </small>
+      </div>
+      {report.gaps > 0 && (
+        <small>{numberBR(report.gaps)} lacunas de coleta · resultados sujeitos a revisão</small>
+      )}
+      <div className="tr-preview-head">
+        <span>Tipster</span>
+        <span>Entradas</span>
+        <span>Líquido</span>
+      </div>
+      {report.results.map((row, i) => (
+        <a key={row.wallet} href={linkTo(row.wallet, category)}>
+          <span>
+            <span className="tr-rank">{i + 1}</span>
+            {shortTipster(row.name)}
+          </span>
+          <span>{numberBR(count(row))}</span>
+          <b className={tone(row.net)}>{row.closed ? signed(row.net) : '—'}</b>
+        </a>
+      ))}
+    </section>
+  );
+}
+
 export function Ranking({
   report,
   category,
@@ -42,31 +75,43 @@ export function Ranking({
   const [asc, setAsc] = useTrialField('rank.' + category + '.asc', false);
   const [page, setPage] = useTrialField('rank.' + category + '.page', 1);
   const size = 25;
-  const people = new Map(report.members?.map((m) => [m.wallet, m]));
-  const rows: Row[] = report.results
-    .filter((r) => count(r) > 0)
-    .map((r) => ({ ...r, groups: people.get(r.wallet)?.groups ?? [] }));
-  const known = new Set(rows.map((r) => r.wallet));
-  if (
+  const people = useMemo(
+    () => new Map(report.members?.map((m) => [m.wallet, m])),
+    [report.members],
+  );
+  const showInactive =
     minimum === 'recovered' ||
     (!category &&
-      (minimum === 'all' || minimum === 'none' || (search.trim() && minimum === 'active')))
-  ) {
-    for (const m of people.values())
-      if (!known.has(m.wallet) && (!category || m.recovery))
-        rows.push({ ...emptyStat(), ...m, cash: m.recovery?.cash ?? capital });
-  }
+      (minimum === 'all' || minimum === 'none' || (!!search.trim() && minimum === 'active')));
+  const indexed = useMemo(() => {
+    const rows: Row[] = report.results
+      .filter((r) => count(r) > 0)
+      .map((r) => ({ ...r, groups: people.get(r.wallet)?.groups ?? [] }));
+    if (showInactive) {
+      const known = new Set(rows.map((r) => r.wallet));
+      for (const m of people.values())
+        if (!known.has(m.wallet) && (!category || m.recovery))
+          rows.push({ ...emptyStat(), ...m, cash: m.recovery?.cash ?? capital });
+    }
+    return rows.map((row) => ({ row, term: fold(row.name + ' ' + row.wallet) }));
+  }, [report.results, people, showInactive, category, capital]);
   const q = fold(search.trim());
-  const list = ranked(
-    rows.filter(
-      (r) =>
-        (minimum !== 'recovered' || people.get(r.wallet)?.recovery) &&
-        (!group || r.groups.includes(group)) &&
-        (!q || fold(r.name + ' ' + r.wallet).includes(q)) &&
-        (minimum === 'none' ? count(r) === 0 : r.closed >= (Number(minimum) || 0)),
-    ),
-    sort,
-    asc,
+  const list = useMemo(
+    () =>
+      ranked(
+        indexed
+          .filter(
+            ({ row: r, term }) =>
+              (minimum !== 'recovered' || people.get(r.wallet)?.recovery) &&
+              (!group || r.groups.includes(group)) &&
+              (!q || term.includes(q)) &&
+              (minimum === 'none' ? count(r) === 0 : r.closed >= (Number(minimum) || 0)),
+          )
+          .map((item) => item.row),
+        sort,
+        asc,
+      ),
+    [indexed, minimum, people, group, q, sort, asc],
   );
   const pages = Math.max(1, Math.ceil(list.length / size));
   const current = Math.min(page, pages);

@@ -5,10 +5,17 @@ import { trialReplay } from './trial-replay.js';
 // Only infer a 5-minute round from the identical side of a contract in
 // this tenant. A title or a similar event in another tenant is not evidence.
 const validatedRounds = `left join (
-  select token,min(data->>'slug') slug from integration.polymarket_trial_pick
-  where user_id=$1 and data->>'slug' ~ '^btc-updown-5m-[0-9]{10}$'
-  group by token having min(data->>'slug')=max(data->>'slug')
+  select token,min(btc_slug) slug from integration.trial_pick_fact
+  where user_id=$1 and btc_slug is not null
+  group by token having min(btc_slug)=max(btc_slug)
  ) r on p.token=r.token and p.user_id=$1`;
+// Resolve cross-wallet evidence on this snapshot, including corrections and
+// conflicts. A newly identified round can reclassify an older pick.
+export const trialFacts = `(select p.user_id,p.wallet,p.token,p.stage,p.opened_at,p.settled_at,
+ p.name,p.at,p.event_start,p.pnl,p.stake,p.fees,p.odd,p.basis,p.delta,p.copy_cost,
+ p.delay,p.copied,p.quote_at,p.proceeds,
+ case when p.infer_round and r.slug is not null then 'Bitcoin · 5 min' else p.category end category
+ from integration.trial_pick_fact p ${validatedRounds} where p.user_id=$1) x`;
 export const trialPicks = `(select p.user_id,p.wallet,p.token,p.stage,p.opened_at,p.settled_at,
  coalesce((p.data->>'start')::timestamptz,p.opened_at) as event_at,
  case when r.slug is not null and p.data->>'category' in ('Bitcoin','Outros mercados')
