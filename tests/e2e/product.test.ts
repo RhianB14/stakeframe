@@ -3492,12 +3492,10 @@ test('Mais agrupa as páginas, respeita o modo e busca sem acentos', async ({ pa
     .evaluateAll((nodes) => nodes.map((n) => n.getAttribute('href')));
   expect(new Set(hrefs).size).toBe(hrefs.length);
   expect(hrefs.length).toBeGreaterThan(25);
-  await test
-    .info()
-    .attach('mais-claro', {
-      body: await menu.screenshot({ scale: 'css', animations: 'disabled' }),
-      contentType: 'image/png',
-    });
+  await test.info().attach('mais-claro', {
+    body: await menu.screenshot({ scale: 'css', animations: 'disabled' }),
+    contentType: 'image/png',
+  });
   expect(await menu.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
   const search = menu.getByLabel('Buscar em Mais');
   await search.fill('zzzzzzzzz');

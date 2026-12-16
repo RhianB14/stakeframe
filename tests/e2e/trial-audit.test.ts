@@ -1000,12 +1000,10 @@ test('daily selection links to the exact saved Top 20 and Mais keeps test links 
   const daily = view.getByRole('region', { name: 'Seleção diária' });
   await expect(daily).toContainText('Gravada com atraso');
   await expect(daily).toContainText('07:37:06 BRT');
-  await test
-    .info()
-    .attach('selecao-diaria', {
-      body: await daily.screenshot({ scale: 'css', animations: 'disabled' }),
-      contentType: 'image/png',
-    });
+  await test.info().attach('selecao-diaria', {
+    body: await daily.screenshot({ scale: 'css', animations: 'disabled' }),
+    contentType: 'image/png',
+  });
   const more = page.getByRole('button', { name: 'Mais opções' });
   await expect(more).toBeInViewport({ ratio: 0.98 });
   await more.click();
@@ -1015,12 +1013,10 @@ test('daily selection links to the exact saved Top 20 and Mais keeps test links 
     'href',
     /#pm-bot-results\?lab=validation&strategy=1/,
   );
-  await test
-    .info()
-    .attach(isMobile ? 'mais-celular' : 'mais-computador', {
-      body: await menu.screenshot({ scale: 'css', animations: 'disabled' }),
-      contentType: 'image/png',
-    });
+  await test.info().attach(isMobile ? 'mais-celular' : 'mais-computador', {
+    body: await menu.screenshot({ scale: 'css', animations: 'disabled' }),
+    contentType: 'image/png',
+  });
   await page.keyboard.press('Escape');
   await daily.getByRole('link', { name: 'Comparar Top 20' }).click();
   await expect(view.getByRole('button', { name: 'Estratégias', exact: true })).toHaveAttribute(
