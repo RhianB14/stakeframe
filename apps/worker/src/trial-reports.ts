@@ -1,6 +1,11 @@
 import { createHash } from 'node:crypto';
 import { checkTrialFigures, type Database } from '@stakeframe/db';
-import { TRIAL_COMPARISON_CUT, trialSelectionTiming, type TrialAudit } from '@stakeframe/shared';
+import {
+  TRIAL_COMPARISON_CUT,
+  trialSelectionTiming,
+  reconcileTrialLot,
+  type TrialAudit,
+} from '@stakeframe/shared';
 import type { PickRow, Rules } from './polymarket-trial.js';
 import type { PolymarketTelegramConfig } from './polymarket-telegram.js';
 const step = 300000,
@@ -222,14 +227,33 @@ export function trialDigest(
   }
   const largest = [...byEvent].sort((a, b) => b[1] - a[1])[0];
   const cohort = context?.selection;
+  const inWindow = (p: PickRow) =>
+    !!cohort && p.signal >= cohort.captured && p.at !== undefined && p.at >= cohort.captured;
+  // These are individual accounts. Only inspect new settlements, once per
+  // wallet and token even when the same member belongs to both lists.
+  const warnings: string[] = [];
+  if (kind === 'hourly' && cohort) {
+    const members = new Set([...cohort.selected.slice(0, 20), ...cohort.old.slice(0, 20)]);
+    let divergent = 0,
+      missing = 0;
+    for (const p of settled) {
+      if (!members.has(p.wallet) || !inWindow(p)) continue;
+      const check = reconcileTrialLot(p);
+      if (!check) missing++;
+      else if (check.divergent) divergent++;
+    }
+    if (divergent || missing)
+      warnings.push(
+        '⚠️ Top 20 · confira as liquidações da hora · ' +
+          divergent +
+          ' com divergência · ' +
+          missing +
+          ' sem dados suficientes',
+      );
+  }
   const groupLine = (name: string, wallets: string[]) => {
     const members = new Set(wallets.slice(0, 20));
-    const accepts = (p: PickRow) =>
-      members.has(p.wallet) &&
-      !!cohort &&
-      p.signal >= cohort.captured &&
-      p.at !== undefined &&
-      p.at >= cohort.captured;
+    const accepts = (p: PickRow) => members.has(p.wallet) && inWindow(p);
     const held = settled.filter(accepts);
     const entered = incoming.filter(accepts).length;
     return (
@@ -335,6 +359,7 @@ export function trialDigest(
                   ' · bancas individuais, neste intervalo',
                 groupLine('Top 20 novo', cohort.selected),
                 groupLine('Top 20 anterior', cohort.old),
+                ...warnings,
                 'Comparar bancas compartilhadas ' + cohort.url,
               ]
             : []),
@@ -421,7 +446,9 @@ export async function sendTrialReports(
     await client.query('begin isolation level repeatable read read only');
     const rows = await client.query<{ data: PickRow }>(
       `select (data - array['auditMarket','fee','lab','exitQuote','fingerprint']) ||
-       jsonb_build_object('lab', (data->'lab')-array['quotes','credits','leader','target','follow','snapshot']) as data
+       jsonb_build_object('lab', (data->'lab')-array['quotes','leader','target','follow','snapshot'] -
+         case when $4 and settled_at>=to_timestamp(($3::bigint-3600000)::float8/1000)
+           and settled_at<to_timestamp($3::float8/1000) then array[]::text[] else array['credits'] end) as data
        from integration.polymarket_trial_pick where user_id=$1 and
  ((opened_at>=to_timestamp($2::float8/1000) and opened_at<to_timestamp($3::float8/1000)) or
   ($4 and settled_at>=to_timestamp($2::float8/1000) and settled_at<to_timestamp($3::float8/1000))) order by opened_at,wallet,token`,

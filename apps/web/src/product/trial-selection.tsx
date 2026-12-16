@@ -69,7 +69,7 @@ export function DailySelection({
         {(detail || incomplete || gaps > 0) && (
           <p role={state === 'overdue' ? 'alert' : undefined}>
             {detail} {incomplete ? 'Há menos de 20 elegíveis. ' : ''}
-            {gaps > 0 ? 'Dados parciais por lacunas na coleta.' : ''}
+            {gaps > 0 ? gaps + ' lacunas acumuladas desde o início do teste.' : ''}
           </p>
         )}
       </div>
@@ -88,11 +88,15 @@ export function StudyPlan({
   selected,
 }: {
   data: TrialValidation;
-  open: () => void;
+  open: (date: string) => void;
   selected: boolean;
 }) {
   const start = Date.parse(TRIAL_COMPARISON_CUT + 'T03:00:00Z');
   const available = data.dates.includes(TRIAL_COMPARISON_CUT);
+  const rehearsal =
+    data.now < start && data.dates[0] && data.dates[0] < TRIAL_COMPARISON_CUT
+      ? data.dates[0]
+      : null;
   if (data.now < start - 7 * 86400000 || data.now >= start + 12 * 86400000) return null;
   const caption = available
     ? selected
@@ -110,8 +114,13 @@ export function StudyPlan({
         <h3>Top 20 · 21 de dezembro</h3>
         <p>{caption}</p>
       </div>
+      {rehearsal && (
+        <button type="button" onClick={() => open(rehearsal)}>
+          Ensaiar com a lista de {rehearsal.slice(8)}/{rehearsal.slice(5, 7)} →
+        </button>
+      )}
       {available && !selected && (
-        <button type="button" onClick={open}>
+        <button type="button" onClick={() => open(TRIAL_COMPARISON_CUT)}>
           Comparar 21/12 →
         </button>
       )}

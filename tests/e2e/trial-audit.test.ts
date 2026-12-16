@@ -6,7 +6,7 @@ import { trialReplay } from '../../packages/db/src/trial-replay.js';
 import { specialtiesFixture } from './specialties-fixture.js';
 import { enabledProduct } from './product-fixtures.js';
 
-async function trialFixture(page: Page, audit = false, now = Date.now()) {
+async function trialFixture(page: Page, audit = false, now = Date.now(), incorrectNet = false) {
   let reviewed: number | null = null;
   if (audit)
     await page.route(
@@ -135,6 +135,7 @@ async function trialFixture(page: Page, audit = false, now = Date.now()) {
     const sample = { ...picks[0]!, slug: 'btc-updown-5m-1797000000', round: now - 410000 };
     const fixed = params.has('freeze')
       ? {
+          windowGaps: 0,
           group: {
             start: now - 8 * 86400000,
             cut: now - 86400000,
@@ -185,6 +186,21 @@ async function trialFixture(page: Page, audit = false, now = Date.now()) {
             ...limits,
             name,
             members: i + 1,
+            reconciliation: {
+              active: [a],
+              checked: incorrectNet && !i ? 0 : 1,
+              incomplete: 0,
+              divergent: incorrectNet && !i ? 1 : 0,
+              flagged: incorrectNet && !i ? [a] : [],
+              differences: incorrectNet && !i ? ['cash', 'net'] : [],
+              expected: {
+                cash: incorrectNet && !i ? 1003.9 : 1004.9,
+                net: incorrectNet && !i ? 3.9 : 4.9,
+                fees: 0.1,
+                cost: 5.1,
+                committed: 0,
+              },
+            },
             audit: {
               considered: 1,
               withoutBook: 0,
@@ -699,9 +715,22 @@ test('compares fixed lists, requires recorded liquidity and separates the revise
   await expect(view.locator('.tv-cohort')).toHaveCount(2);
   await expectTableFits(view.locator('.lab-scroll table').first());
   await expect(view.getByText(/1 em comum/)).toBeVisible();
-  await expect(view.getByText('Sem entradas', { exact: true })).toBeVisible();
+  await expect(view.getByText('Lacunas no período · 0')).toBeVisible();
+  await expect(view.locator('.tv-verdict')).toHaveText(['Conferido', 'Conferido']);
+  const duel = view.locator('.tv-duel');
+  await duel.getByText('1 tipster sem compra').click();
+  await expect(duel.getByRole('link', { name: 'Sem entradas' })).toHaveAttribute(
+    'href',
+    /tipster=0x2+/,
+  );
+  await duel.getByText('Compras conferidas · 1 de 1').first().click();
+  await expect(duel.getByText('Caixa recalculado').first()).toBeVisible();
+  const inactive = view.locator('tbody').getByText('Sem entradas', { exact: true });
+  await expect(inactive).toBeVisible();
   await view.getByLabel('Mostrar participantes').selectOption('overlap');
-  await expect(view.getByText('Sem entradas', { exact: true })).toHaveCount(0);
+  await expect(inactive).toHaveCount(0);
+  await view.getByLabel('Mostrar participantes').selectOption('inactive');
+  await expect(inactive).toBeVisible();
   await view.getByLabel('Acompanhamento').selectOption('11');
   await expect(view.getByText('Confirmação · 11 dias')).toBeVisible();
   await view.getByLabel('Liquidações da lista').selectOption('revised');
@@ -731,6 +760,31 @@ test('compares fixed lists, requires recorded liquidity and separates the revise
   const csv = await download;
   expect(csv.suggestedFilename()).toBe('estrategias-stakeframe.csv');
   expect(await readFile(await csv.path(), 'utf8')).toContain('Top 20 anterior');
+  expect(await readFile(await csv.path(), 'utf8')).toContain('Caixa recalculado USD');
+  expect(requests.every((m) => m === 'GET')).toBe(true);
+});
+
+test('rehearses the latest Top 20 before the target date and withholds a divergent comparison', async ({
+  page,
+}) => {
+  const { view, requests } = await trialFixture(
+    page,
+    false,
+    Date.parse('2026-12-15T03:00:00Z'),
+    true,
+  );
+  await page.goto('/#pm-bot-results?lab=validation');
+  await view.getByRole('button', { name: /Ensaiar com a lista de 14\/12/ }).click();
+  await expect(view.getByLabel('Período de validação')).toHaveValue('2026-12-14');
+  const duel = view.locator('.tv-duel');
+  await expect(duel.getByText('Comparação suspensa por divergência')).toBeVisible();
+  await expect(duel.getByText('Revise os valores divergentes')).toBeVisible();
+  await expect(duel.locator('.tv-verdict')).toHaveText(['Divergência', 'Conferido']);
+  await duel.locator('summary').first().click();
+  await expect(duel.locator('.tv-people a').first()).toHaveAttribute('href', /tipster=0x1+/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(
+    true,
+  );
   expect(requests.every((m) => m === 'GET')).toBe(true);
 });
 
