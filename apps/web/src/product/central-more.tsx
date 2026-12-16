@@ -96,6 +96,12 @@ export function MoreMenu({
   trial: boolean;
   close: () => void;
 }) {
+  function select(id: string) {
+    // Reselecting the current shortcut does not trigger a native hashchange.
+    if (shortcuts.some(([path]) => id === path) && location.hash === '#' + id)
+      window.dispatchEvent(new Event('stakeframe:reopen-lab'));
+    close();
+  }
   const [term, change] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const words = searchKey(term.trim()).split(/\s+/);
@@ -139,8 +145,8 @@ export function MoreMenu({
           onSubmit={(e) => {
             e.preventDefault();
             if (!first || !term.trim()) return;
+            select(first[0]);
             location.hash = '#' + first[0];
-            close();
           }}
         >
           <NavGlyph icon="search" size={18} />
@@ -183,7 +189,10 @@ export function MoreMenu({
                 <a
                   key={id}
                   href={'#' + id}
-                  onClick={close}
+                  onClick={(event) => {
+                    if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey)
+                      select(id);
+                  }}
                   aria-current={current === id ? 'page' : undefined}
                 >
                   {menuLabels[id] ?? label}

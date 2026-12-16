@@ -1038,3 +1038,39 @@ test('planned comparison selects 21 December without substituting another cohort
   await expect(view.getByText('Avaliação · 7 dias')).toBeVisible();
   await expect(view.locator('.tv-cohort')).toHaveCount(2);
 });
+
+test('explicit Top 20 links replace the retained tab, date and filters in results', async ({
+  page,
+}) => {
+  const { view, requests } = await trialFixture(page, false, Date.parse('2026-12-22T03:00:00Z'));
+  await page.goto('/#pm-bot-results?lab=validation&freeze=2026-12-14&extend=1');
+  const period = view.getByLabel('Período de validação');
+  const strategy = view.getByRole('button', { name: 'Estratégias', exact: true });
+  await expect(period).toHaveValue('2026-12-14');
+  await expect(view.getByLabel('Acompanhamento')).toHaveValue('11');
+  await view.getByLabel('Liquidações da lista').selectOption('revised');
+  await view.getByRole('button', { name: 'Custos', exact: true }).click();
+  const open = async () => {
+    await page.getByRole('button', { name: 'Mais opções' }).click();
+    await page
+      .getByRole('dialog', { name: 'Mais opções' })
+      .getByRole('link', { name: 'Comparar Top 20' })
+      .click();
+  };
+  await open();
+  await expect(strategy).toHaveAttribute('aria-pressed', 'true', { timeout: 5000 });
+  await expect(period).toHaveValue('');
+  await period.selectOption('2026-12-14');
+  await view.getByRole('button', { name: 'Custos', exact: true }).click();
+  await open();
+  await expect(strategy).toHaveAttribute('aria-pressed', 'true');
+  await expect(period).toHaveValue('');
+  await period.selectOption('2026-12-14');
+  await view.getByRole('button', { name: 'Custos', exact: true }).click();
+  await page.goto('/#pm-bot-results?lab=validation&strategy=1&freeze=2026-12-21');
+  await expect(strategy).toHaveAttribute('aria-pressed', 'true');
+  await expect(period).toHaveValue('2026-12-21');
+  await expect(view.getByLabel('Acompanhamento')).toHaveValue('7');
+  await expect(view.getByLabel('Liquidações da lista')).toHaveValue('cut');
+  expect(requests.every((m) => m === 'GET')).toBe(true);
+});
