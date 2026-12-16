@@ -4,7 +4,7 @@ import { trialBatches } from './trial-deliveries.js';
 
 type Health = NonNullable<TrialReport['health']>;
 const fields = `(extract(epoch from sampled_at)*1000)::float8 "at",outcome,elapsed_ms ms,pages,
- book_failures books, metadata_failures metadata, report_failed report`;
+ book_failures books, metadata_failures metadata, report_failed report,repaired,unresolved,recovery_failed "recoveryFailed"`;
 const cycles = `from integration.polymarket_trial_cycle where user_id=$1 and sampled_at>=to_timestamp($2::float8/1000)`;
 
 // Live telemetry has its own short read. It never replays strategies or loads the
@@ -24,7 +24,7 @@ export async function readTrialHealth(
   ).rows[0];
   const incidents = (
     await client.query<Health['incidents'][number]>(
-      `select ${fields} ${cycles} and (outcome<>'ok' or metadata_failures>0 or book_failures>0 or report_failed)
+      `select ${fields} ${cycles} and (outcome<>'ok' or metadata_failures>0 or book_failures>0 or report_failed or recovery_failed or repaired>0 or unresolved>0)
      order by sampled_at desc limit 12`,
       [user, Math.max(start, now - 86400000)],
     )

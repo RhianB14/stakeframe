@@ -384,6 +384,9 @@ const pulseSchema = z.object({
   books: z.number(),
   metadata: z.number(),
   report: z.boolean(),
+  repaired: z.number().optional(),
+  unresolved: z.number().optional(),
+  recoveryFailed: z.boolean().optional(),
 });
 const trialHealthSchema = z.object({
   now: z.number(),
@@ -452,6 +455,18 @@ const trialHealthSchema = z.object({
 });
 export const trialReportSchema = z.object({
   health: trialHealthSchema.optional(),
+  coverage: z
+    .object({
+      since: z.number(),
+      repaired: z.number(),
+      unresolved: z.number(),
+      pending: z.number(),
+      oldest: z.number().nullable(),
+      lastRepair: z.number().nullable(),
+      lastLoss: z.number().nullable(),
+      lastFailure: z.number().nullable(),
+    })
+    .optional(),
   clutch: clutchReportSchema.optional(),
   experiment: trialLabSchema.optional(),
   selection: trialSelectionSchema.optional(),
@@ -463,7 +478,23 @@ export const trialReportSchema = z.object({
   queued: z.number(),
   total: z.number(),
   members: z
-    .array(z.object({ wallet: z.string(), name: z.string(), groups: z.array(z.string()) }))
+    .array(
+      z.object({
+        wallet: z.string(),
+        name: z.string(),
+        groups: z.array(z.string()),
+        recovery: z
+          .object({
+            cash: z.number().optional(),
+            signals: z.number(),
+            entered: z.number(),
+            skipped: z.number(),
+            queued: z.number(),
+            repeated: z.number(),
+          })
+          .optional(),
+      }),
+    )
     .optional(),
   categories: z.array(trialTotals.extend({ category: z.string() })).optional(),
   curve: z.array(z.object({ at: z.number(), net: z.number(), closed: z.number() })).optional(),
@@ -536,6 +567,7 @@ export const trialReportSchema = z.object({
         at: z.number().nullish(),
         odd: z.number().nullish(),
         legacy: z.boolean().optional(),
+        recovered: z.boolean().optional(),
         seen: z.number().optional(),
         attempts: z.number().optional(),
         queuedAt: z.number().optional(),

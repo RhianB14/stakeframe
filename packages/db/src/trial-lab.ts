@@ -14,10 +14,14 @@ export const trialPicks = `(select p.user_id,p.wallet,p.token,p.stage,p.opened_a
  case when r.slug is not null and p.data->>'category' in ('Bitcoin','Outros mercados')
  and coalesce(p.data->>'slug','')='' then p.data||jsonb_build_object('category','Bitcoin · 5 min','slug',r.slug,'inferred',true)
  else p.data end as data from integration.polymarket_trial_pick p ${validatedRounds} where p.user_id=$1) picks`;
-export const trialSignals = `(select p.user_id,p.wallet,p.token,p.stage,p.signal_at,p.signal_id,
+function signalSource(recovered: boolean) {
+  return `(select p.user_id,p.wallet,p.token,p.stage,p.signal_at,p.signal_id,
  case when r.slug is not null and p.detail->>'category' in ('Bitcoin','Outros mercados')
  then p.detail||'{"category":"Bitcoin · 5 min"}'::jsonb else p.detail end as detail
- from integration.polymarket_trial_signal p ${validatedRounds} where p.user_id=$1) signals`;
+ from integration.polymarket_trial_signal p ${validatedRounds} where p.user_id=$1 ${recovered ? "and p.detail ? 'recovered'" : ''}) signals`;
+}
+export const trialSignals = signalSource(false);
+export const recoveredSignals = signalSource(true);
 
 export async function readLab(
   client: PoolClient,

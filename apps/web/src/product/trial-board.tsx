@@ -572,7 +572,14 @@ function Board({
               : ''}
           {data.gaps > 0 &&
             numberBR(data.gaps) +
-              ' janelas de coleta incompletas desde o início. Os resultados podem ser parciais.'}{' '}
+              ' lacunas detectadas desde o início. ' +
+              (data.coverage
+                ? numberBR(data.coverage.repaired) +
+                  ' recuperadas · ' +
+                  numberBR(data.coverage.pending) +
+                  ' em espera. '
+                : '') +
+              'Os resultados podem ser parciais.'}{' '}
           <a href="#pm-bot-results?lab=health">Ver saúde do bot →</a>
         </div>
       )}
@@ -591,6 +598,42 @@ function Board({
         time={time}
         active={active}
       />
+      {member && data.coverage && (
+        <section className="tr-valuation" aria-label="Cobertura do tipster">
+          <div className="tr-line">
+            <h3>Cobertura do tipster</h3>
+            <small>
+              Desde {stamp(data.coverage.since, true)} BRT · {category || 'Todas as categorias'}
+            </small>
+          </div>
+          {member.recovery ? (
+            <>
+              <strong className="tr-late">
+                Revisar amostra · {numberBR(member.recovery.signals)} sinais recuperados
+              </strong>
+              <p>
+                {numberBR(member.recovery.entered)} com entrada · {numberBR(member.recovery.queued)}{' '}
+                em fila · {numberBR(member.recovery.skipped)} descartados ·{' '}
+                {numberBR(member.recovery.repeated)} repetidos
+              </p>
+              <small>
+                A leitura tardia pode mudar o preço ou impedir a entrada. Confira os sinais na
+                auditoria.
+              </small>
+            </>
+          ) : (
+            <small>
+              Nenhum sinal deste recorte precisou de releitura entre os registros disponíveis.
+            </small>
+          )}
+          {data.gaps > data.coverage.repaired && (
+            <p>
+              Há períodos sem cobertura confirmada na coleta geral. Não é possível saber quais
+              perfis enviaram sinais nesses períodos.
+            </p>
+          )}
+        </section>
+      )}
       {!member && section === 'Atividade do bot' && (
         <TrialOperations data={data} stats={stats} inspect={inspect} />
       )}

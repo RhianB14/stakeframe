@@ -48,16 +48,19 @@ export function Ranking({
     .map((r) => ({ ...r, groups: people.get(r.wallet)?.groups ?? [] }));
   const known = new Set(rows.map((r) => r.wallet));
   if (
-    !category &&
-    (minimum === 'all' || minimum === 'none' || (search.trim() && minimum === 'active'))
+    minimum === 'recovered' ||
+    (!category &&
+      (minimum === 'all' || minimum === 'none' || (search.trim() && minimum === 'active')))
   ) {
     for (const m of people.values())
-      if (!known.has(m.wallet)) rows.push({ ...emptyStat(), ...m, cash: capital });
+      if (!known.has(m.wallet) && (!category || m.recovery))
+        rows.push({ ...emptyStat(), ...m, cash: m.recovery?.cash ?? capital });
   }
   const q = fold(search.trim());
   const list = ranked(
     rows.filter(
       (r) =>
+        (minimum !== 'recovered' || people.get(r.wallet)?.recovery) &&
         (!group || r.groups.includes(group)) &&
         (!q || fold(r.name + ' ' + r.wallet).includes(q)) &&
         (minimum === 'none' ? count(r) === 0 : r.closed >= (Number(minimum) || 0)),
@@ -90,6 +93,9 @@ export function Ranking({
         'Custo inicial das abertas USD',
         'Saldo livre global USD',
         'Última entrada BRT',
+        'Sinais recuperados',
+        'Recuperados com entrada',
+        'Recuperados descartados',
       ],
       ...list.map((r) => [
         r.name,
@@ -111,6 +117,9 @@ export function Ranking({
         r.exposure,
         r.cash,
         r.last ? stamp(r.last, true) : '',
+        report.coverage ? (people.get(r.wallet)?.recovery?.signals ?? 0) : null,
+        report.coverage ? (people.get(r.wallet)?.recovery?.entered ?? 0) : null,
+        report.coverage ? (people.get(r.wallet)?.recovery?.skipped ?? 0) : null,
       ]),
     ]);
   }
@@ -164,6 +173,7 @@ export function Ranking({
               <option value="none">Sem entradas</option>
             </>
           )}
+          {report.coverage && <option value="recovered">Com sinais recuperados</option>}
           {[1, 10, 30, 50, 100].map((n) => (
             <option value={n} key={n}>
               {n}+ encerradas
@@ -237,6 +247,15 @@ export function Ranking({
                       <Badge name={r.name} />
                       <span>
                         <b>{shortTipster(r.name)}</b>
+                        {people.get(r.wallet)?.recovery && (
+                          <small
+                            className="tr-late"
+                            title="Sinais encontrados na releitura. Confira o impacto na ficha do tipster."
+                          >
+                            Revisar · {numberBR(people.get(r.wallet)!.recovery!.signals)} na
+                            releitura
+                          </small>
+                        )}
                         <small>
                           {r.groups.length
                             ? r.groups.map((g) => groups[g] ?? g).join(' · ')

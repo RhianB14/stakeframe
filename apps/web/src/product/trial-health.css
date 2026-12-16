@@ -1,3 +1,27 @@
+.th-coverage {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
+  gap: 12px;
+  margin-block: 14px;
+}
+.th-coverage > div {
+  border-left: 2px solid var(--sf-line);
+  padding-left: 12px;
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.th-coverage span {
+  font-size: 13px;
+  color: var(--sf-dim);
+}
+.th-coverage strong {
+  font-size: 22px;
+  font-variant-numeric: tabular-nums;
+}
+.th-recovery small {
+  overflow-wrap: anywhere;
+}
 .th-batches {
   display: grid;
   gap: 12px;

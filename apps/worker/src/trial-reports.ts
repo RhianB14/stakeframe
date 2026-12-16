@@ -103,6 +103,7 @@ export function trialDigest(
     bank?: number;
     strategy?: string[];
     selectionWarning?: string;
+    collection?: string;
     profile?: (wallet: string) => string;
     selection?: {
       date: string;
@@ -161,6 +162,7 @@ export function trialDigest(
           context.queued +
           ' · Descartes no período ' +
           context.skipped +
+          (context.collection ? '\n' + context.collection : '') +
           (context.reason ? '\nPrincipal motivo · ' + short(context.reason, 70) : '') +
           '\n' +
           context.url
@@ -173,7 +175,7 @@ export function trialDigest(
       }
       current += '\n\n' + line;
     }
-    if (lines.length) pages.push(current);
+    if (lines.length || context?.collection) pages.push(current);
     return pages;
   }
   const daily = kind === 'daily';
@@ -372,7 +374,8 @@ export function trialDigest(
       ? ['Ciclos com falha ou coleta parcial no período · ' + context.degraded]
       : []),
     ...(context?.strategy ?? []),
-    ...(gaps ? ['Coleta parcial · ' + gaps + ' janelas incompletas desde o início'] : []),
+    ...(gaps ? ['Coleta · ' + gaps + ' janelas inicialmente incompletas desde o início'] : []),
+    ...(context?.collection ? [context.collection] : []),
     ...(settled.length
       ? [
           '',
@@ -421,6 +424,28 @@ export function trialDigest(
   }
   if (current) pages.push(current);
   return pages;
+}
+export function collectionNotice(sample: {
+  failed: number;
+  partial: number;
+  repaired: number;
+  unresolved: number;
+  retries: number;
+  resumed: number;
+}) {
+  const items = [
+    sample.failed && 'Falhas de ciclo · ' + sample.failed,
+    sample.partial && 'Leituras parciais · ' + sample.partial,
+    sample.retries && 'Falhas de releitura · ' + sample.retries,
+    sample.unresolved && 'Janelas sem recuperação · ' + sample.unresolved,
+    sample.resumed && 'coleta retomada',
+    sample.repaired && 'Janelas relidas por completo · ' + sample.repaired,
+  ].filter(Boolean);
+  return items.length
+    ? (sample.failed || sample.partial || sample.retries || sample.unresolved ? '⚠️ ' : '✅ ') +
+        'Coleta · ' +
+        items.join(' | ')
+    : '';
 }
 export async function sendTrialReports(
   db: Database,
@@ -552,7 +577,28 @@ export async function sendTrialReports(
           [uid, Math.max(end - span, created), end],
         )
       ).rows[0];
+      // Only transitions and incidents in this Telegram window. The preceding
+      // cycle disambiguates recovery on the other side of a five-minute boundary.
+      const collection = collectionNotice(
+        (
+          await client.query(
+            `with cycles as (
+          (select sampled_at,outcome,repaired,unresolved,recovery_failed from integration.polymarket_trial_cycle where user_id=$1 and sampled_at<to_timestamp($2::float8/1000) order by sampled_at desc limit 1)
+          union all select sampled_at,outcome,repaired,unresolved,recovery_failed from integration.polymarket_trial_cycle where user_id=$1 and sampled_at>=to_timestamp($2::float8/1000) and sampled_at<to_timestamp($3::float8/1000)
+        ), changes as (
+          select *,lag(outcome)over(order by sampled_at) prior from cycles
+        ) select count(*)filter(where outcome in ('feed','timeout','processing'))::int failed,
+          count(*)filter(where outcome in ('pagination','cursor','both'))::int partial,
+          count(*)filter(where recovery_failed)::int retries,coalesce(sum(repaired),0)::int repaired,
+          coalesce(sum(unresolved),0)::int unresolved,
+          count(*)filter(where outcome='ok' and prior in ('feed','timeout','processing'))::int resumed
+         from changes where sampled_at>=to_timestamp($2::float8/1000)`,
+            [uid, from, end],
+          )
+        ).rows[0],
+      );
       const messages = trialDigest(picks, from, end, kind, size, capital, open, missed_windows, {
+        collection,
         queued,
         ...(kind === 'hourly'
           ? { selectionWarning: selectionAlert(created, from, end, lastCapture) }
