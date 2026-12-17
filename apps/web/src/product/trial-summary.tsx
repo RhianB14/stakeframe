@@ -210,7 +210,9 @@ export function TrialSummary({
               <div className="tr-blank">A curva aparece após a primeira liquidação.</div>
             )}
             <div className="tr-line tr-foot">
-              <small>Acumulado por {period} · BRT</small>
+              <small title="Sem horário confirmado, usamos a data da entrada.">
+                Por {period} do evento · BRT
+              </small>
               <small title="Maior recuo do resultado acumulado entre os pontos da curva">
                 Maior recuo {stats.closed ? cash(drawdown) : '—'}
               </small>

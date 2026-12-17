@@ -16,15 +16,17 @@ import {
   paperBookFill,
   paperBookExit,
   polymarketPaperBooksSchema,
-  classifyRecommendationMarket,
+  type MarketSchedule,
   type PaperFee,
 } from '@stakeframe/shared';
 import { liveWindow, recoverWindows, type Recovery } from './trial-recovery.js';
 import { sendTrialReports } from './trial-reports.js';
 import { savePulse, systemProbe, type Pulse } from './trial-pulse.js';
 import {
+  classifyTrial,
   gammaMarketsUrl,
   recoverTrialMarkets,
+  schedulePatch,
   trialMarkets,
   type TrialMarket,
 } from './trial-markets.js';
@@ -91,6 +93,8 @@ export type PickRow = {
   settled?: number;
   reason?: string;
   start?: string;
+  schedule?: MarketSchedule['schedule'];
+  startObserved?: number;
   exitQuote?: { at: number; proceeds: number; price: number };
 };
 export type Book = ReturnType<typeof polymarketPaperBooksSchema.parse>[number];
@@ -108,11 +112,7 @@ const queueLimit = 250;
 const liquidityReason = 'Liquidez insuficiente dentro da odd permitida.';
 const id = (p: PickRow) => p.wallet + ':' + p.token;
 const epoch = (time: number) => Math.floor(time / 1000);
-export function classifyTrial(slug: string, title: string) {
-  if (/^btc-updown-5m-\d+$/i.test(slug)) return 'Bitcoin · 5 min';
-  if (/\b(btc|bitcoin)\b/i.test(slug + ' ' + title)) return 'Bitcoin';
-  return classifyRecommendationMarket({ eventSlug: slug, title }).sportLabel || 'Outros mercados';
-}
+export { classifyTrial };
 export function tryEntry(
   p: PickRow,
   r: Rules,
@@ -204,7 +204,6 @@ const marketSchema = z.object({
     .object({ rate: z.number().min(0).max(1), exponent: z.number().min(0).max(10) })
     .nullish(),
   closed: z.boolean(),
-  gameStartTime: z.string().nullish(),
   resolutionStatus: z.string().nullish(),
   umaResolutionStatus: z.string().nullish(),
   outcomePrices: z.string().nullish(),
@@ -215,7 +214,7 @@ type Market = {
   closed: boolean;
   fee: PaperFee | undefined;
   payout: number | undefined;
-  start?: string;
+  timing?: MarketSchedule;
 };
 class PublicDataError extends Error {
   readonly transient: boolean;
@@ -290,7 +289,8 @@ export async function marketData(tokens: string[], signal: AbortSignal, pulse?: 
         }
       }
     if (gamma.status !== 'fulfilled' || !Array.isArray(gamma.value)) continue;
-    const evidence = trialMarkets(gamma.value, slice, Date.now());
+    const schedules = new Map<string, MarketSchedule>();
+    const evidence = trialMarkets(gamma.value, slice, Date.now(), schedules);
     for (const row of gamma.value) {
       try {
         const m = marketSchema.parse(row);
@@ -326,9 +326,7 @@ export async function marketData(tokens: string[], signal: AbortSignal, pulse?: 
               closed: m.closed,
               fee,
               payout: prices[index],
-              ...(m.gameStartTime && Number.isFinite(Date.parse(m.gameStartTime))
-                ? { start: new Date(m.gameStartTime).toISOString() }
-                : {}),
+              ...(schedules.has(token) ? { timing: schedules.get(token)! } : {}),
             });
         });
       } catch {
@@ -742,17 +740,15 @@ async function processTick(
     const m = markets.get(p.token),
       book = books.get(p.token);
     const round = btcRound(p.slug) ?? m?.round;
-    const meta = m?.auditMarket;
-    if (
-      meta &&
-      (meta.event || meta.condition) &&
-      (!p.auditMarket || (!p.auditMarket.event && meta.event))
-    )
-      p.auditMarket = meta;
+    const patch = schedulePatch(p, m?.timing ?? { schedule: 'unavailable' }, m?.auditMarket);
+    // An existing purchase has a matching signal. Only the recovery transaction
+    // can move both categories atomically. New entries are classified here.
+    if (p.at && 'category' in patch) delete patch.category;
+    if (p.at && 'start' in patch) p.startObserved = at;
+    Object.assign(p, patch);
     if (round) {
       p.category = 'Bitcoin · 5 min';
       p.slug = 'btc-updown-5m-' + round / 1000;
-      p.start = new Date(round).toISOString();
       if (p.lab) p.lab.round = round;
     }
     if (!p.lab) continue;
@@ -774,7 +770,6 @@ async function processTick(
   )) {
     const m = markets.get(p.token),
       book = books.get(p.token);
-    if (m?.start && !btcRound(p.slug)) p.start = m.start;
     if (!p.at && at >= (btcRound(p.slug) ?? Infinity) + 300000) {
       decline(p, 'Rodada de Bitcoin encerrada');
       continue;
@@ -859,11 +854,20 @@ async function processTick(
       );
     if (picks.size)
       await client.query(
-        `insert into integration.polymarket_trial_pick (user_id,wallet,token,data,stage,opened_at,settled_at)
+        `insert into integration.polymarket_trial_pick as prior (user_id,wallet,token,data,stage,opened_at,settled_at)
   select $1,x->>'wallet',x->>'token',x,case when x?'settled' then 'closed' when x?'at' then 'open' else 'queue' end,
   to_timestamp((x->>'at')::float8/1000),to_timestamp((x->>'settled')::float8/1000) from jsonb_array_elements($2::jsonb) x
-  on conflict(user_id,wallet,token)do update set data=excluded.data,stage=excluded.stage,opened_at=excluded.opened_at,settled_at=excluded.settled_at,checked_at=now()
-  where integration.polymarket_trial_pick.stage<>'closed'`,
+  on conflict(user_id,wallet,token)do update set data=excluded.data ||
+    case when prior.data->>'start' is not null and prior.data->>'start' is distinct from excluded.data->>'start'
+      then jsonb_build_object('start',prior.data->'start') else '{}'::jsonb end ||
+    case when (prior.data->>'scheduleChecked')::bigint > coalesce((excluded.data->>'scheduleChecked')::bigint,0)
+      then jsonb_strip_nulls(jsonb_build_object(
+        'category',prior.data->'category','identifiedAt',prior.data->'identifiedAt','previousCategory',prior.data->'previousCategory',
+        'auditMarket',prior.data->'auditMarket','scheduleChecked',prior.data->'scheduleChecked',
+        'schedule',case when prior.data?'start' or not excluded.data?'start' then prior.data->'schedule' end,
+        'startObserved',prior.data->'startObserved')) else '{}'::jsonb end,
+    stage=excluded.stage,opened_at=excluded.opened_at,settled_at=excluded.settled_at,checked_at=now()
+  where prior.stage<>'closed'`,
         [uid, JSON.stringify([...picks.values()])],
       );
     // A replay of the feed must never downgrade an entered or expired signal.

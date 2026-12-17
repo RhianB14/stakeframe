@@ -1,26 +1,15 @@
 import {
   classifyRecommendationMarket,
+  marketSchedule,
+  scheduleFields,
   polymarketPaperTokenPattern,
   type RealPosition,
 } from '@stakeframe/shared';
 import { z } from 'zod';
 
-const marketSchema = z.object({
+const marketSchema = scheduleFields.extend({
   clobTokenIds: z.string(),
-  gameStartTime: z.string().nullish(),
-  events: z
-    .array(z.object({ startTime: z.string().nullish(), slug: z.string().nullish() }))
-    .nullish(),
 });
-
-function instant(value?: string | null) {
-  if (!value) return;
-  // Gamma also returns PostgreSQL timestamps such as "2026-12-10 09:00:00+00".
-  const normalized = value.replace(' ', 'T').replace(/([+-]\d\d)$/, '$1:00');
-  if (!z.iso.datetime({ offset: true }).safeParse(normalized).success) return;
-  const timestamp = Date.parse(normalized);
-  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : undefined;
-}
 
 export async function lookupGameStarts(tokens: string[], sports = new Map<string, string>()) {
   const url = new URL('https://gamma-api.polymarket.com/markets');
@@ -33,6 +22,7 @@ export async function lookupGameStarts(tokens: string[], sports = new Map<string
     throw new Error('POLYMARKET_SCHEDULE_UNAVAILABLE');
   }
   const starts = new Map<string, string>();
+  const seen = new Set<string>();
   const rows = z
     .array(z.unknown())
     .max(tokens.length)
@@ -40,10 +30,8 @@ export async function lookupGameStarts(tokens: string[], sports = new Map<string
   for (const row of rows) {
     const market = marketSchema.safeParse(row);
     if (!market.success) continue;
-    const { gameStartTime, events, clobTokenIds } = market.data;
-    const game = instant(gameStartTime);
-    const event = events?.length === 1 ? instant(events[0]?.startTime) : undefined;
-    const start = game && event && game !== event ? undefined : (game ?? event);
+    const { events, clobTokenIds } = market.data;
+    const { start } = marketSchedule(market.data);
     const slug = events?.length === 1 ? events[0]?.slug : undefined;
     const sport = slug
       ? classifyRecommendationMarket({ title: '', eventSlug: slug }).sportLabel
@@ -51,6 +39,12 @@ export async function lookupGameStarts(tokens: string[], sports = new Map<string
     try {
       for (const id of z.array(z.string()).parse(JSON.parse(clobTokenIds))) {
         if (!tokens.includes(id)) continue;
+        if (seen.has(id)) {
+          starts.delete(id);
+          sports.delete(id);
+          continue;
+        }
+        seen.add(id);
         if (start) starts.set(id, start);
         if (sport) sports.set(id, sport);
       }

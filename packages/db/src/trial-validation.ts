@@ -96,7 +96,10 @@ export async function scanTrial(
  'auditMarket',case when (data#>>'{auditMarket,observed}')::bigint < $3::bigint then data->'auditMarket' end,
  'feeRate',data#>'{fee,rate}','filled',data->'filled',
  'signal',data->'signal','name',data->'name','price',data->'price','odd',data->'odd','stake',data->'stake','entryFee',data->'entryFee',
- 'category',coalesce(data->>'category','Sem categoria'),'market',data->>'market','side',data->>'side','slug',data->>'slug','start',data->>'start',
+ 'category',coalesce(case when ($4 or $5) and (data->>'identifiedAt')::bigint >= $3::bigint then data->>'previousCategory' end,data->>'category','Sem categoria'),
+ 'market',data->>'market','side',data->>'side','slug',data->>'slug',
+ 'start',case when ($4 or $5) and (data->>'startObserved')::bigint >= $3::bigint then null else data->>'start' end,
+ 'startObserved',data->'startObserved','previousCategory',data->'previousCategory',
  'round',case when data->>'slug' ~ '^btc-updown-5m-[0-9]{10}$' then right(data->>'slug',10)::bigint*1000 end)
  ||case when $4 then '{}'::jsonb else jsonb_build_object(
    'exitQuote',case when not $5 then data->'exitQuote' end,
@@ -122,19 +125,24 @@ export async function scanTrial(
     [user, start, until, training, historical, auditWallets],
   );
   for (;;) {
-    const { rows } = await client.query<{ item: Observation }>(
-      'fetch forward 750 from trial_validation',
-    );
+    const { rows } = await client.query<{
+      item: Observation & { startObserved?: number; previousCategory?: string };
+    }>('fetch forward 750 from trial_validation');
     for (const { item: p } of rows) {
+      // The historical chart may benefit from a late correction. A strategy
+      // replay cannot use that evidence to decide what it would have copied.
+      const traded: Observation = p.startObserved || p.previousCategory ? { ...p } : p;
+      if (p.startObserved && p.startObserved > p.at) delete traded.start;
+      if (p.previousCategory) traded.category = p.previousCategory;
       const slug = eventKey(p);
       if (slug) {
         if (!prior.has(p.token)) prior.set(p.token, slug);
         else if (prior.get(p.token) !== slug) prior.set(p.token, '');
-        visit(p, p);
+        visit(p, traded);
       } else {
         const observed =
           p.auditMarket && p.auditMarket.observed <= p.at ? p.auditMarket.event : undefined;
-        visit(linked(p, matched.get(p.token)), linked(p, observed ?? prior.get(p.token)));
+        visit(linked(p, matched.get(p.token)), linked(traded, observed ?? prior.get(p.token)));
       }
     }
     if (rows.length < 750) break;

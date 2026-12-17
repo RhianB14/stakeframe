@@ -84,3 +84,11 @@ const topics: readonly [string, RegExp][] = [
 export function otherTopic(slug: string) {
   return topics.find(([, pattern]) => pattern.test(slug))?.[0];
 }
+
+// For placeholders only. Reuse the codes from the specialties report.
+export function trialTopic(slug: string, title: string) {
+  if (/^(?:eth|sol|xrp|bnb|doge|hype)-updown-/.test(slug) || cryptoPrice(slug, title))
+    return 'Outras criptos';
+  if (seasonMarket(slug)) return 'Mercados futuros';
+  return fixtureSport(slug) ?? otherTopic(slug);
+}

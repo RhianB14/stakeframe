@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { scheduleSource } from './market-schedule.js';
 
 const eventDateTime = new Intl.DateTimeFormat('pt-BR', {
   timeZone: 'America/Sao_Paulo',
@@ -555,6 +556,16 @@ export const trialReportSchema = z.object({
     })
     .optional(),
   signalCategories: z.array(z.string()).optional(),
+  scheduleCounts: z
+    .object({
+      period: z.string(),
+      confirmed: z.number().int().nonnegative(),
+      flexible: z.number().int().nonnegative(),
+      pending: z.number().int().nonnegative(),
+      conflict: z.number().int().nonnegative(),
+      unavailable: z.number().int().nonnegative(),
+    })
+    .optional(),
   days: z
     .array(
       z.object({
@@ -622,6 +633,7 @@ export const trialReportSchema = z.object({
       received: z.number().optional(),
       settled: z.number().optional(),
       start: z.string().optional(),
+      schedule: scheduleSource.optional(),
       reason: z.string().optional(),
       filled: z.number().optional(),
       exitQuote: z.object({ at: z.number(), price: z.number(), proceeds: z.number() }).optional(),

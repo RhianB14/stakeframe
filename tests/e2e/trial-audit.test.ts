@@ -508,6 +508,14 @@ async function trialFixture(
         ...(params.has('calendar') &&
           !cat &&
           !empty && {
+            scheduleCounts: {
+              period: params.get('day') ?? params.get('month') ?? '',
+              confirmed: 1,
+              flexible: 1,
+              pending: 0,
+              conflict: 0,
+              unavailable: 0,
+            },
             days: [
               {
                 day: new Date(now - 3 * 3600000).toISOString().slice(0, 10),
@@ -806,10 +814,15 @@ test('queries the selected calendar month or day in Brasilia and drills down to 
   await page.goto('/#calendar');
   await march;
   const calendar = view.locator('.e9-calendar');
-  await expect(calendar).toContainText('1 sem data de evento');
+  const counts = calendar.getByRole('region', { name: 'Horários dos eventos' });
+  await expect(counts).toContainText('Horários do mês');
+  await expect(counts).toContainText('Sem horário fixo 1');
+  await expect(counts).toContainText('Confirmados 1');
+  expect(await counts.evaluate((n) => n.scrollWidth <= n.clientWidth + 1)).toBe(true);
   const today = requestsFor('day=2026-03-31');
   await calendar.getByRole('button', { name: 'Hoje', exact: true }).click();
   await today;
+  await expect(counts).toContainText('Horários do dia');
   await expect(view.getByText('Entradas de 31/03/2026')).toBeVisible();
   await calendar.getByLabel('Unidade do resultado').selectOption('u');
   await expect(calendar.locator('.e9-day')).toContainText('0,98 U');

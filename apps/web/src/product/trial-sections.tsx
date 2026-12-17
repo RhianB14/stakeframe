@@ -76,6 +76,8 @@ export function CalendarTrial({
   ).getUTCDate();
 
   const { net, entries, fallback, closed, fees } = calendarTotals(data, month);
+  const schedule =
+    data.scheduleCounts?.period === (value || month) ? data.scheduleCounts : undefined;
   const detail = value ? dates.get(value) : undefined;
   const elsewhere = (data.days ?? []).flatMap(({ day, otherMonths }) => {
     const entries = otherMonths?.find((o) => o.month === month)?.entries;
@@ -182,12 +184,43 @@ export function CalendarTrial({
       <small>
         Resultado {units ? 'em unidades de ' + cash(unit) : 'em US$'} por data do evento ·
         quantidade de entradas.{' '}
-        {fallback > 0 &&
+        {!schedule &&
+          fallback > 0 &&
           (fallback === 1
             ? '1 sem data de evento usa a data da entrada. '
             : numberBR(fallback) + ' sem data de evento usam a data da entrada. ')}
         Horário de Brasília.
       </small>
+      {schedule && (value ? detail?.entries : entries) ? (
+        <section className="e9-schedule" aria-label="Horários dos eventos">
+          <strong>Horários {value ? 'do dia' : 'do mês'}</strong>
+          <span>
+            Confirmados <b>{numberBR(schedule.confirmed)}</b>
+          </span>
+          <span>
+            Sem horário fixo <b>{numberBR(schedule.flexible)}</b>
+          </span>
+          <span>
+            A confirmar <b>{numberBR(schedule.pending)}</b>
+          </span>
+          {schedule.conflict > 0 && (
+            <span>
+              Dados divergentes <b>{numberBR(schedule.conflict)}</b>
+            </span>
+          )}
+          {schedule.unavailable > 0 && (
+            <span>
+              Consulta indisponível <b>{numberBR(schedule.unavailable)}</b>
+            </span>
+          )}
+          {schedule.flexible + schedule.pending + schedule.conflict + schedule.unavailable > 0 && (
+            <small>
+              Sem horário confirmado, vale a data da entrada. Quando a Polymarket informar o início,
+              o resultado passa para o dia do evento.
+            </small>
+          )}
+        </section>
+      ) : null}
       {!value && moved > 0 && (
         <details className="tr-calendar-dates">
           <summary>

@@ -382,3 +382,27 @@
     gap: 5px 12px;
   }
 }
+.e9-schedule {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin-block: 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--sf-line);
+  border-radius: 10px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.e9-schedule span,
+.e9-schedule small {
+  color: var(--sf-dim);
+}
+.e9-schedule b {
+  margin-inline-start: 4px;
+  color: var(--sf-text);
+}
+.e9-schedule small {
+  flex-basis: 100%;
+  line-height: 1.5;
+}
