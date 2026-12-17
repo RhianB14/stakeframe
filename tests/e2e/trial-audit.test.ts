@@ -471,7 +471,30 @@ async function trialFixture(
             }
           : {}),
         total: 2,
-        queued: 0,
+        queued: params.get('stage') === 'queue' ? 1 : 0,
+        pending:
+          params.get('stage') === 'queue'
+            ? [
+                {
+                  wallet: a,
+                  token: '713',
+                  market: 'Teste de reconsulta',
+                  side: 'Yes',
+                  category: btc,
+                  name: 'Esporte Clube',
+                  signal: now - 40000,
+                  price: 0.5,
+                  lab: { round: now - 200000 },
+                  waitReason: 'Taxa não confirmada',
+                  dataRetry: {
+                    reason: 'Taxa não confirmada',
+                    firstAt: now - 35000,
+                    retries: 1,
+                    nextAt: now + 25000,
+                  },
+                },
+              ]
+            : [],
         members: roster.filter((x) => !w || w === x.wallet),
         decisions: { entered: 1, skipped: 1, repeat: 0, queued: 0 },
         signals:
@@ -488,6 +511,11 @@ async function trialFixture(
                   stage: 'skipped',
                   price: 0.5,
                   reason: 'Prazo encerrado · Sem oferta',
+                  dataRetry: {
+                    reason: 'Livro de ofertas indisponível',
+                    firstAt: now - 290000,
+                    retries: 2,
+                  },
                 },
               ]
             : [],
@@ -1160,7 +1188,11 @@ test('compares laboratory scenarios and CLUTCH from the trial and the Telegram l
 test('audits a trial tipster, preserving the category, global cash and virtual-only controls', async ({
   page,
 }) => {
-  const { btc, requests, view } = await trialFixture(page);
+  const { btc, requests, view } = await trialFixture(
+    page,
+    false,
+    Date.parse('2026-12-16T10:00:00Z'),
+  );
   await page.goto('/#pm-bot-activate');
   await expect(view.getByText('Teste por tipster', { exact: true })).toBeVisible();
   const estimate = view.getByRole('region', { name: 'Impacto das posições abertas' });
@@ -1196,6 +1228,13 @@ test('audits a trial tipster, preserving the category, global cash and virtual-o
   const url = page.url();
   await view.getByRole('button', { name: /Não executadas/ }).click();
   await expect(view.getByText(/Prazo encerrado · Sem oferta/)).toBeVisible();
+  await expect(view.getByText(/2 reconsultas · Livro de ofertas indisponível/)).toBeVisible();
+  await view.getByRole('button', { name: /Em avaliação \d+/ }).click();
+  const pending = view.locator('.tr-wait').filter({ hasText: 'Teste de reconsulta' });
+  await expect(pending).toContainText('1 reconsulta · Taxa não confirmada');
+  await expect(pending).toContainText('Próxima a partir de');
+  await expect(pending).toContainText('Até 07:01:40');
+  expect(await pending.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   await view.getByRole('button', { name: /Limpar categoria/ }).click();
   await view.getByText(/← Teste por tipster/).click();
   await expect(page).toHaveURL(/#pm-bot-activate\?categoria=/);

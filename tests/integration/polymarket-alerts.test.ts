@@ -1745,6 +1745,189 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     }
   });
 
+  it('persists bounded data retries and rechecks sales, deadlines, liquidity and fees without real orders', async () => {
+    const account = await organizationFor('retrydata');
+    const uid = account.userId;
+    const wallet = '0x' + '7'.repeat(40);
+    const base = Math.floor(Date.now() / 1000);
+    const settings = {
+      paperUniverse: 1,
+      paperCapital: 1000,
+      stake: 5,
+      minOdd: 1.15,
+      maxOdd: 3.5,
+      maxOddDrop: 0.15,
+      autoSell999: 1,
+      minExitPrice: 0,
+      maxOpen: 0,
+      maxExposure: 0,
+    };
+    await service.paperState(account, {
+      revision: 0,
+      state: {
+        settings,
+        startedAt: (base - 500) * 1000,
+        entries: [],
+        real: { entries: [], requestedAt: null },
+      },
+    });
+    await database.pool.query(
+      'insert into integration.polymarket_trial(user_id,roster) values($1,$2)',
+      [uid, JSON.stringify([{ wallet, userName: 'Teste', groups: ['global'] }])],
+    );
+    const config = {
+      recipientUserId: uid,
+      token: 'unused',
+      chatId: 13,
+      siteUrl: 'https://example.test',
+    };
+    const tokens = ['111', '112', '113', '114', '115', '116', '117', '118', '119', '120', '121'];
+    const trade = (token: string) => ({
+      proxy_wallet: wallet,
+      token_id: token,
+      timestamp: base - 1,
+      size: 10,
+      id: 'buy-' + token,
+      title: 'Teste',
+      event_slug: token === '115' ? 'btc-updown-5m-' + (base - 280) : 'teste',
+      price: 0.5,
+      side: 'BUY',
+      outcome: 'YES',
+    });
+    let elapsed = 0;
+    const calls: string[][] = [];
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => (base + elapsed) * 1000);
+    const mock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.startsWith('https://data-api.polymarket.com/v2/trades?'))
+        return Response.json({
+          pagination: { next_cursor: null },
+          data:
+            elapsed === 5
+              ? [
+                  { ...trade('114'), side: 'SELL', id: 'sale', timestamp: base + 4 },
+                  { ...trade('111'), id: 'repeat', timestamp: base + 3 },
+                  ...tokens.map(trade),
+                ]
+              : tokens.map(trade),
+        });
+      if (url.startsWith('https://gamma-api.polymarket.com/markets?')) {
+        const rows = tokens
+          .filter((t) => t !== '116' && (elapsed > 0 || ['112', '113', '119'].includes(t)))
+          .map((t) => ({
+            closed: t === '117',
+            clobTokenIds: JSON.stringify([t, '999']),
+            ...(t === '112' && !elapsed ? {} : { feeSchedule: { rate: 0.04, exponent: 1 } }),
+          }));
+        if (elapsed >= 15)
+          rows.push({ ...rows.find((r) => r.clobTokenIds.includes('120'))!, closed: true });
+        return Response.json(rows);
+      }
+      if (url === 'https://clob.polymarket.com/books') {
+        const requested = (JSON.parse(String(init?.body)) as { token_id: string }[]).map(
+          (r) => r.token_id,
+        );
+        calls.push(requested);
+        return Response.json(
+          requested
+            .filter((t) => elapsed > 0 || t !== '113')
+            .map((t) => ({
+              asset_id: t,
+              min_order_size: t === '118' ? '20' : '1',
+              asks: [
+                { size: '100', price: ['119', '121'].includes(t) && elapsed < 60 ? '0.7' : '0.5' },
+              ],
+            })),
+        );
+      }
+      throw Error('UNEXPECTED_REQUEST');
+    });
+    // Use a fresh worker cache on each pass, including during a cooldown.
+    const tick = async (time: number) => {
+      elapsed = time;
+      await trialTick(database, config, new AbortController().signal);
+    };
+    const report = async (stage: 'signals' | 'queue' | 'open') =>
+      trialReportSchema.parse(await service.trialReport(account, { wallet, stage }));
+    try {
+      await tick(0);
+      const first = await report('queue');
+      expect(first.queued).toBe(tokens.length);
+      expect(first.pending?.find((p) => p.token === '112')?.dataRetry).toEqual({
+        reason: 'Taxa não confirmada',
+        firstAt: base * 1000,
+        nextAt: (base + 15) * 1000,
+        retries: 0,
+      });
+      expect(first.pending?.find((p) => p.token === '113')?.waitReason).toBe(
+        'Livro de ofertas indisponível',
+      );
+      expect(first.pending?.find((p) => p.token === '119')?.dataRetry).toBeUndefined();
+      await tick(5);
+      expect(calls[1]).toEqual(['119']);
+      expect((await report('queue')).queued).toBe(tokens.length - 1);
+      await tick(25);
+      const decided = await report('signals');
+      const decision = (token: string) =>
+        decided.signals?.find((s) => s.token === token && s.stage !== 'repeat');
+      expect(decided.decisions).toEqual({ entered: 3, skipped: 5, repeat: 1, queued: 3 });
+      expect(calls.at(-1)).not.toContain('115');
+      expect(decision('121')).toMatchObject({
+        stage: 'queued',
+        queuedAt: (base + 25) * 1000,
+        reason: 'Liquidez insuficiente dentro da odd permitida.',
+        dataRetry: { retries: 1 },
+      });
+      expect(decision('121')?.dataRetry?.nextAt).toBeUndefined();
+      expect(decision('114')?.reason).toBe('Tipster vendeu antes da entrada');
+      expect(decision('114')?.dataRetry?.nextAt).toBeUndefined();
+      expect(decision('115')?.reason).toBe('Rodada de Bitcoin encerrada');
+      expect(decision('117')?.reason).toBe('Mercado encerrado');
+      expect(decision('118')?.reason).toBe('Quantidade abaixo do mínimo do mercado.');
+      expect(decision('120')?.reason).toBe('Respostas divergentes para a seleção');
+      expect(decision('111')).toMatchObject({
+        attempts: 2,
+        stage: 'entered',
+        signal: (base - 1) * 1000,
+        dataRetry: { reason: 'Dados do mercado indisponíveis', retries: 1 },
+      });
+      expect(decision('111')?.queuedAt).toBeUndefined();
+      expect(decision('111')?.dataRetry?.nextAt).toBeUndefined();
+      expect(decided.results[0]?.cash).toBeCloseTo(984.7);
+      expect(
+        (await report('open')).latest.filter(
+          (p) => p.entryFee === 0.1 && p.dataRetry?.retries === 1,
+        ),
+      ).toHaveLength(3);
+      await tick(69);
+      expect(calls.at(-1)).not.toContain('116');
+      await tick(70);
+      expect((await report('queue')).pending).toMatchObject([
+        { token: '116', dataRetry: { retries: 2, nextAt: (base + 190) * 1000 } },
+      ]);
+      await tick(190);
+      await tick(200);
+      expect(calls.filter((c) => c.includes('116'))).toHaveLength(4);
+      const final = await report('signals');
+      expect(final.decisions).toEqual({ entered: 5, skipped: 6, repeat: 1, queued: 0 });
+      expect(final.signals?.find((s) => s.token === '121')).toMatchObject({
+        stage: 'entered',
+        at: (base + 69) * 1000,
+        dataRetry: { retries: 1 },
+      });
+      expect(final.signals?.find((s) => s.token === '116')).toMatchObject({
+        stage: 'skipped',
+        attempts: 4,
+        reason: 'Dados do mercado indisponíveis · tentativas esgotadas',
+      });
+      expect(final.results[0]?.cash).toBeCloseTo(974.5);
+      expect(mock.mock.calls.every(([input]) => !String(input).includes('/order'))).toBe(true);
+    } finally {
+      mock.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
   it('isolates trial balances and produces idempotent digests without real orders', async () => {
     const account = await organizationFor('mass');
     const uid = account.userId;

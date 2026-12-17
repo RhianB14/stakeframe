@@ -483,6 +483,14 @@ const trialHealthSchema = z.object({
     )
     .optional(),
 });
+const dataRetrySchema = z.object({
+  reason: z.string(),
+  firstAt: z.number(),
+  retries: z.number().int().nonnegative(),
+  nextAt: z.number().optional(),
+});
+export type TrialDataRetry = z.infer<typeof dataRetrySchema>;
+
 export const trialReportSchema = z.object({
   // Only opt-in ranking reads can carry a preview or a patch. A negative
   // reference points into this response (-1 = first new row), others into base.
@@ -626,6 +634,7 @@ export const trialReportSchema = z.object({
         seen: z.number().optional(),
         attempts: z.number().optional(),
         queuedAt: z.number().optional(),
+        dataRetry: dataRetrySchema.optional(),
       }),
     )
     .optional(),
@@ -640,6 +649,7 @@ export const trialReportSchema = z.object({
       stake: z.number(),
       entryFee: z.number(),
       lab: entryAuditSchema.optional(),
+      dataRetry: dataRetrySchema.optional(),
       pnl: z.number().optional(),
       wallet: z.string().optional(),
       token: z.string().optional(),
@@ -669,7 +679,9 @@ export const trialReportSchema = z.object({
         signal: z.number(),
         price: z.number(),
         start: z.string().optional(),
+        lab: z.object({ round: z.number().optional() }).optional(),
         waitReason: z.string().optional(),
+        dataRetry: dataRetrySchema.optional(),
       }),
     )
     .optional(),

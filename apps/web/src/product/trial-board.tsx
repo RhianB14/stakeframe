@@ -418,9 +418,13 @@ function Board({
           'Motivo',
           'Coleta UTC',
           'Tentativas',
-          'Início da fila UTC',
+          'Início da espera por liquidez UTC',
           'ID do sinal',
           'ID seleção',
+          'Falha inicial de consulta',
+          'Primeira falha UTC',
+          'Reconsultas de dados',
+          'Próxima consulta UTC',
         ],
         ...(data.signals ?? []).map((s) => [
           s.wallet,
@@ -437,6 +441,10 @@ function Board({
           s.queuedAt ? new Date(s.queuedAt).toISOString() : '',
           s.id,
           "'" + s.token,
+          s.dataRetry?.reason ?? '',
+          s.dataRetry ? new Date(s.dataRetry.firstAt).toISOString() : '',
+          s.dataRetry?.retries ?? '',
+          s.dataRetry?.nextAt ? new Date(s.dataRetry.nextAt).toISOString() : '',
         ]),
       ]);
     downloadTable('teste-entradas-pagina-' + page, [
