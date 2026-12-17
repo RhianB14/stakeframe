@@ -4,6 +4,7 @@ import { odds, shortTipster } from './polymarket-paper-engine.js';
 import { cash, linkTo, signed, stamp, tone, type Entry } from './trial-model.js';
 
 const scheduleLabels = {
+  manual: 'Horário corrigido manualmente',
   game: 'Início da partida',
   market: 'Início informado no contrato',
   event: 'Agenda do evento',

@@ -797,6 +797,43 @@ test('clearing the trial category retires the previous search before the next in
   await expect(search).toHaveValue('Outro');
 });
 
+test('reviews an unresolved entry, sends a retry or an explicit Brasilia time and never trades', async ({
+  page,
+  isMobile,
+}) => {
+  const now = Date.parse('2026-12-17T17:15:01.000Z');
+  await page.clock.setFixedTime(now);
+  const { view } = await trialFixture(page, false, now);
+  const edits: Record<string, unknown>[] = [];
+  await page.route('**/api/v1/polymarket/paper-trial/schedule', (r) => {
+    edits.push(r.request().postDataJSON());
+    return r.fulfill({ json: { result: edits.length === 1 ? 'queued' : 'saved' } });
+  });
+  const lookup = page.waitForRequest((r) => r.url().includes('review=flexible'));
+  await page.goto('/#calendar');
+  const scope = view.getByRole('region', { name: 'Horários dos eventos' });
+  await scope.getByRole('button', { name: 'Sem horário fixo 1' }).click();
+  expect((await lookup).url()).toContain('month=2026-12');
+  await scope.getByRole('button', { name: 'Reconsultar' }).click();
+  await expect(scope.getByRole('status')).toContainText('Consulta solicitada');
+  await scope.getByRole('button', { name: 'Informar horário' }).click();
+  await scope.getByLabel('Início do evento · Brasília').fill('2026-12-16T21:00');
+  await expect(scope).toContainText('16/12/2026');
+  if (isMobile) await page.setViewportSize({ width: 320, height: 740 });
+  expect(await scope.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await scope.getByRole('button', { name: 'Salvar horário' }).click();
+  await expect(scope.getByRole('status')).toContainText('Horário salvo');
+  expect(edits).toEqual(
+    ['refresh', '2026-12-16T21:00:00-03:00'].map((correction) => ({
+      correction,
+      started: new Date(now - 2500000).toISOString(),
+      wallet: '0x' + '1'.repeat(40),
+      token: '123',
+      at: now - 380000,
+    })),
+  );
+});
+
 test('queries the selected calendar month or day in Brasilia and drills down to category costs', async ({
   page,
 }) => {

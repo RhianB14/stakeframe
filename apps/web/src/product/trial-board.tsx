@@ -682,6 +682,9 @@ function Board({
       )}
       {calendar && (
         <CalendarTrial
+          owner={owner}
+          wallet={wallet}
+          category={category}
           unit={settings.stake}
           data={data}
           value={day}

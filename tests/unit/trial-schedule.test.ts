@@ -51,6 +51,27 @@ it('separates contract rounds from price predictions and futures without guessin
   expect(classifyTrial('unknown', '??')).toBe('Outros mercados');
 });
 
+it('uses the measurement window of an exact daily weather contract, never its listing date', () => {
+  const slug = 'highest-temperature-in-manila-on-december-15-2026';
+  const parent = { slug, startTime: '2026-12-12T11:00:33Z' };
+  const eventStartTime = '2026-12-14T16:00:00Z';
+  const info = { slug: slug + '-31c', eventStartTime, events: [parent] };
+  expect(marketSchedule(info)).toEqual({ schedule: 'market', start: '2026-12-14T16:00:00.000Z' });
+  expect(classifyTrial(slug, '')).toBe('Clima');
+  for (const patch of [
+    { slug: 'another-city-31c' },
+    { gameStartTime: '2026-12-12T11:00:33Z' },
+    { eventStartTime: '2026-12-14T16:01:00Z' },
+    { eventStartTime: '2026-12-16T16:00:00Z' },
+    { events: [{ ...parent, startTime: '2026-12-14T17:00:00Z' }] },
+  ])
+    expect(marketSchedule({ ...info, ...patch })).toEqual({ schedule: 'conflict' });
+  expect(classifyTrial('nlc-gvv-fey-2026-12-16', '')).toBe('Futebol');
+  expect(classifyTrial('sui-bsc-zrh-2026-12-16', '')).toBe('Futebol');
+  expect(classifyTrial('snhl-a-b-2026-12-16', '')).toBe('Hóquei');
+  expect(classifyTrial('sui-random', '')).toBe('Outros mercados');
+});
+
 it('preserves known manual values and refuses a conflicting contract or token', () => {
   const times = new Map();
   const row = {

@@ -1,4 +1,4 @@
-import { trialTopic, type Database } from '@stakeframe/db';
+import { fixtureSport, trialTopic, type Database } from '@stakeframe/db';
 import {
   classifyRecommendationMarket,
   marketSchedule,
@@ -133,7 +133,7 @@ export function gammaMarketsUrl(tokens: string[]) {
 export async function recoverTrialMarkets(
   db: Database,
   user: string,
-  cursor: { after?: string },
+  cursor: { after?: string; sport?: [string, string] },
   signal: AbortSignal,
   read: (url: string, signal: AbortSignal) => Promise<unknown>,
 ) {
@@ -146,42 +146,70 @@ export async function recoverTrialMarkets(
   // from checked_at, which controls the rotation of open positions.
   // Decompress each pick once and keep only keys for the rotation. Load
   // full entry metadata for the selected tokens, never for the whole account.
-  const { rows } = await db.pool.query<{
+  type Target = {
     token: string;
     wallet: string;
     session: string;
-    data: EvidenceTarget & { signal: number };
-  }>(
+    data: EvidenceTarget & { signal: number; scheduleRequested?: number };
+    requested: boolean;
+  };
+  const { rows } = await db.pool.query<Target>(
     `with active as (${active}), candidates as materialized (
-      select p.user_id,p.wallet,p.token,a.created_at::text as session
+      select p.user_id,p.wallet,p.token,a.created_at::text as session,req.requested
       from integration.polymarket_trial_pick p join active a using(user_id)
       cross join lateral jsonb_to_record(p.data)
-        x(start text,slug text,schedule text,"auditMarket" jsonb,"scheduleChecked" bigint)
-      where p.token > $2 and p.stage in ('open','closed')
+        x(start text,slug text,schedule text,"auditMarket" jsonb,"scheduleChecked" bigint,"scheduleRequested" bigint)
+      cross join lateral (select coalesce(x."scheduleRequested",0)>coalesce(x."scheduleChecked",0)
+        and x.start is null as requested) req
+      where p.stage in ('open','closed') and (req.requested or (p.token>$2
         and ((nullif(x.start,'') is null and x.schedule is distinct from 'flexible')
           or (p.stage='closed' and nullif(trim(x.slug),'') is null and x."auditMarket"->>'event' is null))
         and coalesce(x."scheduleChecked",0) < extract(epoch from now())*1000
-          - case when x.schedule='unavailable' then 900000 else 21600000 end
+          - case when x.schedule='unavailable' then 900000 else 21600000 end))
     ), batch as (
-      select distinct token from candidates order by token limit 24
+      select token from candidates group by token order by bool_or(requested) desc,token limit 24
     )
-    select p.token,p.wallet,c.session,p.data-'lab'-'exitQuote' as data
+    select p.token,p.wallet,c.session,c.requested,p.data-'lab'-'exitQuote' as data
     from batch join candidates c using(token)
     join integration.polymarket_trial_pick p using(user_id,wallet,token)
     order by p.token,p.wallet`,
     [user, cursor.after ?? ''],
   );
-  if (!rows.length) {
-    delete cursor.after;
-    return;
-  }
   if (signal.aborted) return;
+  // A fixture can already have a start. Repair its sport from the dated
+  // league code locally, without adding contracts to the public request.
+  const sports = await db.pool.query<Target>(
+    `with active as (${active}), batch as (
+      select f.user_id,f.wallet,f.token,a.created_at::text as session
+      from integration.trial_pick_fact f join active a using(user_id)
+      where f.stage in ('open','closed') and f.event_start is not null
+        and f.category='Outros mercados' and (f.wallet,f.token)>($2,$3)
+      order by f.wallet,f.token limit 120
+    )
+    select b.wallet,b.token,b.session,p.data-'lab'-'exitQuote' as data
+    from batch b join integration.polymarket_trial_pick p using(user_id,wallet,token)
+    order by b.wallet,b.token`,
+    [user, ...(cursor.sport ?? ['', ''])],
+  );
+  const last = sports.rows.at(-1);
+  if (last && sports.rows.length === 120) cursor.sport = [last.wallet, last.token];
+  else delete cursor.sport;
+  const sportRows = sports.rows.filter(
+    ({ data }) =>
+      data.start &&
+      data.slug &&
+      fixtureSport(data.slug) &&
+      (!data.auditMarket?.event ||
+        data.auditMarket.event === data.slug.replace(/-more-markets$/, '')),
+  );
   const tokens = [...new Set(rows.map((r) => r.token))];
-  // A malformed or unavailable batch must not starve later contracts.
-  cursor.after = tokens.at(-1)!;
+  const tail = rows.filter((r) => !r.requested).at(-1);
+  if (tail) cursor.after = tail.token;
+  else if (!rows.length) delete cursor.after;
+  if (signal.aborted || (!rows.length && !sportRows.length)) return;
   let response: unknown;
   try {
-    response = await read(gammaMarketsUrl(tokens), signal);
+    response = tokens.length ? await read(gammaMarketsUrl(tokens), signal) : [];
   } catch {
     // Keep the failed read distinct from a market with no announced time.
     response = undefined;
@@ -190,48 +218,62 @@ export async function recoverTrialMarkets(
   const observed = Date.now();
   const schedules = new Map<string, MarketSchedule>();
   const evidence = trialMarkets(response, tokens, observed, schedules);
-  const changes = rows.map(({ token, wallet, data }) => {
-    const patch = schedulePatch(
-      data,
-      schedules.get(token) ?? { schedule: 'unavailable' },
-      evidence.get(token),
-    );
-    return {
-      wallet,
-      token,
-      signal: String(data.signal),
-      slug: data.slug,
-      category: data.category,
-      start: data.start,
-      audit: data.auditMarket,
-      patch: {
-        ...patch,
-        scheduleChecked: observed,
-        ...('start' in patch ? { startObserved: observed } : {}),
-        ...('category' in patch ? { previousCategory: data.category, identifiedAt: observed } : {}),
-      },
-    };
-  });
+  const session = rows[0]?.session ?? sportRows[0]!.session;
+  const changes = [...rows, ...sportRows]
+    .filter((r) => r.session === session)
+    .map(({ token, wallet, data }) => {
+      const local = data.start && data.slug ? fixtureSport(data.slug) : undefined;
+      const patch =
+        local &&
+        data.category === 'Outros mercados' &&
+        (!data.auditMarket?.event ||
+          data.auditMarket.event === data.slug.replace(/-more-markets$/, ''))
+          ? { category: local }
+          : schedulePatch(
+              data,
+              schedules.get(token) ?? { schedule: 'unavailable' },
+              evidence.get(token),
+            );
+      return {
+        wallet,
+        token,
+        signal: String(data.signal),
+        slug: data.slug,
+        category: data.category,
+        start: data.start,
+        audit: data.auditMarket,
+        requested: data.scheduleRequested,
+        patch: {
+          ...patch,
+          scheduleChecked: observed,
+          ...('start' in patch ? { startObserved: observed } : {}),
+          ...('category' in patch
+            ? { previousCategory: data.category, identifiedAt: observed }
+            : {}),
+        },
+      };
+    });
   // Compare the fields we observed before applying a patch to the current
   // row. A manual correction, another run or an account switch wins the race.
   await db.pool.query(
     `with changed as (
       update integration.polymarket_trial_pick p set data=p.data||x.patch
       from (${active}) a, jsonb_to_recordset($2::jsonb)
-      x(wallet text,token text,signal text,slug text,category text,start text,audit jsonb,patch jsonb)
+      x(wallet text,token text,signal text,slug text,category text,start text,audit jsonb,patch jsonb,requested bigint)
       where p.user_id=a.user_id and a.created_at=$3::timestamptz
         and p.token=x.token and p.wallet=x.wallet and p.stage in ('open','closed')
         and p.data->>'signal'=x.signal and p.data->>'start' is not distinct from x.start
         and p.data->>'category' is not distinct from x.category
         and p.data->>'slug' is not distinct from x.slug
         and p.data->'auditMarket' is not distinct from x.audit
+        and (p.data->>'scheduleRequested')::bigint is not distinct from x.requested
       returning p.user_id,p.wallet,p.token,p.data,x.category as previous
     )
     update integration.polymarket_trial_signal s set detail=jsonb_set(s.detail,'{category}',c.data->'category')
     from changed c where s.user_id=c.user_id and s.wallet=c.wallet and s.token=c.token
       and s.stage='entered' and s.signal_at=(c.data->>'signal')::bigint
       and s.detail->>'category'=c.previous and c.previous<>c.data->>'category'`,
-    [user, JSON.stringify(changes), rows[0]!.session],
+    [user, JSON.stringify(changes), session],
   );
   if (!Array.isArray(response)) throw new Error('TRIAL_MARKET_UNAVAILABLE');
 }

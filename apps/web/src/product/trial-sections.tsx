@@ -1,4 +1,5 @@
 import { useTrialField } from './trial-navigation.js';
+import { ScheduleReview } from './trial-schedule-review.js';
 import { calendarTotals } from './trial-checks.js';
 import { Categories } from './trial-insights.js';
 import type { TrialReport } from '@stakeframe/shared';
@@ -45,6 +46,9 @@ export function trialPage(route: string) {
   return Object.hasOwn(routes, key) ? routes[key] : undefined;
 }
 export function CalendarTrial({
+  owner,
+  wallet,
+  category,
   unit,
   data,
   value,
@@ -53,6 +57,9 @@ export function CalendarTrial({
   set,
 }: {
   data: TrialReport;
+  owner: string;
+  wallet: string;
+  category: string;
   unit: number;
   value: string;
   month: string;
@@ -192,34 +199,13 @@ export function CalendarTrial({
         Horário de Brasília.
       </small>
       {schedule && (value ? detail?.entries : entries) ? (
-        <section className="e9-schedule" aria-label="Horários dos eventos">
-          <strong>Horários {value ? 'do dia' : 'do mês'}</strong>
-          <span>
-            Confirmados <b>{numberBR(schedule.confirmed)}</b>
-          </span>
-          <span>
-            Sem horário fixo <b>{numberBR(schedule.flexible)}</b>
-          </span>
-          <span>
-            A confirmar <b>{numberBR(schedule.pending)}</b>
-          </span>
-          {schedule.conflict > 0 && (
-            <span>
-              Dados divergentes <b>{numberBR(schedule.conflict)}</b>
-            </span>
-          )}
-          {schedule.unavailable > 0 && (
-            <span>
-              Consulta indisponível <b>{numberBR(schedule.unavailable)}</b>
-            </span>
-          )}
-          {schedule.flexible + schedule.pending + schedule.conflict + schedule.unavailable > 0 && (
-            <small>
-              Sem horário confirmado, vale a data da entrada. Quando a Polymarket informar o início,
-              o resultado passa para o dia do evento.
-            </small>
-          )}
-        </section>
+        <ScheduleReview
+          key={[owner, wallet, category, schedule.period].join(':')}
+          owner={owner}
+          wallet={wallet}
+          category={category}
+          counts={schedule}
+        />
       ) : null}
       {!value && moved > 0 && (
         <details className="tr-calendar-dates">

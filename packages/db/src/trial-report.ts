@@ -12,6 +12,7 @@ import { readSpecialties } from './trial-specialties.js';
 import { readValidation } from './trial-validation.js';
 import { readTrialHealth } from './trial-health.js';
 import { clutchReport } from './clutch-trial.js';
+import { countSchedules, reviewSchedules } from './trial-agenda.js';
 
 type Bucket = NonNullable<TrialReport['categories']>[number];
 type Summary = TrialReport['results'][number];
@@ -95,6 +96,15 @@ export async function readTrialReport(
     [userId, org, !!query.validation || !!query.specialties],
   );
   if (!session) return none;
+  if (query.review) {
+    if (!query.calendar || (!query.day && !query.month)) return none;
+    return {
+      ...none,
+      started: session.created_at.toISOString(),
+      seen: session.heartbeat?.toISOString() ?? null,
+      ...(await reviewSchedules(client, userId, query)),
+    };
+  }
   const ranking = isRanking(query) ? rankings : undefined;
   const scope = JSON.stringify([org, userId, session.created_at, category, query.calendar]);
   if (ranking && query.ranking === 'finish') {
@@ -382,19 +392,7 @@ export async function readTrialReport(
       unavailable: 0,
     };
     if (fallback) {
-      const {
-        rows: [status],
-      } = await client.query(
-        `select count(*)filter(where data->>'schedule'='flexible')::int flexible,
-          count(*)filter(where data->>'schedule'='conflict')::int conflict,
-          count(*)filter(where data->>'schedule'='unavailable')::int unavailable
-        from ${category ? trialPicks : 'integration.polymarket_trial_pick'}
-        where ${filter} and stage<>'queue' and data->>'start' is null
-        and opened_at >= ($4::date::timestamp at time zone 'America/Sao_Paulo')
-        and opened_at < (($4::date + $5::interval) at time zone 'America/Sao_Paulo')`,
-        [userId, wallet, category, month ? period + '-01' : period, month ? '1 month' : '1 day'],
-      );
-      Object.assign(counts, status);
+      Object.assign(counts, await countSchedules(client, userId, query));
       counts.pending = fallback - counts.flexible - counts.conflict - counts.unavailable;
     }
     scheduleCounts = counts;

@@ -4,7 +4,7 @@ import {
   scanSpecialtySession,
   scanTrial,
 } from '../../packages/db/src/trial-validation.js';
-import { trialReportSchema } from '../../packages/shared/src/index.js';
+import { trialReportSchema, trialScheduleEditSchema } from '../../packages/shared/src/index.js';
 import { sendTrialReports } from '../../apps/worker/src/trial-reports.js';
 import { trialTick } from '../../apps/worker/src/polymarket-trial.js';
 import { recoverTrialMarkets } from '../../apps/worker/src/trial-markets.js';
@@ -819,6 +819,136 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       });
       expect(reviewed).toBe(true);
     });
+  });
+
+  it('reviews one session, retries a requested token first and preserves a simultaneous manual correction', async () => {
+    const { account, uid } = await seedTrialRun('schedule-editor');
+    const at = Date.parse('2026-12-01T01:00:00Z');
+    const entry = {
+      at,
+      wallet: wallet(9),
+      name: 'Athlete',
+      market: 'A vs B',
+      side: 'A',
+      category: 'Outros mercados',
+      price: 0.5,
+      slug: '',
+      signal: at - 100,
+      stake: 5,
+      odd: 2,
+      fees: 0.1,
+      entryFee: 0.1,
+      schedule: 'conflict',
+      scheduleChecked: Date.now(),
+    };
+    const picks = [
+      { ...entry, token: '110', pnl: 4.9, received: 10, settled: at + 5000 },
+      { ...entry, token: '120' },
+      {
+        ...entry,
+        token: '130',
+        schedule: 'game',
+        start: '2026-12-01T19:30:00Z',
+        slug: 'cdr-and-cdt-2026-12-17',
+      },
+    ];
+    await database.pool.query(
+      `insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage,opened_at,settled_at)
+      select $1,x->>'wallet',x->>'token',x,case when x?'settled' then 'closed' else 'open' end,
+      to_timestamp((x->>'at')::float8/1000),to_timestamp((x->>'settled')::float8/1000) from jsonb_array_elements($2::jsonb)x`,
+      [uid, JSON.stringify(picks)],
+    );
+    await database.pool.query(
+      `insert into integration.polymarket_trial_signal(user_id,wallet,token,signal_at,signal_id,stage,detail)
+    values ($1,$2,'130',$3,'test','entered',$4)`,
+      [uid, entry.wallet, entry.signal, JSON.stringify(picks[2])],
+    );
+    const query = { calendar: '1' as const, month: '2026-11' };
+    const get = async () =>
+      trialReportSchema.parse(await service.trialReport(account, { ...query, review: 'conflict' }));
+    const before = await service.trialReport(account, query);
+    const list = await get();
+    expect(list.matched).toBe(2);
+    expect(list.latest.map((x) => x.token)).toEqual(['110', '120']);
+    expect(
+      (await service.trialReport(account, { ...query, review: 'conflict', category: 'Futebol' }))
+        .matched,
+    ).toBe(0);
+    const change = trialScheduleEditSchema.parse({
+      token: '110',
+      wallet: entry.wallet,
+      at,
+      started: list.started,
+      correction: 'refresh',
+    });
+    const edit = (patch: Partial<typeof change>) =>
+      service.editTrialSchedule(account, { ...change, ...patch });
+    for (const correction of [
+      '2026-12-02T18:00:00Z',
+      '2026-02-30T18:00:00-03:00',
+      '0000-12-02T18:00:00-03:00',
+      '2100-12-02T18:00:00-03:00',
+    ]) {
+      expect(trialScheduleEditSchema.safeParse({ ...change, correction }).success).toBe(false);
+    }
+    expect(await edit({ wallet: wallet(8) })).toEqual({ result: 'stale' });
+    expect(await edit({ started: '2020-01-01T00:00:00.000Z' })).toEqual({ result: 'stale' });
+    expect(await edit({ token: '130' })).toEqual({ result: 'stale' });
+    expect(await edit({})).toEqual({ result: 'queued' });
+    expect(await edit({})).toEqual({ result: 'stale' });
+    expect(await edit({ token: '120' })).toEqual({ result: 'queued' });
+    const read = vi.fn(async (url: string) => {
+      expect(new URL(url).searchParams.getAll('clob_token_ids')).toEqual(['110', '120']);
+      expect(await edit({ correction: '2026-12-02T21:00:00-03:00' })).toEqual({ result: 'saved' });
+      return ['110', '120'].map((token) => ({
+        clobTokenIds: JSON.stringify([token, token + '1']),
+        eventStartTime: '2026-12-04T08:00:00Z',
+      }));
+    });
+    await recoverTrialMarkets(database, uid, { after: '999' }, new AbortController().signal, read);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect((await get()).matched).toBe(0);
+    expect(await edit({ correction: '2026-12-01T01:00:00-03:00' })).toEqual({ result: 'stale' });
+    const dec = trialReportSchema.parse(
+      await service.trialReport(account, { calendar: '1', month: '2026-12' }),
+    );
+    expect(dec.latest).toMatchObject([
+      { token: '110', start: '2026-12-03T00:00:00.000Z', schedule: 'manual' },
+      { token: '120', schedule: 'market' },
+      { token: '130', category: 'Futebol', start: '2026-12-01T19:30:00Z' },
+    ]);
+    expect(dec.days?.find((d) => d.day === '2026-12-02')).toMatchObject({
+      closed: 1,
+      net: 4.9,
+      fees: 0.1,
+    });
+    // Regrouping by sport changes floating point summation order.
+    const original = before.results[0]!;
+    expect(dec.results).toEqual([
+      {
+        ...original,
+        cash: expect.closeTo(original.cash, 9),
+        fees: expect.closeTo(original.fees, 9),
+        delaySum: expect.closeTo(original.delaySum!, 9),
+      },
+    ]);
+    expect(dec.bank).toEqual({
+      ...before.bank,
+      free: expect.closeTo(before.bank!.free, 9),
+      min: expect.closeTo(before.bank!.min, 9),
+    });
+    const totals = await database.pool.query(
+      `select sum(stake)=15 stake,sum(fees)=0.3 fees,sum(pnl)=4.9 net from integration.trial_pick_fact where user_id=$1`,
+      [uid],
+    );
+    expect(totals.rows[0]).toEqual({ stake: true, fees: true, net: true });
+    expect(
+      (await service.trialReport(account, { stage: 'entered', category: 'Futebol' })).matched,
+    ).toBe(1);
+    expect(
+      (await service.trialReport(account, { calendar: '1', month: '2026-12', category: 'Futebol' }))
+        .matched,
+    ).toBe(1);
   });
 
   it('retries a failed schedule separately and refuses to patch a new session with the old response', async () => {
