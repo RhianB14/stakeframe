@@ -1,7 +1,7 @@
 import { type TrialReport } from '@stakeframe/shared';
 import { dateOf } from './central-model.js';
 import { odds, shortTipster } from './polymarket-paper-engine.js';
-import { cash, linkTo, signed, stamp, tone, type Entry } from './trial-model.js';
+import { cash, linkTo, retryText, signed, stamp, tone, type Entry } from './trial-model.js';
 
 const scheduleLabels = {
   manual: 'Horário corrigido manualmente',
@@ -146,8 +146,11 @@ function RecordDetails({ entry: r }: { entry: Entry }) {
           <p>
             Odds {odds.format(r.lab.minOdd)} a {odds.format(r.lab.maxOdd)} · Queda máxima{' '}
             {odds.format(r.lab.drop)} ·{' '}
-            {r.lab.queuedAt ? 'Em fila desde ' + stamp(r.lab.queuedAt, true) : 'Sem fila'}
+            {r.lab.queuedAt
+              ? 'Espera por liquidez desde ' + stamp(r.lab.queuedAt, true)
+              : 'Sem espera por liquidez'}
           </p>
+          {r.dataRetry && <p>{retryText(r.dataRetry)}</p>}
           {r.lab.quotes.map((q) => (
             <p key={q.seconds}>
               +{q.seconds} s · {stamp(q.at, true)} ·{' '}
@@ -186,7 +189,10 @@ export function Entries({
   if (waiting)
     return (
       <div className="tr-entries">
-        <p>Sinais aguardando avaliação por até 15 minutos. Eles ainda não comprometem o saldo.</p>
+        <p>
+          Até 15 minutos a partir do sinal, sem reservar saldo. Se faltarem dados, o bot faz até
+          três novas consultas. A espera termina antes se a rodada de Bitcoin acabar.
+        </p>
         {report.pending?.map((r) => (
           <div className="tr-wait" key={r.wallet + r.token}>
             <span>
@@ -200,8 +206,12 @@ export function Entries({
               <small>Sinal às {stamp(r.signal, true).slice(-8)}</small>
             </span>
             <span>
-              Até {stamp(r.signal + 900000, true).slice(-8)}
-              <small>{r.waitReason ?? 'Horário de Brasília'}</small>
+              Até{' '}
+              {stamp(Math.min(r.signal + 900000, (r.lab?.round ?? Infinity) + 300000), true).slice(
+                -8,
+              )}
+              {r.waitReason !== r.dataRetry?.reason && <small>{r.waitReason}</small>}
+              {r.dataRetry && <small>{retryText(r.dataRetry)}</small>}
             </span>
           </div>
         ))}

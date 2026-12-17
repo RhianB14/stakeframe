@@ -18,6 +18,7 @@ import {
   polymarketPaperBooksSchema,
   type MarketSchedule,
   type PaperFee,
+  type TrialDataRetry,
 } from '@stakeframe/shared';
 import { liveWindow, recoverWindows, type Recovery } from './trial-recovery.js';
 import { sendTrialReports } from './trial-reports.js';
@@ -77,6 +78,7 @@ export type PickRow = {
   recovered?: boolean;
   auditMarket?: TrialMarket;
   waitReason?: string;
+  dataRetry?: TrialDataRetry;
   price: number;
   fee?: PaperFee;
   entryFee?: number;
@@ -109,6 +111,7 @@ function markTrial(p: PickRow, book: Book | undefined, at: number) {
 }
 const waits = 900000;
 const queueLimit = 250;
+const dataDelays = [15000, 45000, 120000];
 const liquidityReason = 'Liquidez insuficiente dentro da odd permitida.';
 const id = (p: PickRow) => p.wallet + ':' + p.token;
 const epoch = (time: number) => Math.floor(time / 1000);
@@ -218,10 +221,19 @@ type Market = {
 };
 class PublicDataError extends Error {
   readonly transient: boolean;
+  readonly retryFrom: number;
   constructor(reply: Response) {
     super('TRIAL_PUBLIC_DATA_' + reply.status);
-    this.transient =
-      [408, 500, 502, 503, 504].includes(reply.status) && !reply.headers.has('retry-after');
+    const temporary = [408, 500, 502, 503, 504].includes(reply.status);
+    const after = reply.headers.get('retry-after');
+    this.transient = temporary && after === null;
+    // No immediate transport retry for throttling or a provider-directed pause.
+    if (!temporary && reply.status !== 429) this.retryFrom = Infinity;
+    else if (after === null) this.retryFrom = reply.status === 429 ? Date.now() + 60000 : 0;
+    else {
+      const until = /^\d+$/.test(after) ? Date.now() + Number(after) * 1000 : Date.parse(after);
+      this.retryFrom = Number.isFinite(until) ? until : Infinity;
+    }
   }
 }
 export async function read(url: string, signal: AbortSignal, body?: string) {
@@ -240,6 +252,8 @@ export async function marketData(tokens: string[], signal: AbortSignal, pulse?: 
   const markets = new Map<string, Market>();
   const books = new Map<string, Book>();
   const bookTimes = new Map<string, number>();
+  const retryFrom = new Map<string, number>();
+  const ambiguous = new Set<string>();
   // Give the mass trial a single extra public GET per cycle. A provider outage
   // must not multiply the timeout by the number of batches or replay books.
   let retryAvailable = !!pulse;
@@ -279,11 +293,17 @@ export async function marketData(tokens: string[], signal: AbortSignal, pulse?: 
       if (levels.status === 'rejected' || !Array.isArray(levels.value)) pulse.books++;
       if (gamma.status === 'rejected' || !Array.isArray(gamma.value)) pulse.metadata++;
     }
+    for (const result of [gamma, levels]) {
+      if (result.status !== 'rejected' || !(result.reason instanceof PublicDataError)) continue;
+      for (const token of slice)
+        retryFrom.set(token, Math.max(retryFrom.get(token) ?? 0, result.reason.retryFrom));
+    }
     if (levels.status === 'fulfilled' && Array.isArray(levels.value))
       for (const row of levels.value) {
         const result = polymarketPaperBooksSchema.safeParse([row]);
         const book = result.data?.[0];
         if (book && slice.includes(book.asset_id)) {
+          if (books.has(book.asset_id)) ambiguous.add(book.asset_id);
           books.set(book.asset_id, book);
           bookTimes.set(book.asset_id, observed);
         }
@@ -319,6 +339,7 @@ export async function marketData(tokens: string[], signal: AbortSignal, pulse?: 
           m.feesEnabled === false ? { rate: 0, exponent: 1 } : (m.feeSchedule ?? undefined);
         const round = btcRound(m.slug ?? '');
         ids.forEach((token, index) => {
+          if (markets.has(token) && slice.includes(token)) ambiguous.add(token);
           if (slice.includes(token))
             markets.set(token, {
               ...(evidence.has(token) ? { auditMarket: evidence.get(token)! } : {}),
@@ -334,7 +355,7 @@ export async function marketData(tokens: string[], signal: AbortSignal, pulse?: 
       }
     }
   }
-  return { markets, books, bookTimes };
+  return { markets, books, bookTimes, retryFrom, ambiguous };
 }
 
 export async function collect(
@@ -541,6 +562,7 @@ async function processTick(
     stage: 'repeat' | 'queued' | 'skipped' | 'entered',
     reason?: string,
   ) {
+    if (stage !== 'queued' && p.dataRetry) delete p.dataRetry.nextAt;
     const key = p.signalId ?? String(p.signal);
     const idKey = id(p) + ':' + key;
     if (stage === 'repeat' && observations.has(idKey)) return;
@@ -561,6 +583,7 @@ async function processTick(
         seen: p.lab?.seen,
         attempts: p.lab?.attempts,
         queuedAt: p.lab?.queuedAt,
+        dataRetry: p.dataRetry,
         reason,
       },
     });
@@ -649,8 +672,9 @@ async function processTick(
  union all (select data,stage from integration.polymarket_trial_pick where user_id=$1 and stage='open' order by checked_at limit 160)
  union all (select data,stage from integration.polymarket_trial_pick where user_id=$1 and stage='open' and opened_at>now()-interval '70 seconds' order by checked_at limit 64)
  union all (select data,stage from integration.polymarket_trial_pick where user_id=$1 and stage='closed' and data?'lab' and not (data->'lab'?'officialAt') order by checked_at limit 24)
- union all (select data,stage from integration.polymarket_trial_pick where user_id=$1 and stage='queue' order by checked_at limit 160)`,
-      [uid, keys],
+ union all (select data,stage from integration.polymarket_trial_pick where user_id=$1 and stage='queue'
+   and coalesce((data#>>'{dataRetry,nextAt}')::bigint,0)<=$3 order by checked_at limit 160)`,
+      [uid, keys, now],
     )
   ).rows;
   const waiting = new Set<string>();
@@ -668,17 +692,40 @@ async function processTick(
     } else picks.set(id(row.data), row.data);
   }
   const expired: string[] = [];
+  const deferred: PickRow[] = [];
+  const unsafeThrough = Math.max(
+    recovery.unsafeThrough ?? 0,
+    ...recovery.pending.map((job) => job.spans[0]!.to),
+  );
   for (const [key, p] of picks) {
     const sell = sales.get(key);
-    if (!p.at && (now - p.signal >= waits || (sell && sell >= p.signal) || p.signal < started)) {
+    const roundExpired = p.dataRetry && now >= (btcRound(p.slug) ?? Infinity) + 300000;
+    if (
+      !p.at &&
+      (now - p.signal >= waits || (sell && sell >= p.signal) || p.signal < started || roundExpired)
+    ) {
       observe(
         p,
         'skipped',
         sell && sell >= p.signal
           ? 'Tipster vendeu antes da entrada'
-          : 'Prazo encerrado · ' + (p.waitReason ?? 'sem execução'),
+          : roundExpired
+            ? 'Rodada de Bitcoin encerrada'
+            : 'Prazo encerrado · ' + (p.waitReason ?? 'sem execução'),
       );
       expired.push(key);
+      picks.delete(key);
+      continue;
+    }
+    // A new buy can match the pending token during backoff. Preserve its
+    // observed lot, but never move the deadline or turn it into a lookup.
+    if (!p.at && p.dataRetry?.nextAt && p.dataRetry.nextAt > now) {
+      observeLots(
+        p,
+        lots.get(key) ?? [],
+        !p.recovered && feed.complete && (!truncated || p.signal >= missingBefore),
+      );
+      deferred.push(p);
       picks.delete(key);
       continue;
     }
@@ -701,7 +748,23 @@ async function processTick(
     picks.delete(key);
   }
   function unavailable(p: PickRow, reason: string) {
-    if (!waiting.has(id(p))) return decline(p, reason);
+    const queued = waiting.has(id(p));
+    const n = queuedCount.get(p.wallet) ?? 0;
+    if (!queued && n >= queueLimit) return decline(p, 'Fila de entradas cheia · ' + reason);
+    const permitted = retryFrom.get(p.token) ?? 0;
+    if (!Number.isFinite(permitted)) return decline(p, reason + ' · consulta recusada');
+    // Keep the regular liquidity rotation after a valid evaluation. A signal
+    // missing its first complete quote gets only three deferred evaluations.
+    if (!queued || (p.dataRetry && !p.lab?.queuedAt) || permitted > at) {
+      const retry = (p.dataRetry ??= { reason, firstAt: at, retries: 0 });
+      const delayMs = dataDelays[retry.retries];
+      if (delayMs === undefined) return decline(p, reason + ' · tentativas esgotadas');
+      const nextAt = Math.max(at + delayMs, permitted);
+      const end = Math.min(p.signal + waits, (btcRound(p.slug) ?? Infinity) + 300000);
+      if (nextAt >= end) return decline(p, reason + ' · sem prazo para nova consulta');
+      retry.nextAt = nextAt;
+    }
+    if (!queued) queuedCount.set(p.wallet, n + 1);
     p.waitReason = reason;
     observe(p, 'queued', reason);
   }
@@ -730,7 +793,7 @@ async function processTick(
     }),
   );
   const tracked = [...picks.values(), ...closedLab.values()];
-  const { markets, books, bookTimes } = await marketData(
+  const { markets, books, bookTimes, retryFrom, ambiguous } = await marketData(
     [...new Set(tracked.map((p) => p.token))],
     signal,
     pulse,
@@ -750,6 +813,10 @@ async function processTick(
       p.category = 'Bitcoin · 5 min';
       p.slug = 'btc-updown-5m-' + round / 1000;
       if (p.lab) p.lab.round = round;
+    }
+    if (!p.at && p.dataRetry?.nextAt) {
+      p.dataRetry.retries++;
+      delete p.dataRetry.nextAt;
     }
     if (!p.lab) continue;
     observeLots(
@@ -778,6 +845,24 @@ async function processTick(
       decline(p, 'Prazo encerrado · ' + (p.waitReason ?? 'sem execução'));
       continue;
     }
+    if (!p.at && ambiguous.has(p.token)) {
+      decline(p, 'Respostas divergentes para a seleção');
+      continue;
+    }
+    if (!p.at && p.dataRetry) {
+      if (epoch(p.signal) <= unsafeThrough) {
+        decline(p, 'Cobertura posterior ainda incompleta');
+        continue;
+      }
+      if (
+        p.auditMarket?.condition &&
+        m?.auditMarket?.condition &&
+        p.auditMarket.condition !== m.auditMarket.condition
+      ) {
+        decline(p, 'Contrato divergente na reconsulta');
+        continue;
+      }
+    }
     if (!m) {
       delete p.exitQuote;
       if (!p.at) unavailable(p, 'Dados do mercado indisponíveis');
@@ -800,6 +885,7 @@ async function processTick(
     }
     const a = balances.get(p.wallet) ?? { cash: rules.paperCapital, exposure: 0, open: 0 };
     balances.set(p.wallet, a);
+    delete p.waitReason;
     tryEntry(p, rules, a, book, m.fee, at);
     const inQueue = waiting.has(id(p)),
       n = queuedCount.get(p.wallet) ?? 0;
@@ -852,7 +938,7 @@ async function processTick(
         and p.stage='closed' and p.data?'lab' and not(p.data->'lab'?'officialAt')`,
         [uid, JSON.stringify([...closedLab.values()])],
       );
-    if (picks.size)
+    if (picks.size || deferred.length)
       await client.query(
         `insert into integration.polymarket_trial_pick as prior (user_id,wallet,token,data,stage,opened_at,settled_at)
   select $1,x->>'wallet',x->>'token',x,case when x?'settled' then 'closed' when x?'at' then 'open' else 'queue' end,
@@ -872,7 +958,7 @@ async function processTick(
       else '{}'::jsonb end,
     stage=excluded.stage,opened_at=excluded.opened_at,settled_at=excluded.settled_at,checked_at=now()
   where prior.stage<>'closed'`,
-        [uid, JSON.stringify([...picks.values()])],
+        [uid, JSON.stringify([...picks.values(), ...deferred])],
       );
     // A replay of the feed must never downgrade an entered or expired signal.
     if (observations.size)

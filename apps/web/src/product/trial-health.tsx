@@ -202,7 +202,7 @@ export default function TrialHealth({ owner }: { owner: string }) {
           </small>
         </div>
         <div>
-          <small>Fila de liquidez</small>
+          <small>Fila de entradas</small>
           <strong>{n(r.queue)}</strong>
           <small>{r.oldest ? 'Mais antigo há ' + elapsed(h.now - r.oldest) : 'Sem espera'}</small>
         </div>

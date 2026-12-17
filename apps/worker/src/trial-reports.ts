@@ -335,7 +335,9 @@ export function trialDigest(
             concentration.size +
             ' seleções · ' +
             incoming.filter((r) => r.lab?.queuedAt).length +
-            ' entradas após fila registradas',
+            ' entradas após espera por liquidez · ' +
+            incoming.filter((r) => r.dataRetry?.retries).length +
+            ' após reconsulta de dados',
         ]
       : []),
     ...(context

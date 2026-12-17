@@ -26258,7 +26258,22 @@
                           "recovered": { "type": "boolean" },
                           "seen": { "type": "number" },
                           "attempts": { "type": "number" },
-                          "queuedAt": { "type": "number" }
+                          "queuedAt": { "type": "number" },
+                          "dataRetry": {
+                            "type": "object",
+                            "properties": {
+                              "reason": { "type": "string" },
+                              "firstAt": { "type": "number" },
+                              "retries": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "nextAt": { "type": "number" }
+                            },
+                            "required": ["reason", "firstAt", "retries"],
+                            "additionalProperties": false
+                          }
                         },
                         "required": [
                           "wallet",
@@ -26348,6 +26363,21 @@
                             ],
                             "additionalProperties": false
                           },
+                          "dataRetry": {
+                            "type": "object",
+                            "properties": {
+                              "reason": { "type": "string" },
+                              "firstAt": { "type": "number" },
+                              "retries": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "nextAt": { "type": "number" }
+                            },
+                            "required": ["reason", "firstAt", "retries"],
+                            "additionalProperties": false
+                          },
                           "pnl": { "type": "number" },
                           "wallet": { "type": "string" },
                           "token": { "type": "string" },
@@ -26413,7 +26443,27 @@
                           "signal": { "type": "number" },
                           "price": { "type": "number" },
                           "start": { "type": "string" },
-                          "waitReason": { "type": "string" }
+                          "lab": {
+                            "type": "object",
+                            "properties": { "round": { "type": "number" } },
+                            "additionalProperties": false
+                          },
+                          "waitReason": { "type": "string" },
+                          "dataRetry": {
+                            "type": "object",
+                            "properties": {
+                              "reason": { "type": "string" },
+                              "firstAt": { "type": "number" },
+                              "retries": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "nextAt": { "type": "number" }
+                            },
+                            "required": ["reason", "firstAt", "retries"],
+                            "additionalProperties": false
+                          }
                         },
                         "required": [
                           "wallet",

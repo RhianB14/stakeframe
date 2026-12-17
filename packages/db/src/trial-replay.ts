@@ -1,4 +1,4 @@
-import type { EntryAudit, TrialLab } from '@stakeframe/shared';
+import type { EntryAudit, TrialDataRetry, TrialLab } from '@stakeframe/shared';
 
 type Scenario = TrialLab['scenarios'][number];
 export type ReplayItem = {
@@ -20,6 +20,7 @@ export type ReplayItem = {
   slug?: string;
   league?: string;
   inferred?: boolean;
+  dataRetry?: TrialDataRetry;
   lab?: EntryAudit & { snapshot?: string };
 };
 
@@ -83,7 +84,9 @@ export function bank(name: Scenario['name'], capital: number, policy?: ReplayPol
       result.missing++;
       return;
     }
-    if (name === 'instant' && a?.queuedAt) {
+    // Both waits disqualify an immediate fill. Exclude it before consuming
+    // cash or depth, even if the first usable book already had enough size.
+    if (name === 'instant' && (a?.queuedAt !== undefined || (p.dataRetry?.retries ?? 0) > 0)) {
       result.excluded++;
       return;
     }

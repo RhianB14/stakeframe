@@ -7,6 +7,7 @@ import {
   cash,
   count,
   numberBR,
+  retryText,
   percent,
   signed,
   stamp,
@@ -449,6 +450,7 @@ export function Decisions({ data, category }: { data: TrialReport; category: str
               {s.reason ??
                 (s.at ? 'Espera de ' + odds.format((s.at - s.signal) / 1000) + ' s' : '')}
             </small>
+            {s.dataRetry && <small>{retryText(s.dataRetry)}</small>}
           </span>
         </div>
       ))}

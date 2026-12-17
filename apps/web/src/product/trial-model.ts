@@ -33,6 +33,12 @@ export const stamp = (t: number, seconds = false) =>
     minute: '2-digit',
     ...(seconds ? { second: '2-digit' } : {}),
   });
+export function retryText(retry: NonNullable<Entry['dataRetry']>) {
+  const count = retry.retries === 1 ? '1 reconsulta' : retry.retries + ' reconsultas';
+  const next = retry.nextAt ? ' · Próxima a partir de ' + stamp(retry.nextAt, true) : '';
+  return count + ' · ' + retry.reason + ' às ' + stamp(retry.firstAt, true).slice(-8) + next;
+}
+
 export const emptyStat = (): Stat => ({
   open: 0,
   closed: 0,

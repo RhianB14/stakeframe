@@ -98,13 +98,33 @@ describe('trial diagnostics', () => {
       .mockResolvedValueOnce(Response.json([]))
       .mockResolvedValueOnce(new Response(null, { status: 503, headers: { 'Retry-After': '2' } }))
       .mockResolvedValueOnce(Response.json([]));
-    await marketData(
+    const before = Date.now();
+    const result = await marketData(
       Array.from({ length: 81 }, (_, i) => String(i)),
       signal,
       p,
     );
     expect(fetcher).toHaveBeenCalledTimes(6);
     expect(p.metadata).toBe(3);
+    expect(result.retryFrom.get('0')).toBeGreaterThanOrEqual(before + 60000);
+    expect(result.retryFrom.get('40')).toBe(Infinity);
+    expect(result.retryFrom.get('80')).toBeGreaterThanOrEqual(before + 2000);
+  });
+  it('waits for both providers and rejects ambiguous books for the same selection', async () => {
+    const until = Math.ceil(Date.now() / 1000) * 1000 + 80000;
+    const book = { asset_id: '123', min_order_size: '1', asks: [{ price: '0.5', size: '20' }] };
+    vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '10' } }))
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 503,
+          headers: { 'Retry-After': new Date(until).toUTCString() },
+        }),
+      )
+      .mockResolvedValueOnce(Response.json([]))
+      .mockResolvedValueOnce(Response.json([book, book]));
+    expect((await marketData(['123'], signal, pulse())).retryFrom.get('123')).toBe(until);
+    expect((await marketData(['123'], signal, pulse())).ambiguous.has('123')).toBe(true);
   });
   it('limits retries across batches and stops when the trial is cancelled', async () => {
     const p = pulse();

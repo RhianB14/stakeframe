@@ -120,7 +120,7 @@ function Exposure({ d }: { d: Data }) {
           <small>Se o restante perder</small>
         </div>
         <div>
-          <small>Na fila de liquidez</small>
+          <small>Na fila de entradas</small>
           <strong>{d.queueStake == null ? '—' : cash(d.queueStake)}</strong>
           <small>{count(d.scopeQueued, 'sinal', 'sinais')} · sem reserva</small>
         </div>
