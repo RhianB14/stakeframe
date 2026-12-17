@@ -3,6 +3,8 @@ import type { TrialQuery, ClutchBatch } from '@stakeframe/shared';
 import { ingestClutch } from './clutch-trial.js';
 import { TrialRankings } from './trial-ranking.js';
 import { readTrialReport } from './trial-report.js';
+import { editTrialSchedule } from './trial-agenda.js';
+import type { TrialScheduleEdit } from '@stakeframe/shared';
 import {
   trackedBotRules,
   ALERT_LATENCY_TARGET_MS,
@@ -939,6 +941,8 @@ export function createPolymarketAlertsService(database: Database, reportDatabase
     reviewTelegramReceipt,
     paperState,
     trialReport,
+    editTrialSchedule: (ctx: OrganizationContext, input: TrialScheduleEdit) =>
+      write(ctx, (client) => editTrialSchedule(client, ctx, input)),
     clutchBatch: (ctx: OrganizationContext, batch: ClutchBatch) =>
       write(ctx, (client) => ingestClutch(client, ctx, batch)),
     authenticatePaperExecutor,

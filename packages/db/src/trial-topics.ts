@@ -4,11 +4,11 @@
 const competitions = [
   [
     'Futebol',
-    'argpn aze1 bel2 bl3 cde cdr chl2 efl enl ere fpd gre1 gtm hr1 hun isr itc ja3 mar1 nls nor per1 pt2 ptc serc svk1 tha1 tpe1 uae1 ukr1 uwcl ven1 wsl',
+    'argpn aze1 bel2 bl3 cde cdr chl2 efl enl ere fpd gre1 gtm hr1 hun isr itc ja3 mar1 nlc nls nor per1 pt2 ptc serc sui svk1 tha1 tpe1 uae1 ukr1 uwcl ven1 wsl',
   ],
   ['Basquete', 'bkaba bkarg bkbsl bkcl bkeurocup bkisrsl bklkl bkseriea bkvtb'],
   ['Críquete', 'cricbbl criccsat20w cricilt20 cricwncl'],
-  ['Hóquei', 'dehl hockeychl liiga'],
+  ['Hóquei', 'dehl hockeychl liiga snhl'],
   ['Dardos', 'pdcdarts'],
   ['Tênis de mesa', 'setkamecz setkamemd setkameua setkawoua'],
 ] as const;

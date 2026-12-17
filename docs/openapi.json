@@ -23888,6 +23888,15 @@
         "tags": ["Integrações"],
         "parameters": [
           {
+            "schema": {
+              "type": "string",
+              "enum": ["pending", "conflict", "unavailable", "flexible"]
+            },
+            "in": "query",
+            "name": "review",
+            "required": false
+          },
+          {
             "schema": { "type": "string", "enum": ["start", "finish", "refresh"] },
             "in": "query",
             "name": "ranking",
@@ -26358,9 +26367,12 @@
                               "flexible",
                               "conflict",
                               "pending",
+                              "manual",
                               "unavailable"
                             ]
                           },
+                          "scheduleRequested": { "type": "number" },
+                          "scheduleChecked": { "type": "number" },
                           "reason": { "type": "string" },
                           "filled": { "type": "number" },
                           "exitQuote": {
@@ -26418,6 +26430,120 @@
                     }
                   },
                   "required": ["seen", "gaps", "queued", "total", "results", "latest"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/polymarket/paper-trial/schedule": {
+      "post": {
+        "operationId": "editTrialSchedule",
+        "tags": ["Integrações"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "wallet": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" },
+                  "token": { "type": "string", "pattern": "^\\d{1,78}$" },
+                  "at": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "exclusiveMinimum": true,
+                    "maximum": 9007199254740991
+                  },
+                  "started": {
+                    "type": "string",
+                    "format": "date-time",
+                    "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                  },
+                  "correction": {
+                    "anyOf": [
+                      { "type": "string", "enum": ["refresh"] },
+                      {
+                        "type": "string",
+                        "allOf": [
+                          {
+                            "type": "string",
+                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$"
+                          },
+                          { "type": "string", "pattern": "^20\\d\\d-.*-03:00$" }
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": ["wallet", "token", "at", "started", "correction"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "security": [{ "localOwnerSession": [] }, { "secureOwnerSession": [] }],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "result": { "type": "string", "enum": ["saved", "queued", "stale", "paused"] }
+                  },
+                  "required": ["result"],
                   "additionalProperties": false
                 }
               }

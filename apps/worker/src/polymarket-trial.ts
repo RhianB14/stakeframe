@@ -858,6 +858,7 @@ async function processTick(
   select $1,x->>'wallet',x->>'token',x,case when x?'settled' then 'closed' when x?'at' then 'open' else 'queue' end,
   to_timestamp((x->>'at')::float8/1000),to_timestamp((x->>'settled')::float8/1000) from jsonb_array_elements($2::jsonb) x
   on conflict(user_id,wallet,token)do update set data=excluded.data ||
+    case when prior.data?'scheduleRequested' then jsonb_build_object('scheduleRequested',prior.data->'scheduleRequested') else '{}'::jsonb end ||
     case when prior.data->>'start' is not null and prior.data->>'start' is distinct from excluded.data->>'start'
       then jsonb_build_object('start',prior.data->'start') else '{}'::jsonb end ||
     case when (prior.data->>'scheduleChecked')::bigint > coalesce((excluded.data->>'scheduleChecked')::bigint,0)
@@ -865,7 +866,10 @@ async function processTick(
         'category',prior.data->'category','identifiedAt',prior.data->'identifiedAt','previousCategory',prior.data->'previousCategory',
         'auditMarket',prior.data->'auditMarket','scheduleChecked',prior.data->'scheduleChecked',
         'schedule',case when prior.data?'start' or not excluded.data?'start' then prior.data->'schedule' end,
-        'startObserved',prior.data->'startObserved')) else '{}'::jsonb end,
+        'startObserved',prior.data->'startObserved')) else '{}'::jsonb end ||
+    case when prior.data->>'schedule'='manual' then jsonb_build_object(
+      'start',prior.data->'start','schedule','manual','startObserved',prior.data->'startObserved')
+      else '{}'::jsonb end,
     stage=excluded.stage,opened_at=excluded.opened_at,settled_at=excluded.settled_at,checked_at=now()
   where prior.stage<>'closed'`,
         [uid, JSON.stringify([...picks.values()])],

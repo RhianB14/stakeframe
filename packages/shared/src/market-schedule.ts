@@ -35,6 +35,7 @@ export const scheduleSource = z.enum([
   'flexible',
   'conflict',
   'pending',
+  'manual',
   'unavailable',
 ]);
 export type MarketSchedule = {
@@ -67,6 +68,28 @@ function noFixedStart(slug: string) {
   );
 }
 
+// A temperature contract has a daily measurement window. Its parent may
+// have opened days before that window. Require a matching parent, an exact
+// dated contract and a clock compatible with midnight in a civil time zone.
+function measurementWindow(slug: string, parent: string, start: string) {
+  const date =
+    /^(?:highest|lowest)-temperature-in-[a-z0-9-]+-on-([a-z]+)-(\d{1,2})-(20\d{2})$/.exec(parent);
+  if (!date || !slug.startsWith(parent + '-')) return false;
+  const months =
+    'january february march april may june july august september october november december'.split(
+      ' ',
+    );
+  const month = months.indexOf(date[1]!);
+  const midnight = Date.UTC(Number(date[3]), month, Number(date[2]));
+  const offset = (Date.parse(start) - midnight) / 60000;
+  return (
+    new Date(midnight).getUTCMonth() === month &&
+    offset >= -840 &&
+    offset <= 720 &&
+    offset % 15 === 0
+  );
+}
+
 export function marketSchedule(m: z.infer<typeof scheduleFields>): MarketSchedule {
   const parent = m.events?.length === 1 ? m.events[0] : undefined;
   const slug = m.slug?.toLowerCase() ?? '';
@@ -78,6 +101,14 @@ export function marketSchedule(m: z.infer<typeof scheduleFields>): MarketSchedul
   const event = subgame ? undefined : instant(parent?.startTime);
   const round = roundStart(slug);
   const parentRound = roundStart(eventSlug);
+  if (
+    market &&
+    event &&
+    !m.gameStartTime &&
+    event < market &&
+    measurementWindow(slug, eventSlug, market)
+  )
+    return { schedule: 'market', start: market };
   if (new Set([game, market, event, round, parentRound].filter(Boolean)).size > 1)
     return { schedule: 'conflict' };
   if (game) return { schedule: 'game', start: game };

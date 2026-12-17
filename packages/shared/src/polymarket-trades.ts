@@ -328,7 +328,23 @@ import {
   validationLimitSchema,
 } from './trial-validation.js';
 import { specialtyFamilies, trialSpecialtiesSchema } from './trial-specialties.js';
+export const trialScheduleEditSchema = z.strictObject({
+  wallet: z.string().regex(/^0x[0-9a-f]{40}$/i),
+  token: z.string().regex(/^\d{1,78}$/),
+  at: z.number().int().positive(),
+  started: z.iso.datetime(),
+  // Either queue a fresh lookup or supply the owner's explicit BRT time.
+  correction: z.union([
+    z.literal('refresh'),
+    z.iso.datetime({ offset: true }).regex(/^20\d\d-.*-03:00$/),
+  ]),
+});
+export type TrialScheduleEdit = z.infer<typeof trialScheduleEditSchema>;
+export const trialScheduleResultSchema = z.object({
+  result: z.enum(['saved', 'queued', 'stale', 'paused']),
+});
 export const trialQuerySchema = z.strictObject({
+  review: z.enum(['pending', 'conflict', 'unavailable', 'flexible']).optional(),
   ranking: z.enum(['start', 'finish', 'refresh']).optional(),
   revision: z.uuid().optional(),
   specialties: z.literal('1').optional(),
@@ -634,6 +650,8 @@ export const trialReportSchema = z.object({
       settled: z.number().optional(),
       start: z.string().optional(),
       schedule: scheduleSource.optional(),
+      scheduleRequested: z.number().optional(),
+      scheduleChecked: z.number().optional(),
       reason: z.string().optional(),
       filled: z.number().optional(),
       exitQuote: z.object({ at: z.number(), price: z.number(), proceeds: z.number() }).optional(),

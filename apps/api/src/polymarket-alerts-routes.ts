@@ -40,6 +40,8 @@ import {
   polymarketPaperStateSchema,
   trialReportSchema,
   trialQuerySchema,
+  trialScheduleEditSchema,
+  trialScheduleResultSchema,
   clutchBatchSchema,
   polymarketBotUptimeSchema,
   polymarketProfitQuerySchema,
@@ -466,6 +468,26 @@ export function registerPolymarketAlertsRoutes(
       reply.header('Cache-Control', 'no-store');
       return trialReportSchema.parse(
         await service!.trialReport(contexts.get(request)!, trialQuerySchema.parse(request.query)),
+      );
+    },
+  );
+  app.post(
+    '/api/v1/polymarket/paper-trial/schedule',
+    {
+      onRequest: authorize,
+      bodyLimit: 1024,
+      schema: {
+        ...common,
+        operationId: 'editTrialSchedule',
+        body: trialScheduleEditSchema,
+        response: { 200: trialScheduleResultSchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      return service!.editTrialSchedule(
+        contexts.get(request)!,
+        trialScheduleEditSchema.parse(request.body),
       );
     },
   );
