@@ -4,6 +4,16 @@ import type { RealPosition } from '../../packages/shared/src/polymarket-trades.j
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('accepts the contract start and skips tokens shared across inconsistent rows', async () => {
+  vi.stubGlobal('fetch', async () =>
+    Response.json([
+      { clobTokenIds: '["1","2"]', eventStartTime: '2026-12-18T00:00:00Z' },
+      { clobTokenIds: '["2","3"]', eventStartTime: '2026-12-18T02:00:00Z' },
+    ]),
+  );
+  expect([...(await lookupGameStarts(['1', '2']))]).toEqual([['1', '2026-12-18T00:00:00.000Z']]);
+});
+
 it('matches exact outcome tokens, including closed markets, and skips uncertain times', async () => {
   const fetchMarkets = vi.fn(async (url: URL) => {
     expect(url.searchParams.get('closed')).toBe('any');

@@ -1,4 +1,11 @@
-import type { Database } from '@stakeframe/db';
+import { trialTopic, type Database } from '@stakeframe/db';
+import {
+  classifyRecommendationMarket,
+  marketSchedule,
+  roundStart,
+  scheduleFields,
+  type MarketSchedule,
+} from '@stakeframe/shared';
 import { z } from 'zod';
 
 export type TrialMarket = {
@@ -8,15 +15,29 @@ export type TrialMarket = {
   other?: string;
 };
 const tokenId = z.string().regex(/^\d{1,78}$/);
-const market = z.object({
+const market = scheduleFields.extend({
   clobTokenIds: z.string(),
   conditionId: z.string().nullish(),
-  events: z.array(z.object({ slug: z.string().nullish() })).nullish(),
 });
+
+export function classifyTrial(slug: string, title: string) {
+  if (/^btc-updown-5m-\d+$/i.test(slug)) return 'Bitcoin · 5 min';
+  if (/\b(btc|bitcoin)\b/i.test(slug + ' ' + title)) return 'Bitcoin';
+  return (
+    classifyRecommendationMarket({ eventSlug: slug, title }).sportLabel ||
+    trialTopic(slug, title) ||
+    'Outros mercados'
+  );
+}
 
 // A game can have many two-outcome markets. Neither its name nor a shared
 // event slug proves that two outcome tokens are complementary.
-export function trialMarkets(rows: unknown, tokens: string[], observed: number) {
+export function trialMarkets(
+  rows: unknown,
+  tokens: string[],
+  observed: number,
+  schedules = new Map<string, MarketSchedule>(),
+) {
   const found = new Map<string, TrialMarket>();
   const ambiguous = new Set<string>();
   if (!Array.isArray(rows)) return found;
@@ -43,10 +64,62 @@ export function trialMarkets(rows: unknown, tokens: string[], observed: number) 
         meta.other = ids[1 - i]!;
       }
       found.set(token, meta);
+      schedules.set(token, marketSchedule(m));
     }
   }
-  for (const token of ambiguous) found.delete(token);
+  for (const token of ambiguous) {
+    found.delete(token);
+    schedules.set(token, { schedule: 'conflict' });
+  }
   return found;
+}
+
+type EvidenceTarget = {
+  start?: string;
+  schedule?: MarketSchedule['schedule'];
+  slug: string;
+  market: string;
+  category: string;
+  auditMarket?: TrialMarket;
+};
+
+// Never use a title, another position in the same match, or a settlement date
+// as evidence of a start. Existing dates without provenance may be manual.
+export function schedulePatch(
+  p: EvidenceTarget,
+  timing: MarketSchedule | undefined,
+  meta: TrialMarket | undefined,
+) {
+  const slug =
+    p.slug
+      ?.trim()
+      .toLowerCase()
+      .replace(/-more-markets$/, '') || p.auditMarket?.event;
+  const round = slug ? roundStart(slug) : undefined;
+  const conflict =
+    (meta?.event && slug && slug !== meta.event) ||
+    (p.auditMarket?.event && slug && slug !== p.auditMarket.event) ||
+    (round && timing?.start && round !== timing.start) ||
+    (p.auditMarket?.condition && meta?.condition && p.auditMarket.condition !== meta.condition) ||
+    (p.auditMarket?.event && meta?.event && p.auditMarket.event !== meta.event);
+  if (conflict || timing?.schedule === 'conflict')
+    return p.start ? {} : { schedule: 'conflict' as const };
+  const label = meta?.event || slug;
+  const category =
+    p.category === 'Outros mercados' && label ? classifyTrial(label, p.market) : undefined;
+  const source =
+    round && !timing?.start && p.schedule !== 'conflict'
+      ? { schedule: 'round' as const, start: round }
+      : timing;
+  return {
+    ...(!p.start && source ? source : {}),
+    ...(category && category !== p.category ? { category } : {}),
+    ...(meta &&
+    (meta.event || meta.condition) &&
+    (!p.auditMarket || (!p.auditMarket.event && meta.event))
+      ? { auditMarket: meta }
+      : {}),
+  };
 }
 
 export function gammaMarketsUrl(tokens: string[]) {
@@ -69,13 +142,33 @@ export async function recoverTrialMarkets(
   where t.user_id=$1 and c.polymarket_paper_state#>>'{state,startedAt}' is not null
   and c.polymarket_paper_state#>>'{state,real,requestedAt}' is null
   and (c.polymarket_paper_state#>>'{state,settings,paperUniverse}')::int>0`;
-  const { rows } = await db.pool.query<{ token: string; session: string }>(
-    `select token, a.created_at::text as session from integration.polymarket_trial_pick p
-    join (${active}) a using(user_id)
-    where p.stage in ('closed','open') and token > $2
-    group by token,a.created_at having bool_and(stage='closed')
-    and count(nullif(trim(data->>'slug'),''))=0 and count(data#>>'{auditMarket,event}')=0
-    order by token limit 24`,
+  // Read a bounded set of distinct tokens. Keep retry timestamps separate
+  // from checked_at, which controls the rotation of open positions.
+  // Decompress each pick once and keep only keys for the rotation. Load
+  // full entry metadata for the selected tokens, never for the whole account.
+  const { rows } = await db.pool.query<{
+    token: string;
+    wallet: string;
+    session: string;
+    data: EvidenceTarget & { signal: number };
+  }>(
+    `with active as (${active}), candidates as materialized (
+      select p.user_id,p.wallet,p.token,a.created_at::text as session
+      from integration.polymarket_trial_pick p join active a using(user_id)
+      cross join lateral jsonb_to_record(p.data)
+        x(start text,slug text,schedule text,"auditMarket" jsonb,"scheduleChecked" bigint)
+      where p.token > $2 and p.stage in ('open','closed')
+        and ((nullif(x.start,'') is null and x.schedule is distinct from 'flexible')
+          or (p.stage='closed' and nullif(trim(x.slug),'') is null and x."auditMarket"->>'event' is null))
+        and coalesce(x."scheduleChecked",0) < extract(epoch from now())*1000
+          - case when x.schedule='unavailable' then 900000 else 21600000 end
+    ), batch as (
+      select distinct token from candidates order by token limit 24
+    )
+    select p.token,p.wallet,c.session,p.data-'lab'-'exitQuote' as data
+    from batch join candidates c using(token)
+    join integration.polymarket_trial_pick p using(user_id,wallet,token)
+    order by p.token,p.wallet`,
     [user, cursor.after ?? ''],
   );
   if (!rows.length) {
@@ -83,19 +176,62 @@ export async function recoverTrialMarkets(
     return;
   }
   if (signal.aborted) return;
-  const tokens = rows.map((r) => r.token);
-  const response = await read(gammaMarketsUrl(tokens), signal);
-  if (signal.aborted) return;
-  const evidence = [...trialMarkets(response, tokens, Date.now())].filter(([, m]) => m.event);
-  if (evidence.length) {
-    await db.pool.query(
-      `update integration.polymarket_trial_pick p set data=jsonb_set(p.data,'{auditMarket}',e.value)
-       from (${active}) a, jsonb_each($2::jsonb) e
-       where p.user_id=a.user_id and a.created_at=$3::timestamptz and p.token=e.key
-       and p.stage='closed' and nullif(trim(p.data->>'slug'),'') is null
-       and p.data#>>'{auditMarket,event}' is null`,
-      [user, JSON.stringify(Object.fromEntries(evidence)), rows[0]!.session],
-    );
-  }
+  const tokens = [...new Set(rows.map((r) => r.token))];
+  // A malformed or unavailable batch must not starve later contracts.
   cursor.after = tokens.at(-1)!;
+  let response: unknown;
+  try {
+    response = await read(gammaMarketsUrl(tokens), signal);
+  } catch {
+    // Keep the failed read distinct from a market with no announced time.
+    response = undefined;
+  }
+  if (signal.aborted) return;
+  const observed = Date.now();
+  const schedules = new Map<string, MarketSchedule>();
+  const evidence = trialMarkets(response, tokens, observed, schedules);
+  const changes = rows.map(({ token, wallet, data }) => {
+    const patch = schedulePatch(
+      data,
+      schedules.get(token) ?? { schedule: 'unavailable' },
+      evidence.get(token),
+    );
+    return {
+      wallet,
+      token,
+      signal: String(data.signal),
+      slug: data.slug,
+      category: data.category,
+      start: data.start,
+      audit: data.auditMarket,
+      patch: {
+        ...patch,
+        scheduleChecked: observed,
+        ...('start' in patch ? { startObserved: observed } : {}),
+        ...('category' in patch ? { previousCategory: data.category, identifiedAt: observed } : {}),
+      },
+    };
+  });
+  // Compare the fields we observed before applying a patch to the current
+  // row. A manual correction, another run or an account switch wins the race.
+  await db.pool.query(
+    `with changed as (
+      update integration.polymarket_trial_pick p set data=p.data||x.patch
+      from (${active}) a, jsonb_to_recordset($2::jsonb)
+      x(wallet text,token text,signal text,slug text,category text,start text,audit jsonb,patch jsonb)
+      where p.user_id=a.user_id and a.created_at=$3::timestamptz
+        and p.token=x.token and p.wallet=x.wallet and p.stage in ('open','closed')
+        and p.data->>'signal'=x.signal and p.data->>'start' is not distinct from x.start
+        and p.data->>'category' is not distinct from x.category
+        and p.data->>'slug' is not distinct from x.slug
+        and p.data->'auditMarket' is not distinct from x.audit
+      returning p.user_id,p.wallet,p.token,p.data,x.category as previous
+    )
+    update integration.polymarket_trial_signal s set detail=jsonb_set(s.detail,'{category}',c.data->'category')
+    from changed c where s.user_id=c.user_id and s.wallet=c.wallet and s.token=c.token
+      and s.stage='entered' and s.signal_at=(c.data->>'signal')::bigint
+      and s.detail->>'category'=c.previous and c.previous<>c.data->>'category'`,
+    [user, JSON.stringify(changes), rows[0]!.session],
+  );
+  if (!Array.isArray(response)) throw new Error('TRIAL_MARKET_UNAVAILABLE');
 }

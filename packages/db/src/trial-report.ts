@@ -284,9 +284,11 @@ export async function readTrialReport(
   const elapsed = Date.now() - session.created_at.getTime();
   const curve = await client.query<{ at: number; net: number; closed: number }>(
     `
-    select (extract(epoch from max(settled_at))*1000)::float8 as at,
+    select (extract(epoch from max(event_at))*1000)::float8 as at,
       sum(x.pnl)::float8 as net,count(*)::int closed
-    from ${timeline} where ${factFilter} and stage='closed' group by date_bin($4::interval,settled_at,timestamptz '2000-01-01 00:00:00-03') order by 1`,
+    from ${timeline}
+    cross join lateral (select coalesce(x.event_start::timestamptz,opened_at) event_at) d
+    where ${factFilter} and stage='closed' group by date_bin($4::interval,event_at,timestamptz '2000-01-01 00:00:00-03') order by 1`,
     [
       userId,
       wallet,
@@ -366,6 +368,37 @@ export async function readTrialReport(
   const month = calendar && !query.day && stage !== 'queue' ? query.month : undefined;
   const period = query.day ?? month;
   const periodDays = period ? calendar?.rows.filter((r) => r.day.startsWith(period)) : undefined;
+  // Only drill into the original JSON for the calendar period in view. A
+  // missing start always uses opened_at, so this range can use trial_entry.
+  let scheduleCounts: TrialReport['scheduleCounts'];
+  if (periodDays && period && stage !== 'queue') {
+    const fallback = periodDays.reduce((n, r) => n + r.fallback, 0);
+    const counts = {
+      period,
+      confirmed: periodDays.reduce((n, r) => n + r.entries, 0) - fallback,
+      flexible: 0,
+      conflict: 0,
+      pending: fallback,
+      unavailable: 0,
+    };
+    if (fallback) {
+      const {
+        rows: [status],
+      } = await client.query(
+        `select count(*)filter(where data->>'schedule'='flexible')::int flexible,
+          count(*)filter(where data->>'schedule'='conflict')::int conflict,
+          count(*)filter(where data->>'schedule'='unavailable')::int unavailable
+        from ${category ? trialPicks : 'integration.polymarket_trial_pick'}
+        where ${filter} and stage<>'queue' and data->>'start' is null
+        and opened_at >= ($4::date::timestamp at time zone 'America/Sao_Paulo')
+        and opened_at < (($4::date + $5::interval) at time zone 'America/Sao_Paulo')`,
+        [userId, wallet, category, month ? period + '-01' : period, month ? '1 month' : '1 day'],
+      );
+      Object.assign(counts, status);
+      counts.pending = fallback - counts.flexible - counts.conflict - counts.unavailable;
+    }
+    scheduleCounts = counts;
+  }
   const useSummary = !query.search && (!period || (calendar !== null && stage !== 'queue'));
   const closedCount = periodDays?.reduce((n, r) => n + r.closed, 0) ?? selectedClosed;
   const openCount = periodDays
@@ -434,6 +467,7 @@ export async function readTrialReport(
       ),
     },
     days: calendar?.rows,
+    scheduleCounts,
     decisions,
     signals: showSignals
       ? (signals?.rows ?? []).map(({ detail, ...row }) => ({ ...detail, ...row }))

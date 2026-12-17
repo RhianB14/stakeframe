@@ -26141,6 +26141,42 @@
                       "additionalProperties": false
                     },
                     "signalCategories": { "type": "array", "items": { "type": "string" } },
+                    "scheduleCounts": {
+                      "type": "object",
+                      "properties": {
+                        "period": { "type": "string" },
+                        "confirmed": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "flexible": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "pending": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                        "conflict": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "unavailable": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        }
+                      },
+                      "required": [
+                        "period",
+                        "confirmed",
+                        "flexible",
+                        "pending",
+                        "conflict",
+                        "unavailable"
+                      ],
+                      "additionalProperties": false
+                    },
                     "days": {
                       "type": "array",
                       "items": {
@@ -26312,6 +26348,19 @@
                           "received": { "type": "number" },
                           "settled": { "type": "number" },
                           "start": { "type": "string" },
+                          "schedule": {
+                            "type": "string",
+                            "enum": [
+                              "game",
+                              "market",
+                              "event",
+                              "round",
+                              "flexible",
+                              "conflict",
+                              "pending",
+                              "unavailable"
+                            ]
+                          },
                           "reason": { "type": "string" },
                           "filled": { "type": "number" },
                           "exitQuote": {

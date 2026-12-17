@@ -3,6 +3,22 @@ import { dateOf } from './central-model.js';
 import { odds, shortTipster } from './polymarket-paper-engine.js';
 import { cash, linkTo, signed, stamp, tone, type Entry } from './trial-model.js';
 
+const scheduleLabels = {
+  game: 'Início da partida',
+  market: 'Início informado no contrato',
+  event: 'Agenda do evento',
+  round: 'Início da rodada',
+  flexible: 'Sem horário fixo',
+  conflict: 'Horários divergentes',
+  unavailable: 'Consulta indisponível',
+  pending: 'Horário a confirmar',
+};
+function missingStart(r: Entry) {
+  return r.schedule && ['flexible', 'conflict', 'unavailable'].includes(r.schedule)
+    ? scheduleLabels[r.schedule]
+    : scheduleLabels.pending;
+}
+
 const precise = (n: number) =>
   n.toLocaleString('pt-BR', {
     style: 'currency',
@@ -36,9 +52,17 @@ function RecordDetails({ entry: r }: { entry: Entry }) {
         <div>
           <dt>Horário do evento</dt>
           <dd>
-            {r.start && Number.isFinite(Date.parse(r.start))
-              ? stamp(Date.parse(r.start))
-              : 'Sem confirmação'}
+            {r.start && Number.isFinite(Date.parse(r.start)) ? (
+              <>
+                {stamp(Date.parse(r.start))}
+                {r.schedule && <small>{scheduleLabels[r.schedule]}</small>}
+              </>
+            ) : (
+              <>
+                {missingStart(r)}
+                <small>Calendário pela data da entrada</small>
+              </>
+            )}
           </dd>
         </div>
         <div>
@@ -195,7 +219,7 @@ export function Entries({
               <small>
                 {r.start && Number.isFinite(Date.parse(r.start))
                   ? 'Evento ' + stamp(Date.parse(r.start))
-                  : 'Sem data do evento · Entrada ' + stamp(r.at)}{' '}
+                  : missingStart(r) + ' · Entrada ' + stamp(r.at)}{' '}
                 · {r.category}
                 {!individual && ' · ' + shortTipster(r.name)}
               </small>

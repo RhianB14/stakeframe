@@ -303,3 +303,4 @@ export { createPolymarketTradeStore, type PolymarketTradeStore } from './polymar
 
 export * from './polymarket-position-source.js';
 export { checkTrialFigures } from './trial-deliveries.js';
+export { trialTopic } from './trial-topics.js';

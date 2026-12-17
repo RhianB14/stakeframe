@@ -307,3 +307,4 @@ export * from './dot-bets.js';
 export * from './polymarket-recommendations.js';
 export * from './polymarket-recommendation-math.js';
 export * from './polymarket-event-source.js';
+export * from './market-schedule.js';

@@ -655,11 +655,11 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     expect(read).toHaveBeenCalledTimes(1);
     const row = (
       await database.pool.query(
-        "select data-'auditMarket' original,data#>>'{auditMarket,event}' event from integration.polymarket_trial_pick where user_id=$1 and token='100'",
+        "select data-'auditMarket'-'schedule'-'scheduleChecked' original,data#>>'{auditMarket,event}' event,data->>'schedule' schedule from integration.polymarket_trial_pick where user_id=$1 and token='100'",
         [uid],
       )
     ).rows[0];
-    expect(row).toEqual({ original, event: 'series-1' });
+    expect(row).toEqual({ original, event: 'series-1', schedule: 'pending' });
     const report = trialReportSchema.parse(
       await service.trialReport(account, { validation: '1' }),
     ).validation!;
@@ -707,6 +707,168 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
 
     return { account, uid, roster, midnight };
   }
+
+  it('repairs exact open and closed schedules and reconciles amounts across BRT midnight', async () => {
+    const { account, uid } = await seedTrialRun('calendar-repair');
+    const opened = '2026-11-30T19:00:00Z',
+      start = '2026-12-02T00:00:00.000Z';
+    const base = {
+      wallet: wallet(9),
+      name: 'C',
+      market: 'A vs B',
+      side: 'A',
+      category: 'Outros mercados',
+      slug: '',
+      signal: Date.parse(opened) - 100,
+      price: 0.5,
+      odd: 2,
+      at: Date.parse(opened),
+      stake: 5,
+      entryFee: 0.1,
+      fees: 0.1,
+    };
+    const closed = {
+      ...base,
+      token: '100',
+      settled: Date.parse('2026-12-02T04:00:00Z'),
+      received: 10,
+      pnl: 4.9,
+    };
+    const rows = [
+      closed,
+      ...['200', '300', '400', '500', '600'].map((token) => ({ ...base, token })),
+    ];
+    await database.pool.query(
+      `insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage,opened_at,settled_at)
+      select $1,x->>'wallet',x->>'token',x,case when x?'settled' then 'closed' else 'open' end,
+      to_timestamp((x->>'at')::float8/1000),to_timestamp((x->>'settled')::float8/1000) from jsonb_array_elements($2::jsonb)x`,
+      [uid, JSON.stringify(rows)],
+    );
+    await database.pool.query(
+      `insert into integration.polymarket_trial_signal(user_id,wallet,token,signal_at,signal_id,stage,detail)
+      values ($1,$2,'100',$3,'id','entered',$4)`,
+      [uid, base.wallet, base.signal, JSON.stringify(base)],
+    );
+    const before = await service.trialReport(account, { calendar: '1' });
+    const read = vi.fn(async () => {
+      // A correction saved while Gamma is in flight must win at commit.
+      await database.pool.query(
+        `update integration.polymarket_trial_pick set data=data||'{"start":"2026-12-04T17:00:00Z"}'::jsonb where user_id=$1 and token='600'`,
+        [uid],
+      );
+      return [
+        { clobTokenIds: '["100","101"]', events: [{ slug: 'cs2-a-b', startTime: start }] },
+        { clobTokenIds: '["200","201"]', eventStartTime: start },
+        {
+          clobTokenIds: '["300","301"]',
+          events: [{ slug: 'what-price-will-bitcoin-hit-in-december-2026' }],
+        },
+        { clobTokenIds: '["400","401"]', gameStartTime: start, eventStartTime: opened },
+        { clobTokenIds: '["600","601"]', eventStartTime: start },
+      ];
+    });
+    const run = () => recoverTrialMarkets(database, uid, {}, new AbortController().signal, read);
+    await run();
+    await run();
+    expect(read).toHaveBeenCalledTimes(1);
+    const report = async (period: { day?: string; month?: string; category?: string }) =>
+      trialReportSchema.parse(await service.trialReport(account, { calendar: '1', ...period }));
+    const dec = await report({ month: '2026-12' });
+    expect(dec.bank).toEqual(before.bank);
+    expect(dec.results[0]).toMatchObject({ open: 5, closed: 1, net: 4.9 });
+    expect(dec.results[0]?.fees).toBeCloseTo(0.6);
+    expect(dec.curve).toEqual([{ at: Date.parse(start), net: 4.9, closed: 1 }]);
+    expect(dec.days).toMatchObject([
+      { day: '2026-11-30', entries: 3, fallback: 3 },
+      {
+        day: '2026-12-01',
+        entries: 2,
+        closed: 1,
+        fees: 0.2,
+        net: 4.9,
+        otherMonths: [{ month: '2026-11', entries: 2 }],
+      },
+      { day: '2026-12-04', entries: 1 },
+    ]);
+    expect(dec.scheduleCounts).toMatchObject({ confirmed: 3, pending: 0 });
+    expect(dec.latest.find((p) => p.token === '600')?.start).toBe('2026-12-04T17:00:00Z');
+    const nov = await report({ day: '2026-11-30' });
+    expect(nov.scheduleCounts).toEqual({
+      period: '2026-11-30',
+      confirmed: 0,
+      flexible: 1,
+      conflict: 1,
+      unavailable: 1,
+      pending: 0,
+    });
+    const filtered = await report({ day: '2026-12-01', category: 'Counter-Strike 2' });
+    expect(filtered.latest).toMatchObject([{ token: '100', start, schedule: 'event', pnl: 4.9 }]);
+    expect(
+      (await service.trialReport(account, { stage: 'entered', category: 'Counter-Strike 2' }))
+        .matched,
+    ).toBe(1);
+    expect((await report({ day: '2026-12-02' })).matched).toBe(0);
+    await tenant.withOrganizationTransaction(account, async (client) => {
+      let reviewed = false;
+      await scanTrial(client, uid, 0, Date.now() + 1000, (item, traded) => {
+        if (item.token !== '100') return;
+        reviewed = true;
+        expect(item.start).toBe(start);
+        expect(traded.start).toBeUndefined();
+        expect(traded.category).toBe('Outros mercados');
+      });
+      expect(reviewed).toBe(true);
+    });
+  });
+
+  it('retries a failed schedule separately and refuses to patch a new session with the old response', async () => {
+    const { account, uid } = await seedTrialRun('schedule-retry');
+    const data = {
+      wallet: wallet(9),
+      name: 'C',
+      market: 'A vs B',
+      side: 'A',
+      category: 'Futebol',
+      slug: '',
+      signal: Date.now() - 3000,
+      at: Date.now() - 2000,
+      price: 0.5,
+      odd: 2,
+      stake: 5,
+      entryFee: 0.1,
+      fees: 0.1,
+    };
+    await database.pool.query(
+      `insert into integration.polymarket_trial_pick(user_id,wallet,token,data,stage,opened_at)
+      values($1,$2,'30',$3,'open',now())`,
+      [uid, data.wallet, JSON.stringify(data)],
+    );
+    const run = (read: () => Promise<unknown>) =>
+      recoverTrialMarkets(database, uid, {}, new AbortController().signal, read);
+    await expect(
+      run(async () => {
+        throw new Error('unavailable');
+      }),
+    ).rejects.toThrow('TRIAL_MARKET_UNAVAILABLE');
+    const report = async () => (await service.trialReport(account, { stage: 'open' })).latest[0];
+    expect(await report()).toMatchObject({ schedule: 'unavailable' });
+    const retry = vi.fn(async () => {
+      await database.pool.query(
+        `update integration.polymarket_trial set created_at=created_at+interval '1 second' where user_id=$1`,
+        [uid],
+      );
+      return [{ clobTokenIds: '["30","31"]', gameStartTime: '2026-12-21T12:00:00Z' }];
+    });
+    await run(retry);
+    expect(retry).not.toHaveBeenCalled();
+    await database.pool.query(
+      `update integration.polymarket_trial_pick set data=data-'scheduleChecked' where user_id=$1`,
+      [uid],
+    );
+    await run(retry);
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect((await report())?.start).toBeUndefined();
+  });
 
   it.each(['heartbeat', 'roster', 'reset', 'settings'])(
     'publishes only the same run after a concurrent %s during scoring',

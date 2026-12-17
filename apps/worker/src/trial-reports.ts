@@ -140,7 +140,7 @@ export function trialDigest(
                 clock.format(Date.parse(r.start)) +
                 ' BRT',
             ]
-          : []),
+          : [r.schedule === 'flexible' ? 'Mercado sem horário fixo' : 'Horário a confirmar']),
       ].join('\n'),
     );
     const pages: string[] = [];

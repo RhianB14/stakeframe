@@ -182,7 +182,7 @@ export function skip(p: Decision, reason: string) {
 export function evaluate(p: Decision, r: Rules, account: Balance, data: MarketBook, now: number) {
   const market = data.markets.get(p.token),
     book = data.books.get(p.token);
-  if (market?.start) p.start = market.start;
+  if (!p.start && market?.timing?.start) p.start = market.timing.start;
   if (p.stage === 'open') {
     if (market?.payout !== undefined) {
       p.payout = market.payout;
