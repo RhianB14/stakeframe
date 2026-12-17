@@ -118,6 +118,24 @@ it('isolates queued trades, never guesses legacy decisions and groups BTC by rou
   expect(d.scenarios[4]).toMatchObject({ entries: 0, missing: 1, excluded: 1 });
   expect(d.delays[0]).toMatchObject({ due: 1, observed: 0, drift: null });
 });
+it('keeps data retries out of immediate fills and frees cash for the next signal', () => {
+  const sim = trialReplay(0, 100000, 6);
+  sim.push({
+    ...entry('alice', 30000),
+    signal: 12000,
+    dataRetry: { reason: 'Taxa não confirmada', firstAt: 15000, retries: 1 },
+    settled: 60000,
+    pnl: -5.1,
+  });
+  sim.push({ ...entry('bob', 40000, '2'), settled: 70000, pnl: 4.9 });
+  const { scenarios } = sim.finish();
+  const control = scenarios.find((s) => s.name === 'control')!;
+  const instant = scenarios.find((s) => s.name === 'instant')!;
+  expect(control).toMatchObject({ entries: 1, net: -5.1, rejectedCash: 1, excluded: 0 });
+  expect(control.cash).toBeCloseTo(0.9);
+  expect(instant).toMatchObject({ entries: 1, net: 4.9, rejectedCash: 0, excluded: 1 });
+  expect(instant.cash).toBeCloseTo(10.9);
+});
 it('replays the freed balance without a tipster and counts only fully settled rounds', () => {
   const sim = trialReplay(0, 1000000, 6, 'alice');
   sim.push({ ...entry(), round: 9000, slug: 'event', settled: 45000, pnl: -5.1 });
