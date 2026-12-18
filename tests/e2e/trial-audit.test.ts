@@ -12,6 +12,7 @@ async function trialFixture(
   now = Date.now(),
   incorrectNet = false,
   recovery = false,
+  reentry = false,
 ) {
   let reviewed: number | null = null;
   if (audit)
@@ -72,6 +73,7 @@ async function trialFixture(
       wallet: a,
       token: '123',
       category: btc,
+      ...(reentry ? { cycle: 2, previousSettled: now - 410000 } : {}),
       market: 'Bitcoin Up or Down',
       side: 'Up',
       at: now - 380000,
@@ -520,6 +522,9 @@ async function trialFixture(
               ]
             : [],
         categories: empty ? [] : [{ ...trader, category: btc }, football],
+        ...(reentry && !empty && cat !== 'Futebol'
+          ? { reentries: { open: 0, closed: 1, cost: 5.1, net: 4.9 } }
+          : {}),
         valuation: {
           asOf: new Date(now).toISOString(),
           priced: !cat && !empty ? 1 : 0,
@@ -764,6 +769,19 @@ test('explains recovered signals without claiming complete coverage or hiding ot
   await expect(health).toContainText('2 janelas recuperadas no período');
   if (isMobile) await page.setViewportSize({ width: 320, height: 720 });
   expect(await health.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  expect(requests.every((m) => m === 'GET')).toBe(true);
+});
+
+test('separates reentry ROI and the previous exit on the trial dashboard', async ({ page }) => {
+  const { view, requests } = await trialFixture(page, false, Date.now(), false, false, true);
+  await page.goto('/#central/painel');
+  const breakdown = view.getByRole('region', { name: 'Desempenho das reentradas' });
+  await expect(breakdown.getByText('Primeiras entradas', { exact: true })).toBeVisible();
+  await expect(breakdown.locator('.tr-cycle').last()).toContainText('96,08%');
+  await expect(breakdown.locator('.tr-cycle').last()).toContainText('4,90');
+  expect(await breakdown.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await view.getByRole('button', { name: /Entradas simuladas/ }).press('Enter');
+  await expect(view.getByText(/Reentrada · 2ª compra · Saída anterior/)).toBeVisible();
   expect(requests.every((m) => m === 'GET')).toBe(true);
 });
 

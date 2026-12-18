@@ -26069,6 +26069,17 @@
                         "additionalProperties": false
                       }
                     },
+                    "reentries": {
+                      "type": "object",
+                      "properties": {
+                        "open": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                        "closed": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+                        "cost": { "type": "number", "minimum": 0 },
+                        "net": { "type": "number" }
+                      },
+                      "required": ["open", "closed", "cost", "net"],
+                      "additionalProperties": false
+                    },
                     "curve": {
                       "type": "array",
                       "items": {
@@ -26273,7 +26284,14 @@
                             },
                             "required": ["reason", "firstAt", "retries"],
                             "additionalProperties": false
-                          }
+                          },
+                          "cycle": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "exclusiveMinimum": true,
+                            "maximum": 9007199254740991
+                          },
+                          "previousSettled": { "type": "number" }
                         },
                         "required": [
                           "wallet",
@@ -26378,6 +26396,13 @@
                             "required": ["reason", "firstAt", "retries"],
                             "additionalProperties": false
                           },
+                          "cycle": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "exclusiveMinimum": true,
+                            "maximum": 9007199254740991
+                          },
+                          "previousSettled": { "type": "number" },
                           "pnl": { "type": "number" },
                           "wallet": { "type": "string" },
                           "token": { "type": "string" },
@@ -26463,7 +26488,14 @@
                             },
                             "required": ["reason", "firstAt", "retries"],
                             "additionalProperties": false
-                          }
+                          },
+                          "cycle": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "exclusiveMinimum": true,
+                            "maximum": 9007199254740991
+                          },
+                          "previousSettled": { "type": "number" }
                         },
                         "required": [
                           "wallet",

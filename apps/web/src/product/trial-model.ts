@@ -16,7 +16,7 @@ export const signed = (n: number) => (n >= 0.005 ? '+' : '') + cash(n);
 export const tone = (n: number) => (n >= 0.005 ? 'up' : n <= -0.005 ? 'down' : '');
 export const ratio = (v: number, d: number) => (d ? (v / d) * 100 : null);
 export const percent = (v: number, d: number) => (d ? odds.format((100 * v) / d) + '%' : '—');
-export const count = (r: Stat) => r.open + r.closed;
+export const count = (r: Pick<Stat, 'open' | 'closed'>) => r.open + r.closed;
 export const groups: Record<string, string> = {
   favoritos: 'Favoritos',
   recomendacoes: 'Recomendados',

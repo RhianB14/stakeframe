@@ -197,6 +197,9 @@ export function Entries({
           <div className="tr-wait" key={r.wallet + r.token}>
             <span>
               {r.market} <b>· {r.side}</b>
+              {r.previousSettled && (
+                <small>Reentrada · Saída anterior em {stamp(r.previousSettled, true)}</small>
+              )}
               <small>
                 {r.category} · <a href={linkTo(r.wallet, category)}>{shortTipster(r.name)}</a>
               </small>
@@ -227,6 +230,11 @@ export function Entries({
               <b>
                 {r.market} <em>· {r.side}</em>
               </b>
+              {r.previousSettled && (
+                <small>
+                  Reentrada · {r.cycle}ª compra · Saída anterior em {stamp(r.previousSettled, true)}
+                </small>
+              )}
               <small>
                 {r.start && Number.isFinite(Date.parse(r.start))
                   ? 'Evento ' + stamp(Date.parse(r.start))

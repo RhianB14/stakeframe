@@ -628,6 +628,35 @@
   gap: 24px;
   padding: 14px 0;
 }
+.tr-cycle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(90px, 15%);
+  gap: 12px;
+  align-items: center;
+  padding: 12px 0;
+  border-top: 1px solid var(--sf-line);
+  font-variant-numeric: tabular-nums;
+}
+.tr-cycle span {
+  display: grid;
+  gap: 4px;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.tr-cycle span:first-child {
+  text-align: left;
+}
+@media (max-width: 560px) {
+  .tr-cycle {
+    grid-template-columns: 1fr 1fr;
+  }
+  .tr-cycle span:first-child {
+    grid-column: 1 / -1;
+  }
+  .tr-cycle span:nth-child(2) {
+    text-align: left;
+  }
+}
 .tr-formula i {
   color: var(--sf-dim);
   font-size: 18px;
