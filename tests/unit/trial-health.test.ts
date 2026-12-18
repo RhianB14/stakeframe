@@ -106,6 +106,7 @@ describe('trial diagnostics', () => {
     );
     expect(fetcher).toHaveBeenCalledTimes(6);
     expect(p.metadata).toBe(3);
+    expect(result.failedMetadata.size).toBe(81);
     expect(result.retryFrom.get('0')).toBeGreaterThanOrEqual(before + 60000);
     expect(result.retryFrom.get('40')).toBe(Infinity);
     expect(result.retryFrom.get('80')).toBeGreaterThanOrEqual(before + 2000);

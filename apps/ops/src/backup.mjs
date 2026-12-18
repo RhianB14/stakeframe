@@ -171,6 +171,8 @@ export async function backup(config, env, parentSignal, dependencies = {}) {
       await claimExpiredAttachmentsForBackup(database, context, client);
     }
     await client.query('begin isolation level repeatable read read only');
+    // Reserve the other cores for ingestion during the exact manifest counts.
+    await client.query('set local max_parallel_workers_per_gather = 0');
     const snapshot = (
       await client.query(
         "select pg_export_snapshot() as id,now() as cutoff,current_setting('server_version_num') as version",

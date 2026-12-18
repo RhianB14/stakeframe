@@ -24122,6 +24122,70 @@
                         "active": { "type": "boolean" },
                         "feed": { "nullable": true, "type": "number" },
                         "observedSince": { "nullable": true, "type": "number" },
+                        "diagnostics": {
+                          "type": "object",
+                          "properties": {
+                            "from": { "type": "number" },
+                            "skipped": { "type": "number" },
+                            "data": { "type": "number" },
+                            "failedReads": { "type": "number" },
+                            "unmatched": { "type": "number" },
+                            "coverage": { "type": "number" },
+                            "conflict": { "type": "number" },
+                            "impacted": { "type": "number" },
+                            "recovered": { "type": "number" },
+                            "waiting": { "type": "number" },
+                            "clutchSample": { "nullable": true, "type": "number" },
+                            "clutchCycle": { "nullable": true, "type": "number" },
+                            "examples": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "at": { "type": "number" },
+                                  "wallet": { "type": "string" },
+                                  "name": { "type": "string" },
+                                  "market": { "type": "string" },
+                                  "side": { "type": "string" },
+                                  "reason": { "type": "string" },
+                                  "attempts": { "nullable": true, "type": "number" },
+                                  "marketRead": {
+                                    "nullable": true,
+                                    "type": "string",
+                                    "enum": ["failed", "unmatched"]
+                                  }
+                                },
+                                "required": [
+                                  "at",
+                                  "wallet",
+                                  "name",
+                                  "market",
+                                  "side",
+                                  "reason",
+                                  "attempts",
+                                  "marketRead"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "from",
+                            "skipped",
+                            "data",
+                            "failedReads",
+                            "unmatched",
+                            "coverage",
+                            "conflict",
+                            "impacted",
+                            "recovered",
+                            "waiting",
+                            "clutchSample",
+                            "clutchCycle",
+                            "examples"
+                          ],
+                          "additionalProperties": false
+                        },
                         "recoveryDay": {
                           "type": "object",
                           "properties": {
@@ -24252,7 +24316,12 @@
                             "normal": { "nullable": true, "type": "number" },
                             "during": { "nullable": true, "type": "number" },
                             "normalCount": { "type": "number" },
-                            "duringCount": { "type": "number" }
+                            "duringCount": { "type": "number" },
+                            "normalFailures": { "type": "number" },
+                            "duringFailures": { "type": "number" },
+                            "slow": { "type": "number" },
+                            "peakCpu": { "nullable": true, "type": "number" },
+                            "peakRam": { "nullable": true, "type": "number" }
                           },
                           "required": [
                             "cycles",

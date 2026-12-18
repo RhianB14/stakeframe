@@ -24,7 +24,7 @@ const rescanMs = 15 * 60_000;
 const metadataCacheLimit = 256;
 const maxMetadataResponseBytes = 4 * 1024 * 1024;
 
-export function startPolymarketRecommendations(database: Database) {
+export function startPolymarketRecommendations(database: Database, deferHistory = () => false) {
   const controller = new AbortController();
   const { signal } = controller;
   const store = createPolymarketRecommendationStore(database);
@@ -126,6 +126,11 @@ export function startPolymarketRecommendations(database: Database) {
   const running = (async () => {
     let seedAt = 0;
     while (!signal.aborted) {
+      // Yield before reserving work. Already claimed profiles complete normally.
+      if (deferHistory()) {
+        await delay(pollMs, undefined, { signal }).catch(() => undefined);
+        continue;
+      }
       const began = Date.now();
       try {
         if (Date.now() >= seedAt) {

@@ -3,7 +3,12 @@ import test from 'node:test';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { run, sanitizeStderr, STDERR_CAPTURE_BYTES } from '../../apps/ops/src/process.mjs';
+import {
+  dumpPacer,
+  run,
+  sanitizeStderr,
+  STDERR_CAPTURE_BYTES,
+} from '../../apps/ops/src/process.mjs';
 
 // STK-F1-11 BUG 6: lock contention between the daemon cycle and manual reads
 // was invisible because stderr was discarded. The run() wrapper now keeps a
@@ -122,3 +127,23 @@ test(
     });
   },
 );
+
+test('dump pacing bounds bursts, drops idle credit and honors cancellation', async () => {
+  const ac = new AbortController();
+  let ms = 0;
+  const pace = dumpPacer(
+    ac.signal,
+    () => ms,
+    async (wait, _, options) => {
+      assert.equal(options.signal, ac.signal);
+      ms += wait;
+    },
+  );
+  for (let n = 0; n < 128; n++) await pace(16384);
+  assert.ok(ms >= 980 && ms <= 1050);
+  ms = 10000;
+  await pace(131072);
+  assert.equal(ms, 10063);
+  ac.abort();
+  await assert.rejects(pace(131072), { name: 'AbortError' });
+});

@@ -22,6 +22,43 @@
 .th-recovery small {
   overflow-wrap: anywhere;
 }
+.th-audit {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.th-audit > small {
+  display: block;
+  margin: 12px 0;
+}
+.th-audit .th-figures > div {
+  align-content: start;
+}
+.th-example,
+.th-clutch {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--sf-line);
+  font-size: 13px;
+}
+.th-example {
+  display: grid;
+  grid-template-columns: minmax(145px, 25%) minmax(0, 1fr);
+  gap: 12px;
+}
+.th-example a {
+  color: var(--sf-tone);
+  font-weight: 600;
+}
+.th-example small {
+  display: block;
+  margin-top: 4px;
+}
+@media (max-width: 600px) {
+  .th-example {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+}
 .th-batches {
   display: grid;
   gap: 12px;

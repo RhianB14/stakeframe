@@ -158,7 +158,9 @@ export async function clutchTick(db: Database, uid: string, signal: AbortSignal)
   const client = await db.pool.connect();
   try {
     await client.query('BEGIN');
-    const cur = (await client.query<Run>(selectRun + ' for update of t,c', [uid])).rows[0];
+    // Do not queue behind a collector writing the same session. On contention
+    // reload the inbox, rules, quotes and balances before deciding again.
+    const cur = (await client.query<Run>(selectRun + ' for update of t,c nowait', [uid])).rows[0];
     if (
       !cur ||
       cur.created.getTime() !== run.created.getTime() ||
@@ -193,6 +195,7 @@ export async function clutchTick(db: Database, uid: string, signal: AbortSignal)
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
+    if (error instanceof Error && 'code' in error && error.code === '55P03') return 'busy';
     throw error;
   } finally {
     client.release();
@@ -203,12 +206,13 @@ export function startClutch(db: Database, uid: string) {
   const ac = new AbortController();
   const task = (async () => {
     while (!ac.signal.aborted) {
+      let interval = 10000;
       try {
-        await clutchTick(db, uid, ac.signal);
+        if ((await clutchTick(db, uid, ac.signal)) === 'busy') interval = 2000;
       } catch {
         if (!ac.signal.aborted) console.warn('CLUTCH_TRIAL_RETRY');
       }
-      await delay(10000, undefined, { signal: ac.signal }).catch(() => undefined);
+      await delay(interval, undefined, { signal: ac.signal }).catch(() => undefined);
     }
   })();
   return {

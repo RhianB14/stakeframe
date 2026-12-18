@@ -238,6 +238,32 @@ async function trialFixture(
             active: true,
             feed: now - 1000,
             observedSince: now - 500000,
+            diagnostics: {
+              from: now - 3600000,
+              skipped: 20,
+              data: 3,
+              unmatched: 1,
+              failedReads: 1,
+              coverage: 1,
+              conflict: 0,
+              impacted: 2,
+              recovered: 6,
+              waiting: 1,
+              clutchSample: now - 3200,
+              clutchCycle: now - 1500,
+              examples: [
+                {
+                  at: now - 30000,
+                  wallet: a,
+                  name: 'Esporte Clube',
+                  market: 'Mandante x visitante',
+                  side: 'Sim',
+                  reason: 'Dados do mercado indisponíveis · tentativas esgotadas',
+                  marketRead: 'unmatched',
+                  attempts: 4,
+                },
+              ],
+            },
             recoveryDay: {
               from: now - 86400000,
               cycles: 305,
@@ -284,6 +310,11 @@ async function trialFixture(
               during: 1700,
               normalCount: 75,
               duringCount: 9,
+              normalFailures: 0,
+              duringFailures: 1,
+              slow: 2,
+              peakCpu: 67.9,
+              peakRam: 71,
             },
             recent: {
               signals: 12,
@@ -768,6 +799,18 @@ test('explains recovered signals without claiming complete coverage or hiding ot
   await expect(health).toContainText('Últimas 24 h · 305 ciclos · 4 incompletos');
   await expect(health).toContainText('2 janelas recuperadas no período');
   if (isMobile) await page.setViewportSize({ width: 320, height: 720 });
+  const diagnostics = page.getByRole('region', { name: 'Auditoria técnica' });
+  await expect(diagnostics).toContainText('4 de 20');
+  await expect(diagnostics).toContainText('CLUTCH');
+  await diagnostics.getByText('Conferir descartes recentes', { exact: false }).click();
+  await expect(diagnostics).toContainText('Resposta sem mercado válido · 4 tentativas');
+  await expect(diagnostics.getByRole('link')).toHaveAttribute(
+    'href',
+    '#pm-bot-results?tipster=0x' + '1'.repeat(40),
+  );
+  expect(await diagnostics.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(
+    1,
+  );
   expect(await health.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   expect(requests.every((m) => m === 'GET')).toBe(true);
 });

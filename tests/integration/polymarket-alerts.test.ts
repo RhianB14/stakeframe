@@ -398,6 +398,19 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     });
     const ledger = async () => (await service.trialReport(account, { clutch: 'all' })).clutch!;
     try {
+      const collector = await database.pool.connect();
+      try {
+        await collector.query('begin');
+        await collector.query(
+          'select 1 from integration.polymarket_trial where user_id=$1 for update',
+          [uid],
+        );
+        expect(await clutchTick(database, uid, signal)).toBe('busy');
+        expect((await ledger()).rows).toHaveLength(0);
+      } finally {
+        await collector.query('rollback');
+        collector.release();
+      }
       await clutchTick(database, uid, signal);
       expect((await ledger()).rows.map((p) => p.strategy)).toEqual(['smart']);
       for (let i = 0; i < 2; i++) await service.clutchBatch(account, { ...base, alerts: [alert] });
@@ -1696,6 +1709,9 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       );
       resolved = true;
       await resolveCapital(database, uid, ac.signal);
+      // A same-millisecond JS cutoff can still precede the PostgreSQL
+      // microsecond resolution. Wait for visibility without re-resolving.
+      await expect.poll(async () => (await read()).detail!.scenarios[2]!.closed).toBe(1);
       const done = await read();
       expect(done.detail!.scenarios[2]).toMatchObject({ open: 0, closed: 1, net: -5.1 });
       expect(done.detail!.scenarios[3]).toMatchObject({
@@ -2135,6 +2151,11 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
         reason: 'Dados do mercado indisponíveis · tentativas esgotadas',
       });
       expect(final.results[0]?.cash).toBeCloseTo(974.5);
+      const lookup = await database.pool.query(
+        "select detail->>'marketRead' as reason from integration.polymarket_trial_signal where user_id=$1 and token='116' and stage='skipped'",
+        [uid],
+      );
+      expect(lookup.rows).toEqual([{ reason: 'unmatched' }]);
       expect(mock.mock.calls.every(([input]) => !String(input).includes('/order'))).toBe(true);
     } finally {
       mock.mockRestore();
@@ -2330,6 +2351,81 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       mock.mockRestore();
       clock.mockRestore();
     }
+  });
+
+  it('audits only technical final refusals in the last hour and separates successful retries', async () => {
+    const account = await organizationFor('technical');
+    const uid = account.userId;
+    const w = wallet(60);
+    await service.paperState(account, {
+      revision: 0,
+      state: {
+        settings: { paperUniverse: 1, paperCapital: 1000 },
+        startedAt: Date.now() - 7200000,
+        entries: [],
+        real: { entries: [], requestedAt: null },
+      },
+    });
+    await database.pool.query(
+      "insert into integration.polymarket_trial(user_id,roster,created_at) values($1,$2,now()-interval '2 hours')",
+      [uid, JSON.stringify([{ wallet: w, userName: 'Teste', groups: [] }])],
+    );
+    const records = [
+      ['skipped', 'Dados do mercado indisponíveis · tentativas esgotadas'],
+      ['skipped', 'Prazo encerrado · Livro de ofertas indisponível'],
+      ['skipped', 'Taxa não confirmada · consulta recusada'],
+      ['skipped', 'Cobertura posterior ainda incompleta'],
+      ['skipped', 'Respostas divergentes para a seleção'],
+      ['skipped', 'Prazo encerrado · Liquidez insuficiente dentro da odd permitida.'],
+      ['skipped', 'Saldo virtual insuficiente'],
+      ['skipped', 'Tipster vendeu antes da entrada'],
+      ['skipped', 'Odd acima do máximo configurado.'],
+      ['entered', null],
+      ['queued', 'Dados do mercado indisponíveis'],
+      ['queued', 'Liquidez insuficiente dentro da odd permitida.'],
+      ['skipped', 'Contrato divergente na reconsulta'],
+    ];
+    await database.pool.query(
+      `insert into integration.polymarket_trial_signal(user_id,wallet,token,signal_at,signal_id,stage,detail)
+      select $1,$2,n::text,$3::bigint-case when n=13 then 3700000 else n*1000 end,n::text,e->>0,
+      jsonb_build_object('market','Jogo '||n,'reason',e->>1,'dataRetry','{}'::jsonb,'attempts',3,
+        'marketRead',case when n=1 then 'failed' end)
+      from jsonb_array_elements($4::jsonb) with ordinality x(e,n)`,
+      [uid, w, Date.now(), JSON.stringify(records)],
+    );
+    await database.pool.query(
+      `insert into integration.polymarket_trial_cycle(user_id,outcome,elapsed_ms,pages,metadata_failures,book_failures,report_failed,backup,cpu_pct,ram_pct)
+      values($1,'pagination',15000,18,0,0,false,'running',84,35),
+      ($1,'ok',620,2,0,0,false,'ready',40,75)`,
+      [uid],
+    );
+    const health = trialReportSchema.parse(
+      await service.trialReport(account, { health: '1' }),
+    ).health!;
+    expect(health.hour).toMatchObject({
+      normalFailures: 0,
+      duringFailures: 1,
+      slow: 1,
+      peakCpu: 84,
+      peakRam: 75,
+    });
+    expect(health.diagnostics).toMatchObject({
+      skipped: 9,
+      data: 3,
+      failedReads: 1,
+      unmatched: 0,
+      coverage: 1,
+      conflict: 1,
+      impacted: 1,
+      recovered: 1,
+      waiting: 1,
+    });
+    expect(health.diagnostics!.examples).toHaveLength(5);
+    expect(health.diagnostics!.examples[0]).toMatchObject({
+      name: 'Teste',
+      market: 'Jogo 1',
+      attempts: 3,
+    });
   });
 
   it('isolates trial balances and produces idempotent digests without real orders', async () => {

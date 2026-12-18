@@ -2,6 +2,21 @@ import { spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+
+// Backpressure reaches COPY through pg_dump's stdout. Only pace the live dump,
+// never a restore. Idle periods cannot accumulate credit for a later burst.
+export function dumpPacer(signal, clock = () => performance.now(), sleep = delay) {
+  const bytesPerMs = (2 * 1024 ** 2) / 1000;
+  let next = clock();
+  return async (bytes) => {
+    signal.throwIfAborted();
+    const now = clock();
+    next = Math.max(now, next) + bytes / bytesPerMs;
+    const wait = next - now;
+    if (wait >= 16) await sleep(Math.ceil(wait), undefined, { signal });
+  };
+}
 
 // Commands are argument arrays, with an explicit environment and no shell. Raw
 // diagnostics can contain SQL, credentials or object names and never reach
@@ -62,10 +77,12 @@ export async function run(
   });
   let size = 0;
   const chunks = [];
+  const pace = binary === 'pg_dump' && output ? dumpPacer(combined) : null;
   const bounded = new Transform({
     transform(chunk, _encoding, callback) {
       size += chunk.length;
       if (size > maxBytes) callback(new Error('OPS_OUTPUT_LIMIT'));
+      else if (pace) void pace(chunk.length).then(() => callback(null, chunk), callback);
       else callback(null, chunk);
     },
   });

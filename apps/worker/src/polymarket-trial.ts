@@ -329,6 +329,7 @@ export async function marketData(
   const books = new Map<string, Book>();
   const bookTimes = new Map<string, number>();
   const retryFrom = new Map<string, number>();
+  const failedMetadata = new Set<string>();
   const ambiguous = new Set<string>();
   // Give the mass trial a single extra public GET per cycle. A provider outage
   // must not multiply the timeout by the number of batches or replay books.
@@ -386,7 +387,10 @@ export async function marketData(
           bookTimes.set(book.asset_id, observed);
         }
       }
-    if (gamma.status !== 'fulfilled' || !Array.isArray(gamma.value)) continue;
+    if (gamma.status !== 'fulfilled' || !Array.isArray(gamma.value)) {
+      for (const token of slice) failedMetadata.add(token);
+      continue;
+    }
     const schedules = new Map<string, MarketSchedule>();
     const evidence = trialMarkets(gamma.value, slice, Date.now(), schedules);
     for (const row of gamma.value) {
@@ -433,7 +437,7 @@ export async function marketData(
       }
     }
   }
-  return { markets, books, bookTimes, retryFrom, ambiguous };
+  return { markets, books, bookTimes, retryFrom, ambiguous, failedMetadata };
 }
 
 // The audit only follows official resolutions. Reuse the strict resolution
@@ -557,6 +561,7 @@ export async function trialTick(
   };
   const began = performance.now();
   const deadline = AbortSignal.timeout(90000);
+  let report: (() => Promise<void>) | undefined;
   try {
     const committed = await processTick(
       db,
@@ -564,6 +569,9 @@ export async function trialTick(
       AbortSignal.any([signal, deadline]),
       cache,
       pulse,
+      (send) => {
+        report = send;
+      },
     );
     if (!committed && !deadline.aborted) delete pulse.created;
     if (!committed && deadline.aborted) throw Error('TRIAL_TIMEOUT');
@@ -572,6 +580,13 @@ export async function trialTick(
     throw error;
   } finally {
     if (!signal.aborted && pulse.created !== undefined) {
+      // Prepare the already elapsed window only after releasing the collector's
+      // transaction. Still attempt deliveries if the public feed is down.
+      if (report)
+        await report().catch(() => {
+          pulse.reportFailed = true;
+          console.warn('TRIAL_REPORT_RETRY');
+        });
       try {
         // Do not report a repair from a rolled-back cycle.
         if (['processing', 'timeout', 'feed'].includes(pulse.outcome)) {
@@ -592,6 +607,7 @@ async function processTick(
   signal: AbortSignal,
   cache: Cursor,
   pulse: Pulse,
+  afterCollection: (send: () => Promise<void>) => void,
 ) {
   const uid = config.recipientUserId;
   const selectSession = `select (s#>>'{startedAt}')::bigint::float8 started,s->'settings' rules,
@@ -628,20 +644,19 @@ async function processTick(
   const roster = cache.roster;
   if (roster.size !== rules.paperUniverse || !(rules.paperCapital > 0)) throw Error('TRIAL_CONFIG');
   const now = Date.now();
-  await sendTrialReports(
-    db,
-    config,
-    session.last,
-    created.getTime(),
-    now,
-    rules.telegramChatId,
-    rules.paperCapital,
-    roster.size,
-    rules,
-  ).catch(() => {
-    pulse.reportFailed = true;
-    console.warn('TRIAL_REPORT_RETRY');
-  });
+  afterCollection(() =>
+    sendTrialReports(
+      db,
+      config,
+      session.last,
+      created.getTime(),
+      now,
+      rules.telegramChatId,
+      rules.paperCapital,
+      roster.size,
+      rules,
+    ),
+  );
   const cursor = Math.max(seen, session.recovery?.resumeAt ?? 0);
   const from = Math.max(Math.ceil(started / 1000), cursor - 6, epoch(now) - 900);
   if (from > epoch(now)) return;
@@ -678,6 +693,7 @@ async function processTick(
     }
   >();
   const quotes = new Map<PickRow, CapitalQuote>();
+  const missingMarket = new Map<PickRow, 'failed' | 'unmatched'>();
   const alternativeTokens = new Set<string>();
   function observe(
     p: PickRow,
@@ -719,6 +735,7 @@ async function processTick(
         attempts: p.lab?.attempts,
         queuedAt: p.lab?.queuedAt,
         dataRetry: p.dataRetry,
+        marketRead: missingMarket.get(p),
         reason,
       },
     });
@@ -944,10 +961,9 @@ async function processTick(
     exposure: number;
     open: number;
   }>(
-    `select wallet,($3::numeric+sum(coalesce((data->>'pnl')::numeric,
- coalesce((data->>'received')::numeric,0)-(data->>'stake')::numeric-(data->>'fees')::numeric)))::float8 cash,
- coalesce(sum((data->>'stake')::numeric+(data->>'fees')::numeric)filter(where stage='open'),0)::float8 exposure,
- count(*)filter(where stage='open')::int open from integration.polymarket_trial_pick
+    `select wallet,($3::numeric+sum(coalesce(pnl,delta)))::float8 cash,
+ coalesce(sum(stake+fees)filter(where stage='open'),0)::float8 exposure,
+ count(*)filter(where stage='open')::int open from integration.trial_pick_fact
  where user_id=$1 and wallet=any($2::text[]) and stage<>'queue' group by wallet`,
     [uid, wallets, rules.paperCapital],
   );
@@ -961,7 +977,7 @@ async function processTick(
     }),
   );
   const tracked = [...picks.values(), ...closedLab.values()];
-  const { markets, books, bookTimes, retryFrom, ambiguous } = await marketData(
+  const { markets, books, bookTimes, retryFrom, ambiguous, failedMetadata } = await marketData(
     [...new Set(tracked.map((p) => p.token))],
     signal,
     pulse,
@@ -1033,7 +1049,10 @@ async function processTick(
     }
     if (!m) {
       delete p.exitQuote;
-      if (!p.at) unavailable(p, 'Dados do mercado indisponíveis');
+      if (!p.at) {
+        missingMarket.set(p, failedMetadata.has(p.token) ? 'failed' : 'unmatched');
+        unavailable(p, 'Dados do mercado indisponíveis');
+      }
       continue;
     }
     if (p.at) {
@@ -1168,11 +1187,14 @@ async function processTick(
       );
     // Invalidate pending comparisons outside this tick's rotation too. Keep
     // this atomic with advancing feed_at so retries cannot hide a gap.
+    // Spell out both indexed branches (trial_due and trial_lab_due). Avoid
+    // scanning every historical JSON document under the session lock.
     if (gap)
       await client.query(
         `update integration.polymarket_trial_pick
          set data=jsonb_set(data,'{lab,incomplete}','true'::jsonb)
          where user_id=$1 and data?'lab' and (data->>'signal')::bigint < $2
+           and (stage in ('queue','open') or (stage='closed' and not(data->'lab'?'officialAt')))
            and not (data->'lab' ?| array['officialAt','followNet','incomplete'])`,
         [uid, missingBefore],
       );
@@ -1204,13 +1226,18 @@ export function startTrial(db: Database, config: PolymarketTelegramConfig) {
   let nextCapture = 0;
   const recovery: { after?: string } = {};
   const probe = systemProbe(ac.signal);
+  let collectingSince = 0;
+  const deferHistory = () =>
+    probe()?.backup === 'running' || (collectingSince > 0 && Date.now() - collectingSince >= 5000);
   let pending: Promise<void> | undefined;
   const task = (async () => {
     while (!ac.signal.aborted) {
       let interval = 5000;
       try {
+        collectingSince = Date.now();
         await trialTick(db, config, ac.signal, cache, probe);
-        if (!ac.signal.aborted && !pending && Date.now() >= nextCapture) {
+        collectingSince = 0;
+        if (!ac.signal.aborted && !pending && !deferHistory() && Date.now() >= nextCapture) {
           nextCapture = Date.now() + 60000;
           pending = captureTrialGroup(db, config.recipientUserId)
             .catch(() => {
@@ -1231,11 +1258,14 @@ export function startTrial(db: Database, config: PolymarketTelegramConfig) {
       } catch {
         interval = 15000;
         if (!ac.signal.aborted) console.warn('POLYMARKET_TRIAL_RETRY');
+      } finally {
+        collectingSince = 0;
       }
       await delay(interval, undefined, { signal: ac.signal }).catch(() => undefined);
     }
   })();
   return {
+    deferHistory,
     async stop() {
       ac.abort();
       await task;

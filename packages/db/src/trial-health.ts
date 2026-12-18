@@ -7,6 +7,69 @@ const fields = `(extract(epoch from sampled_at)*1000)::float8 "at",outcome,elaps
  book_failures books, metadata_failures metadata, report_failed report,repaired,unresolved,recovery_failed "recoveryFailed"`;
 const cycles = `from integration.polymarket_trial_cycle where user_id=$1 and sampled_at>=to_timestamp($2::float8/1000)`;
 
+type Diagnostics = NonNullable<Health['diagnostics']>;
+type SessionMember = { wallet: string; userName?: string };
+
+// Attribute only the final refusal. A previous data retry followed by a
+// balance, price, liquidity or leader-sale refusal is not a technical loss.
+async function readDiagnostics(
+  client: PoolClient,
+  user: string,
+  from: number,
+  now: number,
+  roster: SessionMember[],
+): Promise<Diagnostics> {
+  const { rows } = await client.query<
+    Omit<Diagnostics, 'from' | 'examples'> & {
+      examples: Omit<Diagnostics['examples'][number], 'name'>[];
+    }
+  >(
+    `with observed as materialized (
+      select signal_at, wallet, token, signal_id, stage, detail->>'reason' as reason,
+        detail ? 'dataRetry' as retry, detail ? 'recovered' as reread, detail->>'marketRead' as lookup
+      from integration.polymarket_trial_signal
+      where user_id=$1 and signal_at between $2 and $3 and stage in ('skipped','entered','queued')
+    ), affected as materialized (
+      select *, case
+        when reason in ('Cobertura posterior ainda incompleta','Prazo encerrado antes da recuperação') then 'coverage'
+        when reason in ('Respostas divergentes para a seleção','Contrato divergente na reconsulta') then 'conflict'
+        when reason ~ '^(Prazo encerrado · )?(Dados do mercado indisponíveis|Livro de ofertas indisponível|Taxa não confirmada)( · |$)' then 'data'
+      end cause from observed where stage='skipped'
+    ), latest as (
+      select * from affected where cause is not null order by signal_at desc,wallet,token,signal_id limit 8
+    )
+    select count(*)::int skipped,
+      count(*)filter(where cause='data')::int data,
+      count(*)filter(where cause='data' and lookup='failed')::int "failedReads",
+      count(*)filter(where cause='data' and lookup='unmatched')::int unmatched,
+      count(*)filter(where cause='coverage')::int coverage,
+      count(*)filter(where cause='conflict')::int conflict,
+      count(distinct wallet)filter(where cause is not null)::int impacted,
+      (select count(*)::int from observed where stage='entered' and (retry or reread)) recovered,
+      (select count(*)::int from observed where stage='queued' and reason in
+        ('Dados do mercado indisponíveis','Livro de ofertas indisponível','Taxa não confirmada')) waiting,
+      (select nullif(clutch->>'sampled','0')::float8 from integration.polymarket_trial where user_id=$1) "clutchSample",
+      (select nullif(clutch->>'cycle','0')::float8 from integration.polymarket_trial where user_id=$1) "clutchCycle",
+      coalesce((select jsonb_agg(jsonb_build_object('at',l.signal_at,'wallet',l.wallet,
+        'market',coalesce(s.detail->>'market','Mercado sem título'),'side',coalesce(s.detail->>'side',''),
+        'reason',l.reason,'attempts',s.detail->'attempts','marketRead',l.lookup) order by l.signal_at desc,l.wallet,l.token,l.signal_id)
+        from latest l join integration.polymarket_trial_signal s
+          on s.user_id=$1 and s.wallet=l.wallet and s.token=l.token and s.signal_id=l.signal_id),'[]'::jsonb) examples
+      from affected`,
+    [user, from, now],
+  );
+  const result = rows[0]!;
+  const names = new Map(roster.map((m) => [m.wallet.toLowerCase(), m.userName]));
+  return {
+    ...result,
+    from,
+    examples: result.examples.map((item) => ({
+      ...item,
+      name: names.get(item.wallet.toLowerCase()) || item.wallet,
+    })),
+  };
+}
+
 // Live telemetry has its own short read. It never replays strategies or loads the
 // full history and never inherits a historic validation cut or category filter.
 export async function readTrialHealth(
@@ -16,6 +79,7 @@ export async function readTrialHealth(
     snapshot: Date;
     created_at: Date;
     feed: number;
+    roster: SessionMember[];
     active: boolean;
     coverage: TrialReport['coverage'] | null;
   },
@@ -49,6 +113,10 @@ export async function readTrialHealth(
     percentile_cont(0.95) within group(order by elapsed_ms) p95,
     count(*)filter(where backup='ready')::int "normalCount",
     count(*)filter(where backup='running')::int "duringCount",
+    count(*)filter(where backup='ready' and outcome<>'ok')::int "normalFailures",
+    count(*)filter(where backup='running' and outcome<>'ok')::int "duringFailures",
+    count(*)filter(where elapsed_ms>=15000)::int slow,
+    max(cpu_pct) "peakCpu",max(ram_pct) "peakRam",
     percentile_cont(0.95) within group(order by elapsed_ms) filter(where backup='ready') normal,
     percentile_cont(0.95) within group(order by elapsed_ms) filter(where backup='running') during
     ${cycles}`,
@@ -116,6 +184,13 @@ export async function readTrialHealth(
     active: session.active,
     feed: session.feed ? session.feed * 1000 : null,
     observedSince: hour.since,
+    diagnostics: await readDiagnostics(
+      client,
+      user,
+      Math.max(start, now - 3600000),
+      now,
+      session.roster,
+    ),
     recoveryDay,
     last: latest ?? null,
     incidents,

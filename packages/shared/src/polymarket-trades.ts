@@ -414,6 +414,34 @@ const trialHealthSchema = z.object({
   active: z.boolean(),
   feed: z.number().nullable(),
   observedSince: z.number().nullable(),
+  diagnostics: z
+    .object({
+      from: z.number(),
+      skipped: z.number(),
+      data: z.number(),
+      failedReads: z.number(),
+      unmatched: z.number(),
+      coverage: z.number(),
+      conflict: z.number(),
+      impacted: z.number(),
+      recovered: z.number(),
+      waiting: z.number(),
+      clutchSample: z.number().nullable(),
+      clutchCycle: z.number().nullable(),
+      examples: z.array(
+        z.object({
+          at: z.number(),
+          wallet: z.string(),
+          name: z.string(),
+          market: z.string(),
+          side: z.string(),
+          reason: z.string(),
+          attempts: z.number().nullable(),
+          marketRead: z.enum(['failed', 'unmatched']).nullable(),
+        }),
+      ),
+    })
+    .optional(),
   recoveryDay: z
     .object({
       from: z.number(),
@@ -449,6 +477,11 @@ const trialHealthSchema = z.object({
     during: z.number().nullable(),
     normalCount: z.number(),
     duringCount: z.number(),
+    normalFailures: z.number().optional(),
+    duringFailures: z.number().optional(),
+    slow: z.number().optional(),
+    peakCpu: z.number().nullable().optional(),
+    peakRam: z.number().nullable().optional(),
   }),
   recent: z.object({
     signals: z.number(),
