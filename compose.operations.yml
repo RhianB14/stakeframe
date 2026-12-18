@@ -14,7 +14,8 @@ services:
     restart: unless-stopped
     read_only: true
     tmpfs:
-      - /tmp:size=64m,mode=1777
+      # Restic stages several packs concurrently while uploading the database.
+      - /tmp:size=256m,mode=1777
       - /work:size=4g,uid=1000,gid=1000,mode=0700
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
