@@ -414,6 +414,13 @@
       "when": 1790900000058,
       "tag": "0058_trial_reentry",
       "breakpoints": true
+    },
+    {
+      "idx": 59,
+      "version": "7",
+      "when": 1790900000059,
+      "tag": "0059_trial_capital",
+      "breakpoints": true
     }
   ]
 }

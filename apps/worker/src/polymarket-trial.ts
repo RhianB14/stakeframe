@@ -13,6 +13,9 @@ import { z } from 'zod';
 import { captureTrialGroup, type Database, readPolymarketProfile } from '@stakeframe/db';
 import {
   btcRound,
+  capitalStakes,
+  cashDecline,
+  type CapitalQuote,
   paperBookFill,
   paperBookExit,
   polymarketPaperBooksSchema,
@@ -125,6 +128,7 @@ export function tryEntry(
   book: Book,
   fee: PaperFee,
   now: number,
+  record?: (quote: CapitalQuote) => void,
 ) {
   if (p.lab?.round && now >= p.lab.round + 300000) {
     p.waitReason = 'Rodada de Bitcoin encerrada';
@@ -155,14 +159,44 @@ export function tryEntry(
   }
   const fees = fill.fees ?? 0,
     cost = r.stake + fees;
-  if (
-    cost > account.cash + 1e-9 ||
+  const otherLimit =
     (r.maxOpen > 0 && account.open >= r.maxOpen) ||
-    (r.maxExposure > 0 && account.exposure + cost > r.maxExposure + 1e-9)
-  ) {
+    (r.maxExposure > 0 && account.exposure + cost > r.maxExposure + 1e-9);
+  // Price each stake independently, before any debit. A smaller trade can
+  // fail the share minimum or reach a different price level and fee.
+  if (record)
+    record({
+      at: now,
+      sequence: 0,
+      cash: account.cash,
+      stake: r.stake,
+      odd: fill.odd,
+      fees,
+      otherLimit,
+      maxOpen: r.maxOpen,
+      maxExposure: r.maxExposure,
+      fills: capitalStakes.flatMap((stake) => {
+        const alternative =
+          stake === r.stake
+            ? fill
+            : paperBookFill(
+                book.asks,
+                stake,
+                Number(book.min_order_size),
+                r.minOdd,
+                r.maxOdd,
+                r.maxOddDrop > 0 ? 1 / p.price - r.maxOddDrop : 0,
+                fee,
+              );
+        return alternative.odd
+          ? [{ stake, odd: alternative.odd, fees: alternative.fees ?? 0 }]
+          : [];
+      }),
+    });
+  if (cost > account.cash + 1e-9 || otherLimit) {
     p.waitReason =
       cost > account.cash + 1e-9
-        ? 'Saldo virtual insuficiente'
+        ? cashDecline
         : r.maxOpen > 0 && account.open >= r.maxOpen
           ? 'Limite de posições'
           : 'Limite de exposição';
@@ -250,7 +284,12 @@ export async function read(url: string, signal: AbortSignal, body?: string) {
   }
   return reply.json();
 }
-export async function marketData(tokens: string[], signal: AbortSignal, pulse?: Pulse) {
+export async function marketData(
+  tokens: string[],
+  signal: AbortSignal,
+  pulse?: Pulse,
+  metadataOnly = false,
+) {
   const markets = new Map<string, Market>();
   const books = new Map<string, Book>();
   const bookTimes = new Map<string, number>();
@@ -282,14 +321,16 @@ export async function marketData(tokens: string[], signal: AbortSignal, pulse?: 
     let observed = 0;
     const [gamma, levels] = await Promise.allSettled([
       metadata(gammaMarketsUrl(slice)),
-      read(
-        'https://clob.polymarket.com/books',
-        signal,
-        JSON.stringify(slice.map((token_id) => ({ token_id }))),
-      ).then((value) => {
-        observed = Date.now();
-        return value;
-      }),
+      metadataOnly
+        ? Promise.resolve([])
+        : read(
+            'https://clob.polymarket.com/books',
+            signal,
+            JSON.stringify(slice.map((token_id) => ({ token_id }))),
+          ).then((value) => {
+            observed = Date.now();
+            return value;
+          }),
     ]);
     if (pulse) {
       if (levels.status === 'rejected' || !Array.isArray(levels.value)) pulse.books++;
@@ -358,6 +399,47 @@ export async function marketData(tokens: string[], signal: AbortSignal, pulse?: 
     }
   }
   return { markets, books, bookTimes, retryFrom, ambiguous };
+}
+
+// The audit only follows official resolutions. Reuse the strict resolution
+// parser without requesting order books or slowing down the feed loop.
+export async function resolveCapital(db: Database, uid: string, signal: AbortSignal) {
+  const { rows } = await db.pool.query<{ token: string; version: string }>(
+    `select m.token,t.created_at::text as version from integration.trial_capital_market m
+    join integration.polymarket_trial t using(user_id)
+    join core.onboarding_state c using(user_id)
+    where m.user_id=$1 and m.resolved_at is null and m.checked_at<=now()-interval '1 minute'
+      and c.polymarket_paper_state#>>'{state,startedAt}' is not null
+      and c.polymarket_paper_state#>>'{state,real,requestedAt}' is null
+      and (c.polymarket_paper_state#>>'{state,settings,paperUniverse}')::int>0
+    order by m.checked_at,m.token limit 40`,
+    [uid],
+  );
+  if (!rows.length || signal.aborted) return;
+  const { markets, ambiguous } = await marketData(
+    rows.map((r) => r.token),
+    signal,
+    undefined,
+    true,
+  );
+  signal.throwIfAborted();
+  await db.pool.query(
+    `update integration.trial_capital_market m set checked_at=now(),payout=x.payout,
+    resolved_at=case when x.payout is not null then now() end
+    from jsonb_to_recordset($2::jsonb) x(token text,payout numeric)
+    join integration.polymarket_trial t on t.user_id=$1 and t.created_at=$3::timestamptz
+    where m.user_id=t.user_id and m.token=x.token and m.resolved_at is null`,
+    [
+      uid,
+      JSON.stringify(
+        rows.map(({ token }) => ({
+          token,
+          payout: ambiguous.has(token) ? undefined : markets.get(token)?.payout,
+        })),
+      ),
+      rows[0]!.version,
+    ],
+  );
 }
 
 export async function collect(
@@ -560,6 +642,7 @@ async function processTick(
       detail: Record<string, unknown>;
     }
   >();
+  const quotes = new Map<PickRow, CapitalQuote>();
   function observe(
     p: PickRow,
     stage: 'repeat' | 'queued' | 'skipped' | 'entered',
@@ -576,6 +659,7 @@ async function processTick(
       id: key,
       stage,
       detail: {
+        capital: quotes.get(p),
         cycle: p.cycle,
         previousSettled: p.previousSettled,
         market: p.market,
@@ -924,7 +1008,10 @@ async function processTick(
     const a = balances.get(p.wallet) ?? { cash: rules.paperCapital, exposure: 0, open: 0 };
     balances.set(p.wallet, a);
     delete p.waitReason;
-    tryEntry(p, rules, a, book, m.fee, at);
+    tryEntry(p, rules, a, book, m.fee, at, (quote) => {
+      quote.sequence = quotes.size;
+      quotes.set(p, quote);
+    });
     const inQueue = waiting.has(id(p)),
       n = queuedCount.get(p.wallet) ?? 0;
     if (p.at) {
@@ -1015,6 +1102,24 @@ async function processTick(
          (previous.stage,previous.detail) is distinct from (excluded.stage,excluded.detail)`,
         [uid, JSON.stringify([...observations.values()])],
       );
+    if (quotes.size)
+      await client.query(
+        `insert into integration.trial_capital_market(user_id,token)
+      select $1,unnest($2::text[]) on conflict do nothing`,
+        [uid, [...new Set([...quotes.keys()].map((p) => p.token))]],
+      );
+    // Settle at the first verified observation, including payouts of zero.
+    // The slow rotation is only needed for tokens no longer in normal polling.
+    const resolved = [...markets].flatMap(([token, m]) =>
+      m.payout === undefined || ambiguous.has(token) ? [] : [{ token, payout: m.payout }],
+    );
+    if (resolved.length)
+      await client.query(
+        `update integration.trial_capital_market m set checked_at=now(),payout=x.payout,resolved_at=now()
+      from jsonb_to_recordset($2::jsonb) x(token text,payout numeric)
+      where m.user_id=$1 and m.token=x.token and m.resolved_at is null`,
+        [uid, JSON.stringify(resolved)],
+      );
     // Invalidate pending comparisons outside this tick's rotation too. Keep
     // this atomic with advancing feed_at so retries cannot hide a gap.
     if (gap)
@@ -1068,6 +1173,10 @@ export function startTrial(db: Database, config: PolymarketTelegramConfig) {
             .then(() => recoverTrialMarkets(db, config.recipientUserId, recovery, ac.signal, read))
             .catch(() => {
               if (!ac.signal.aborted) console.warn('TRIAL_MARKET_RETRY');
+            })
+            .then(() => resolveCapital(db, config.recipientUserId, ac.signal))
+            .catch(() => {
+              if (!ac.signal.aborted) console.warn('TRIAL_CAPITAL_RETRY');
             })
             .finally(() => {
               pending = undefined;

@@ -772,6 +772,131 @@ test('explains recovered signals without claiming complete coverage or hiding ot
   expect(requests.every((m) => m === 'GET')).toBe(true);
 });
 
+test('reviews capital alerts and unfunded signals without changing the simulation', async ({
+  page,
+}) => {
+  const { view } = await trialFixture(page);
+  const at = Date.now();
+  const wallet = '0x' + '1'.repeat(40);
+  const account = {
+    wallet,
+    name: 'Clube de teste',
+    cash: 1.5,
+    committed: 988,
+    net: -10.5,
+    open: 175,
+    missed: 132,
+    unique: 7,
+    documented: 5,
+    eligible: 4,
+  };
+  const calls: string[] = [];
+  await page.route('**/api/v1/polymarket/paper-trial*', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (!params.has('capital')) return route.fallback();
+    const accounts = params.has('wallet')
+      ? [account]
+      : [
+          account,
+          {
+            ...account,
+            wallet: '0x' + '2'.repeat(40),
+            name: 'Perfil Basquete',
+            cash: 22.8,
+            committed: 920.2,
+            net: -57,
+            open: 180,
+            missed: 58,
+            unique: 2,
+          },
+          {
+            ...account,
+            wallet: '0x' + '3'.repeat(40),
+            name: 'Perfil Tênis',
+            cash: 607.75,
+            committed: 488.75,
+            net: 96.5,
+            open: 95,
+            missed: 0,
+            unique: 0,
+            documented: 0,
+            eligible: 0,
+          },
+        ];
+    calls.push(route.request().method());
+    const detail = params.has('wallet')
+      ? {
+          wallet,
+          first: at - 10000,
+          observations: 5,
+          scenarios: [1, 2.5, 5, 5].map((stake, i) => ({
+            stake,
+            unlimited: i === 3,
+            open: 1,
+            closed: 1,
+            fees: 0.2,
+            cost: stake + 0.1,
+            net: stake * 0.8 - 0.1,
+            locked: stake + 0.1,
+            missing: 1,
+            limits: 0,
+            insufficient: 0,
+            duplicates: 2,
+            fromDeclines: 1,
+            declinedClosed: 1,
+            declinedNet: stake * 0.8 - 0.1,
+            peakFunding: stake * 2 + 0.2,
+          })),
+          declined: [
+            {
+              at,
+              market: 'Final da liga',
+              side: 'Sim',
+              category: 'Futebol',
+              quote: { at, cash: 1.5, stake: 5, fees: 0.1, odd: 2, otherLimit: false },
+            },
+            { at, market: 'Seleção antiga', side: 'Não', category: 'Bitcoin' },
+          ],
+        }
+      : undefined;
+    return route.fulfill({
+      json: {
+        seen: new Date(at).toISOString(),
+        gaps: 0,
+        queued: 0,
+        total: 3,
+        latest: [],
+        results: [],
+        capital: { asOf: at, initial: 1000, stake: 5, accounts, detail },
+      },
+    });
+  });
+  await page.goto('/#central/painel');
+  await view.getByRole('button', { name: 'Bancas virtuais', exact: true }).click();
+  await expect(view.getByText('Clube de teste')).toBeVisible();
+  const board = view.locator('.cap-board');
+  await expect(board.getByText(/132 · 7 seleções/)).toBeVisible();
+  await board
+    .locator('.cap-strip')
+    .getByRole('button', { name: /Saldo baixo/ })
+    .click();
+  await expect(board.getByText('Perfil Basquete')).toBeVisible();
+  await expect(board.getByText('Clube de teste')).toHaveCount(0);
+  await board.getByLabel('Situação da banca').selectOption('all');
+  expect(await board.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await board.getByRole('searchbox').fill('Clube');
+  await board.getByRole('button', { name: /Clube de teste/ }).press('Enter');
+  await expect(board.getByText('Sem limite de caixa')).toBeVisible();
+  await expect(board.getByText(/Faltaram.*3,60/)).toBeVisible();
+  await expect(board.getByText('Histórico sem cotação registrada')).toBeVisible();
+  await expect(board.locator('.cap-scenarios article')).toHaveCount(4);
+  expect(await board.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await board.getByRole('button', { name: /Todas as bancas/ }).click();
+  await expect(board.getByRole('searchbox')).toHaveValue('Clube');
+  expect(calls.length).toBeGreaterThanOrEqual(2);
+  expect(calls.every((m) => m === 'GET')).toBe(true);
+});
+
 test('separates reentry ROI and the previous exit on the trial dashboard', async ({ page }) => {
   const { view, requests } = await trialFixture(page, false, Date.now(), false, false, true);
   await page.goto('/#central/painel');
