@@ -25,6 +25,27 @@ export type ReplayItem = {
 };
 
 type Item = ReplayItem;
+// Keep at most two distinct wallets per time bucket. Reads of the current
+// timestamp never count as confirmation, even when several wallets tie.
+export function priorExecution() {
+  const tokens = new Map<string, { at: number; ties: Set<string>; prior: [string, number][] }>();
+  return (p: Item) => {
+    if (!p.lab || p.lab.seen > p.at) return false;
+    let t = tokens.get(p.token);
+    if (!t) {
+      t = { at: p.at, ties: new Set(), prior: [] };
+      tokens.set(p.token, t);
+    }
+    if (p.at > t.at) {
+      const latest: [string, number][] = Array.from(t.ties, (w) => [w, t.at]);
+      t.prior = [...latest, ...t.prior.filter(([w]) => !t.ties.has(w))].slice(0, 2);
+      t.ties.clear();
+      t.at = p.at;
+    }
+    if (t.ties.size < 2) t.ties.add(p.wallet);
+    return t.prior.some(([w, at]) => w !== p.wallet && p.at > at && p.at - at <= 30000);
+  };
+}
 const empty = () => ({ entries: 0, closed: 0, net: 0, cost: 0, fees: 0 });
 const cost = (p: Item) => p.stake + p.entryFee;
 function count(t: ReturnType<typeof empty>, p: Item) {
@@ -169,8 +190,13 @@ export function trialReplay(from: number, until: number, capital: number, compar
     rounds = new Map<number, ReturnType<typeof empty>>();
   const tokens = new Map<
     string,
-    { row: TrialLab['concentration'][number]; signals: number[]; latest?: number; earlier?: number }
+    {
+      row: TrialLab['concentration'][number];
+      signals: { at: number; wallet: string }[];
+      members: Set<string>;
+    }
   >();
+  const confirm = priorExecution();
   const buckets = [
     'Antes da abertura',
     'Primeiro minuto',
@@ -220,6 +246,7 @@ export function trialReplay(from: number, until: number, capital: number, compar
           closed: 0,
         },
         signals: [],
+        members: new Set(),
       };
       tokens.set(p.token, group);
     }
@@ -228,18 +255,10 @@ export function trialReplay(from: number, until: number, capital: number, compar
     row.cost += cost(p);
     row.net += p.pnl ?? 0;
     if (p.settled) row.closed++;
-    if (p.signal) group.signals.push(p.signal);
-    // Only earlier observed, executed entries count. Ties and later rows are
-    // ineligible. The database enforces one wallet per outcome for this run.
-    const previous = group.latest === p.at ? group.earlier : group.latest;
-    const observed = p.lab !== undefined && p.lab.seen <= p.at;
-    const confirmation =
-      observed && previous !== undefined && p.at > previous && p.at - previous <= 30000;
+    group.members.add(p.wallet);
+    if (p.signal) group.signals.push({ at: p.signal, wallet: p.wallet });
+    const confirmation = confirm(p);
     if (confirmation) prior++;
-    if (observed && group.latest !== p.at) {
-      if (group.latest !== undefined) group.earlier = group.latest;
-      group.latest = p.at;
-    }
     for (const b of portfolios) b.visit(p, confirmation);
     if (p.wallet !== compare) without?.visit(p, false);
     if (p.round) {
@@ -286,13 +305,20 @@ export function trialReplay(from: number, until: number, capital: number, compar
     let neighbors = 0,
       crowded = 0,
       maxFollowers = 0;
-    for (const { signals, row } of tokens.values()) {
-      maxFollowers = Math.max(maxFollowers, row.entries);
-      if (row.entries >= 50) crowded += row.entries;
-      signals.sort((a, b) => a - b);
-      for (let i = 0; i < signals.length; i++) {
-        if (signals[i]! - signals[i - 1]! <= 30000 || signals[i + 1]! - signals[i]! <= 30000)
-          neighbors++;
+    for (const { signals, row, members } of tokens.values()) {
+      maxFollowers = Math.max(maxFollowers, members.size);
+      if (members.size >= 50) crowded += row.entries;
+      if (members.size < 2) continue;
+      signals.sort((a, b) => a.at - b.at);
+      // Inside a run from one wallet, only the two neighboring runs can
+      // contain the closest signal from a different wallet.
+      for (let i = 0; i < signals.length;) {
+        let end = i + 1;
+        while (end < signals.length && signals[end]!.wallet === signals[i]!.wallet) end++;
+        const left = signals[i - 1]?.at ?? -Infinity;
+        const right = signals[end]?.at ?? Infinity;
+        for (; i < end; i++)
+          if (signals[i]!.at - left <= 30000 || right - signals[i]!.at <= 30000) neighbors++;
       }
     }
     latencies.sort((a, b) => a - b);

@@ -425,6 +425,8 @@ function Board({
           'Primeira falha UTC',
           'Reconsultas de dados',
           'Próxima consulta UTC',
+          'Ciclo pretendido',
+          'Encerramento anterior UTC',
         ],
         ...(data.signals ?? []).map((s) => [
           s.wallet,
@@ -445,6 +447,8 @@ function Board({
           s.dataRetry ? new Date(s.dataRetry.firstAt).toISOString() : '',
           s.dataRetry?.retries ?? '',
           s.dataRetry?.nextAt ? new Date(s.dataRetry.nextAt).toISOString() : '',
+          s.cycle ?? (s.stage === 'repeat' ? '' : 1),
+          s.previousSettled ? new Date(s.previousSettled).toISOString() : '',
         ]),
       ]);
     downloadTable('teste-entradas-pagina-' + page, [
@@ -471,6 +475,8 @@ function Board({
         'Tentativas',
         'Custo extra com taxa por cota em centavos',
         'ID seleção',
+        'Ciclo',
+        'Encerramento anterior UTC',
       ],
       ...data.latest.map((r) => [
         r.name,
@@ -495,6 +501,8 @@ function Board({
         r.lab?.attempts,
         r.price ? 100 * ((r.stake + r.entryFee) / (r.stake * r.odd) - r.price) : null,
         r.token ? "'" + r.token : '',
+        r.cycle ?? 1,
+        r.previousSettled ? new Date(r.previousSettled).toISOString() : '',
       ]),
     ]);
   }

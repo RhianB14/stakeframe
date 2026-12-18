@@ -11,7 +11,7 @@ const validatedRounds = `left join (
  ) r on p.token=r.token and p.user_id=$1`;
 // Resolve cross-wallet evidence on this snapshot, including corrections and
 // conflicts. A newly identified round can reclassify an older pick.
-export const trialFacts = `(select p.user_id,p.wallet,p.token,p.stage,p.opened_at,p.settled_at,
+export const trialFacts = `(select p.user_id,p.wallet,p.token,p.cycle,p.stage,p.opened_at,p.settled_at,
  p.name,p.at,p.event_start,p.pnl,p.stake,p.fees,p.odd,p.basis,p.delta,p.copy_cost,
  p.delay,p.copied,p.quote_at,p.proceeds,
  case when p.infer_round and r.slug is not null then 'Bitcoin · 5 min' else p.category end category

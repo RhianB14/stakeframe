@@ -124,7 +124,12 @@ export function trialDigest(
   if (kind === 'entry') {
     const lines = incoming.map((r) =>
       [
-        clock.format(r.at!) + ' · ' + short(r.name) + ' · ' + r.category,
+        clock.format(r.at!) +
+          ' · ' +
+          short(r.name) +
+          ' · ' +
+          r.category +
+          (r.previousSettled ? ' · Reentrada' : ''),
         short(r.market, 110) + ' · ' + short(r.side, 38),
         'Odd ' +
           r.odd!.toFixed(2).replace('.', ',') +
@@ -232,7 +237,7 @@ export function trialDigest(
   const inWindow = (p: PickRow) =>
     !!cohort && p.signal >= cohort.captured && p.at !== undefined && p.at >= cohort.captured;
   // These are individual accounts. Only inspect new settlements, once per
-  // wallet and token even when the same member belongs to both lists.
+  // operation even when the same member belongs to both lists.
   const warnings: string[] = [];
   if (kind === 'hourly' && cohort) {
     const members = new Set([...cohort.selected.slice(0, 20), ...cohort.old.slice(0, 20)]);

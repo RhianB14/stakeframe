@@ -18,7 +18,7 @@ function scope(user: string, query: TrialQuery) {
       date,
       month ? '1 month' : '1 day',
     ],
-    source: `from ${from} join integration.polymarket_trial_pick p using(user_id,wallet,token)
+    source: `from ${from} join integration.polymarket_trial_pick p using(user_id,wallet,token,cycle)
  where x.user_id=$1 and ($2::text is null or x.wallet=$2) and ($3::text is null or x.category=$3)
  and x.stage in ('open','closed') and x.event_start is null
  and x.opened_at>=($4::date::timestamp at time zone 'America/Sao_Paulo')
@@ -42,7 +42,7 @@ export async function reviewSchedules(client: PoolClient, user: string, query: T
   const { source, args } = scope(user, query);
   const { rows } = await client.query(
     `with candidates as materialized (
-   select x.user_id,x.wallet,x.token,x.category,x.opened_at
+   select x.user_id,x.wallet,x.token,x.cycle,x.category,x.opened_at
    ${source} and coalesce(p.data->>'schedule','pending')=$6
  ), page as (
    select * from candidates order by opened_at desc,wallet,token limit $7 offset $8
@@ -50,7 +50,7 @@ export async function reviewSchedules(client: PoolClient, user: string, query: T
  select (select count(*)::int from candidates) as matched,
    coalesce(jsonb_agg(((p.data-'lab'-'exitQuote')||jsonb_build_object('category',page.category))
      order by page.opened_at desc,page.wallet,page.token),'[]'::jsonb) as latest
- from page join integration.polymarket_trial_pick p using(user_id,wallet,token)`,
+ from page join integration.polymarket_trial_pick p using(user_id,wallet,token,cycle)`,
     [...args, query.review, TRIAL_PAGE_SIZE, ((query.page ?? 1) - 1) * TRIAL_PAGE_SIZE],
   );
   return { matched: Number(rows[0].matched), latest: rows[0].latest };

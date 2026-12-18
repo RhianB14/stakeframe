@@ -490,6 +490,10 @@ const dataRetrySchema = z.object({
   nextAt: z.number().optional(),
 });
 export type TrialDataRetry = z.infer<typeof dataRetrySchema>;
+const trialCycle = {
+  cycle: z.number().int().positive().optional(),
+  previousSettled: z.number().optional(),
+};
 
 export const trialReportSchema = z.object({
   // Only opt-in ranking reads can carry a preview or a patch. A negative
@@ -550,6 +554,14 @@ export const trialReportSchema = z.object({
     )
     .optional(),
   categories: z.array(trialTotals.extend({ category: z.string() })).optional(),
+  reentries: z
+    .object({
+      open: z.number().int().nonnegative(),
+      closed: z.number().int().nonnegative(),
+      cost: z.number().nonnegative(),
+      net: z.number(),
+    })
+    .optional(),
   curve: z.array(z.object({ at: z.number(), net: z.number(), closed: z.number() })).optional(),
   // Filtered by profile and category. The bank below always covers the whole wallet.
   valuation: z
@@ -635,6 +647,7 @@ export const trialReportSchema = z.object({
         attempts: z.number().optional(),
         queuedAt: z.number().optional(),
         dataRetry: dataRetrySchema.optional(),
+        ...trialCycle,
       }),
     )
     .optional(),
@@ -650,6 +663,7 @@ export const trialReportSchema = z.object({
       entryFee: z.number(),
       lab: entryAuditSchema.optional(),
       dataRetry: dataRetrySchema.optional(),
+      ...trialCycle,
       pnl: z.number().optional(),
       wallet: z.string().optional(),
       token: z.string().optional(),
@@ -682,6 +696,7 @@ export const trialReportSchema = z.object({
         lab: z.object({ round: z.number().optional() }).optional(),
         waitReason: z.string().optional(),
         dataRetry: dataRetrySchema.optional(),
+        ...trialCycle,
       }),
     )
     .optional(),

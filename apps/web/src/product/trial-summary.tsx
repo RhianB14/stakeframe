@@ -88,6 +88,51 @@ export function ExitEstimate({
   );
 }
 
+function Reentries({
+  stats,
+  returns,
+}: {
+  stats: Stat;
+  returns: NonNullable<TrialReport['reentries']>;
+}) {
+  const first = {
+    open: stats.open - returns.open,
+    closed: stats.closed - returns.closed,
+    net: stats.net - returns.net,
+    cost: stats.cost - returns.cost,
+  };
+  return (
+    <section className="tr-reconcile tr-reentries" aria-label="Desempenho das reentradas">
+      <div className="tr-line">
+        <h3>Primeiras entradas e reentradas</h3>
+        <small>Já incluídas no total</small>
+      </div>
+      {[first, returns].map((row, i) => (
+        <div className="tr-cycle" key={i}>
+          <span>
+            <b>{i ? 'Reentradas' : 'Primeiras entradas'}</b>
+            <small>
+              {numberBR(row.open)} abertas · {numberBR(row.closed)} encerradas
+            </small>
+          </span>
+          <span>
+            <small>Líquido</small>
+            <b className={tone(row.net)}>{row.closed ? signed(row.net) : '—'}</b>
+          </span>
+          <span>
+            <small>ROI</small>
+            <b className={tone(row.net)}>{percent(row.net, row.cost)}</b>
+          </span>
+        </div>
+      ))}
+      <small>
+        Uma reentrada exige um novo sinal do mesmo tipster na mesma seleção depois da saída
+        anterior. O líquido e o ROI consideram só as encerradas, com taxas.
+      </small>
+    </section>
+  );
+}
+
 export function TrialSummary({
   report,
   stats,
@@ -310,6 +355,9 @@ export function TrialSummary({
           </span>
         </div>
       </div>
+      {report.reentries && count(report.reentries) > 0 && (
+        <Reentries stats={stats} returns={report.reentries} />
+      )}
       {only && (
         <section className="tr-reconcile">
           <div className="tr-line">

@@ -1928,6 +1928,196 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     }
   });
 
+  it('keeps separate trial cycles after a confirmed exit, including the queue, fees and history', async () => {
+    const account = await organizationFor('reentry');
+    const uid = account.userId;
+    const wallet = '0x' + '8'.repeat(40);
+    const base = Math.floor(Date.now() / 1000) - 60;
+    const settings = {
+      paperUniverse: 1,
+      paperCapital: 1000,
+      stake: 5,
+      minOdd: 1.15,
+      maxOdd: 3.5,
+      maxOddDrop: 0.15,
+      autoSell999: 1,
+      minExitPrice: 0,
+      maxOpen: 1,
+      maxExposure: 6,
+    };
+    await service.paperState(account, {
+      revision: 0,
+      state: {
+        settings,
+        startedAt: (base - 40) * 1000,
+        entries: [],
+        real: { entries: [], requestedAt: null },
+      },
+    });
+    await database.pool.query(
+      'insert into integration.polymarket_trial(user_id,roster) values($1,$2)',
+      [uid, JSON.stringify([{ wallet, userName: 'Ciclos', groups: ['global'] }])],
+    );
+    const config = {
+      recipientUserId: uid,
+      token: 'unused',
+      chatId: 13,
+      siteUrl: 'https://example.test',
+    };
+    let elapsed = 0;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => (base + elapsed) * 1000);
+    const trade = (time: number, side = 'BUY', price = 0.5) => ({
+      proxy_wallet: wallet,
+      token_id: '111',
+      timestamp: base + time,
+      size: 10,
+      id: side + time,
+      title: 'Teste',
+      event_slug: 'test',
+      price,
+      side,
+      outcome: 'YES',
+    });
+    const trades = [trade(-1)];
+    const mock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = String(input);
+      const page = (data: unknown[]) => Response.json({ pagination: { next_cursor: null }, data });
+      if (url.startsWith('https://data-api.polymarket.com/v2/trades?'))
+        return page([...trades].reverse());
+      if (url.startsWith('https://data-api.polymarket.com/v2/positions?'))
+        return page([{ proxy_wallet: wallet, token_id: '111', last_event_at: base + 1 }]);
+      if (url.startsWith('https://gamma-api.polymarket.com/markets?'))
+        return Response.json([
+          {
+            closed: elapsed === 12,
+            clobTokenIds: '["111","222"]',
+            feeSchedule: { rate: 0.04, exponent: 1 },
+            resolutionStatus: elapsed === 12 ? 'resolved' : 'proposed',
+            outcomePrices: '["1","0"]',
+          },
+        ]);
+      if (url === 'https://clob.polymarket.com/books')
+        return Response.json([
+          {
+            asset_id: '111',
+            min_order_size: '1',
+            asks: [{ size: elapsed === 4 ? '1' : '100', price: '0.5' }],
+            bids: [{ size: '100', price: '0.5' }],
+          },
+        ]);
+      throw Error('UNEXPECTED_REQUEST');
+    });
+    const tick = async (offset: number) => {
+      elapsed = offset;
+      await trialTick(database, config, new AbortController().signal);
+    };
+    const report = async () =>
+      trialReportSchema.parse(await service.trialReport(account, { wallet, calendar: '1' }));
+    try {
+      await tick(0);
+      trades.push(trade(1, 'SELL'));
+      await tick(2);
+      const first = (await report()).latest[0]!;
+      expect(first).toMatchObject({ reason: 'Saída do tipster', settled: (base + 2) * 1000 });
+      expect(first.pnl).toBeCloseTo(-0.2);
+      // A signal in the same second is not proof of a subsequent buy.
+      trades.push(trade(2), trade(3));
+      await tick(4);
+      const queue = await service.trialReport(account, { wallet, stage: 'queue' });
+      expect(queue.pending).toMatchObject([
+        { cycle: 2, signal: (base + 3) * 1000, previousSettled: first.settled },
+      ]);
+      expect(queue.results[0]?.cash).toBeCloseTo(999.8);
+      trades.push(trade(5, 'SELL'));
+      await tick(6);
+      expect(await report()).toMatchObject({ queued: 0, matched: 1 });
+      trades.push(trade(7, 'BUY', 0.1));
+      await tick(8);
+      expect((await report()).matched).toBe(1);
+      trades.push(trade(9));
+      await tick(10);
+      trades.push(trade(10));
+      await tick(11);
+      const open = await report();
+      expect(open).toMatchObject({
+        matched: 2,
+        reentries: { open: 1, closed: 0, cost: 0, net: 0 },
+      });
+      expect(open.results[0]?.cash).toBeCloseTo(994.7);
+      expect(open.latest[0]).toMatchObject({
+        cycle: 2,
+        previousSettled: first.settled,
+        entryFee: 0.1,
+      });
+      expect(open.latest[0]?.settled).toBeUndefined();
+      await expect(
+        database.pool.query(
+          `insert into integration.polymarket_trial_pick(user_id,wallet,token,cycle,data,stage)
+         values ($1,$2,'111',3,'{"cycle":3}','queue')`,
+          [uid, wallet],
+        ),
+      ).rejects.toMatchObject({ code: '23505', constraint: 'trial_one_active_pick' });
+      // Resolve both shadow audits. Only the open cycle receives the payout.
+      await tick(12);
+      trades.push(trade(13));
+      await tick(14);
+      const closed = await report();
+      expect(closed).toMatchObject({
+        matched: 2,
+        reentries: { open: 0, closed: 1, cost: 5.1, net: 4.9 },
+      });
+      expect(closed.results[0]?.cash).toBeCloseTo(1004.7);
+      expect(closed.results[0]?.fees).toBeCloseTo(0.3);
+      expect(closed.latest[1]).toMatchObject({
+        at: first.at,
+        pnl: first.pnl,
+        settled: first.settled,
+        reason: first.reason,
+      });
+      expect(closed.days?.reduce((sum, d) => sum + d.entries, 0)).toBe(2);
+      expect(closed.days?.reduce((sum, d) => sum + d.net, 0)).toBeCloseTo(4.7);
+      const selected = await service.trialReport(account, {
+        wallet,
+        category: first.category,
+        calendar: '1',
+      });
+      expect(selected.reentries).toEqual(closed.reentries);
+      expect((await service.trialReport(account, { wallet, category: 'Tênis' })).reentries).toEqual(
+        { open: 0, closed: 0, cost: 0, net: 0 },
+      );
+      const reviewed: number[] = [];
+      expect(closed.latest.map((p) => p.schedule)).toEqual(['pending', 'pending']);
+      for (const { day } of closed.days ?? []) {
+        const review = await service.trialReport(account, {
+          wallet,
+          calendar: '1',
+          day,
+          review: 'pending',
+        });
+        reviewed.push(...review.latest.map((p) => p.at));
+      }
+      expect(reviewed.sort()).toEqual(closed.latest.map((p) => p.at).sort());
+      const audit = await database.pool.query(
+        `select cycle,data#>>'{lab,officialAt}' as official from integration.polymarket_trial_pick where user_id=$1 order by cycle`,
+        [uid],
+      );
+      expect(audit.rows).toEqual(
+        [1, 2].map((cycle) => ({ cycle, official: String((base + 12) * 1000) })),
+      );
+      const signals = await service.trialReport(account, { wallet, stage: 'signals' });
+      expect(signals.decisions).toEqual({ entered: 2, queued: 0, skipped: 1, repeat: 3 });
+      expect(signals.signals?.find((s) => s.signal === (base + 3) * 1000)).toMatchObject({
+        cycle: 2,
+        stage: 'skipped',
+        reason: 'Tipster vendeu antes da entrada',
+      });
+      expect(mock.mock.calls.every(([url]) => !String(url).includes('/order'))).toBe(true);
+    } finally {
+      mock.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
   it('isolates trial balances and produces idempotent digests without real orders', async () => {
     const account = await organizationFor('mass');
     const uid = account.userId;

@@ -133,7 +133,7 @@ export function gammaMarketsUrl(tokens: string[]) {
 export async function recoverTrialMarkets(
   db: Database,
   user: string,
-  cursor: { after?: string; sport?: [string, string] },
+  cursor: { after?: string; sport?: [string, string, number] },
   signal: AbortSignal,
   read: (url: string, signal: AbortSignal) => Promise<unknown>,
 ) {
@@ -147,6 +147,7 @@ export async function recoverTrialMarkets(
   // Decompress each pick once and keep only keys for the rotation. Load
   // full entry metadata for the selected tokens, never for the whole account.
   type Target = {
+    cycle: number;
     token: string;
     wallet: string;
     session: string;
@@ -155,7 +156,7 @@ export async function recoverTrialMarkets(
   };
   const { rows } = await db.pool.query<Target>(
     `with active as (${active}), candidates as materialized (
-      select p.user_id,p.wallet,p.token,a.created_at::text as session,req.requested
+      select p.user_id,p.wallet,p.token,p.cycle,a.created_at::text as session,req.requested
       from integration.polymarket_trial_pick p join active a using(user_id)
       cross join lateral jsonb_to_record(p.data)
         x(start text,slug text,schedule text,"auditMarket" jsonb,"scheduleChecked" bigint,"scheduleRequested" bigint)
@@ -169,9 +170,9 @@ export async function recoverTrialMarkets(
     ), batch as (
       select token from candidates group by token order by bool_or(requested) desc,token limit 24
     )
-    select p.token,p.wallet,c.session,c.requested,p.data-'lab'-'exitQuote' as data
+    select p.token,p.wallet,p.cycle,c.session,c.requested,p.data-'lab'-'exitQuote' as data
     from batch join candidates c using(token)
-    join integration.polymarket_trial_pick p using(user_id,wallet,token)
+    join integration.polymarket_trial_pick p using(user_id,wallet,token,cycle)
     order by p.token,p.wallet`,
     [user, cursor.after ?? ''],
   );
@@ -180,19 +181,19 @@ export async function recoverTrialMarkets(
   // league code locally, without adding contracts to the public request.
   const sports = await db.pool.query<Target>(
     `with active as (${active}), batch as (
-      select f.user_id,f.wallet,f.token,a.created_at::text as session
+      select f.user_id,f.wallet,f.token,f.cycle,a.created_at::text as session
       from integration.trial_pick_fact f join active a using(user_id)
       where f.stage in ('open','closed') and f.event_start is not null
-        and f.category='Outros mercados' and (f.wallet,f.token)>($2,$3)
-      order by f.wallet,f.token limit 120
+        and f.category='Outros mercados' and (f.wallet,f.token,f.cycle)>($2,$3,$4)
+      order by f.wallet,f.token,f.cycle limit 120
     )
-    select b.wallet,b.token,b.session,p.data-'lab'-'exitQuote' as data
-    from batch b join integration.polymarket_trial_pick p using(user_id,wallet,token)
-    order by b.wallet,b.token`,
-    [user, ...(cursor.sport ?? ['', ''])],
+    select b.wallet,b.token,b.cycle,b.session,p.data-'lab'-'exitQuote' as data
+    from batch b join integration.polymarket_trial_pick p using(user_id,wallet,token,cycle)
+    order by b.wallet,b.token,b.cycle`,
+    [user, ...(cursor.sport ?? ['', '', 0])],
   );
   const last = sports.rows.at(-1);
-  if (last && sports.rows.length === 120) cursor.sport = [last.wallet, last.token];
+  if (last && sports.rows.length === 120) cursor.sport = [last.wallet, last.token, last.cycle];
   else delete cursor.sport;
   const sportRows = sports.rows.filter(
     ({ data }) =>
@@ -221,7 +222,7 @@ export async function recoverTrialMarkets(
   const session = rows[0]?.session ?? sportRows[0]!.session;
   const changes = [...rows, ...sportRows]
     .filter((r) => r.session === session)
-    .map(({ token, wallet, data }) => {
+    .map(({ token, wallet, cycle, data }) => {
       const local = data.start && data.slug ? fixtureSport(data.slug) : undefined;
       const patch =
         local &&
@@ -237,6 +238,7 @@ export async function recoverTrialMarkets(
       return {
         wallet,
         token,
+        cycle,
         signal: String(data.signal),
         slug: data.slug,
         category: data.category,
@@ -259,9 +261,9 @@ export async function recoverTrialMarkets(
     `with changed as (
       update integration.polymarket_trial_pick p set data=p.data||x.patch
       from (${active}) a, jsonb_to_recordset($2::jsonb)
-      x(wallet text,token text,signal text,slug text,category text,start text,audit jsonb,patch jsonb,requested bigint)
+      x(wallet text,token text,cycle int,signal text,slug text,category text,start text,audit jsonb,patch jsonb,requested bigint)
       where p.user_id=a.user_id and a.created_at=$3::timestamptz
-        and p.token=x.token and p.wallet=x.wallet and p.stage in ('open','closed')
+        and p.token=x.token and p.wallet=x.wallet and p.cycle=x.cycle and p.stage in ('open','closed')
         and p.data->>'signal'=x.signal and p.data->>'start' is not distinct from x.start
         and p.data->>'category' is not distinct from x.category
         and p.data->>'slug' is not distinct from x.slug
@@ -272,6 +274,7 @@ export async function recoverTrialMarkets(
     update integration.polymarket_trial_signal s set detail=jsonb_set(s.detail,'{category}',c.data->'category')
     from changed c where s.user_id=c.user_id and s.wallet=c.wallet and s.token=c.token
       and s.stage='entered' and s.signal_at=(c.data->>'signal')::bigint
+      and (not c.data?'signalId' or s.signal_id=c.data->>'signalId')
       and s.detail->>'category'=c.previous and c.previous<>c.data->>'category'`,
     [user, JSON.stringify(changes), session],
   );

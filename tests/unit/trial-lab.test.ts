@@ -105,6 +105,18 @@ it('does not double spend a book or use a future or simultaneous fill as confirm
   earlier.push(entry('c', 10500));
   expect(earlier.finish().prior).toBe(2);
 });
+it('requires a different wallet for confirmation and counts distinct followers after reentry', () => {
+  const alone = trialReplay(0, 90000, 1000);
+  for (let i = 0; i < 51; i++) alone.push(entry('a', 10000 + i * 1000));
+  expect(alone.finish()).toMatchObject({ maxFollowers: 1, neighbors: 0, prior: 0, crowded: 0 });
+  const mix = trialReplay(0, 90000, 1000);
+  mix.push(entry('a', 10000));
+  mix.push(entry('a', 11000));
+  mix.push(entry('b', 11000));
+  mix.push(entry('a', 12000));
+  mix.push(entry('a', 42000));
+  expect(mix.finish()).toMatchObject({ maxFollowers: 2, neighbors: 4, prior: 2 });
+});
 it('isolates queued trades, never guesses legacy decisions and groups BTC by round', () => {
   const sim = trialReplay(0, 800000, 100);
   const first = entry(),

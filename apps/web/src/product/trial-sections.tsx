@@ -451,6 +451,9 @@ export function Decisions({ data, category }: { data: TrialReport; category: str
                 (s.at ? 'Espera de ' + odds.format((s.at - s.signal) / 1000) + ' s' : '')}
             </small>
             {s.dataRetry && <small>{retryText(s.dataRetry)}</small>}
+            {s.previousSettled && (
+              <small>Reentrada · Saída anterior em {stamp(s.previousSettled, true)}</small>
+            )}
           </span>
         </div>
       ))}

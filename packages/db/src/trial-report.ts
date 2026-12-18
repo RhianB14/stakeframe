@@ -211,6 +211,10 @@ export async function readTrialReport(
       copyCost: number;
       copyCount: number;
       delaySum: number;
+      reopened: number;
+      reclosed: number;
+      reCost: number;
+      reNet: number;
     }
   >(
     // The narrow projection is kept in the same transaction as each ledger
@@ -225,6 +229,10 @@ export async function readTrialReport(
        coalesce(sum(q.proceeds + x.delta),0)::float8 as "markedNet",
        coalesce(sum(x.fees) filter(where stage='closed'),0)::float8 as "closedFees",
        coalesce(sum(x.basis) filter(where stage='closed'),0)::float8 cost,
+       count(*)filter(where x.cycle>1 and stage='open')::int reopened,
+       count(*)filter(where x.cycle>1 and stage='closed')::int reclosed,
+       coalesce(sum(x.basis) filter(where x.cycle>1 and stage='closed'),0)::float8 "reCost",
+       coalesce(sum(x.pnl) filter(where x.cycle>1 and stage='closed'),0)::float8 "reNet",
        coalesce(sum(x.basis) filter(where stage='open'),0)::float8 exposure,
        coalesce(sum(x.stake),0)::float8 invested,
        coalesce(sum(x.fees),0)::float8 fees,
@@ -246,6 +254,7 @@ export async function readTrialReport(
     [userId, wallet],
   );
   const results = new Map<string, Summary>();
+  const reentries = { open: 0, closed: 0, cost: 0, net: 0 };
   const categories = new Map<string, Bucket>();
   const valuation = { asOf: session.snapshot.toISOString(), priced: 0, openNet: 0, closedFees: 0 };
   let selectedOpen = 0,
@@ -276,6 +285,10 @@ export async function readTrialReport(
       valuation.openNet += row.markedNet;
       valuation.closedFees += row.closedFees;
       add(r, row);
+      reentries.open += row.reopened;
+      reentries.closed += row.reclosed;
+      reentries.cost += row.reCost;
+      reentries.net += row.reNet;
       r.copyCount = (r.copyCount ?? 0) + row.copyCount;
       r.copyCost = (r.copyCost ?? 0) + row.copyCost;
       r.delaySum = (r.delaySum ?? 0) + row.delaySum;
@@ -444,6 +457,7 @@ export async function readTrialReport(
     coverage: session.coverage ?? undefined,
     curve: curve.rows,
     valuation,
+    reentries,
     matched: showSignals
       ? query.search
         ? (signals?.rows[0]?.matched ?? 0)

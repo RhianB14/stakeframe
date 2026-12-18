@@ -66,6 +66,8 @@ export type Trade = {
 type Account = { cash: number; exposure: number; open: number };
 export type PickRow = {
   wallet: string;
+  cycle?: number;
+  previousSettled?: number;
   name: string;
   token: string;
   market: string;
@@ -368,6 +370,7 @@ export async function collect(
   return liveWindow(roster, since, epoch(now), signal, read, pulse);
 }
 type Session = {
+  revision: string | null;
   recovery: Recovery | null;
   started: number;
   rules: Rules;
@@ -475,7 +478,7 @@ async function processTick(
 ) {
   const uid = config.recipientUserId;
   const selectSession = `select (s#>>'{startedAt}')::bigint::float8 started,s->'settings' rules,
- t.feed_recovery recovery,t.feed_at::float8 seen,t.last_report::float8 last,t.created_at created from integration.polymarket_trial t
+ t.heartbeat::text revision,t.feed_recovery recovery,t.feed_at::float8 seen,t.last_report::float8 last,t.created_at created from integration.polymarket_trial t
  join core.onboarding_state c using(user_id) cross join lateral(select c.polymarket_paper_state->'state' s) v
  where t.user_id=$1 and s->>'startedAt' is not null and s#>>'{real,requestedAt}' is null and (s#>>'{settings,paperUniverse}')::int>0`;
   const session = (await db.pool.query<Session>(selectSession, [uid])).rows[0];
@@ -573,6 +576,8 @@ async function processTick(
       id: key,
       stage,
       detail: {
+        cycle: p.cycle,
+        previousSettled: p.previousSettled,
         market: p.market,
         category: p.category,
         side: p.side,
@@ -589,6 +594,7 @@ async function processTick(
     });
   }
   const buys: PickRow[] = [];
+  const candidates = new Map<string, PickRow[]>();
   const lots = new Map<string, Trade[]>();
   // Live candidates have priority over catch-up for the same selection.
   const blocked = new Map<string, string>();
@@ -660,19 +666,25 @@ async function processTick(
         }
       }
       observe(candidate, 'repeat', 'Seleção já acompanhada nesta carteira');
+      const group = candidates.get(key);
+      if (group) group.push(candidate);
+      else candidates.set(key, [candidate]);
       if (!picks.has(key)) picks.set(key, candidate);
     }
   }
   const keys = [...new Set([...picks.keys(), ...sales.keys()])];
   const existing = (
-    await db.pool.query<{ data: PickRow; stage: string }>(
+    await db.pool.query<{ data: PickRow; stage: string; cycle: number }>(
       `with signals as (
  select split_part(k,':',1) w,split_part(k,':',2) t from unnest($2::text[]) k)
- select data,stage from integration.polymarket_trial_pick p join signals on p.wallet=w and p.token=t where user_id=$1
- union all (select data,stage from integration.polymarket_trial_pick where user_id=$1 and stage='open' order by checked_at limit 160)
- union all (select data,stage from integration.polymarket_trial_pick where user_id=$1 and stage='open' and opened_at>now()-interval '70 seconds' order by checked_at limit 64)
- union all (select data,stage from integration.polymarket_trial_pick where user_id=$1 and stage='closed' and data?'lab' and not (data->'lab'?'officialAt') order by checked_at limit 24)
- union all (select data,stage from integration.polymarket_trial_pick where user_id=$1 and stage='queue'
+ select current_pick.* from signals cross join lateral (
+   select data,stage,cycle from integration.polymarket_trial_pick
+   where user_id=$1 and wallet=w and token=t order by cycle desc limit 1
+ ) current_pick
+ union all (select data,stage,cycle from integration.polymarket_trial_pick where user_id=$1 and stage='open' order by checked_at limit 160)
+ union all (select data,stage,cycle from integration.polymarket_trial_pick where user_id=$1 and stage='open' and opened_at>now()-interval '70 seconds' order by checked_at limit 64)
+ union all (select data,'lab',cycle from integration.polymarket_trial_pick where user_id=$1 and stage='closed' and data?'lab' and not (data->'lab'?'officialAt') order by checked_at limit 24)
+ union all (select data,stage,cycle from integration.polymarket_trial_pick where user_id=$1 and stage='queue'
    and coalesce((data#>>'{dataRetry,nextAt}')::bigint,0)<=$3 order by checked_at limit 160)`,
       [uid, keys, now],
     )
@@ -680,6 +692,13 @@ async function processTick(
   const waiting = new Set<string>();
   const closedLab = new Map<string, PickRow>();
   for (const row of existing) {
+    const key = id(row.data);
+    // Shadow exits keep their own cycle. They can coexist with a new position
+    // and must never evict it or receive its audit.
+    if (row.stage === 'lab') {
+      closedLab.set(key + ':' + row.cycle, row.data);
+      continue;
+    }
     if (row.stage === 'queue') waiting.add(id(row.data));
     if (!row.data.signalId) {
       const candidate = picks.get(id(row.data));
@@ -687,8 +706,27 @@ async function processTick(
         observations.delete(id(candidate) + ':' + candidate.signalId);
     }
     if (row.stage === 'closed') {
-      picks.delete(id(row.data));
-      if (row.data.lab && !row.data.lab.officialAt) closedLab.set(id(row.data), row.data);
+      picks.delete(key);
+      const prior = row.data;
+      const settled = prior.settled;
+      // Only a completed leader exit resets the selection. Never buy again
+      // after an official payout or an automatic target-price sale.
+      if (
+        prior.reason !== 'Saída do tipster' ||
+        !settled ||
+        !prior.at ||
+        settled < prior.at ||
+        prior.lab?.officialAt
+      )
+        continue;
+      const next = candidates
+        .get(key)
+        ?.find((p) => p.signal > settled && p.signalId && p.signalId !== prior.signalId);
+      if (next) {
+        next.cycle = row.cycle + 1;
+        next.previousSettled = settled;
+        picks.set(key, next);
+      }
     } else picks.set(id(row.data), row.data);
   }
   const expired: string[] = [];
@@ -849,7 +887,7 @@ async function processTick(
       decline(p, 'Respostas divergentes para a seleção');
       continue;
     }
-    if (!p.at && p.dataRetry) {
+    if (!p.at && (p.dataRetry || p.previousSettled)) {
       if (epoch(p.signal) <= unsafeThrough) {
         decline(p, 'Cobertura posterior ainda incompleta');
         continue;
@@ -917,6 +955,9 @@ async function processTick(
       .rows[0];
     if (
       !locked ||
+      // The feed cursor may be unchanged after a queue fill or exit.
+      // Reject the stale cycle even if both workers read the same feed head.
+      locked.revision !== session.revision ||
       locked.started !== started ||
       locked.seen !== seen ||
       JSON.stringify(locked.recovery) !== JSON.stringify(session.recovery) ||
@@ -935,15 +976,16 @@ async function processTick(
       await client.query(
         `update integration.polymarket_trial_pick p set data=jsonb_set(data,'{lab}',x->'lab'),checked_at=now()
         from jsonb_array_elements($2::jsonb) x where p.user_id=$1 and p.wallet=x->>'wallet' and p.token=x->>'token'
+        and p.cycle=coalesce((x->>'cycle')::int,1)
         and p.stage='closed' and p.data?'lab' and not(p.data->'lab'?'officialAt')`,
         [uid, JSON.stringify([...closedLab.values()])],
       );
     if (picks.size || deferred.length)
       await client.query(
-        `insert into integration.polymarket_trial_pick as prior (user_id,wallet,token,data,stage,opened_at,settled_at)
-  select $1,x->>'wallet',x->>'token',x,case when x?'settled' then 'closed' when x?'at' then 'open' else 'queue' end,
+        `insert into integration.polymarket_trial_pick as prior (user_id,wallet,token,cycle,data,stage,opened_at,settled_at)
+  select $1,x->>'wallet',x->>'token',coalesce((x->>'cycle')::int,1),x,case when x?'settled' then 'closed' when x?'at' then 'open' else 'queue' end,
   to_timestamp((x->>'at')::float8/1000),to_timestamp((x->>'settled')::float8/1000) from jsonb_array_elements($2::jsonb) x
-  on conflict(user_id,wallet,token)do update set data=excluded.data ||
+  on conflict(user_id,wallet,token,cycle)do update set data=excluded.data ||
     case when prior.data?'scheduleRequested' then jsonb_build_object('scheduleRequested',prior.data->'scheduleRequested') else '{}'::jsonb end ||
     case when prior.data->>'start' is not null and prior.data->>'start' is distinct from excluded.data->>'start'
       then jsonb_build_object('start',prior.data->'start') else '{}'::jsonb end ||

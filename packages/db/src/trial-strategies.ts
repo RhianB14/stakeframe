@@ -5,7 +5,7 @@ import {
   type TrialValidation,
   type TrialGroup,
 } from '@stakeframe/shared';
-import { bank } from './trial-replay.js';
+import { bank, priorExecution } from './trial-replay.js';
 import { brDay, eventKey, type Observation } from './trial-risk.js';
 
 type Scenario = TrialValidation['scenarios'][number];
@@ -38,7 +38,7 @@ export function simulate(
     for (const k of keys(p)) held.set(k, (held.get(k) ?? 0) + amount);
     if (p.league) held.set('l:' + p.league, (held.get('l:' + p.league) ?? 0) + amount);
   };
-  const observations = new Map<string, { latest: number; earlier?: number }>();
+  const confirm = priorExecution();
   const eventNet = new Map<string, number>();
   let considered = 0,
     withoutBook = 0,
@@ -144,16 +144,7 @@ export function simulate(
         return skipped(p);
       }
     }
-    let confirmed = false;
-    // The pick table is unique by user, wallet and token. Simultaneous fills
-    // cannot confirm each other, even when ordered deterministically.
-    if (name === 'confirm' && p.lab && p.lab.seen <= p.at) {
-      const t = observations.get(p.token);
-      const previous = t?.latest === p.at ? t.earlier : t?.latest;
-      confirmed = previous !== undefined && p.at > previous && p.at - previous <= 30000;
-      if (t?.latest !== p.at)
-        observations.set(p.token, { latest: p.at, ...(t ? { earlier: t.latest } : {}) });
-    }
+    const confirmed = name === 'confirm' && confirm(p);
     if (!b.visit(p, confirmed)) {
       if (name !== 'confirm' || p.lab) skipped(p);
       return;
