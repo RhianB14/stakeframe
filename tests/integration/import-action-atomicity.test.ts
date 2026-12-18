@@ -397,7 +397,7 @@ describe('schema, migration e upgrade da 0013 (R10)', () => {
       drop table if exists integration.trial_pick_fact`,
     );
     await database.pool.query(
-      'drop table if exists integration.polymarket_trial_cycle, integration.polymarket_trial_cohort, integration.polymarket_trial_clutch, integration.polymarket_trial_signal, integration.polymarket_trial_pick, integration.polymarket_trial',
+      'drop table if exists integration.trial_capital_market, integration.polymarket_trial_cycle, integration.polymarket_trial_cohort, integration.polymarket_trial_clutch, integration.polymarket_trial_signal, integration.polymarket_trial_pick, integration.polymarket_trial',
     );
     await database.pool.query('drop table integration.import_action_receipt');
     await database.pool.query('alter table finance.settings drop column daily_limit_percent');

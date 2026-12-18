@@ -6,7 +6,7 @@ import {
 } from '../../packages/db/src/trial-validation.js';
 import { trialReportSchema, trialScheduleEditSchema } from '../../packages/shared/src/index.js';
 import { sendTrialReports } from '../../apps/worker/src/trial-reports.js';
-import { trialTick } from '../../apps/worker/src/polymarket-trial.js';
+import { trialTick, resolveCapital } from '../../apps/worker/src/polymarket-trial.js';
 import { recoverTrialMarkets } from '../../apps/worker/src/trial-markets.js';
 import { clutchTick } from '../../apps/worker/src/clutch-trial.js';
 import { TelegramOperationError } from '../../apps/worker/src/telegram.js';
@@ -1592,6 +1592,146 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       audit: { withoutBook: 1 },
     });
     expect((await read()).scenarios).toEqual(first.scenarios);
+  });
+
+  it('audits unfunded decisions, preserving the trial ledger and waiting for official payouts', async () => {
+    const owner = await organizationFor('capital');
+    const uid = owner.userId,
+      address = wallet(333);
+    const now = Math.floor(Date.now() / 1000);
+    const settings = {
+      paperUniverse: 1,
+      paperCapital: 10,
+      stake: 5,
+      minOdd: 1.15,
+      maxOdd: 3.5,
+      maxOddDrop: 0.15,
+      autoSell999: 1,
+      minExitPrice: 0,
+      maxOpen: 0,
+      maxExposure: 0,
+    };
+    await service.paperState(owner, {
+      revision: 0,
+      state: {
+        settings,
+        startedAt: (now - 60) * 1000,
+        entries: [],
+        real: { entries: [], requestedAt: null },
+      },
+    });
+    await database.pool.query(
+      "insert into integration.polymarket_trial(user_id,roster,created_at) values($1,$2,now()-interval '1 minute')",
+      [uid, JSON.stringify([{ wallet: address, userName: 'Perfil A', groups: ['bitcoin'] }])],
+    );
+    const config = {
+      recipientUserId: uid,
+      token: 'unused',
+      chatId: 13,
+      siteUrl: 'https://example.test',
+    };
+    const ac = new AbortController();
+    let resolved = false;
+    const ids = ['101', '102'];
+    const mock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      if (url.pathname === '/v2/trades')
+        return Response.json({
+          pagination: { next_cursor: null },
+          data: ids.map((token, i) => ({
+            id: token,
+            token_id: token,
+            timestamp: now - 3 + i,
+            size: 10,
+            price: 0.5,
+            title: 'Jogo ' + token,
+            event_slug: 'match',
+            proxy_wallet: address,
+            side: 'BUY',
+            outcome: 'YES',
+          })),
+        });
+      if (url.pathname === '/markets')
+        return Response.json(
+          ids.map((token) => ({
+            closed: resolved,
+            clobTokenIds: JSON.stringify([token, token + '9']),
+            feeSchedule: { rate: 0.04, exponent: 1 },
+            resolutionStatus: resolved ? 'resolved' : null,
+            outcomePrices: token === '101' ? '[0,1]' : '[1,0]',
+          })),
+        );
+      if (url.pathname === '/books' && !resolved)
+        return Response.json(
+          ids.map((token) => ({
+            asset_id: token,
+            min_order_size: '1',
+            asks: [{ price: '0.5', size: '100' }],
+            bids: [],
+          })),
+        );
+      throw Error('UNEXPECTED_REQUEST');
+    });
+    try {
+      const read = async () =>
+        trialReportSchema.parse(await service.trialReport(owner, { capital: '1', wallet: address }))
+          .capital!;
+      await trialTick(database, config, ac.signal);
+      await trialTick(database, config, ac.signal);
+      const baseline = await service.trialReport(owner, {});
+      expect(baseline.results[0]).toMatchObject({ open: 1, cash: 4.9 });
+      const first = await read();
+      expect(first.accounts).toMatchObject([
+        { cash: 4.9, committed: 5.1, missed: 1, documented: 1, eligible: 1, unique: 1 },
+      ]);
+      expect(first.detail).toMatchObject({
+        observations: 2,
+        declined: [{ market: 'Jogo 102', quote: { cash: 4.9, fees: 0.1, stake: 5 } }],
+      });
+      expect(first.detail!.scenarios[2]).toMatchObject({ open: 1, insufficient: 1 });
+      expect(first.detail!.scenarios[3]).toMatchObject({ open: 2, fromDeclines: 1, net: 0 });
+      await database.pool.query(
+        "update integration.trial_capital_market set checked_at=now()-interval '2 minutes' where user_id=$1",
+        [uid],
+      );
+      resolved = true;
+      await resolveCapital(database, uid, ac.signal);
+      const done = await read();
+      expect(done.detail!.scenarios[2]).toMatchObject({ open: 0, closed: 1, net: -5.1 });
+      expect(done.detail!.scenarios[3]).toMatchObject({
+        open: 0,
+        closed: 2,
+        declinedNet: 4.9,
+        declinedClosed: 1,
+      });
+      expect(done.detail!.scenarios[3]!.net).toBeCloseTo(-0.2);
+      expect((await service.trialReport(owner, {})).results).toEqual(baseline.results);
+      expect(
+        (await service.trialReport(owner, { capital: '1', wallet: wallet(335) })).capital?.accounts,
+      ).toEqual([]);
+      expect(
+        (await service.trialReport(otherContext, { capital: '1', wallet: address })).capital,
+      ).toBeUndefined();
+      await database.pool.query(
+        `insert into integration.polymarket_trial_signal(user_id,wallet,token,signal_id,signal_at,stage,detail) values($1,$2,'103','old',$3,'skipped','{"reason":"Saldo virtual insuficiente"}')`,
+        [uid, address, now * 1000],
+      );
+      const legacy = await read();
+      expect(legacy.detail!.observations).toBe(2);
+      expect(legacy.accounts[0]).toMatchObject({ missed: 2, documented: 1 });
+      expect(legacy.detail!.declined[0]?.quote).toBeUndefined();
+      await database.pool.query('delete from integration.polymarket_trial where user_id=$1', [uid]);
+      expect(
+        (
+          await database.pool.query(
+            'select token from integration.trial_capital_market where user_id=$1',
+            [uid],
+          )
+        ).rows,
+      ).toHaveLength(0);
+    } finally {
+      mock.mockRestore();
+    }
   });
 
   it('resumes a busy trial after restart, deduplicates overlap and never buys an expired Bitcoin round', async () => {

@@ -11,6 +11,7 @@ import { isRanking, type TrialRankings } from './trial-ranking.js';
 import { readSpecialties } from './trial-specialties.js';
 import { readValidation } from './trial-validation.js';
 import { readTrialHealth } from './trial-health.js';
+import { readCapital } from './trial-capital.js';
 import { clutchReport } from './clutch-trial.js';
 import { countSchedules, reviewSchedules } from './trial-agenda.js';
 
@@ -96,6 +97,16 @@ export async function readTrialReport(
     [userId, org, !!query.validation || !!query.specialties],
   );
   if (!session) return none;
+  if (query.capital) {
+    return {
+      ...none,
+      total: session.roster.length,
+      gaps: session.missed_windows,
+      seen: session.heartbeat?.toISOString() ?? null,
+      started: session.created_at.toISOString(),
+      capital: await readCapital(client, userId, session, wallet, query.page ?? 1),
+    };
+  }
   if (query.review) {
     if (!query.calendar || (!query.day && !query.month)) return none;
     return {

@@ -23948,6 +23948,12 @@
           {
             "schema": { "type": "string", "enum": ["1"] },
             "in": "query",
+            "name": "capital",
+            "required": false
+          },
+          {
+            "schema": { "type": "string", "enum": ["1"] },
+            "in": "query",
             "name": "validation",
             "required": false
           },
@@ -24417,6 +24423,190 @@
                         "delivery",
                         "windows"
                       ],
+                      "additionalProperties": false
+                    },
+                    "capital": {
+                      "type": "object",
+                      "properties": {
+                        "asOf": { "type": "number" },
+                        "initial": { "type": "number" },
+                        "stake": { "type": "number" },
+                        "accounts": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "wallet": { "type": "string", "pattern": "^0x[a-f0-9]{40}$" },
+                              "name": { "type": "string" },
+                              "cash": { "type": "number" },
+                              "committed": { "type": "number" },
+                              "net": { "type": "number" },
+                              "open": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "missed": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "unique": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "documented": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "eligible": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "wallet",
+                              "name",
+                              "cash",
+                              "committed",
+                              "net",
+                              "open",
+                              "missed",
+                              "unique",
+                              "documented",
+                              "eligible"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "detail": {
+                          "type": "object",
+                          "properties": {
+                            "wallet": { "type": "string", "pattern": "^0x[a-f0-9]{40}$" },
+                            "first": { "nullable": true, "type": "number" },
+                            "observations": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "scenarios": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "stake": { "type": "number" },
+                                  "unlimited": { "type": "boolean" },
+                                  "open": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "closed": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "fees": { "type": "number" },
+                                  "cost": { "type": "number" },
+                                  "net": { "type": "number" },
+                                  "locked": { "type": "number" },
+                                  "missing": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "limits": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "insufficient": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "duplicates": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "fromDeclines": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "declinedClosed": {
+                                    "type": "integer",
+                                    "minimum": 0,
+                                    "maximum": 9007199254740991
+                                  },
+                                  "declinedNet": { "type": "number" },
+                                  "peakFunding": { "type": "number" }
+                                },
+                                "required": [
+                                  "stake",
+                                  "unlimited",
+                                  "open",
+                                  "closed",
+                                  "fees",
+                                  "cost",
+                                  "net",
+                                  "locked",
+                                  "missing",
+                                  "limits",
+                                  "insufficient",
+                                  "duplicates",
+                                  "fromDeclines",
+                                  "declinedClosed",
+                                  "declinedNet",
+                                  "peakFunding"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
+                            "declined": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "at": { "type": "number" },
+                                  "market": { "type": "string" },
+                                  "side": { "type": "string" },
+                                  "category": { "type": "string" },
+                                  "quote": {
+                                    "type": "object",
+                                    "properties": {
+                                      "at": { "type": "number" },
+                                      "cash": { "type": "number" },
+                                      "stake": { "type": "number" },
+                                      "odd": { "type": "number" },
+                                      "fees": { "type": "number" },
+                                      "otherLimit": { "type": "boolean" }
+                                    },
+                                    "required": [
+                                      "at",
+                                      "cash",
+                                      "stake",
+                                      "odd",
+                                      "fees",
+                                      "otherLimit"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": ["at", "market", "side", "category"],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": ["wallet", "first", "observations", "scenarios", "declined"],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": ["asOf", "initial", "stake", "accounts"],
                       "additionalProperties": false
                     },
                     "coverage": {
