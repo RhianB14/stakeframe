@@ -927,10 +927,29 @@ test('compares entry sizes and filtered alternate fills, with wallet isolation',
       latest: [],
       results: [],
     };
-    if (params.get('capital') === '1')
+    if (params.get('capital') === '1') {
+      const account = {
+        wallet,
+        name,
+        cash: 990.9,
+        committed: perf.locked,
+        net: perf.net,
+        open: perf.open,
+        missed: 35,
+        unique: 14,
+        documented: 20,
+        eligible: 11,
+      };
+      const detail = params.has('wallet')
+        ? { wallet, first: null, observations: 0, scenarios: [], declined: [] }
+        : undefined;
       return route.fulfill({
-        json: { ...base, capital: { asOf: at, initial: 1000, stake: 5, accounts: [] } },
+        json: {
+          ...base,
+          capital: { asOf: at, initial: 1000, stake: 5, accounts: [account], detail },
+        },
       });
+    }
     calls.push(params);
     const filtered = params.get('category') === 'Hóquei';
     return route.fulfill({
@@ -983,6 +1002,16 @@ test('compares entry sizes and filtered alternate fills, with wallet isolation',
   await expect(board.getByLabel('Categoria da análise')).toHaveValue('Hóquei');
   await expect(board.locator('.eff-profile')).toBeVisible();
   expect(await board.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await board.getByRole('button', { name: /Bancas virtuais/ }).click();
+  await expect(board).toHaveCount(0);
+  const capital = view.locator('.cap-board');
+  await capital.getByRole('button', { name: /Clube de teste/ }).click();
+  await capital.getByRole('button', { name: /Eficiência das entradas/ }).click();
+  await expect(board.getByText('Primeiras entradas', { exact: true })).toBeVisible();
+  expect(calls.at(-1)?.get('wallet')).toBe(wallet);
+  await board.getByRole('button', { name: /Voltar à carteira/ }).press('Enter');
+  await expect(board).toHaveCount(0);
+  await expect(capital.getByRole('heading', { name })).toBeVisible();
 });
 test('separates reentry ROI and the previous exit on the trial dashboard', async ({ page }) => {
   const { view, requests } = await trialFixture(page, false, Date.now(), false, false, true);

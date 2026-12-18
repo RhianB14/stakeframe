@@ -233,7 +233,7 @@ export function Efficiency({ owner, wallet, name, back }: Props) {
   return (
     <section className="cap-board" aria-label="Eficiência das entradas">
       <div className="cap-bar">
-        <button type="button" onClick={() => (member ? change() : back)}>
+        <button type="button" onClick={member ? () => change() : back}>
           ← {member ? 'Todos os tipsters' : wallet ? 'Voltar à carteira' : 'Bancas virtuais'}
         </button>
         <button type="button" onClick={() => void refetch()} disabled={isFetching}>
