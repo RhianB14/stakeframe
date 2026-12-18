@@ -141,6 +141,17 @@ describe('STK-F2-15 §15 — ranking Polymarket no banco', () => {
     });
   }
 
+  it('prioritizes due wallets, skipping cooling profiles before the batch limit', async () => {
+    const a = '0x' + 'a'.repeat(40),
+      b = '0x' + 'b'.repeat(40),
+      c = '0x' + 'c'.repeat(40);
+    await store.noteClosedPositionDemand(c);
+    expect(await store.positionSnapshotCandidates([a, b], 2)).toEqual([a, b]);
+    expect(await store.positionSnapshotCandidates([a, b], 2, [a])).toEqual([b, c]);
+    await store.saveClosedPositionSnapshot(b, [], true);
+    expect(await store.positionSnapshotCandidates([a, b], 2, [a, c])).toEqual([]);
+  });
+
   it('os decimais voltam do banco IDENTICOS ao literal da origem', async () => {
     await ingest(WINDOW, [entry()], 'complete');
     const ranking = await store.ranking(

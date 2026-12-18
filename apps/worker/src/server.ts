@@ -81,20 +81,21 @@ async function main() {
     events = startEventSearch(database, process.env);
     freebets = startFreebetAlerts(database, process.env);
     polymarketAlerts = startPolymarketAlerts(database, process.env);
-    tradeFeed = startPolymarketTradeFeed(database, null);
     if (process.env.STAKEFRAME_RUNTIME === 'production') {
       rankingIngest = startPolymarketRankingIngest(database);
-      recommendations = startPolymarketRecommendations(collectionDb);
       if (polymarketTelegram) {
         const primary = startTrial(collectionDb, polymarketTelegram);
         const clutch = startClutch(collectionDb, polymarketTelegram.recipientUserId);
         trial = {
+          deferHistory: primary.deferHistory,
           async stop() {
             await Promise.all([primary.stop(), clutch.stop()]);
           },
         };
       }
+      recommendations = startPolymarketRecommendations(collectionDb, trial?.deferHistory);
     }
+    tradeFeed = startPolymarketTradeFeed(database, null, trial?.deferHistory);
   } catch (error) {
     await integrations.stop();
     await monthlyUnits.stop();

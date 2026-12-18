@@ -6,19 +6,18 @@ import {
   createPolymarketAlertsService,
   createPolymarketTradeStore,
   createPolymarketRankingStore,
-  readPolymarketProfile,
   createTenantContext,
   systemOrganizationContext,
   type Database,
 } from '@stakeframe/db';
 import {
   polymarketTradeSchema,
-  type PolymarketProfile,
   polymarketExposureStake,
   type PolymarketTrade,
 } from '@stakeframe/shared';
 
 import { favoriteTradeIntervalMs, remainingDelay, tradeRetryDelay } from './polymarket-cadence.js';
+import { snapshotRefresh } from './polymarket-snapshots.js';
 import { createTelegramClient } from './telegram.js';
 import { createPolymarketTipCategoryResolver } from './polymarket-tip-category.js';
 import type { PolymarketTelegramConfig } from './polymarket-telegram.js';
@@ -49,6 +48,7 @@ const OVERLAP_SECONDS = 120;
 export function startPolymarketTradeFeed(
   database: Database,
   telegram: PolymarketTelegramConfig | null,
+  deferHistory = () => false,
 ) {
   const store = createPolymarketTradeStore(database);
   const rankings = createPolymarketRankingStore(database);
@@ -300,38 +300,12 @@ export function startPolymarketTradeFeed(
   }
 
   const snapshots = (async () => {
+    const refresh = snapshotRefresh(rankings, controller.signal, deferHistory);
     while (!controller.signal.aborted) {
       await delay(60_000, undefined, { signal: controller.signal }).catch(() => undefined);
       if (controller.signal.aborted) break;
       try {
-        for (const wallet of await rankings.positionSnapshotCandidates(favoriteWallets, 2)) {
-          if (controller.signal.aborted) break;
-          try {
-            const pages: { cursor: string | null; data: PolymarketProfile }[] = [];
-            const visited = new Set<string>();
-            let cursor: string | null = null;
-            do {
-              if (cursor && visited.has(cursor)) throw new Error('POLYMARKET_POSITION_CURSOR_LOOP');
-              if (cursor) visited.add(cursor);
-              const data = await readPolymarketProfile(
-                wallet,
-                'CLOSED',
-                cursor ?? undefined,
-                (url, init) =>
-                  fetch(url, {
-                    ...init,
-                    signal: AbortSignal.any([controller.signal, init!.signal!]),
-                  }),
-              );
-              pages.push({ cursor, data });
-              cursor = data.nextCursor;
-            } while (cursor && pages.length < 16 && !controller.signal.aborted);
-            if (!controller.signal.aborted)
-              await rankings.saveClosedPositionSnapshot(wallet, pages, cursor === null);
-          } catch {
-            if (!controller.signal.aborted) console.warn('POLYMARKET_POSITION_SNAPSHOT_FAILED');
-          }
-        }
+        await refresh(favoriteWallets);
       } catch {
         if (!controller.signal.aborted) console.warn('POLYMARKET_POSITION_SNAPSHOT_TICK_FAILED');
       }

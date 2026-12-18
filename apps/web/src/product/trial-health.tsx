@@ -1,7 +1,7 @@
 import { DailySelection } from './trial-selection.js';
 import { useQuery } from '@tanstack/react-query';
 import type { TrialReport } from '@stakeframe/shared';
-import { numberBR as n, trialRead, stamp } from './trial-model.js';
+import { linkTo, numberBR as n, trialRead, stamp } from './trial-model.js';
 import './trial-lab.css';
 import { DeliveryBatches } from './trial-deliveries.js';
 
@@ -50,6 +50,116 @@ const elapsed = (ms: number | null) =>
         ? n(Math.round(ms / 100) / 10) + ' s'
         : n(Math.floor(ms / 60000)) + ' min';
 const time = (at: number | null) => (at ? stamp(at, true) + ' BRT' : '—');
+const peak = (x?: number | null) => (x == null ? '—' : n(Math.round(x * 10) / 10) + '%');
+
+function TechnicalAudit({ health }: { health: Status }) {
+  const d = health.diagnostics;
+  if (!d) return null;
+  const affected = d.data + d.coverage + d.conflict;
+  const lag = (at: number | null) => (at ? elapsed(health.now - at) : 'Sem leitura');
+  const late = (at: number | null) => health.active && (!at || health.now - at >= 120000);
+  return (
+    <section className="lab-card th-audit" aria-label="Auditoria técnica">
+      <div className="lab-line">
+        <h3>Descartes por dados ou cobertura</h3>
+        <small>Sinais desde {time(d.from)}</small>
+      </div>
+      <div className="th-coverage">
+        <div>
+          <span>Do total de descartes</span>
+          <strong className={affected ? 'th-warn' : ''}>
+            {n(affected)} de {n(d.skipped)}
+          </strong>
+          <small>
+            {n(d.impacted)} {d.impacted === 1 ? 'tipster afetado' : 'tipsters afetados'}
+          </small>
+        </div>
+        <div>
+          <span>Em espera por dados</span>
+          <strong>{n(d.waiting)}</strong>
+          <small>Ainda em avaliação</small>
+        </div>
+        <div>
+          <span>Entradas após nova leitura</span>
+          <strong>{n(d.recovered)}</strong>
+          <small>Reconsulta ou recuperação do histórico</small>
+        </div>
+      </div>
+      <div className="th-figures">
+        <div>
+          <span>Mercado, livro ou taxa sem dados</span>
+          <b>{n(d.data)}</b>
+          {d.unmatched + d.failedReads > 0 && (
+            <small>
+              Sem mercado válido · {n(d.unmatched)}
+              <br />
+              Falha na consulta de mercado · {n(d.failedReads)}
+              {d.data > d.unmatched + d.failedReads && (
+                <>
+                  <br />
+                  Livro, taxa ou sem detalhe · {n(d.data - d.unmatched - d.failedReads)}
+                </>
+              )}
+            </small>
+          )}
+        </div>
+        <div>
+          <span>Histórico incompleto ou tardio</span>
+          <b>{n(d.coverage)}</b>
+        </div>
+        <div>
+          <span>Dados divergentes</span>
+          <b>{n(d.conflict)}</b>
+        </div>
+      </div>
+      <small>
+        O motivo final define a contagem. Sem cotação válida, não é possível confirmar se haveria
+        entrada ou lucro.
+      </small>
+      {d.examples.length > 0 && (
+        <details>
+          <summary>Conferir descartes recentes ({d.examples.length})</summary>
+          {d.examples.map((item, i) => (
+            <div className="th-example" key={i}>
+              <div>
+                <a href={linkTo(item.wallet, '')}>
+                  {/^0x[a-f\d]{40}/i.test(item.name)
+                    ? item.wallet.slice(0, 8) + '…' + item.wallet.slice(-4)
+                    : item.name}
+                </a>
+                <small>{time(item.at)}</small>
+              </div>
+              <div>
+                <b>
+                  {item.market}
+                  {item.side && ' · ' + item.side}
+                </b>
+                <small>
+                  {item.reason}
+                  {item.marketRead === 'failed' && ' · Falha na consulta'}
+                  {item.marketRead === 'unmatched' && ' · Resposta sem mercado válido'}
+                  {item.attempts !== null &&
+                    ' · ' + n(item.attempts) + (item.attempts === 1 ? ' tentativa' : ' tentativas')}
+                </small>
+              </div>
+            </div>
+          ))}
+        </details>
+      )}
+      {(d.clutchSample || d.clutchCycle) && (
+        <div className="lab-line th-clutch">
+          <b>CLUTCH</b>
+          <span className={late(d.clutchSample) ? 'th-warn' : ''}>
+            Última leitura · {lag(d.clutchSample)}
+          </span>
+          <span className={late(d.clutchCycle) ? 'th-warn' : ''}>
+            Último ciclo · {lag(d.clutchCycle)}
+          </span>
+        </div>
+      )}
+    </section>
+  );
+}
 
 function Meter({ title, value }: { title: string; value: number | null }) {
   return (
@@ -284,6 +394,7 @@ export default function TrialHealth({ owner }: { owner: string }) {
           )}
         </section>
       )}
+      <TechnicalAudit health={h} />
       <div className="lab-split">
         <section className="lab-card">
           <h3>Coleta · última hora</h3>
@@ -326,6 +437,12 @@ export default function TrialHealth({ owner }: { owner: string }) {
                   {elapsed(hour.median)} / {elapsed(hour.p95)}
                 </b>
               </div>
+              {hour.slow !== undefined && (
+                <div className="lab-line">
+                  <span>Ciclos de 15 s ou mais</span>
+                  <b className={hour.slow ? 'th-warn' : ''}>{n(hour.slow)}</b>
+                </div>
+              )}
             </>
           )}
           <small>
@@ -343,6 +460,14 @@ export default function TrialHealth({ owner }: { owner: string }) {
           <Meter title="CPU" value={load?.cpu ?? null} />
           <Meter title="Memória em uso" value={load?.ram ?? null} />
           <Meter title="Disco em uso" value={load?.disk ?? null} />
+          {hour.peakCpu !== undefined && (
+            <div className="lab-line">
+              <span>Picos na última hora · CPU / memória</span>
+              <b>
+                {peak(hour.peakCpu)} / {peak(hour.peakRam)}
+              </b>
+            </div>
+          )}
           <div className="lab-line">
             <span>Backup</span>
             <b>{load?.backup ? names[load.backup] : 'Sem leitura'}</b>
@@ -355,6 +480,15 @@ export default function TrialHealth({ owner }: { owner: string }) {
             <span>P95 durante backup · {hour.duringCount} ciclos</span>
             <b>{elapsed(hour.during)}</b>
           </div>
+          {hour.duringFailures !== undefined && (
+            <div className="lab-line">
+              <span>Falhas ou parciais · sem / com backup</span>
+              <b>
+                {hour.normalCount ? hour.normalFailures : '—'} /{' '}
+                {hour.duringCount ? hour.duringFailures : '—'}
+              </b>
+            </div>
+          )}
           <small>
             Leitura do servidor pelo coletor. O P95 é o tempo em que 95% dos ciclos terminaram.
             Comparação da última hora.

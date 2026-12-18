@@ -310,10 +310,35 @@ export function createPolymarketRankingStore(database: Database) {
     );
   }
 
-  async function positionSnapshotCandidates(favorites: string[], limit: number) {
+  async function positionSnapshotCandidates(
+    favorites: string[],
+    limit: number,
+    cooling: string[] = [],
+  ) {
+    // The monthly leaderboard can involve thousands of random reads. Most
+    // refreshes already have a full batch from favorites or recent requests.
     const result = await database.pool.query<{ wallet: string }>(
       `with favorite as (select unnest($1::text[]) as wallet),
-       ranked as (
+       candidates as (
+         select wallet, min(priority) as priority, max(views) as views from (
+           select wallet, 0 as priority, 0::bigint as views from favorite
+           union all select wallet, 1, views from (
+             select wallet, views from integration.polymarket_history_demand
+             where viewed_at > now() - interval '7 days'
+             order by views desc, viewed_at desc limit 20
+           ) demand
+         ) wallets group by wallet
+       )
+       select c.wallet from candidates c left join integration.polymarket_history_snapshot p using(wallet)
+       where (p.refreshed_at is null or p.refreshed_at < now() - interval '15 minutes')
+         and not (c.wallet=any($3::text[]))
+       order by c.priority, p.refreshed_at nulls first, c.views desc, c.wallet limit $2`,
+      [favorites, limit, cooling],
+    );
+    const selected = result.rows.map(({ wallet }) => wallet);
+    if (selected.length >= limit) return selected;
+    const ranked = await database.pool.query<{ wallet: string }>(
+      `with ranked as (
          select t.proxy_wallet as wallet
          from integration.polymarket_series s
          cross join lateral (
@@ -323,23 +348,14 @@ export function createPolymarketRankingStore(database: Database) {
            order by rank asc nulls last limit 10
          ) t
          where s.category='OVERALL' and s.time_period='MONTH' and s.order_by='PNL'
-       ), candidates as (
-         select wallet, min(priority) as priority, max(views) as views from (
-           select wallet, 0 as priority, 0::bigint as views from favorite
-           union all select wallet, 2, 0 from ranked
-           union all select wallet, 1, views from (
-             select wallet, views from integration.polymarket_history_demand
-             where viewed_at > now() - interval '7 days'
-             order by views desc, viewed_at desc limit 20
-           ) demand
-         ) wallets group by wallet
        )
-       select c.wallet from candidates c left join integration.polymarket_history_snapshot p using(wallet)
-       where p.refreshed_at is null or p.refreshed_at < now() - interval '15 minutes'
-       order by c.priority, p.refreshed_at nulls first, c.views desc, c.wallet limit $2`,
-      [favorites, limit],
+       select r.wallet from ranked r left join integration.polymarket_history_snapshot p using(wallet)
+       where (p.refreshed_at is null or p.refreshed_at < now() - interval '15 minutes')
+         and not (r.wallet=any($1::text[]))
+       group by r.wallet,p.refreshed_at order by p.refreshed_at nulls first,r.wallet limit $2`,
+      [[...cooling, ...selected], limit - selected.length],
     );
-    return result.rows.map(({ wallet }) => wallet);
+    return selected.concat(ranked.rows.map(({ wallet }) => wallet));
   }
 
   return {
