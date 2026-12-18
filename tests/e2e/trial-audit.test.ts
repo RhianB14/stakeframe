@@ -897,6 +897,93 @@ test('reviews capital alerts and unfunded signals without changing the simulatio
   expect(calls.every((m) => m === 'GET')).toBe(true);
 });
 
+test('compares entry sizes and filtered alternate fills, with wallet isolation', async ({
+  page,
+}) => {
+  const { view } = await trialFixture(page);
+  const at = Date.now();
+  const wallet = '0x' + '1'.repeat(40);
+  const name = 'Clube de teste';
+  const perf = { open: 3, closed: 8, cost: 40.37, locked: 15.2, fees: 0.57, net: 6.1 };
+  const causes = ['cash', 'liquidity', 'odds'].map((cause, i) => ({
+    ...perf,
+    cause,
+    net: i === 1 ? -4.58 : 6.1,
+    signals: 35,
+    unique: 14,
+    documented: 20,
+    otherLimit: 0,
+  }));
+  const calls: URLSearchParams[] = [];
+  await page.route('**/api/v1/polymarket/paper-trial*', async (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (!params.has('capital')) return route.fallback();
+    expect(route.request().method()).toBe('GET');
+    const base = {
+      seen: new Date(at).toISOString(),
+      gaps: 0,
+      queued: 0,
+      total: 1,
+      latest: [],
+      results: [],
+    };
+    if (params.get('capital') === '1')
+      return route.fulfill({
+        json: { ...base, capital: { asOf: at, initial: 1000, stake: 5, accounts: [] } },
+      });
+    calls.push(params);
+    const filtered = params.get('category') === 'Hóquei';
+    return route.fulfill({
+      json: {
+        ...base,
+        efficiency: {
+          asOf: at,
+          since: at - 86400000,
+          first: filtered ? null : at - 40000,
+          observations: filtered ? 0 : 56,
+          initial: 1000,
+          categories: ['Basquete', 'Hóquei'],
+          firstEntries: perf,
+          reentries: { ...perf, net: -3.25 },
+          scenarios: [1, 2.5, 5, 5].map((stake, i) => ({
+            ...perf,
+            stake,
+            unlimited: i === 3,
+            unpriced: i === 0 ? 22 : 0,
+          })),
+          paired: [2.5, 5].map((stake) => ({ ...perf, stake })),
+          discarded: causes,
+          profiles: causes.map((c) => ({ ...c, wallet, name })),
+        },
+      },
+    });
+  });
+  await page.goto('/#central/painel');
+  await view.getByRole('button', { name: 'Bancas virtuais', exact: true }).click();
+  await view.getByRole('button', { name: /Eficiência das entradas/ }).click();
+  const board = view.getByRole('region', { name: 'Eficiência das entradas' });
+  await expect(board.getByText('Primeiras entradas', { exact: true })).toBeVisible();
+  await expect(board.locator('.eff-values>div')).toHaveCount(4);
+  await expect(board.getByText('22 sem preço executável')).toBeVisible();
+  await expect(board.getByRole('heading', { name: /Mesmas entradas/ })).toBeVisible();
+  await board.getByRole('button', { name: /Liquidez insuficiente/ }).click();
+  await expect(board.locator('.eff-evidence')).toContainText('20 de 35');
+  await expect(board.locator('.eff-profile')).toContainText('4,58');
+  await board.getByLabel('Categoria da análise').selectOption('Hóquei');
+  await expect(board.getByText(/Aguardando cotação/)).toBeVisible();
+  await board.getByRole('button', { name: /Clube de teste/ }).press('Enter');
+  await expect(board.getByRole('button', { name: /Liquidez insuficiente/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(board.getByText('Tipsters afetados')).toHaveCount(0);
+  expect(calls.at(-1)?.get('wallet')).toBe(wallet);
+  expect(calls.at(-1)?.get('category')).toBe('Hóquei');
+  await board.getByRole('button', { name: /Todos os tipsters/ }).click();
+  await expect(board.getByLabel('Categoria da análise')).toHaveValue('Hóquei');
+  await expect(board.locator('.eff-profile')).toBeVisible();
+  expect(await board.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+});
 test('separates reentry ROI and the previous exit on the trial dashboard', async ({ page }) => {
   const { view, requests } = await trialFixture(page, false, Date.now(), false, false, true);
   await page.goto('/#central/painel');

@@ -23946,7 +23946,7 @@
             "required": false
           },
           {
-            "schema": { "type": "string", "enum": ["1"] },
+            "schema": { "type": "string", "enum": ["1", "efficiency"] },
             "in": "query",
             "name": "capital",
             "required": false
@@ -24607,6 +24607,270 @@
                         }
                       },
                       "required": ["asOf", "initial", "stake", "accounts"],
+                      "additionalProperties": false
+                    },
+                    "efficiency": {
+                      "type": "object",
+                      "properties": {
+                        "asOf": { "type": "number" },
+                        "since": { "type": "number" },
+                        "first": { "nullable": true, "type": "number" },
+                        "observations": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "initial": { "type": "number" },
+                        "categories": { "type": "array", "items": { "type": "string" } },
+                        "scenarios": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "open": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "closed": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "cost": { "type": "number" },
+                              "fees": { "type": "number" },
+                              "net": { "type": "number" },
+                              "locked": { "type": "number" },
+                              "stake": { "type": "number" },
+                              "unlimited": { "type": "boolean" },
+                              "unpriced": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "open",
+                              "closed",
+                              "cost",
+                              "fees",
+                              "net",
+                              "locked",
+                              "stake",
+                              "unlimited",
+                              "unpriced"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "paired": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "open": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "closed": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "cost": { "type": "number" },
+                              "fees": { "type": "number" },
+                              "net": { "type": "number" },
+                              "locked": { "type": "number" },
+                              "stake": { "type": "number" }
+                            },
+                            "required": [
+                              "open",
+                              "closed",
+                              "cost",
+                              "fees",
+                              "net",
+                              "locked",
+                              "stake"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "discarded": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "open": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "closed": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "cost": { "type": "number" },
+                              "fees": { "type": "number" },
+                              "net": { "type": "number" },
+                              "locked": { "type": "number" },
+                              "cause": { "type": "string", "enum": ["cash", "liquidity", "odds"] },
+                              "signals": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "unique": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "documented": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "otherLimit": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              }
+                            },
+                            "required": [
+                              "open",
+                              "closed",
+                              "cost",
+                              "fees",
+                              "net",
+                              "locked",
+                              "cause",
+                              "signals",
+                              "unique",
+                              "documented",
+                              "otherLimit"
+                            ],
+                            "additionalProperties": false
+                          }
+                        },
+                        "firstEntries": {
+                          "type": "object",
+                          "properties": {
+                            "open": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "closed": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "cost": { "type": "number" },
+                            "fees": { "type": "number" },
+                            "net": { "type": "number" },
+                            "locked": { "type": "number" }
+                          },
+                          "required": ["open", "closed", "cost", "fees", "net", "locked"],
+                          "additionalProperties": false
+                        },
+                        "reentries": {
+                          "type": "object",
+                          "properties": {
+                            "open": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "closed": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9007199254740991
+                            },
+                            "cost": { "type": "number" },
+                            "fees": { "type": "number" },
+                            "net": { "type": "number" },
+                            "locked": { "type": "number" }
+                          },
+                          "required": ["open", "closed", "cost", "fees", "net", "locked"],
+                          "additionalProperties": false
+                        },
+                        "profiles": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "open": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "closed": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "cost": { "type": "number" },
+                              "fees": { "type": "number" },
+                              "net": { "type": "number" },
+                              "locked": { "type": "number" },
+                              "cause": { "type": "string", "enum": ["cash", "liquidity", "odds"] },
+                              "signals": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "unique": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "documented": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "otherLimit": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 9007199254740991
+                              },
+                              "wallet": { "type": "string", "pattern": "^0x[a-f0-9]{40}$" },
+                              "name": { "type": "string" }
+                            },
+                            "required": [
+                              "open",
+                              "closed",
+                              "cost",
+                              "fees",
+                              "net",
+                              "locked",
+                              "cause",
+                              "signals",
+                              "unique",
+                              "documented",
+                              "otherLimit",
+                              "wallet",
+                              "name"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "asOf",
+                        "since",
+                        "first",
+                        "observations",
+                        "initial",
+                        "categories",
+                        "scenarios",
+                        "paired",
+                        "discarded",
+                        "firstEntries",
+                        "reentries",
+                        "profiles"
+                      ],
                       "additionalProperties": false
                     },
                     "coverage": {

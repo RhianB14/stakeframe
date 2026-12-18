@@ -15,6 +15,11 @@ import {
   btcRound,
   capitalStakes,
   cashDecline,
+  liquidityDecline as liquidityReason,
+  oddsDecline,
+  expiredLiquidity,
+  fullLiquidity,
+  type AlternativeFill,
   type CapitalQuote,
   paperBookFill,
   paperBookExit,
@@ -83,6 +88,7 @@ export type PickRow = {
   recovered?: boolean;
   auditMarket?: TrialMarket;
   waitReason?: string;
+  alternative?: AlternativeFill;
   dataRetry?: TrialDataRetry;
   price: number;
   fee?: PaperFee;
@@ -117,7 +123,6 @@ function markTrial(p: PickRow, book: Book | undefined, at: number) {
 const waits = 900000;
 const queueLimit = 250;
 const dataDelays = [15000, 45000, 120000];
-const liquidityReason = 'Liquidez insuficiente dentro da odd permitida.';
 const id = (p: PickRow) => p.wallet + ':' + p.token;
 const epoch = (time: number) => Math.floor(time / 1000);
 export { classifyTrial };
@@ -155,8 +160,38 @@ export function tryEntry(
   );
   if (!fill.odd) {
     p.waitReason = fill.reason ?? 'Sem execução no livro';
+    // Only the trial audit can request an alternative. It never changes the
+    // price, the queue deadline or the decision of the original attempt.
+    if (record && (fill.reason === liquidityReason || fill.reason === oddsDecline)) {
+      const cause = fill.reason === oddsDecline ? 'odds' : 'liquidity';
+      if (p.alternative?.cause !== cause) {
+        const alternatives = cause === 'odds' ? [r.stake] : [2.5, 1].filter((v) => v < r.stake);
+        for (const stake of alternatives) {
+          const alt = paperBookFill(
+            book.asks,
+            stake,
+            Number(book.min_order_size),
+            r.minOdd,
+            cause === 'odds' ? Infinity : r.maxOdd,
+            r.maxOddDrop > 0 ? 1 / p.price - r.maxOddDrop : 0,
+            fee,
+          );
+          if (!alt.odd || alt.fees === undefined) continue;
+          const cost = stake + alt.fees;
+          if (
+            cost > account.cash + 1e-9 ||
+            (r.maxOpen > 0 && account.open >= r.maxOpen) ||
+            (r.maxExposure > 0 && account.exposure + cost > r.maxExposure + 1e-9)
+          )
+            continue;
+          p.alternative = { cause, at: now, stake, odd: alt.odd, fees: alt.fees };
+          break;
+        }
+      }
+    }
     return;
   }
+  delete p.alternative;
   const fees = fill.fees ?? 0,
     cost = r.stake + fees;
   const otherLimit =
@@ -643,6 +678,7 @@ async function processTick(
     }
   >();
   const quotes = new Map<PickRow, CapitalQuote>();
+  const alternativeTokens = new Set<string>();
   function observe(
     p: PickRow,
     stage: 'repeat' | 'queued' | 'skipped' | 'entered',
@@ -652,6 +688,15 @@ async function processTick(
     const key = p.signalId ?? String(p.signal);
     const idKey = id(p) + ':' + key;
     if (stage === 'repeat' && observations.has(idKey)) return;
+    const alternative =
+      stage === 'skipped' &&
+      p.alternative &&
+      (p.alternative.cause === 'liquidity'
+        ? reason === expiredLiquidity || reason === fullLiquidity
+        : reason === oddsDecline)
+        ? p.alternative
+        : undefined;
+    if (alternative) alternativeTokens.add(p.token);
     observations.set(idKey, {
       wallet: p.wallet,
       token: p.token,
@@ -660,6 +705,7 @@ async function processTick(
       stage,
       detail: {
         capital: quotes.get(p),
+        alternative,
         cycle: p.cycle,
         previousSettled: p.previousSettled,
         market: p.market,
@@ -1030,7 +1076,7 @@ async function processTick(
       decline(
         p,
         p.waitReason === liquidityReason
-          ? 'Fila de liquidez cheia'
+          ? fullLiquidity
           : (p.waitReason ?? 'Fora das regras de entrada'),
       );
   }
@@ -1102,11 +1148,11 @@ async function processTick(
          (previous.stage,previous.detail) is distinct from (excluded.stage,excluded.detail)`,
         [uid, JSON.stringify([...observations.values()])],
       );
-    if (quotes.size)
+    if (quotes.size || alternativeTokens.size)
       await client.query(
         `insert into integration.trial_capital_market(user_id,token)
       select $1,unnest($2::text[]) on conflict do nothing`,
-        [uid, [...new Set([...quotes.keys()].map((p) => p.token))]],
+        [uid, [...new Set([...alternativeTokens, ...[...quotes.keys()].map((p) => p.token)])]],
       );
     // Settle at the first verified observation, including payouts of zero.
     // The slow rotation is only needed for tokens no longer in normal polling.

@@ -42,7 +42,10 @@ export function capitalReplay(initial: number) {
   let first: number | null = null,
     observations = 0;
   return {
-    apply({ token, quote: q, payout, at, declined }: Action) {
+    apply(
+      { token, quote: q, payout, at, declined }: Action,
+      onAccepted?: (scenario: Scenario, fill: CapitalQuote['fills'][number]) => void,
+    ) {
       if (q) {
         first ??= at;
         observations++;
@@ -89,6 +92,7 @@ export function capitalReplay(initial: number) {
           continue;
         }
         positions.set(token, { shares: f.stake * f.odd, cost, declined });
+        onAccepted?.(s, f);
         s.open++;
         s.locked += cost;
         s.fees += f.fees;

@@ -4,7 +4,7 @@ import { trialReplay } from './trial-replay.js';
 
 // Only infer a 5-minute round from the identical side of a contract in
 // this tenant. A title or a similar event in another tenant is not evidence.
-const validatedRounds = `left join (
+export const validatedRounds = `left join (
   select token,min(btc_slug) slug from integration.trial_pick_fact
   where user_id=$1 and btc_slug is not null
   group by token having min(btc_slug)=max(btc_slug)

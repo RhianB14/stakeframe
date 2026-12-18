@@ -12,6 +12,7 @@ import {
   trialRead,
 } from './trial-model.js';
 import { shortTipster, odds } from './polymarket-paper-engine.js';
+import { Efficiency } from './trial-efficiency.js';
 import './trial-capital.css';
 
 type Account = CapitalReport['accounts'][number];
@@ -36,13 +37,19 @@ function Runway({ a, report: r }: { a: Account; report: CapitalReport }) {
 
 function Wallet({ owner, wallet, back }: { owner: string; wallet: string; back: () => void }) {
   const [page, go] = useState(1);
+  const [compare, show] = useState(false);
   const { data, isFetching, error, refetch } = useQuery({
     ...trialRead(owner, { capital: '1', wallet, page }, false),
+    enabled: !compare,
     retry: 1,
   });
   const r = data?.capital;
   const d = r?.detail,
     a = r?.accounts[0];
+  if (compare)
+    return (
+      <Efficiency owner={owner} wallet={wallet} name={a?.name || wallet} back={() => show(false)} />
+    );
   return (
     <section className="cap-board">
       <div className="cap-bar">
@@ -100,6 +107,9 @@ function Wallet({ owner, wallet, back }: { owner: string; wallet: string; back: 
             Saldo livre = {cash(r.initial)} iniciais + resultado realizado − valor comprometido. O
             comprometido pode ficar negativo após vendas parciais.
           </small>
+          <button type="button" className="cap-compare" onClick={() => show(true)}>
+            Eficiência das entradas · 24 h →
+          </button>
           <section className="cap-box">
             <h3>Comparação de entradas</h3>
             <p>
@@ -245,11 +255,14 @@ export default function TrialCapital({ owner }: { owner: string }) {
   const [filter, restrict] = useState('all');
   const [page, go] = useState(0);
   const [order, sort] = useState('missed');
+  const [compare, show] = useState(false);
   const { data, error, isFetching, refetch } = useQuery({
-    ...trialRead(owner, { capital: '1' }, !wallet),
+    ...trialRead(owner, { capital: '1' }, true),
+    enabled: !wallet && !compare,
     retry: 1,
   });
   const r = data?.capital;
+  if (compare) return <Efficiency owner={owner} back={() => show(false)} />;
   if (wallet) return <Wallet owner={owner} wallet={wallet} back={() => select('')} />;
   if (!r)
     return (
@@ -302,9 +315,14 @@ export default function TrialCapital({ owner }: { owner: string }) {
             {stamp(r.asOf, true)} BRT
           </small>
         </div>
-        <button type="button" disabled={isFetching} onClick={() => void refetch()}>
-          Atualizar
-        </button>
+        <div className="cap-bar">
+          <button type="button" className="cap-compare" onClick={() => show(true)}>
+            Eficiência das entradas · 24 h →
+          </button>
+          <button type="button" disabled={isFetching} onClick={() => void refetch()}>
+            Atualizar
+          </button>
+        </div>
       </div>
       {error && <p role="alert">Falha na atualização. Mostrando a última consulta.</p>}
       <div className="cap-strip">

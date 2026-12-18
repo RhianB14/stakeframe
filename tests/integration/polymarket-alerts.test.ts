@@ -1720,6 +1720,80 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       expect(legacy.detail!.observations).toBe(2);
       expect(legacy.accounts[0]).toMatchObject({ missed: 2, documented: 1 });
       expect(legacy.detail!.declined[0]?.quote).toBeUndefined();
+      const efficiency = async (category?: string) =>
+        trialReportSchema.parse(
+          await service.trialReport(owner, {
+            capital: 'efficiency',
+            ...(category ? { category } : {}),
+          }),
+        ).efficiency!;
+      const audit = await efficiency();
+      expect(audit.firstEntries).toMatchObject({ open: 1, closed: 0, locked: 5.1 });
+      expect(audit.reentries.closed).toBe(0);
+      expect(audit.scenarios[2]).toMatchObject({ closed: 1, net: -5.1, unpriced: 0 });
+      expect(audit.paired).toMatchObject([
+        { stake: 2.5, closed: 1, net: -2.55 },
+        { stake: 5, closed: 1, net: -5.1 },
+      ]);
+      expect(audit.scenarios[3]!.net).toBeCloseTo(-0.2);
+      expect(audit.discarded[0]).toMatchObject({
+        signals: 2,
+        documented: 1,
+        unique: 2,
+        closed: 1,
+        net: 4.9,
+      });
+      expect(audit.profiles[0]).toMatchObject({ wallet: address, signals: 2, closed: 1 });
+      expect(
+        (await service.trialReport(otherContext, { capital: 'efficiency' })).efficiency,
+      ).toBeUndefined();
+      await database.pool.query(
+        'update integration.polymarket_trial_signal set detail=detail || \'{"category":"Cripto"}\'::jsonb where user_id=$1 and token=\'102\'',
+        [uid],
+      );
+      const selected = await efficiency('Cripto');
+      expect(selected.observations).toBe(1);
+      expect(selected.scenarios[2]!.closed).toBe(0);
+      expect(selected.paired.every((s) => !s.open && !s.closed)).toBe(true);
+      expect(selected.scenarios[3]!.net).toBeCloseTo(4.9);
+      const at = now * 1000 - 5;
+      for (const [token, cause, reason] of [
+        ['104', 'liquidity', 'Prazo encerrado · Liquidez insuficiente dentro da odd permitida.'],
+        ['105', 'odds', 'Odd acima do máximo configurado.'],
+      ] as const) {
+        await database.pool.query(
+          `insert into integration.trial_capital_market(user_id,token,resolved_at,payout)
+         values($1,$2,now(),$3)`,
+          [uid, token, cause === 'odds' ? 0 : 1],
+        );
+        for (const i of [0, 1])
+          await database.pool.query(
+            `insert into integration.polymarket_trial_signal(user_id,wallet,token,signal_id,signal_at,stage,detail) values($1,$2,$3,$4,$5,'skipped',$6)`,
+            [
+              uid,
+              address,
+              token,
+              String(i),
+              at,
+              JSON.stringify({
+                category: 'Tênis',
+                reason,
+                alternative: { at: at + i, cause, stake: 2.5, fees: 0.05, odd: 2 },
+              }),
+            ],
+          );
+      }
+      const tennis = await efficiency('Tênis');
+      expect(tennis.discarded[1]).toMatchObject({
+        signals: 2,
+        unique: 1,
+        documented: 2,
+        closed: 1,
+        net: 2.45,
+      });
+      expect(tennis.discarded[2]).toMatchObject({ signals: 2, unique: 1, closed: 1, net: -2.55 });
+      expect(tennis.scenarios[2]!.closed).toBe(0);
+      expect((await service.trialReport(owner, {})).results).toEqual(baseline.results);
       await database.pool.query('delete from integration.polymarket_trial where user_id=$1', [uid]);
       expect(
         (
