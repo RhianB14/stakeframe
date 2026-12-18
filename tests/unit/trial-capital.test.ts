@@ -35,6 +35,47 @@ const book = {
   ],
 };
 const fee = { rate: 0.04, exponent: 1 };
+it('observes a smaller feasible stake only in the audit, leaving the queue intact', () => {
+  const p = { ...initial },
+    a = { cash: 6, open: 0, exposure: 0 };
+  const thin = { ...book, asks: book.asks.slice(0, 1) };
+  tryEntry(p, rules, a, thin, fee, 123, () => {
+    throw Error('unexpected purchase');
+  });
+  expect(p.waitReason).toMatch(/Liquidez/);
+  expect(p.alternative).toEqual({ at: 123, stake: 2.5, cause: 'liquidity', odd: 2, fees: 0.05 });
+  tryEntry(p, rules, a, thin, fee, 124, () => {});
+  expect(p.alternative?.at).toBe(123);
+  expect(a.cash).toBe(6);
+  tryEntry(p, rules, a, book, fee, 125, () => {});
+  expect(p.alternative).toBeUndefined();
+  expect(p.at).toBe(125);
+});
+it('isolates the upper odds cap, retaining fees, stake, risk and available cash', () => {
+  const wide = { ...book, asks: [{ price: '0.2', size: '100' }] };
+  for (const [cash, open, expected] of [
+    [5, 0, false],
+    [6, 1, false],
+    [6, 0, true],
+  ] as const) {
+    const p = { ...initial };
+    const a = { cash, open, exposure: 0 };
+    tryEntry(p, { ...rules, maxOpen: 1 }, a, wide, fee, 10, () => {});
+    expect(p.waitReason).toMatch(/Odd acima/);
+    expect(!!p.alternative).toBe(expected);
+    if (expected)
+      expect(p.alternative).toMatchObject({ at: 10, stake: 5, cause: 'odds', odd: 5, fees: 0.16 });
+    expect(p.at).toBeUndefined();
+    expect(a).toEqual({ cash, open, exposure: 0 });
+  }
+});
+it('records no theoretical return for insufficient depth or a failed minimum', () => {
+  for (const asks of [[], [{ price: '0.5', size: '2' }]]) {
+    const p = { ...initial };
+    tryEntry(p, rules, { cash: 30, open: 0, exposure: 0 }, { ...book, asks }, fee, 20, () => {});
+    expect(p.alternative).toBeUndefined();
+  }
+});
 function quote(overrides: Partial<CapitalQuote> = {}): CapitalQuote {
   const quotes: CapitalQuote[] = [];
   tryEntry({ ...initial }, rules, { cash: 1, open: 0, exposure: 0 }, book, fee, 10, (v) =>

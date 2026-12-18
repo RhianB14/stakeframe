@@ -123,6 +123,60 @@
 .cap-decision > div {
   flex: 1 1 230px;
 }
+#product-main .tr-view .cap-board button.cap-compare {
+  background: color-mix(in srgb, var(--sf-tone) 12%, var(--tr-panel));
+  border: 1px solid color-mix(in srgb, var(--sf-tone) 60%, var(--sf-line));
+  color: var(--sf-tone);
+  padding: 10px 14px;
+  border-radius: 10px;
+}
+#product-main .tr-view .cap-board button.cap-compare:hover {
+  background: color-mix(in srgb, var(--sf-tone) 22%, var(--tr-panel));
+}
+.eff-evidence {
+  display: grid;
+  gap: 8px;
+  border-left: 3px solid var(--sf-tone);
+  padding: 12px 16px;
+  background: var(--sf-base);
+  border-radius: 6px;
+}
+.eff-meter {
+  height: 5px;
+  overflow: hidden;
+  background: var(--sf-line);
+  border-radius: 4px;
+}
+.eff-meter i {
+  display: block;
+  height: 100%;
+  background: var(--sf-tone);
+}
+.cap-board .cap-strip small,
+.cap-board .eff-profile small {
+  display: block;
+  line-height: 1.55;
+}
+.cap-board .cap-list > .cap-search {
+  margin-block: 12px;
+}
+.cap-board .cap-strip.eff-values {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@container (max-width:840px) {
+  .cap-board .cap-strip.eff-values {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@container (max-width:400px) {
+  .cap-board .cap-strip.eff-values,
+  .cap-board[aria-label] .cap-strip {
+    grid-template-columns: 1fr;
+  }
+  .cap-board .cap-strip.eff-values > :last-child:nth-child(3) {
+    grid-column: auto;
+  }
+}
 .cap-board summary {
   color: var(--sf-tone);
   cursor: pointer;

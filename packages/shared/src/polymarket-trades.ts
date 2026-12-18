@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { scheduleSource } from './market-schedule.js';
-import { capitalReportSchema } from './trial-capital.js';
+import { capitalReportSchema, efficiencySchema } from './trial-capital.js';
 
 const eventDateTime = new Intl.DateTimeFormat('pt-BR', {
   timeZone: 'America/Sao_Paulo',
@@ -353,7 +353,7 @@ export const trialQuerySchema = z.strictObject({
   league: z.string().trim().min(1).max(100).optional(),
   marketKind: z.string().trim().min(1).max(100).optional(),
   health: z.literal('1').optional(),
-  capital: z.literal('1').optional(),
+  capital: z.enum(['1', 'efficiency']).optional(),
   validation: z.literal('1').optional(),
   freeze: z.iso.date().optional(),
   extend: z.literal('1').optional(),
@@ -515,6 +515,7 @@ export const trialReportSchema = z.object({
     .optional(),
   health: trialHealthSchema.optional(),
   capital: capitalReportSchema.optional(),
+  efficiency: efficiencySchema.optional(),
   coverage: z
     .object({
       since: z.number(),

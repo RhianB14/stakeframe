@@ -15,9 +15,51 @@ export type CapitalQuote = {
   fills: { stake: number; odd: number; fees: number }[];
 };
 
+export const liquidityDecline = 'Liquidez insuficiente dentro da odd permitida.';
+export const oddsDecline = 'Odd acima do máximo configurado.';
+export const expiredLiquidity = 'Prazo encerrado · ' + liquidityDecline;
+export const fullLiquidity = 'Fila de liquidez cheia';
+export type AlternativeFill = {
+  at: number;
+  cause: 'liquidity' | 'odds';
+  stake: number;
+  odd: number;
+  fees: number;
+};
+
 const n = z.number();
 const count = n.int().nonnegative();
 const wallet = z.string().regex(/^0x[a-f0-9]{40}$/i);
+const performance = z.object({
+  open: count,
+  closed: count,
+  cost: n,
+  fees: n,
+  net: n,
+  locked: n,
+});
+const opportunity = performance.extend({
+  cause: z.enum(['cash', 'liquidity', 'odds']),
+  signals: count,
+  unique: count,
+  documented: count,
+  otherLimit: count,
+});
+export const efficiencySchema = z.object({
+  asOf: n,
+  since: n,
+  first: n.nullable(),
+  observations: count,
+  initial: n,
+  categories: z.array(z.string()),
+  scenarios: z.array(performance.extend({ stake: n, unlimited: z.boolean(), unpriced: count })),
+  paired: z.array(performance.extend({ stake: n })),
+  discarded: z.array(opportunity),
+  firstEntries: performance,
+  reentries: performance,
+  profiles: z.array(opportunity.extend({ wallet, name: z.string() })),
+});
+export type EfficiencyReport = z.infer<typeof efficiencySchema>;
 const scenario = z.object({
   stake: n,
   unlimited: z.boolean(),

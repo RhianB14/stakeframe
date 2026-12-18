@@ -11,6 +11,7 @@ import { isRanking, type TrialRankings } from './trial-ranking.js';
 import { readSpecialties } from './trial-specialties.js';
 import { readValidation } from './trial-validation.js';
 import { readTrialHealth } from './trial-health.js';
+import { readEfficiency } from './trial-efficiency.js';
 import { readCapital } from './trial-capital.js';
 import { clutchReport } from './clutch-trial.js';
 import { countSchedules, reviewSchedules } from './trial-agenda.js';
@@ -104,7 +105,9 @@ export async function readTrialReport(
       gaps: session.missed_windows,
       seen: session.heartbeat?.toISOString() ?? null,
       started: session.created_at.toISOString(),
-      capital: await readCapital(client, userId, session, wallet, query.page ?? 1),
+      ...(query.capital === 'efficiency'
+        ? { efficiency: await readEfficiency(client, userId, session, wallet, category) }
+        : { capital: await readCapital(client, userId, session, wallet, query.page ?? 1) }),
     };
   }
   if (query.review) {
