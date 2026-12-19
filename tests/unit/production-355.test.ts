@@ -24,16 +24,42 @@ import {
   type State,
 } from '../../apps/web/src/product/polymarket-paper-engine.js';
 
-it('keeps longer counts scoped to the snapshot reader', async () => {
+it('keeps the extended restore deadline off the production database', async () => {
   const db = createDatabase('postgresql://localhost/unused');
   try {
+    expect(db.pool.options).toMatchObject({ statement_timeout: 3000, query_timeout: 5000 });
     expect(db.createMigrationClient()).toMatchObject({
       connectionParameters: { statement_timeout: 30000, query_timeout: 35000 },
     });
     expect(db.createMigrationClient('snapshot')).toMatchObject({
-      connectionParameters: { statement_timeout: 180000, query_timeout: 185000 },
+      connectionParameters: {
+        statement_timeout: 600000,
+        query_timeout: 605000,
+        lock_timeout: 10000,
+      },
+    });
+    expect(() => db.createMigrationClient('restore')).toThrow('INVALID_RESTORE_TARGET');
+  } finally {
+    await db.close();
+  }
+});
+it('allows cold table scans on the isolated restore client with bounded lock waits', async () => {
+  const db = createDatabase('postgresql://restore-postgres:5432/stakeframe');
+  const redirected = createDatabase('postgresql://restore-postgres:5432/stakeframe?host=postgres');
+  try {
+    expect(() => redirected.createMigrationClient('restore')).toThrow('INVALID_RESTORE_TARGET');
+    expect(db.createMigrationClient('restore')).toMatchObject({
+      connectionParameters: {
+        statement_timeout: 900000,
+        query_timeout: 905000,
+        lock_timeout: 10000,
+      },
+    });
+    expect(db.createMigrationClient('snapshot')).toMatchObject({
+      connectionParameters: { statement_timeout: 600000, query_timeout: 605000 },
     });
   } finally {
+    await redirected.close();
     await db.close();
   }
 });
