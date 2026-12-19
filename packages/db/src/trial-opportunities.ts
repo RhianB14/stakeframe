@@ -218,7 +218,8 @@ export async function readOpportunities(
         if (leader && r.odd && r.odd >= 1) {
           report.paired++;
           delta += leader - r.odd;
-          if (leader - r.odd > 1e-9) report.worse++;
+          // Compare the two displayed odds. Keep full precision for the mean and for simulations.
+          if (Math.round(leader * 100 + 1e-9) > Math.round(r.odd * 100 + 1e-9)) report.worse++;
         }
         continue;
       }

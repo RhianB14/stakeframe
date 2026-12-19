@@ -1895,6 +1895,13 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
         sample: { copied: 2, win: 0, loss: 1, pending: 1, duplicate: 1, unknown: 2 },
       });
       expect(after.meanDrop).toBeCloseTo(0.1);
+      // A rounded leader price can differ by a fraction even when both odds display as 1.82.
+      await database.pool.query(
+        `insert into integration.polymarket_trial_signal(user_id,wallet,token,signal_id,signal_at,stage,detail) values
+        ($1,$2,'109','same-display',$3,'entered',$4)`,
+        [uid, address, at, { category: 'Tênis', price: 0.55, odd: 1.818181, at: at + 1 }],
+      );
+      expect(await auditQuery()).toMatchObject({ paired: 2, worse: 1 });
       expect(after.items.find((v) => v.cause === 'data')?.reason).toContain(
         'sem mercado correspondente',
       );

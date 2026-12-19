@@ -342,7 +342,8 @@ function Audit({ owner, wallet, initial }: Props) {
             <summary>Velocidade da coleta e cobertura</summary>
             <p>
               P95 é o tempo em que 95% das observações terminaram. Os dois tempos começam no sinal.
-              Uma queda negativa indica que o bot obteve uma odd melhor.
+              A contagem de odds piores compara as duas casas decimais exibidas. A média usa a
+              precisão integral. Uma queda negativa indica que o bot obteve uma odd melhor.
             </p>
             {r.cycles.map((c) => (
               <p key={c.backup}>
