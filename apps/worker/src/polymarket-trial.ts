@@ -20,6 +20,7 @@ import {
   expiredLiquidity,
   fullLiquidity,
   type AlternativeFill,
+  type AuditFill,
   type CapitalQuote,
   paperBookFill,
   paperBookExit,
@@ -89,6 +90,7 @@ export type PickRow = {
   auditMarket?: TrialMarket;
   waitReason?: string;
   alternative?: AlternativeFill;
+  auditFill?: AuditFill;
   dataRetry?: TrialDataRetry;
   price: number;
   fee?: PaperFee;
@@ -163,6 +165,33 @@ export function tryEntry(
     // Only the trial audit can request an alternative. It never changes the
     // price, the queue deadline or the decision of the original attempt.
     if (record && (fill.reason === liquidityReason || fill.reason === oddsDecline)) {
+      // Capture only the first funded full-size quote. This is not an order
+      // or a reservation. Keep the marginal level, not just the average price.
+      if (!p.auditFill) {
+        let floor = 0;
+        const test = paperBookFill(
+          book.asks,
+          r.stake,
+          Number(book.min_order_size),
+          1,
+          Infinity,
+          0,
+          fee,
+          (value) => {
+            floor = value;
+          },
+        );
+        if (test.odd && test.fees !== undefined && floor >= 1) {
+          const cost = r.stake + test.fees;
+          if (
+            cost <= account.cash + 1e-9 &&
+            (!r.maxOpen || account.open < r.maxOpen) &&
+            (!r.maxExposure || account.exposure + cost <= r.maxExposure + 1e-9)
+          ) {
+            p.auditFill = { at: now, stake: r.stake, odd: test.odd, fees: test.fees, floor };
+          }
+        }
+      }
       const cause = fill.reason === oddsDecline ? 'odds' : 'liquidity';
       if (p.alternative?.cause !== cause) {
         const alternatives = cause === 'odds' ? [r.stake] : [2.5, 1].filter((v) => v < r.stake);
@@ -192,6 +221,7 @@ export function tryEntry(
     return;
   }
   delete p.alternative;
+  delete p.auditFill;
   const fees = fill.fees ?? 0,
     cost = r.stake + fees;
   const otherLimit =
@@ -712,7 +742,12 @@ async function processTick(
         : reason === oddsDecline)
         ? p.alternative
         : undefined;
-    if (alternative) alternativeTokens.add(p.token);
+    const auditFill =
+      stage === 'skipped' &&
+      (reason === oddsDecline || reason === expiredLiquidity || reason === fullLiquidity)
+        ? p.auditFill
+        : undefined;
+    if (alternative || auditFill) alternativeTokens.add(p.token);
     observations.set(idKey, {
       wallet: p.wallet,
       token: p.token,
@@ -721,6 +756,7 @@ async function processTick(
       stage,
       detail: {
         capital: quotes.get(p),
+        auditFill,
         alternative,
         cycle: p.cycle,
         previousSettled: p.previousSettled,
