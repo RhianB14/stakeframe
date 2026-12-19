@@ -187,8 +187,12 @@ export async function readOpportunities(
     from integration.polymarket_trial_signal p ${validatedRounds}
     left join integration.trial_capital_market m on m.user_id=p.user_id and m.token=p.token
       and m.resolved_at<=to_timestamp($4::float8/1000)
-    where p.user_id=$1 and ($2::text is null or p.wallet=$2) and p.signal_at>$3 and p.signal_at<=$4::bigint
-      and p.stage in ('entered','skipped')
+    where p.user_id=$1 and ($2::text is null or p.wallet=$2)
+      -- A queued order can execute up to 15 minutes after its signal.
+      and p.signal_at > $3::bigint - 900000 and p.signal_at <= $4::bigint
+      and ((p.stage='skipped' and p.signal_at > $3)
+        or (p.stage='entered' and (p.detail->>'at')::bigint > $3
+          and (p.detail->>'at')::bigint <= $4))
     order by p.wallet,p.token,p.stage='entered' desc,p.signal_at,p.signal_id`,
     [uid, wallet, since, asOf],
   );

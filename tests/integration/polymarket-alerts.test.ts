@@ -1916,6 +1916,30 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       ).opportunities!;
       expect(filtered.count).toBe(1);
       expect(filtered.items[0]?.net).toBeCloseTo(-2.55);
+      // Only the execution crossed into this window. Its later discard must not earn a result.
+      const cutoff = Date.now() - 86400000;
+      await database.pool.query(
+        `insert into integration.polymarket_trial_signal(user_id,wallet,token,signal_id,signal_at,stage,detail) values
+        ($1,$2,'108','queued-before-cutoff',$3,'entered',$4),
+        ($1,$2,'110','expired-before-cutoff',$3,'skipped',$5),
+        ($1,$2,'111','bought-before-cutoff',$3,'entered',$6)`,
+        [
+          uid,
+          address,
+          cutoff - 120000,
+          { category: 'Tênis', price: 0.5, odd: 1.8, at: cutoff + 120000 },
+          { category: 'Tênis', reason: 'Mercado encerrado' },
+          { category: 'Tênis', price: 0.5, odd: 1.8, at: cutoff - 5000 },
+        ],
+      );
+      expect(await auditQuery()).toMatchObject({
+        entered: 3,
+        skipped: 7,
+        paired: 3,
+        worse: 2,
+        copyP95: 240000,
+        sample: { pending: 0, copied: 3 },
+      });
       expect((await service.trialReport(owner, {})).results).toEqual(baseline.results);
       await database.pool.query('delete from integration.polymarket_trial where user_id=$1', [uid]);
       expect(
