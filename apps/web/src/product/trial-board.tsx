@@ -33,6 +33,7 @@ const Specialties = lazy(() => import('./trial-specialties.js'));
 const ValidationBoard = lazy(() => import('./trial-validation.js'));
 const TrialHealth = lazy(() => import('./trial-health.js'));
 const TrialCapital = lazy(() => import('./trial-capital.js'));
+const Opportunities = lazy(() => import('./trial-opportunities.js'));
 const TrialLaboratory = lazy(() =>
   import('./trial-lab.js').then(({ TrialLaboratory }) => ({ default: TrialLaboratory })),
 );
@@ -56,6 +57,7 @@ function linkedView() {
   const lab = new URLSearchParams(location.hash.split('?')[1]).get('lab');
   if (lab === 'specialties') return 'specialties';
   if (lab === 'capital') return 'capital';
+  if (lab === 'opportunities') return 'opportunities';
   return lab === 'health'
     ? 'health'
     : lab === 'validation'
@@ -101,7 +103,14 @@ function Board({
   section?: string;
 }) {
   const [lab, showLab] = useTrialField<
-    'regular' | 'clutch' | 'lab' | 'validation' | 'health' | 'specialties' | 'capital'
+    | 'regular'
+    | 'clutch'
+    | 'lab'
+    | 'validation'
+    | 'health'
+    | 'specialties'
+    | 'capital'
+    | 'opportunities'
   >('lab', () => linkedView());
   const [scope, setScope] = useState(current);
   const { wallet, category } = scope;
@@ -135,6 +144,13 @@ function Board({
       </button>
       <button type="button" aria-pressed={lab === 'capital'} onClick={() => showLab('capital')}>
         Bancas virtuais
+      </button>
+      <button
+        type="button"
+        aria-pressed={lab === 'opportunities'}
+        onClick={() => showLab('opportunities')}
+      >
+        Oportunidades
       </button>
       <button
         type="button"
@@ -270,6 +286,15 @@ function Board({
         {toggle}
         <Suspense fallback={<p role="status">Carregando especialidades…</p>}>
           <Specialties owner={owner} />
+        </Suspense>
+      </div>
+    );
+  if (lab === 'opportunities' && canCompare)
+    return (
+      <div className="tr-view">
+        {toggle}
+        <Suspense fallback={<p role="status">Carregando oportunidades…</p>}>
+          <Opportunities owner={owner} initial={category} />
         </Suspense>
       </div>
     );
@@ -679,6 +704,11 @@ function Board({
       )}
       {!member && section === 'Atividade do bot' && (
         <TrialOperations data={data} stats={stats} inspect={inspect} />
+      )}
+      {member && (
+        <Suspense fallback={<p role="status">Carregando auditoria…</p>}>
+          <Opportunities key={wallet + category} owner={owner} wallet={wallet} initial={category} />
+        </Suspense>
       )}
       {member &&
         (impact === wallet ? (

@@ -76,6 +76,30 @@ it('records no theoretical return for insufficient depth or a failed minimum', (
     expect(p.alternative).toBeUndefined();
   }
 });
+it('keeps the worst funded price for audit only, even when the average would pass', () => {
+  const p = { ...initial };
+  const cash = { cash: 7, exposure: 0, open: 0 };
+  const ladder = {
+    ...book,
+    asks: [
+      { price: '0.5', size: '9' },
+      { price: '0.625', size: '10' },
+    ],
+  };
+  tryEntry(p, rules, cash, ladder, fee, 150, () => {
+    throw Error('should not enter');
+  });
+  expect(p.auditFill).toMatchObject({ at: 150, stake: 5, floor: 1.6 });
+  expect(p.auditFill?.odd).toBeCloseTo(1.96);
+  expect(p.waitReason).toMatch(/Liquidez/);
+  expect(cash).toEqual({ cash: 7, exposure: 0, open: 0 });
+  const short = { ...initial };
+  tryEntry(short, rules, { ...cash, cash: 5 }, ladder, fee, 150, () => {});
+  expect(short.auditFill).toBeUndefined();
+  tryEntry(p, rules, cash, book, fee, 160, () => {});
+  expect(p.auditFill).toBeUndefined();
+  expect(p.at).toBe(160);
+});
 function quote(overrides: Partial<CapitalQuote> = {}): CapitalQuote {
   const quotes: CapitalQuote[] = [];
   tryEntry({ ...initial }, rules, { cash: 1, open: 0, exposure: 0 }, book, fee, 10, (v) =>
