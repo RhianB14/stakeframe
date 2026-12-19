@@ -14,8 +14,7 @@ import {
   BACKUP_HOST,
   BACKUP_TAG,
   BUNDLE,
-  MAX_BUNDLE_BYTES,
-  MAX_DUMP_BYTES,
+  dumpBudget,
   MAX_METADATA_BYTES,
   CYCLE_TIMEOUT_MS,
   SHA,
@@ -192,10 +191,7 @@ export async function backup(config, env, parentSignal, dependencies = {}) {
     const totalImages = rows
       .filter((row) => !row.expired)
       .reduce((total, row) => total + row.size, 0);
-    assert.ok(
-      totalImages + MAX_DUMP_BYTES + 4 * MAX_METADATA_BYTES < MAX_BUNDLE_BYTES,
-      'OPS_STAGING_CAPACITY',
-    );
+    const maxDump = dumpBudget(totalImages);
     await prepareBundle();
     const manifest = {
       version: 1,
@@ -224,7 +220,7 @@ export async function backup(config, env, parentSignal, dependencies = {}) {
         env: config.pgEnv,
         signal,
         output: join(BUNDLE, 'database.dump'),
-        maxBytes: MAX_DUMP_BYTES,
+        maxBytes: maxDump,
       },
     );
     await run('pg_restore', ['--list', join(BUNDLE, 'database.dump')], {

@@ -28,10 +28,10 @@ services:
     read_only: true
     tmpfs:
       - /tmp:size=64m,mode=1777
-      - /work:size=1g,uid=1000,gid=1000,mode=0700
+      - /work:size=1536m,uid=1000,gid=1000,mode=0700
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    mem_limit: 2g
+    mem_limit: 3g
     pids_limit: 128
     cpus: 0.75
     networks: [restore-private, restore-egress]

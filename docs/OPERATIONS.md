@@ -96,8 +96,11 @@ memberships nos dois sentidos.
 A consistência entre conexões usa o parâmetro `--snapshot` do
 [pg_dump](https://www.postgresql.org/docs/18/app-pgdump.html).
 
-O staging privado usa RAM (`tmpfs`), até 4 GiB, com dump limitado a 512 MiB e
-metadados a 64 MiB por arquivo. A soma é validada antes de baixar anexos. O
+O staging privado usa RAM (`tmpfs`), até 4 GiB. O dump pode ocupar até 1 GiB
+na cópia e na restauração. A cópia reserva antes o espaço dos anexos e de quatro
+arquivos de metadados com até 64 MiB cada. Se sobrarem menos de 512 MiB para
+o dump, a operação falha antes de baixar os anexos. O sinal `OPS_DUMP_LIMIT`
+indica que o dump ultrapassou o orçamento disponível. O
 serviço tem teto de 5 GiB de memória; exceder a capacidade falha e gera sinal
 operacional. O alvo inventariado tem 2 OCPUs, 12 GiB de RAM e disco de 50 GB;
 capacidade e espaço livre precisam ser revalidados antes da ativação e no piloto.
@@ -142,6 +145,10 @@ ferramenta só restaura no host fixo `restore-postgres` e recusa um banco ocupad
 Ela confere o manifesto, recria metadados antes dos dados que os referenciam,
 executa `pg_restore --exit-on-error` e verifica contagens, lançamentos, saldos,
 exposição, proprietário e privilégios.
+
+O serviço isolado de restauração tem limite de 3 GiB de memória. Seu espaço
+temporário de 1.536 MiB comporta o dump de até 1 GiB, quatro arquivos de
+metadados de até 64 MiB cada e um anexo de até 8 MiB por vez.
 
 A recuperação lê o snapshot completo escolhido e os marcadores de expiração do
 mais recente. Imagens vencidas pela política atual ou removidas depois do snapshot
