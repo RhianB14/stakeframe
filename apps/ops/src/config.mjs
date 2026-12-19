@@ -5,9 +5,18 @@ export const BACKUP_HOST = 'stakeframe-production';
 export const BACKUP_TAG = 'stakeframe-bundle-v1';
 export const BUNDLE = '/work/bundle';
 export const MAX_BUNDLE_BYTES = 4 * 1024 ** 3;
-export const MAX_DUMP_BYTES = 512 * 1024 ** 2;
+export const MAX_DUMP_BYTES = 1024 ** 3;
 export const MAX_METADATA_BYTES = 64 * 1024 ** 2;
 export const CYCLE_TIMEOUT_MS = 25 * 60 * 1000;
+
+// Preserve space for all attachments and the four metadata files on tmpfs.
+// A large attachment set must not lose the previously available 512 MiB.
+export function dumpBudget(imageBytes) {
+  if (!Number.isSafeInteger(imageBytes) || imageBytes < 0) throw new Error('OPS_STAGING_CAPACITY');
+  const available = MAX_BUNDLE_BYTES - 4 * MAX_METADATA_BYTES - imageBytes - 1;
+  if (available < 512 * 1024 ** 2) throw new Error('OPS_STAGING_CAPACITY');
+  return Math.min(MAX_DUMP_BYTES, available);
+}
 export const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 export const SHA = /^[a-f0-9]{64}$/;
 
