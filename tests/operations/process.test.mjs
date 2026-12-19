@@ -1,5 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {
+  dumpBudget,
+  MAX_DUMP_BYTES,
+  MAX_BUNDLE_BYTES,
+  MAX_METADATA_BYTES,
+} from '../../apps/ops/src/config.mjs';
+
+test('backup and restore allow a dump larger than 512 MiB without exhausting tmpfs', () => {
+  const mib = 1024 ** 2;
+  assert.equal(dumpBudget(0), 1024 * mib);
+  assert.equal(dumpBudget(0), MAX_DUMP_BYTES);
+  const usable = MAX_BUNDLE_BYTES - 4 * MAX_METADATA_BYTES;
+  assert.equal(dumpBudget(usable - 768 * mib), 768 * mib - 1);
+  assert.equal(dumpBudget(usable - 512 * mib - 1), 512 * mib);
+  for (const size of [usable - 512 * mib, NaN, -1])
+    assert.throws(() => dumpBudget(size), /OPS_STAGING_CAPACITY/);
+});
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

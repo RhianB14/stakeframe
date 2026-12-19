@@ -81,8 +81,10 @@ export async function run(
   const bounded = new Transform({
     transform(chunk, _encoding, callback) {
       size += chunk.length;
-      if (size > maxBytes) callback(new Error('OPS_OUTPUT_LIMIT'));
-      else if (pace) void pace(chunk.length).then(() => callback(null, chunk), callback);
+      if (size > maxBytes) {
+        if (binary === 'pg_dump') console.warn('OPS_DUMP_LIMIT');
+        callback(new Error('OPS_OUTPUT_LIMIT'));
+      } else if (pace) void pace(chunk.length).then(() => callback(null, chunk), callback);
       else callback(null, chunk);
     },
   });

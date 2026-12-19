@@ -96,8 +96,11 @@ memberships nos dois sentidos.
 A consistência entre conexões usa o parâmetro `--snapshot` do
 [pg_dump](https://www.postgresql.org/docs/18/app-pgdump.html).
 
-O staging privado usa RAM (`tmpfs`), até 4 GiB, com dump limitado a 512 MiB e
-metadados a 64 MiB por arquivo. A soma é validada antes de baixar anexos. O
+O staging privado usa RAM (`tmpfs`), até 4 GiB. O dump pode ocupar até 1 GiB
+na cópia e na restauração. A cópia reserva antes o espaço dos anexos e de quatro
+arquivos de metadados com até 64 MiB cada. Se sobrarem menos de 512 MiB para
+o dump, a operação falha antes de baixar os anexos. O sinal `OPS_DUMP_LIMIT`
+indica que o dump ultrapassou o orçamento disponível. O
 serviço tem teto de 5 GiB de memória; exceder a capacidade falha e gera sinal
 operacional. O alvo inventariado tem 2 OCPUs, 12 GiB de RAM e disco de 50 GB;
 capacidade e espaço livre precisam ser revalidados antes da ativação e no piloto.
