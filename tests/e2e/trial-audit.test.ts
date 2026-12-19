@@ -940,6 +940,155 @@ test('reviews capital alerts and unfunded signals without changing the simulatio
   expect(calls.every((m) => m === 'GET')).toBe(true);
 });
 
+test('audits missed opportunities and changes only the hypothetical odds', async ({ page }) => {
+  const { view } = await trialFixture(page);
+  const at = Date.now(),
+    wallet = '0x' + '1'.repeat(40);
+  const requests: URLSearchParams[] = [];
+  await page.route('**/api/v1/polymarket/paper-trial*', async (route) => {
+    const q = new URL(route.request().url()).searchParams;
+    if (q.get('capital') !== 'opportunities') return route.fallback();
+    expect(route.request().method()).toBe('GET');
+    requests.push(q);
+    const base = { min: 1.15, max: 3.5, drop: 0.15 };
+    const scenario = q.get('auditLimits') === '1.15,3.5,0.4';
+    const first = {
+      wallet,
+      name: 'Esporte Clube',
+      market: 'Flamengo × Palmeiras',
+      category: 'Futebol',
+      side: 'Mais de 2,5 gols',
+      signal: at - 60000,
+      seen: at - 58000,
+      attempts: 4,
+      leader: 2,
+      quote: { at: at - 50000, odd: 1.96, stake: 5, fees: 0.1 },
+      cause: 'liquidity',
+      reason: 'Prazo encerrado · Liquidez insuficiente dentro da odd permitida.',
+      kind: 'price',
+      payout: 1,
+      resolved: at - 10000,
+      net: 4.7,
+      state: 'win',
+      test: { at: at - 50000, stake: 5, odd: 1.96, floor: 1.6, fees: 0.1, allowed: scenario },
+    };
+    const records = [
+      first,
+      {
+        ...first,
+        market: 'FUT Esports × Natus Vincere',
+        category: 'Counter-Strike 2',
+        state: 'unknown',
+        cause: 'data',
+        reason: 'Dados do mercado indisponíveis',
+        kind: null,
+        leader: null,
+        quote: null,
+        payout: null,
+        resolved: null,
+        net: null,
+        test: null,
+      },
+    ];
+    const items = records.filter(
+      (x) =>
+        (!q.get('auditCause') || q.get('auditCause') === x.cause) &&
+        (!q.get('auditState') || q.get('auditState') === x.state),
+    );
+    await route.fulfill({
+      json: {
+        seen: new Date(at).toISOString(),
+        gaps: 0,
+        queued: 0,
+        total: 1,
+        latest: [],
+        results: [],
+        opportunities: {
+          asOf: at,
+          since: at - 86400000,
+          categories: ['Futebol', 'Counter-Strike 2'],
+          count: items.length,
+          page: 1,
+          size: 20,
+          skipped: 2,
+          entered: 10,
+          paired: 9,
+          worse: 3,
+          meanDrop: 0.04,
+          seenCount: 12,
+          copyCount: 10,
+          seenP95: 3200,
+          copyP95: 9300,
+          cycles: [{ backup: 'running', count: 42, slow: 1, p95: 9345 }],
+          base,
+          limits: scenario ? { ...base, drop: 0.4 } : base,
+          breakdown: [
+            { cause: 'liquidity', count: 1 },
+            { cause: 'data', count: 1 },
+          ],
+          sample: {
+            win: 1,
+            loss: 0,
+            flat: 0,
+            pending: 0,
+            unknown: 1,
+            copied: 0,
+            duplicate: 0,
+            fees: 0.1,
+            cost: 5.1,
+            net: 4.7,
+          },
+          scenario: {
+            observed: 1,
+            eligible: scenario ? 1 : 0,
+            win: scenario ? 1 : 0,
+            loss: 0,
+            flat: 0,
+            pending: 0,
+            fees: scenario ? 0.1 : 0,
+            cost: scenario ? 5.1 : 0,
+            net: scenario ? 4.7 : 0,
+          },
+          items,
+        },
+      },
+    });
+  });
+  await page.goto('/#central/painel');
+  await view.getByRole('button', { name: 'Oportunidades', exact: true }).click();
+  const panel = view.getByRole('region', { name: 'Auditoria de oportunidades' });
+  await expect(panel.getByText('Flamengo × Palmeiras', { exact: false })).toBeVisible();
+  const row = panel.locator('details.opp-row').first();
+  await row.locator('summary').click();
+  await expect(row).toContainText('Pior odd 1,60');
+  await expect(row).toContainText('Fora dos limites');
+  expect(await panel.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+  await panel.getByLabel('Odd mínima').fill('4');
+  await panel.getByRole('button', { name: 'Simular', exact: true }).click();
+  await expect(panel.getByRole('alert')).toBeVisible();
+  expect(requests.some((q) => q.has('auditLimits'))).toBe(false);
+  await panel.getByLabel('Odd mínima').fill('1,15');
+  await panel.getByLabel('Queda máxima').fill('0,4');
+  await panel.getByRole('button', { name: 'Simular', exact: true }).click();
+  await expect(panel.getByRole('status')).toContainText('1 de 1');
+  expect(requests.at(-1)?.get('auditLimits')).toBe('1.15,3.5,0.4');
+  await panel.getByRole('button', { name: 'Restaurar' }).click();
+  await expect(panel.getByRole('status')).toContainText('0 de 1');
+  await panel.getByRole('button', { name: /Liquidez/ }).click();
+  await expect(panel.locator('.opp-row')).toHaveCount(1);
+  await panel.getByLabel('Resultado do descarte').selectOption('loss');
+  await expect(panel).toContainText('Nenhum sinal neste recorte');
+  await panel.getByRole('button', { name: 'Limpar filtros' }).click();
+  await expect(panel.locator('.opp-row')).toHaveCount(2);
+  await row.locator('summary').click();
+  await row.getByRole('link', { name: /Abrir ficha/ }).click();
+  await view.getByRole('button', { name: 'Auditar oportunidades deste tipster' }).click();
+  await expect(panel.getByText(/Este tipster/)).toBeVisible();
+  await expect(panel.locator('.opp-row')).toHaveCount(2);
+  expect(requests.at(-1)?.get('wallet')).toBe(wallet);
+  expect(requests.at(-1)?.get('category')).toBe('Futebol');
+});
+
 test('compares entry sizes and filtered alternate fills, with wallet isolation', async ({
   page,
 }) => {

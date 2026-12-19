@@ -1809,6 +1809,137 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       });
       expect(tennis.discarded[2]).toMatchObject({ signals: 2, unique: 1, closed: 1, net: -2.55 });
       expect(tennis.scenarios[2]!.closed).toBe(0);
+      const auditQuery = async (auditLimits?: string) =>
+        trialReportSchema.parse(
+          await service.trialReport(owner, {
+            capital: 'opportunities',
+            wallet: address,
+            category: 'Tênis',
+            auditLimits,
+          }),
+        ).opportunities!;
+      const historic = await auditQuery();
+      expect(historic).toMatchObject({
+        skipped: 4,
+        count: 4,
+        sample: { win: 1, loss: 1, duplicate: 2, unknown: 0 },
+        scenario: { observed: 0 },
+      });
+      expect(historic.sample.net).toBeCloseTo(-0.1);
+      expect(historic.items.find((v) => v.state === 'loss')?.payout).toBe(0);
+      await database.pool.query(
+        `update integration.polymarket_trial_signal
+        set detail=detail||$2::jsonb where user_id=$1 and token='104'`,
+        [
+          uid,
+          JSON.stringify({
+            price: 0.5,
+            seen: at + 1,
+            auditFill: { at, stake: 5, fees: 0.1, odd: 1.96, floor: 1.6 },
+          }),
+        ],
+      );
+      const standard = await auditQuery();
+      expect(standard.scenario).toMatchObject({ observed: 1, eligible: 0 });
+      expect(standard.seenP95).toBe(1);
+      const relaxed = await auditQuery('1.15,3.5,0.4');
+      expect(relaxed.scenario).toMatchObject({ observed: 1, eligible: 1, win: 1 });
+      expect(relaxed.scenario.net).toBeCloseTo(4.7);
+      expect((await auditQuery('1.7,3.5,0')).scenario.eligible).toBe(0);
+      expect((await auditQuery('1.15,1.99,0')).scenario.eligible).toBe(0);
+      expect((await auditQuery('1.15,3.5,0')).scenario.eligible).toBe(1);
+      expect(
+        (await service.trialReport(otherContext, { capital: 'opportunities' })).opportunities,
+      ).toBeUndefined();
+      expect(
+        (await service.trialReport(owner, { capital: 'opportunities', wallet: wallet(335) }))
+          .opportunities?.items,
+      ).toEqual([]);
+      await database.pool.query(
+        `insert into integration.polymarket_trial_signal(user_id,wallet,token,signal_id,signal_at,stage,detail) values
+        ($1,$2,'104','new',$3,'entered',$4),
+        ($1,$2,'106','new',$3,'skipped',$5),
+        ($1,$2,'107','new',$3,'skipped',$6),
+        ($1,$2,'108','new',$3,'skipped',$7)`,
+        [
+          uid,
+          address,
+          at,
+          { category: 'Tênis', price: 0.5, odd: 1.9, at: at + 1 },
+          {
+            category: 'Tênis',
+            reason: 'Dados do mercado indisponíveis',
+            marketRead: 'unmatched',
+            capital: null,
+          },
+          {
+            category: 'Tênis',
+            reason: 'Saldo virtual insuficiente',
+            capital: { at, stake: 5, fees: 0.1, odd: 2, otherLimit: true },
+          },
+          {
+            category: 'Tênis',
+            reason: 'Saldo virtual insuficiente',
+            capital: { at, stake: 5, fees: 0.1, odd: 2, otherLimit: false },
+          },
+        ],
+      );
+      const after = await auditQuery();
+      expect(after).toMatchObject({
+        entered: 1,
+        skipped: 7,
+        paired: 1,
+        worse: 1,
+        copyP95: 1,
+        scenario: { observed: 0 },
+        sample: { copied: 2, win: 0, loss: 1, pending: 1, duplicate: 1, unknown: 2 },
+      });
+      expect(after.meanDrop).toBeCloseTo(0.1);
+      // A rounded leader price can differ by a fraction even when both odds display as 1.82.
+      await database.pool.query(
+        `insert into integration.polymarket_trial_signal(user_id,wallet,token,signal_id,signal_at,stage,detail) values
+        ($1,$2,'109','same-display',$3,'entered',$4)`,
+        [uid, address, at, { category: 'Tênis', price: 0.55, odd: 1.818181, at: at + 1 }],
+      );
+      expect(await auditQuery()).toMatchObject({ paired: 2, worse: 1 });
+      expect(after.items.find((v) => v.cause === 'data')?.reason).toContain(
+        'sem mercado correspondente',
+      );
+      const filtered = (
+        await service.trialReport(owner, {
+          capital: 'opportunities',
+          category: 'Tênis',
+          auditCause: 'odds',
+          auditState: 'loss',
+          search: 'Perfil A',
+        })
+      ).opportunities!;
+      expect(filtered.count).toBe(1);
+      expect(filtered.items[0]?.net).toBeCloseTo(-2.55);
+      // Only the execution crossed into this window. Its later discard must not earn a result.
+      const cutoff = Date.now() - 86400000;
+      await database.pool.query(
+        `insert into integration.polymarket_trial_signal(user_id,wallet,token,signal_id,signal_at,stage,detail) values
+        ($1,$2,'108','queued-before-cutoff',$3,'entered',$4),
+        ($1,$2,'110','expired-before-cutoff',$3,'skipped',$5),
+        ($1,$2,'111','bought-before-cutoff',$3,'entered',$6)`,
+        [
+          uid,
+          address,
+          cutoff - 120000,
+          { category: 'Tênis', price: 0.5, odd: 1.8, at: cutoff + 120000 },
+          { category: 'Tênis', reason: 'Mercado encerrado' },
+          { category: 'Tênis', price: 0.5, odd: 1.8, at: cutoff - 5000 },
+        ],
+      );
+      expect(await auditQuery()).toMatchObject({
+        entered: 3,
+        skipped: 7,
+        paired: 3,
+        worse: 2,
+        copyP95: 240000,
+        sample: { pending: 0, copied: 3 },
+      });
       expect((await service.trialReport(owner, {})).results).toEqual(baseline.results);
       await database.pool.query('delete from integration.polymarket_trial where user_id=$1', [uid]);
       expect(

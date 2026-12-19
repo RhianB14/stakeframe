@@ -16,6 +16,7 @@ export function paperBookFill(
   maxOdd: number,
   minAfterDrop: number,
   fee?: PaperFee,
+  onDepth?: (lowestOdd: number) => void,
 ) {
   const levels = asks
     .map(({ price, size }) => ({ price: Number(price), size: Number(size) }))
@@ -30,7 +31,10 @@ export function paperBookFill(
     shares += spend / price;
     fees += executionFee(fee, spend / price, price);
     remaining -= spend;
-    if (remaining <= 1e-9) break;
+    if (remaining <= 1e-9) {
+      onDepth?.(1 / price);
+      break;
+    }
   }
   if (remaining > 1e-9) return { reason: 'Liquidez insuficiente dentro da odd permitida.' };
   if (shares < minShares) return { reason: 'Quantidade abaixo do mínimo do mercado.' };
