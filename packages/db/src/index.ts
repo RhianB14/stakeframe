@@ -262,17 +262,20 @@ export function createDatabase(
   return {
     pool,
     orm,
-    createMigrationClient(purpose?: 'snapshot') {
-      // Backups and isolated restore verification count all rows in the same snapshot.
-      // Keep the short deadline for schema changes and ordinary queries.
-      const timeout = purpose === 'snapshot' ? 180_000 : 30_000;
-      return new pg.Client({
+    createMigrationClient(purpose?: 'snapshot' | 'restore') {
+      // Exact counts can outlast three minutes when a backup overlaps a restore.
+      // A cold scan of a newly restored table gets extra time on the isolated host.
+      const timeout = purpose === 'restore' ? 900_000 : purpose === 'snapshot' ? 600_000 : 30_000;
+      const client = new pg.Client({
         connectionString,
         connectionTimeoutMillis: 3_000,
         statement_timeout: timeout,
         query_timeout: timeout + 5_000,
         lock_timeout: 10_000,
       });
+      if (purpose === 'restore' && client.host !== 'restore-postgres')
+        throw new Error('INVALID_RESTORE_TARGET');
+      return client;
     },
     async check() {
       await orm.execute(sql`select 1`);
