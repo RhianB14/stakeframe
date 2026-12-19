@@ -9,7 +9,7 @@ import {
 
 test('isolated restore fits the largest dump, all metadata and a staged attachment', async () => {
   const compose = await readFile(new URL('../../compose.restore.yml', import.meta.url), 'utf8');
-  const restore = compose.split(/\n  restore:\r?\n/)[1].split(/\nnetworks:/)[0];
+  const restore = compose.split(/\n {2}restore:\r?\n/)[1].split(/\nnetworks:/)[0];
   const work = Number(restore.match(/\/work:size=(\d+)m,/)[1]) * 1024 ** 2;
   const memory = Number(restore.match(/mem_limit: (\d+)g/)[1]) * 1024 ** 3;
   assert.ok(work >= MAX_DUMP_BYTES + 4 * MAX_METADATA_BYTES + 8 * 1024 ** 2);
