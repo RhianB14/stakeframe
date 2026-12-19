@@ -146,6 +146,10 @@ Ela confere o manifesto, recria metadados antes dos dados que os referenciam,
 executa `pg_restore --exit-on-error` e verifica contagens, lançamentos, saldos,
 exposição, proprietário e privilégios.
 
+O serviço isolado de restauração tem limite de 3 GiB de memória. Seu espaço
+temporário de 1.536 MiB comporta o dump de até 1 GiB, quatro arquivos de
+metadados de até 64 MiB cada e um anexo de até 8 MiB por vez.
+
 A recuperação lê o snapshot completo escolhido e os marcadores de expiração do
 mais recente. Imagens vencidas pela política atual ou removidas depois do snapshot
 escolhido não são reintroduzidas. As imagens válidas voltam como bytes locais;
