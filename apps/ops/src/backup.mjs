@@ -193,12 +193,17 @@ export async function backup(config, env, parentSignal, dependencies = {}) {
       .reduce((total, row) => total + row.size, 0);
     const maxDump = dumpBudget(totalImages);
     await prepareBundle();
+    // Exact counts on heavily updated relations can require random heap reads
+    // for nearly every index page. Prefer a sequential pass for this phase only.
+    await client.query('set local enable_indexonlyscan = off');
+    const counts = await tableCounts(client);
+    await client.query('set local enable_indexonlyscan = default');
     const manifest = {
       version: 1,
       cycle: randomUUID(),
       cutoff: snapshot.cutoff.toISOString(),
       serverVersion: snapshot.version,
-      counts: await tableCounts(client),
+      counts,
       finance: await financialIntegrity(client),
       rolesSha256: await writeJson('roles.json', await roles(client)),
       permissionsSha256: await writeJson('permissions.json', await permissions(client)),

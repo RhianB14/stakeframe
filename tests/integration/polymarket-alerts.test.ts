@@ -1940,6 +1940,23 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
         copyP95: 240000,
         sample: { pending: 0, copied: 3 },
       });
+      // Even the last page needs counts from both sides of the 500-row cursor boundary.
+      await database.pool.query(
+        `insert into integration.polymarket_trial_signal(user_id,wallet,token,signal_id,signal_at,stage,detail)
+         select $1,$2,(1000+i)::text,'page-'||i,$3::bigint-i,'skipped',$4::jsonb
+         from generate_series(1,501) as i`,
+        [uid, address, at, { category: 'Teste de paginação', reason: 'Prazo encerrado' }],
+      );
+      const lastPage = (
+        await service.trialReport(owner, {
+          capital: 'opportunities',
+          category: 'Teste de paginação',
+          page: 26,
+        })
+      ).opportunities!;
+      expect(lastPage).toMatchObject({ page: 26, count: 501, skipped: 501 });
+      expect(lastPage.items.map((item) => item.signal)).toEqual([at - 501]);
+      expect(lastPage.breakdown.find((row) => row.cause === 'time')?.count).toBe(501);
       expect((await service.trialReport(owner, {})).results).toEqual(baseline.results);
       await database.pool.query('delete from integration.polymarket_trial where user_id=$1', [uid]);
       expect(

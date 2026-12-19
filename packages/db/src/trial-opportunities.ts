@@ -167,6 +167,9 @@ export async function readOpportunities(
       [uid, since, asOf],
     )
   ).rows;
+  // The dashboard only returns one page, but its totals consume the entire cursor.
+  // Plan for the full time window instead of prioritizing the first few wallets.
+  await client.query('set local cursor_tuple_fraction = 1');
   await client.query(
     `declare opportunity_rows no scroll cursor for
     select p.wallet,p.token,p.signal_at::float8 signal,p.stage='entered' as entered,
