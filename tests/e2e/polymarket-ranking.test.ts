@@ -293,6 +293,12 @@ test('recomendações pesquisa, filtra, compara e pede confirmação para ativar
   await expect(catalog).toContainText('Próxima tentativa agendada');
   await expect(catalog.getByText('Falhas na fila').locator('..')).toContainText('3');
   const viewport = page.viewportSize()!;
+  await page.evaluate(() => {
+    window.addEventListener('error', (event) => {
+      if (event.message.startsWith('ResizeObserver loop'))
+        document.documentElement.dataset.resizeError = event.message;
+    });
+  });
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 860 });
     await expect(catalog).toBeVisible();
@@ -306,6 +312,7 @@ test('recomendações pesquisa, filtra, compara e pede confirmação para ativar
     await test
       .info()
       .attach('Cobertura ' + width, { body: await catalog.screenshot(), contentType: 'image/png' });
+    expect(await page.locator('html').getAttribute('data-resize-error')).toBeNull();
   }
   await page.setViewportSize(viewport);
   await summary.click();
