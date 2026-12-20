@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { liveWindow, recoverWindows, type Recovery } from '../../apps/worker/src/trial-recovery.js';
+import {
+  entryCoverage,
+  liveWindow,
+  recordCoverageDrops,
+  recoverWindows,
+  type Recovery,
+} from '../../apps/worker/src/trial-recovery.js';
 import { collectionNotice, trialDigest } from '../../apps/worker/src/trial-reports.js';
 import type { Pulse } from '../../apps/worker/src/trial-pulse.js';
 
@@ -35,6 +41,15 @@ const resume = (
 ) => recoverWindows(state, roster, empty, undefined, 101, at, p, signal, read);
 
 describe('trial gap recovery', () => {
+  it('counts decisions once per five-minute bucket and expires them after 48 hours', async () => {
+    const { state } = await resume(null, async () => page([]));
+    recordCoverageDrops(state, 120000, 2);
+    recordCoverageDrops(state, 299999, 1);
+    recordCoverageDrops(state, 300000, 1);
+    expect(state.coverageDrops).toEqual({ 0: 3, 300000: 1 });
+    recordCoverageDrops(state, 48 * 3600000, 0);
+    expect(state.coverageDrops).toEqual({ 300000: 1 });
+  });
   it('reads 5,750 trades at the same second in bounded batches, preserving the cursor across restarts', async () => {
     const read = vi.fn(async (url: string) => {
       const params = new URL(url).searchParams;
@@ -53,9 +68,14 @@ describe('trial gap recovery', () => {
     expect(a.state.pending[0]?.spans[0]?.cursor).toBe('18');
     const b = await resume(JSON.parse(JSON.stringify(a.state)), read);
     expect(b.rows).toHaveLength(1000);
+    expect(b.rows.some((row) => row.recoveryBlock)).toBe(false);
+    expect(entryCoverage(b.state, 100)).toBe('waiting');
+    expect(entryCoverage(b.state, 101)).toBe('complete');
     expect(b.state.pending[0]?.spans[0]?.cursor).toBe('22');
     expect(a.state.pending[0]?.spans[0]?.cursor).toBe('18');
     const c = await resume(JSON.parse(JSON.stringify(b.state)), read);
+    expect(entryCoverage(c.state, 100)).toBe('complete');
+    expect(entryCoverage({ ...c.state, unsafeThrough: 100 }, 100)).toBe('lost');
     expect(new Set([...live.rows, ...b.rows, ...c.rows].map((t) => t.id)).size).toBe(5750);
     expect(c.state).toMatchObject({ pending: [], repaired: 1, unresolved: 0 });
     expect(read).toHaveBeenCalledTimes(23);
@@ -148,6 +168,9 @@ describe('trial gap recovery', () => {
         collection,
       });
     expect(digest(collectionNotice(sample))).toEqual([]);
+    expect(digest(collectionNotice({ ...sample, coverage: 159 }))[0]).toContain(
+      'histórico incompleto ou tardio · 159',
+    );
     const message = digest(collectionNotice({ ...sample, failed: 1, resumed: 1, repaired: 1 }));
     expect(message).toHaveLength(1);
     expect(message[0]).toContain('coleta retomada');

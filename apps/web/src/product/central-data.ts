@@ -143,7 +143,8 @@ export function useCentralData(owner: string, workspace: Workspace, tab: string,
           (x) =>
             Date.parse(x.createdAt) >= scope.from &&
             (!x.orderId || orders.has(x.orderId)) &&
-            x.kind !== 'test',
+            x.kind !== 'test' &&
+            x.kind !== 'trial-delay',
         );
   return { ledger, state, scope, bets, portfolio, ranking, delivery, messages };
 }

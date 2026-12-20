@@ -28,10 +28,17 @@ import {
   type MarketSchedule,
   type PaperFee,
   type TrialDataRetry,
+  trialCoverageWait as coverageWait,
 } from '@stakeframe/shared';
-import { liveWindow, recoverWindows, type Recovery } from './trial-recovery.js';
+import {
+  entryCoverage,
+  liveWindow,
+  recordCoverageDrops,
+  recoverWindows,
+  type Recovery,
+} from './trial-recovery.js';
 import { sendTrialReports } from './trial-reports.js';
-import { savePulse, systemProbe, type Pulse } from './trial-pulse.js';
+import { prioritizeCollection, savePulse, systemProbe, type Pulse } from './trial-pulse.js';
 import {
   classifyTrial,
   gammaMarketsUrl,
@@ -914,13 +921,9 @@ async function processTick(
   }
   const expired: string[] = [];
   const deferred: PickRow[] = [];
-  const unsafeThrough = Math.max(
-    recovery.unsafeThrough ?? 0,
-    ...recovery.pending.map((job) => job.spans[0]!.to),
-  );
   for (const [key, p] of picks) {
     const sell = sales.get(key);
-    const roundExpired = p.dataRetry && now >= (btcRound(p.slug) ?? Infinity) + 300000;
+    const roundExpired = now >= (btcRound(p.slug) ?? Infinity) + 300000;
     if (
       !p.at &&
       (now - p.signal >= waits || (sell && sell >= p.signal) || p.signal < started || roundExpired)
@@ -932,7 +935,9 @@ async function processTick(
           ? 'Tipster vendeu antes da entrada'
           : roundExpired
             ? 'Rodada de Bitcoin encerrada'
-            : 'Prazo encerrado · ' + (p.waitReason ?? 'sem execução'),
+            : p.waitReason === coverageWait
+              ? 'Prazo encerrado antes da recuperação'
+              : 'Prazo encerrado · ' + (p.waitReason ?? 'sem execução'),
       );
       expired.push(key);
       picks.delete(key);
@@ -988,6 +993,29 @@ async function processTick(
     if (!queued) queuedCount.set(p.wallet, n + 1);
     p.waitReason = reason;
     observe(p, 'queued', reason);
+  }
+  // Persist the original signal in the ordinary bounded queue. A sell on any
+  // intervening page loads that queue row via keys above, even outside rotation.
+  // Do not request quotes, reserve funds or spend metadata retries during a gap.
+  for (const [key, p] of picks) {
+    if (p.at || !(p.recovered || p.dataRetry || p.previousSettled)) continue;
+    const coverage = entryCoverage(recovery, epoch(p.signal));
+    if (coverage === 'lost') {
+      decline(p, 'Cobertura posterior ainda incompleta');
+    } else if (coverage === 'waiting') {
+      const n = queuedCount.get(p.wallet) ?? 0;
+      if (!waiting.has(key)) {
+        if (n >= queueLimit) {
+          decline(p, 'Fila de entradas cheia · ' + coverageWait);
+          continue;
+        }
+        queuedCount.set(p.wallet, n + 1);
+      }
+      p.waitReason = coverageWait;
+      observe(p, 'queued', coverageWait);
+      deferred.push(p);
+      picks.delete(key);
+    }
   }
   const wallets = [...new Set([...picks.values()].filter((p) => !p.at).map((p) => p.wallet))];
   const balances = new Map<string, Account>();
@@ -1070,10 +1098,6 @@ async function processTick(
       continue;
     }
     if (!p.at && (p.dataRetry || p.previousSettled)) {
-      if (epoch(p.signal) <= unsafeThrough) {
-        decline(p, 'Cobertura posterior ainda incompleta');
-        continue;
-      }
       if (
         p.auditMarket?.condition &&
         m?.auditMarket?.condition &&
@@ -1191,18 +1215,27 @@ async function processTick(
         [uid, JSON.stringify([...picks.values(), ...deferred])],
       );
     // A replay of the feed must never downgrade an entered or expired signal.
-    if (observations.size)
-      await client.query(
-        `insert into integration.polymarket_trial_signal as previous
+    if (observations.size) {
+      const saved = await client.query<{ drops: number }>(
+        `with decisions as (insert into integration.polymarket_trial_signal as previous
          (user_id,wallet,token,signal_at,signal_id,stage,detail)
        select $1,x.wallet,x.token,x.signal,x.id,x.stage,x.detail
        from jsonb_to_recordset($2::jsonb)x(wallet text,token text,signal bigint,id text,stage text,detail jsonb)
        on conflict(user_id,wallet,token,signal_id)do update set
          stage=excluded.stage,detail=excluded.detail
        where previous.stage='queued' and excluded.stage<>'repeat' and
-         (previous.stage,previous.detail) is distinct from (excluded.stage,excluded.detail)`,
-        [uid, JSON.stringify([...observations.values()])],
+         (previous.stage,previous.detail) is distinct from (excluded.stage,excluded.detail)
+       returning case when stage='skipped' then detail->>'reason' end as reason)
+       select count(*)::int as drops from decisions where reason in
+        ('Cobertura posterior ainda incompleta','Prazo encerrado antes da recuperação',$3)`,
+        [
+          uid,
+          JSON.stringify([...observations.values()]),
+          'Fila de entradas cheia · ' + coverageWait,
+        ],
       );
+      recordCoverageDrops(recovery, Date.now(), saved.rows[0]!.drops);
+    }
     if (quotes.size || alternativeTokens.size)
       await client.query(
         `insert into integration.trial_capital_market(user_id,token)
@@ -1263,8 +1296,9 @@ export function startTrial(db: Database, config: PolymarketTelegramConfig) {
   const recovery: { after?: string } = {};
   const probe = systemProbe(ac.signal);
   let collectingSince = 0;
+  let cooldownUntil = 0;
   const deferHistory = () =>
-    probe()?.backup === 'running' || (collectingSince > 0 && Date.now() - collectingSince >= 5000);
+    Date.now() < cooldownUntil || prioritizeCollection(probe(), collectingSince, Date.now());
   let pending: Promise<void> | undefined;
   const task = (async () => {
     while (!ac.signal.aborted) {
@@ -1272,6 +1306,7 @@ export function startTrial(db: Database, config: PolymarketTelegramConfig) {
       try {
         collectingSince = Date.now();
         await trialTick(db, config, ac.signal, cache, probe);
+        if (Date.now() - collectingSince >= 15000) cooldownUntil = Date.now() + 30000;
         collectingSince = 0;
         if (!ac.signal.aborted && !pending && !deferHistory() && Date.now() >= nextCapture) {
           nextCapture = Date.now() + 60000;
@@ -1279,11 +1314,17 @@ export function startTrial(db: Database, config: PolymarketTelegramConfig) {
             .catch(() => {
               console.warn('TRIAL_GROUP_RETRY');
             })
-            .then(() => recoverTrialMarkets(db, config.recipientUserId, recovery, ac.signal, read))
+            .then(() => {
+              if (!ac.signal.aborted && !deferHistory())
+                return recoverTrialMarkets(db, config.recipientUserId, recovery, ac.signal, read);
+            })
             .catch(() => {
               if (!ac.signal.aborted) console.warn('TRIAL_MARKET_RETRY');
             })
-            .then(() => resolveCapital(db, config.recipientUserId, ac.signal))
+            .then(() => {
+              if (!ac.signal.aborted && !deferHistory())
+                return resolveCapital(db, config.recipientUserId, ac.signal);
+            })
             .catch(() => {
               if (!ac.signal.aborted) console.warn('TRIAL_CAPITAL_RETRY');
             })
@@ -1293,6 +1334,7 @@ export function startTrial(db: Database, config: PolymarketTelegramConfig) {
         }
       } catch {
         interval = 15000;
+        cooldownUntil = Date.now() + 30000;
         if (!ac.signal.aborted) console.warn('POLYMARKET_TRIAL_RETRY');
       } finally {
         collectingSince = 0;

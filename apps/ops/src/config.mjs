@@ -119,6 +119,30 @@ export function nextBackupAt(now) {
   return (Math.floor(now / 1_800_000) + 1) * 1_800_000;
 }
 
+// An orphaned or malformed rehearsal marker cannot postpone the next cycle
+// past :08 / :38 or block a retry of a failed backup.
+export function activeRehearsal(status, marker, now = Date.now()) {
+  const cutoff = Date.parse(status.cutoff);
+  const slot = Math.floor(cutoff / 1800000) * 1800000;
+  return (
+    status.state === 'ready' &&
+    status.retention === true &&
+    marker?.version === 1 &&
+    marker.cutoff === status.cutoff &&
+    cutoff <= now &&
+    marker.until === slot + 38 * 60000 &&
+    now < marker.until
+  );
+}
+export async function restoring(status) {
+  try {
+    const raw = await readFile('/status/restore-active.json', 'utf8');
+    return raw.length <= 256 && activeRehearsal(status, JSON.parse(raw));
+  } catch {
+    return false;
+  }
+}
+
 export function restoreTestHealth(status, now = Date.now()) {
   const completed = Date.parse(status?.completedAt ?? '');
   if (

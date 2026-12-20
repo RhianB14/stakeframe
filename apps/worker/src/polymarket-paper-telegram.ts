@@ -294,6 +294,35 @@ export async function drainPaperTelegram(
   }
 }
 
+// This loop runs independently of trialTick, even when the collector cannot
+// advance its cursor. A single receipt per stalled heartbeat survives restarts.
+export async function queueTrialDelay(
+  database: Database,
+  config: PolymarketTelegramConfig,
+  chatId: number,
+) {
+  const url = new URL('/#pm-bot-results?lab=health', config.siteUrl).href;
+  await database.pool.query(
+    `with active as (
+    select t.user_id, floor(extract(epoch from t.created_at)*1000)::bigint created,
+      greatest(t.heartbeat,t.created_at,to_timestamp((s->>'startedAt')::float8/1000)) last_ok
+    from integration.polymarket_trial t join core.onboarding_state c using(user_id)
+    cross join lateral (select c.polymarket_paper_state->'state' s) v
+    where t.user_id=$1 and s->>'startedAt' is not null and s#>>'{real,requestedAt}' is null
+      and (s#>>'{settings,paperUniverse}')::int>0
+  )
+  insert into integration.polymarket_paper_telegram_delivery
+    (user_id,event_key,delivery_state,chat_id,message_text,trial_created)
+    select user_id,encode(sha256(convert_to('trial-delay:'||created||':'||extract(epoch from last_ok),'UTF8')),'hex'),
+    'pending',$2,'⚠️ Teste · Atraso na coleta' || chr(10) ||
+    'Às '||to_char(now() at time zone 'America/Sao_Paulo','HH24:MI:SS')||
+    ' de Brasília, o bot estava há mais de 90 segundos sem confirmar um ciclo. Confira a recuperação em Saúde do bot.' || chr(10) || $3::text,
+    created from active where last_ok<now()-interval '90 seconds'
+    on conflict(user_id,event_key) do nothing`,
+    [config.recipientUserId, chatId, url],
+  );
+}
+
 export function startPaperTelegram(database: Database, config: PolymarketTelegramConfig) {
   const controller = new AbortController();
   const client = createTelegramClient(config);
@@ -310,6 +339,10 @@ export function startPaperTelegram(database: Database, config: PolymarketTelegra
           const now = Date.now();
           const selected = state.settings.telegramChatId;
           const chatId = selected && Number.isSafeInteger(selected) ? selected : config.chatId;
+          if (state.startedAt && state.settings.paperUniverse && !state.real?.requestedAt)
+            await queueTrialDelay(database, config, chatId).catch(() =>
+              console.warn('TRIAL_DELAY_CHECK_RETRY'),
+            );
           const requested = state.settings.telegramTestAt;
           const messages = paperTelegramMessages(state, now);
           if (

@@ -283,7 +283,7 @@ const trialPartSchema = z.object({
 });
 export const telegramReceiptSchema = z.object({
   key: z.string(),
-  kind: z.enum(['entry', 'close', 'sale', 'hourly', 'daily', 'test']).nullable(),
+  kind: z.enum(['entry', 'close', 'sale', 'hourly', 'daily', 'test', 'trial-delay']).nullable(),
   orderId: z.string().nullable(),
   state: z.enum(['pending', 'sending', 'sent', 'failed', 'unconfirmed']),
   attempts: z.number().int().nonnegative(),
@@ -413,6 +413,7 @@ const pulseSchema = z.object({
   unresolved: z.number().optional(),
   recoveryFailed: z.boolean().optional(),
 });
+export const trialCoverageWait = 'Aguardando a conferência das vendas do tipster';
 const trialHealthSchema = z.object({
   now: z.number(),
   active: z.boolean(),
@@ -428,6 +429,20 @@ const trialHealthSchema = z.object({
       coverage: z.number(),
       conflict: z.number(),
       impacted: z.number(),
+      profiles: z
+        .array(
+          z.object({
+            wallet: z.string(),
+            name: z.string(),
+            decided: z.number(),
+            coverage: z.number(),
+            data: z.number(),
+            conflict: z.number(),
+            waiting: z.number(),
+            recovered: z.number(),
+          }),
+        )
+        .optional(),
       recovered: z.number(),
       waiting: z.number(),
       clutchSample: z.number().nullable(),

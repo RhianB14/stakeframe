@@ -9,6 +9,7 @@ User=root
 WorkingDirectory=/opt/stakeframe
 ExecStart=/opt/stakeframe-tools/node/bin/node /opt/stakeframe/scripts/restore-rehearsal.mjs /etc/stakeframe/deployment.env
 Environment=RESTORE_REHEARSAL_CONFIRM=monthly-isolated-recovery
+Environment=RESTORE_COORDINATE=shared-host
 Environment=DOCKER_CONFIG=/etc/stakeframe/docker
 TimeoutStartSec=4h
 RuntimeDirectory=stakeframe-restore

@@ -247,6 +247,18 @@ async function trialFixture(
               coverage: 1,
               conflict: 0,
               impacted: 2,
+              profiles: [
+                {
+                  wallet: a,
+                  name: 'Esporte Clube',
+                  decided: 10,
+                  data: 1,
+                  conflict: 0,
+                  coverage: 1,
+                  waiting: 2,
+                  recovered: 1,
+                },
+              ],
               recovered: 6,
               waiting: 1,
               clutchSample: now - 3200,
@@ -1540,6 +1552,20 @@ test('audits risk, cost, ranking, virtual caps and delivery health without chang
   await expect(page.getByText('Coleta ativa', { exact: true })).toBeVisible();
   await expect(page.getByText('Limite de páginas', { exact: true })).toBeVisible();
   await expect(page.getByText('P95 durante backup · 9 ciclos')).toBeVisible();
+  const quality = page.locator('.th-profiles');
+  await quality.locator('summary').click();
+  await expect(quality.getByRole('link', { name: 'Esporte Clube' })).toBeVisible();
+  await expect(quality.locator('b')).toHaveText(/^80(,0+)?%$/);
+  await quality.getByRole('searchbox').fill('ausente');
+  await expect(quality.getByText('Nenhum perfil encontrado.')).toBeVisible();
+  await quality.getByRole('searchbox').fill('esporte');
+  await expect(quality.getByText('8 de 10 com dados suficientes')).toBeVisible();
+  await expect(quality.getByRole('progressbar')).toHaveAttribute('value', '8');
+  expect(await quality.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await test.info().attach('Qualidade da coleta', {
+    body: await quality.screenshot({ animations: 'disabled' }),
+    contentType: 'image/png',
+  });
   await page.getByText('Conferir janelas e partes').click();
   await expect(page.getByText(/Entradas · parte 2/)).toBeVisible();
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));

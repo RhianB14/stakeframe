@@ -205,7 +205,9 @@ export function createPolymarketAlertsService(database: Database, reportDatabase
       const values: (string | number)[] = [context.userId, (page - 1) * size, size + 1];
       if (orderId) values.push(orderId);
       const { rows } = await client.query<TelegramReceipt>(
-        `select event_key as key,event_kind as kind,position_order_id as "orderId",
+        `select event_key as key,
+           case when event_kind is null and trial_created is not null and trial_window is null
+             then 'trial-delay' else event_kind end as kind,position_order_id as "orderId",
            case when trial_part is not null and trial_window is not null then jsonb_build_object(
             'part',trial_part,'at',trial_window,'audit',trial_audit,'reviewed',extract(epoch from trial_reviewed_at)*1000)
            end as trial,

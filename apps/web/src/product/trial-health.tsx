@@ -1,7 +1,8 @@
 import { DailySelection } from './trial-selection.js';
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type { TrialReport } from '@stakeframe/shared';
-import { linkTo, numberBR as n, trialRead, stamp } from './trial-model.js';
+import { linkTo, numberBR as n, trialRead, stamp, percent } from './trial-model.js';
 import './trial-lab.css';
 import { DeliveryBatches } from './trial-deliveries.js';
 
@@ -51,6 +52,115 @@ const elapsed = (ms: number | null) =>
         : n(Math.floor(ms / 60000)) + ' min';
 const time = (at: number | null) => (at ? stamp(at, true) + ' BRT' : '—');
 const peak = (x?: number | null) => (x == null ? '—' : n(Math.round(x * 10) / 10) + '%');
+
+function ProfileCoverage({
+  profiles,
+}: {
+  profiles: NonNullable<NonNullable<Status['diagnostics']>['profiles']>;
+}) {
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(0);
+  const search = query.trim().toLowerCase();
+  const matches = profiles.filter(
+    (p) =>
+      !search || p.name.toLowerCase().includes(search) || p.wallet.toLowerCase().includes(search),
+  );
+  const size = 8;
+  const current = Math.min(page, Math.max(0, Math.ceil(matches.length / size) - 1));
+  const waiting = profiles.reduce((sum, p) => sum + p.waiting, 0);
+  return (
+    <details className="th-profiles">
+      <summary>
+        Qualidade da coleta por tipster · {n(profiles.length)}{' '}
+        {profiles.length === 1 ? 'perfil' : 'perfis'}
+        {waiting > 0 && ' · ' + n(waiting) + ' em conferência'}
+      </summary>
+      <p>
+        O percentual mostra quantas decisões tiveram dados suficientes. Só considera sinais
+        observados e exclui repetições e filas.
+      </p>
+      <input
+        type="search"
+        aria-label="Buscar tipster na qualidade da coleta"
+        placeholder="Nome ou carteira"
+        value={query}
+        onChange={(event) => {
+          setQuery(event.target.value);
+          setPage(0);
+        }}
+      />
+      {matches.length === 0 && <p>Nenhum perfil encontrado.</p>}
+      {matches.slice(current * size, (current + 1) * size).map((p) => {
+        const lost = p.data + p.conflict + p.coverage;
+        return (
+          <div key={p.wallet} className="th-profile">
+            <div className="th-profile-label">
+              <a href={linkTo(p.wallet, '')} title={p.wallet}>
+                {/^0x[a-f\d]{40}/i.test(p.name)
+                  ? p.name.slice(0, 8) + '…' + p.name.slice(38, 42)
+                  : p.name}
+              </a>
+              <b className={lost ? 'th-warn' : ''}>{percent(p.decided - lost, p.decided)}</b>
+              {p.decided > 0 && (
+                <progress
+                  aria-label="Decisões sem descarte técnico"
+                  value={p.decided - lost}
+                  max={p.decided}
+                />
+              )}
+              <small>
+                {p.decided > 0
+                  ? n(p.decided - lost) + ' de ' + n(p.decided) + ' com dados suficientes'
+                  : 'Sem decisões concluídas'}
+              </small>
+            </div>
+            <dl>
+              <div>
+                <dt>Histórico incompleto</dt>
+                <dd>{n(p.coverage)}</dd>
+              </div>
+              <div>
+                <dt>Falha nos dados</dt>
+                <dd>{n(p.data + p.conflict)}</dd>
+              </div>
+              <div>
+                <dt>Em conferência</dt>
+                <dd>{n(p.waiting)}</dd>
+              </div>
+              <div>
+                <dt>Entradas após releitura</dt>
+                <dd>{n(p.recovered)}</dd>
+              </div>
+            </dl>
+          </div>
+        );
+      })}
+      {matches.length > size && (
+        <div className="lab-line">
+          <button
+            type="button"
+            className="th-refresh"
+            disabled={!current}
+            onClick={() => setPage(current - 1)}
+          >
+            Anterior
+          </button>
+          <span>
+            {current + 1} de {Math.ceil(matches.length / size)}
+          </span>
+          <button
+            type="button"
+            className="th-refresh"
+            disabled={(current + 1) * size >= matches.length}
+            onClick={() => setPage(current + 1)}
+          >
+            Próxima
+          </button>
+        </div>
+      )}
+    </details>
+  );
+}
 
 function TechnicalAudit({ health }: { health: Status }) {
   const d = health.diagnostics;
@@ -116,6 +226,7 @@ function TechnicalAudit({ health }: { health: Status }) {
         O motivo final define a contagem. Sem cotação válida, não é possível confirmar se haveria
         entrada ou lucro.
       </small>
+      {d.profiles && d.profiles.length > 0 && <ProfileCoverage profiles={d.profiles} />}
       {d.examples.length > 0 && (
         <details>
           <summary>Conferir descartes recentes ({d.examples.length})</summary>

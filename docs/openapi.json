@@ -24160,6 +24160,33 @@
                             "coverage": { "type": "number" },
                             "conflict": { "type": "number" },
                             "impacted": { "type": "number" },
+                            "profiles": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "wallet": { "type": "string" },
+                                  "name": { "type": "string" },
+                                  "decided": { "type": "number" },
+                                  "coverage": { "type": "number" },
+                                  "data": { "type": "number" },
+                                  "conflict": { "type": "number" },
+                                  "waiting": { "type": "number" },
+                                  "recovered": { "type": "number" }
+                                },
+                                "required": [
+                                  "wallet",
+                                  "name",
+                                  "decided",
+                                  "coverage",
+                                  "data",
+                                  "conflict",
+                                  "waiting",
+                                  "recovered"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
                             "recovered": { "type": "number" },
                             "waiting": { "type": "number" },
                             "clutchSample": { "nullable": true, "type": "number" },
@@ -27748,7 +27775,15 @@
                           "kind": {
                             "nullable": true,
                             "type": "string",
-                            "enum": ["entry", "close", "sale", "hourly", "daily", "test"]
+                            "enum": [
+                              "entry",
+                              "close",
+                              "sale",
+                              "hourly",
+                              "daily",
+                              "test",
+                              "trial-delay"
+                            ]
                           },
                           "orderId": { "nullable": true, "type": "string" },
                           "state": {

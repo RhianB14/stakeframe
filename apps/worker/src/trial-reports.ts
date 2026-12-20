@@ -165,7 +165,7 @@ export function trialDigest(
       (context
         ? '\nFila ' +
           context.queued +
-          ' · Descartes no período ' +
+          ' · Descartes por hora do sinal ' +
           context.skipped +
           (context.collection ? '\n' + context.collection : '') +
           (context.reason ? '\nPrincipal motivo · ' + short(context.reason, 70) : '') +
@@ -439,8 +439,11 @@ export function collectionNotice(sample: {
   unresolved: number;
   retries: number;
   resumed: number;
+  coverage?: number;
 }) {
   const items = [
+    sample.coverage &&
+      'Descartes por histórico incompleto ou tardio · ' + sample.coverage + ' (hora da decisão)',
     sample.failed && 'Falhas de ciclo · ' + sample.failed,
     sample.partial && 'Leituras parciais · ' + sample.partial,
     sample.retries && 'Falhas de releitura · ' + sample.retries,
@@ -449,7 +452,9 @@ export function collectionNotice(sample: {
     sample.repaired && 'Janelas relidas por completo · ' + sample.repaired,
   ].filter(Boolean);
   return items.length
-    ? (sample.failed || sample.partial || sample.retries || sample.unresolved ? '⚠️ ' : '✅ ') +
+    ? (sample.coverage || sample.failed || sample.partial || sample.retries || sample.unresolved
+        ? '⚠️ '
+        : '✅ ') +
         'Coleta · ' +
         items.join(' | ')
     : '';
@@ -486,15 +491,20 @@ export async function sendTrialReports(
   ($4 and settled_at>=to_timestamp($2::float8/1000) and settled_at<to_timestamp($3::float8/1000))) order by opened_at,wallet,token`,
       [uid, start, end, onHour],
     );
-    const summary = await client.query<{ open: number; missed_windows: number; total: number }>(
-      `select missed_windows, (select count(*)::int from integration.polymarket_trial_pick
+    const summary = await client.query<{
+      open: number;
+      missed_windows: number;
+      total: number;
+      drops: Record<string, number> | null;
+    }>(
+      `select missed_windows,feed_recovery->'coverageDrops' drops, (select count(*)::int from integration.polymarket_trial_pick
     where user_id=$1 and opened_at<to_timestamp($2::float8/1000) and (settled_at is null or settled_at>=to_timestamp($2::float8/1000))) as open,
     case when $3 then (select coalesce(sum((data->>'pnl')::numeric),0)::float8 from integration.polymarket_trial_pick
     where user_id=$1 and settled_at<to_timestamp($2::float8/1000)) else 0 end total
     from integration.polymarket_trial where user_id=$1`,
       [uid, end, onHour],
     );
-    const { open, missed_windows, total } = summary.rows[0]!;
+    const { open, missed_windows, total, drops } = summary.rows[0]!;
     const picks = rows.rows.map((r) => r.data);
     // Evaluate the closed report window, even when replaying a backlog.
     const lastCapture = onHour
@@ -581,29 +591,34 @@ export async function sendTrialReports(
           `select (sum(count(*))over())::int total,detail->>'reason' reason
       from integration.polymarket_trial_signal where user_id=$1 and stage='skipped' and signal_at>=$2 and signal_at<$3
       group by 2 order by count(*)desc,reason limit 1`,
-          [uid, Math.max(end - span, created), end],
+          [uid, from, end],
         )
       ).rows[0];
       // Only transitions and incidents in this Telegram window. The preceding
       // cycle disambiguates recovery on the other side of a five-minute boundary.
-      const collection = collectionNotice(
-        (
+      const collection = collectionNotice({
+        coverage: Object.entries(drops ?? {}).reduce(
+          (count, [window, n]) =>
+            Number(window) >= end - span && Number(window) < end ? count + n : count,
+          0,
+        ),
+        ...(
           await client.query(
             `with cycles as (
           (select sampled_at,outcome,repaired,unresolved,recovery_failed from integration.polymarket_trial_cycle where user_id=$1 and sampled_at<to_timestamp($2::float8/1000) order by sampled_at desc limit 1)
           union all select sampled_at,outcome,repaired,unresolved,recovery_failed from integration.polymarket_trial_cycle where user_id=$1 and sampled_at>=to_timestamp($2::float8/1000) and sampled_at<to_timestamp($3::float8/1000)
         ), changes as (
-          select *,lag(outcome)over(order by sampled_at) prior from cycles
+          select *,lag(outcome)over(order by sampled_at) prior,lag(sampled_at)over(order by sampled_at) previous_at from cycles
         ) select count(*)filter(where outcome in ('feed','timeout','processing'))::int failed,
           count(*)filter(where outcome in ('pagination','cursor','both'))::int partial,
           count(*)filter(where recovery_failed)::int retries,coalesce(sum(repaired),0)::int repaired,
           coalesce(sum(unresolved),0)::int unresolved,
-          count(*)filter(where outcome='ok' and prior in ('feed','timeout','processing'))::int resumed
+          count(*)filter(where outcome='ok' and (prior in ('feed','timeout','processing','pagination','cursor','both') or sampled_at-previous_at>interval '90 seconds'))::int resumed
          from changes where sampled_at>=to_timestamp($2::float8/1000)`,
             [uid, from, end],
           )
         ).rows[0],
-      );
+      });
       const messages = trialDigest(picks, from, end, kind, size, capital, open, missed_windows, {
         collection,
         queued,

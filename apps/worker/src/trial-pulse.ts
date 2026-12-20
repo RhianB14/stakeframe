@@ -14,7 +14,20 @@ export type Pulse = {
   recoveryFailed?: boolean;
 };
 
-type Load = { cpu: number | null; ram: number | null; disk: number | null; backup: string | null };
+type Load = {
+  cpu: number | null;
+  ram: number | null;
+  disk: number | null;
+  backup: string | null;
+  restoring?: boolean;
+};
+export function prioritizeCollection(load: Load | undefined, collectingSince: number, now: number) {
+  return (
+    load?.backup === 'running' ||
+    load?.restoring === true ||
+    (collectingSince > 0 && now - collectingSince >= 5000)
+  );
+}
 function times() {
   const counts = cpus().map((c) => c.times);
   return {
@@ -58,7 +71,12 @@ export function systemProbe(signal: AbortSignal): () => Load | undefined {
           redirect: 'error',
         });
         if (res.ok) {
-          const status = (await res.json()) as { lastRun: string; backup: string };
+          const status = (await res.json()) as {
+            lastRun: string;
+            backup: string;
+            restoring?: boolean;
+          };
+          load.restoring = status.restoring === true;
           if (status.lastRun === 'failed' || status.lastRun === 'running')
             load.backup = status.lastRun;
           else if (status.lastRun === 'ready' && ['ready', 'overdue'].includes(status.backup))

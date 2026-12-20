@@ -15,7 +15,20 @@ export type Recovery = {
   unsafeThrough?: number;
   resumeAt?: number;
   sales: Record<string, number>;
+  coverageDrops?: Record<string, number>;
 };
+// A 15-minute queue can finish well after the original signal's digest.
+// Keep only counts per five-minute decision window, like the 48h pulse history.
+export function recordCoverageDrops(state: Recovery, now: number, count: number) {
+  const window = Math.floor(now / 300000) * 300000;
+  if (count > 0) {
+    const buckets = (state.coverageDrops ??= {});
+    buckets[window] = (buckets[window] ?? 0) + count;
+  }
+  if (state.coverageDrops)
+    for (const key of Object.keys(state.coverageDrops))
+      if (Number(key) <= window - 48 * 3600000) delete state.coverageDrops[key];
+}
 type Page = { rows: Trade[]; head: number; next?: string; stalled: boolean };
 type Read = (url: string, signal: AbortSignal) => Promise<unknown>;
 
@@ -108,6 +121,12 @@ export async function liveWindow(
   return { rows: rows.sort(byTime), head, complete: false, resume: span };
 }
 const byTime = (a: Trade, b: Trade) => a.timestamp - b.timestamp;
+// Pending pages can be repaired. A permanently missing range must never
+// authorize an entry, even after the last pending cursor has been removed.
+export function entryCoverage(state: Recovery, second: number) {
+  if (second <= (state.unsafeThrough ?? 0)) return 'lost';
+  return state.pending.some((job) => second <= job.spans[0]!.to) ? 'waiting' : 'complete';
+}
 const saleKey = (t: Trade) =>
   createHash('sha256')
     .update(t.proxy_wallet.toLowerCase() + ':' + t.token_id)
@@ -250,13 +269,13 @@ export async function recoverWindows(
       state.sales = {};
       state.unsafeThrough = second;
     }
-    const unsafe = Math.max(state.unsafeThrough ?? 0, ...pending.map((j) => j.spans[0]!.to));
     for (const t of rows) {
       t.recovered = true;
       if (t.side === 'BUY') {
         if ((state.sales[saleKey(t)] ?? 0) >= t.timestamp)
           t.recoveryBlock = 'Tipster vendeu antes da recuperação';
-        else if (t.timestamp <= unsafe) t.recoveryBlock = 'Cobertura posterior ainda incompleta';
+        else if (entryCoverage(state, t.timestamp) === 'lost')
+          t.recoveryBlock = 'Cobertura posterior ainda incompleta';
       }
     }
   }
