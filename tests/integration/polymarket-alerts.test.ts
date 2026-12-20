@@ -35,6 +35,7 @@ import {
   ALERT_LATENCY_TARGET_MS,
   ALERT_WINDOW_MINUTES,
   POLYMARKET_FAVORITES_LIMIT,
+  trialCoverageWait,
   canonicalDecimalToken,
   leaderboardSourceKey,
   type LeaderboardWindow,
@@ -2128,8 +2129,38 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
         (await service.trialReport(owner, { category: 'Bitcoin · 5 min' })).members?.[0]?.recovery,
       ).toMatchObject({ signals: 1, entered: 0, skipped: 1 });
       expect((await service.trialReport(otherContext, { health: '1' })).coverage).toBeUndefined();
+      // This signal's original five-minute report has already closed. Its
+      // expiry must appear in the decision window, including after a restart.
+      await database.pool.query(
+        `insert into integration.polymarket_trial_pick(user_id,wallet,token,cycle,stage,data)
+         values ($1,$2,'125',1,'queue',$3)`,
+        [
+          uid,
+          wallet,
+          {
+            wallet,
+            token: '125',
+            signal: (now - 920) * 1000,
+            slug: 'bitcoin',
+            waitReason: trialCoverageWait,
+            recovered: true,
+          },
+        ],
+      );
+      await trialTick(database, config, signal);
       // A single audited, virtual-only receipt even when an earlier batch is retried.
-      const end = Date.now() + 1000;
+      const { rows: windows } = await database.pool.query<{ bucket: string }>(
+        "select jsonb_object_keys(feed_recovery->'coverageDrops') bucket from integration.polymarket_trial where user_id=$1",
+        [uid],
+      );
+      expect(windows).toHaveLength(1);
+      const end = Number(windows[0]!.bucket) + 300000;
+      // Keep the repaired sample inside this test window even if the clock
+      // crossed a five-minute boundary between the two calls to trialTick.
+      await database.pool.query(
+        'update integration.polymarket_trial_cycle set sampled_at=to_timestamp($2::float8/1000) where user_id=$1 and repaired=1',
+        [uid, end - 1000],
+      );
       const created = Date.parse(data.started!);
       await database.pool.query(
         'update integration.polymarket_trial set last_report=$2 where user_id=$1',
@@ -2143,6 +2174,9 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       );
       expect(alerts.rows).toHaveLength(1);
       expect(alerts.rows[0].message_text).toContain('relidas por completo');
+      expect(alerts.rows[0].message_text).toContain(
+        'histórico incompleto ou tardio · 1 (hora da decisão)',
+      );
       const delays = async () =>
         (
           await database.pool.query(

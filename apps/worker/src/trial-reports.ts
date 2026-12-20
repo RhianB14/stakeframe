@@ -2,7 +2,6 @@ import { createHash } from 'node:crypto';
 import { checkTrialFigures, type Database } from '@stakeframe/db';
 import {
   TRIAL_COMPARISON_CUT,
-  trialCoverageWait,
   trialSelectionTiming,
   reconcileTrialLot,
   type TrialAudit,
@@ -166,7 +165,7 @@ export function trialDigest(
       (context
         ? '\nFila ' +
           context.queued +
-          ' · Descartes no período ' +
+          ' · Descartes por hora do sinal ' +
           context.skipped +
           (context.collection ? '\n' + context.collection : '') +
           (context.reason ? '\nPrincipal motivo · ' + short(context.reason, 70) : '') +
@@ -443,7 +442,8 @@ export function collectionNotice(sample: {
   coverage?: number;
 }) {
   const items = [
-    sample.coverage && 'Descartes por histórico incompleto ou tardio · ' + sample.coverage,
+    sample.coverage &&
+      'Descartes por histórico incompleto ou tardio · ' + sample.coverage + ' (hora da decisão)',
     sample.failed && 'Falhas de ciclo · ' + sample.failed,
     sample.partial && 'Leituras parciais · ' + sample.partial,
     sample.retries && 'Falhas de releitura · ' + sample.retries,
@@ -491,15 +491,20 @@ export async function sendTrialReports(
   ($4 and settled_at>=to_timestamp($2::float8/1000) and settled_at<to_timestamp($3::float8/1000))) order by opened_at,wallet,token`,
       [uid, start, end, onHour],
     );
-    const summary = await client.query<{ open: number; missed_windows: number; total: number }>(
-      `select missed_windows, (select count(*)::int from integration.polymarket_trial_pick
+    const summary = await client.query<{
+      open: number;
+      missed_windows: number;
+      total: number;
+      drops: Record<string, number> | null;
+    }>(
+      `select missed_windows,feed_recovery->'coverageDrops' drops, (select count(*)::int from integration.polymarket_trial_pick
     where user_id=$1 and opened_at<to_timestamp($2::float8/1000) and (settled_at is null or settled_at>=to_timestamp($2::float8/1000))) as open,
     case when $3 then (select coalesce(sum((data->>'pnl')::numeric),0)::float8 from integration.polymarket_trial_pick
     where user_id=$1 and settled_at<to_timestamp($2::float8/1000)) else 0 end total
     from integration.polymarket_trial where user_id=$1`,
       [uid, end, onHour],
     );
-    const { open, missed_windows, total } = summary.rows[0]!;
+    const { open, missed_windows, total, drops } = summary.rows[0]!;
     const picks = rows.rows.map((r) => r.data);
     // Evaluate the closed report window, even when replaying a backlog.
     const lastCapture = onHour
@@ -582,23 +587,21 @@ export async function sendTrialReports(
               )
             ).rows[0];
       const declines = (
-        await client.query<{ total: number; reason: string; coverage: number }>(
-          `select (sum(count(*))over())::int total,detail->>'reason' reason,
-          coalesce(sum(count(*))filter(where detail->>'reason' in ('Cobertura posterior ainda incompleta','Prazo encerrado antes da recuperação',$4))over(),0)::int coverage
+        await client.query<{ total: number; reason: string }>(
+          `select (sum(count(*))over())::int total,detail->>'reason' reason
       from integration.polymarket_trial_signal where user_id=$1 and stage='skipped' and signal_at>=$2 and signal_at<$3
       group by 2 order by count(*)desc,reason limit 1`,
-          [
-            uid,
-            Math.max(end - span, created),
-            end,
-            'Fila de entradas cheia · ' + trialCoverageWait,
-          ],
+          [uid, from, end],
         )
       ).rows[0];
       // Only transitions and incidents in this Telegram window. The preceding
       // cycle disambiguates recovery on the other side of a five-minute boundary.
       const collection = collectionNotice({
-        coverage: declines?.coverage,
+        coverage: Object.entries(drops ?? {}).reduce(
+          (count, [window, n]) =>
+            Number(window) >= end - span && Number(window) < end ? count + n : count,
+          0,
+        ),
         ...(
           await client.query(
             `with cycles as (

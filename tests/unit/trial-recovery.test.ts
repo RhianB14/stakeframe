@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   entryCoverage,
   liveWindow,
+  recordCoverageDrops,
   recoverWindows,
   type Recovery,
 } from '../../apps/worker/src/trial-recovery.js';
@@ -40,6 +41,15 @@ const resume = (
 ) => recoverWindows(state, roster, empty, undefined, 101, at, p, signal, read);
 
 describe('trial gap recovery', () => {
+  it('counts decisions once per five-minute bucket and expires them after 48 hours', async () => {
+    const { state } = await resume(null, async () => page([]));
+    recordCoverageDrops(state, 120000, 2);
+    recordCoverageDrops(state, 299999, 1);
+    recordCoverageDrops(state, 300000, 1);
+    expect(state.coverageDrops).toEqual({ 0: 3, 300000: 1 });
+    recordCoverageDrops(state, 48 * 3600000, 0);
+    expect(state.coverageDrops).toEqual({ 300000: 1 });
+  });
   it('reads 5,750 trades at the same second in bounded batches, preserving the cursor across restarts', async () => {
     const read = vi.fn(async (url: string) => {
       const params = new URL(url).searchParams;

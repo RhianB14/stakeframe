@@ -15,7 +15,20 @@ export type Recovery = {
   unsafeThrough?: number;
   resumeAt?: number;
   sales: Record<string, number>;
+  coverageDrops?: Record<string, number>;
 };
+// A 15-minute queue can finish well after the original signal's digest.
+// Keep only counts per five-minute decision window, like the 48h pulse history.
+export function recordCoverageDrops(state: Recovery, now: number, count: number) {
+  const window = Math.floor(now / 300000) * 300000;
+  if (count > 0) {
+    const buckets = (state.coverageDrops ??= {});
+    buckets[window] = (buckets[window] ?? 0) + count;
+  }
+  if (state.coverageDrops)
+    for (const key of Object.keys(state.coverageDrops))
+      if (Number(key) <= window - 48 * 3600000) delete state.coverageDrops[key];
+}
 type Page = { rows: Trade[]; head: number; next?: string; stalled: boolean };
 type Read = (url: string, signal: AbortSignal) => Promise<unknown>;
 

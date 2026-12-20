@@ -30,7 +30,13 @@ import {
   type TrialDataRetry,
   trialCoverageWait as coverageWait,
 } from '@stakeframe/shared';
-import { entryCoverage, liveWindow, recoverWindows, type Recovery } from './trial-recovery.js';
+import {
+  entryCoverage,
+  liveWindow,
+  recordCoverageDrops,
+  recoverWindows,
+  type Recovery,
+} from './trial-recovery.js';
 import { sendTrialReports } from './trial-reports.js';
 import { prioritizeCollection, savePulse, systemProbe, type Pulse } from './trial-pulse.js';
 import {
@@ -1209,18 +1215,27 @@ async function processTick(
         [uid, JSON.stringify([...picks.values(), ...deferred])],
       );
     // A replay of the feed must never downgrade an entered or expired signal.
-    if (observations.size)
-      await client.query(
-        `insert into integration.polymarket_trial_signal as previous
+    if (observations.size) {
+      const saved = await client.query<{ drops: number }>(
+        `with decisions as (insert into integration.polymarket_trial_signal as previous
          (user_id,wallet,token,signal_at,signal_id,stage,detail)
        select $1,x.wallet,x.token,x.signal,x.id,x.stage,x.detail
        from jsonb_to_recordset($2::jsonb)x(wallet text,token text,signal bigint,id text,stage text,detail jsonb)
        on conflict(user_id,wallet,token,signal_id)do update set
          stage=excluded.stage,detail=excluded.detail
        where previous.stage='queued' and excluded.stage<>'repeat' and
-         (previous.stage,previous.detail) is distinct from (excluded.stage,excluded.detail)`,
-        [uid, JSON.stringify([...observations.values()])],
+         (previous.stage,previous.detail) is distinct from (excluded.stage,excluded.detail)
+       returning case when stage='skipped' then detail->>'reason' end as reason)
+       select count(*)::int as drops from decisions where reason in
+        ('Cobertura posterior ainda incompleta','Prazo encerrado antes da recuperação',$3)`,
+        [
+          uid,
+          JSON.stringify([...observations.values()]),
+          'Fila de entradas cheia · ' + coverageWait,
+        ],
       );
+      recordCoverageDrops(recovery, Date.now(), saved.rows[0]!.drops);
+    }
     if (quotes.size || alternativeTokens.size)
       await client.query(
         `insert into integration.trial_capital_market(user_id,token)
