@@ -16,6 +16,8 @@ type ProfileRow = {
   wallet: string;
   name: string;
   coverage: RecommendationCoverage;
+  freshness: NonNullable<RecommendationItem['freshness']>;
+  next_check_at: string | Date | null;
   updated_at: string | Date | null;
   covered_from: number | null;
   following: boolean;
@@ -58,19 +60,29 @@ function scopedProfiles(filters: RecommendationFilters, compare = false) {
   } favorites as (
     select * from jsonb_to_recordset($6::jsonb)
       as f(wallet text, name text, paused boolean)
-  ), profiles as (
+  ), snapshots as (
     select coalesce(p.wallet,f.wallet) wallet, coalesce(nullif(p.user_name,''),f.name,'') name,
-      case
-        when p.coverage='failed' then 'failed'
-        when p.collected_at is null then 'pending'
-        when p.window_day<>$7 or not coalesce(m.complete,${overall ? '' : 'b.complete,'}false) then 'partial'
-        else 'complete' end as coverage,
+      p.coverage='failed' failed, coalesce(m.complete,${overall ? '' : 'b.complete,'}false) slice_complete,
+      case when p.collected_at is null or p.collected_at > $7::timestamptz then 'unknown'
+           when p.collected_at <= $7::timestamptz - interval '24 hours' then 'stale'
+           when p.window_day is distinct from floor(extract(epoch from $7::timestamptz)/86400)::int
+             then 'previous'
+           else 'current' end freshness,
+      -- The deadline of a running claim is not a scheduled retry.
+      case when p.next_check_at > $7 and p.next_check_at=p.attempted_at+interval '5 minutes'
+        then null else p.next_check_at end next_check_at,
       p.collected_at updated_at, p.covered_from::float8, f.wallet is not null following,
       coalesce(not f.paused,false) copying, m.sample, m.last_activity, m.metrics
     from integration.polymarket_recommendation_profile p
     full join favorites f on p.wallet=f.wallet
     left join scoped m on m.wallet=p.wallet
     ${overall ? '' : 'left join baseline b on b.wallet=p.wallet'}
+  ), profiles as (
+    select *, case when failed then 'failed'
+      when updated_at is null then 'pending'
+      when freshness<>'current' or not slice_complete then 'partial'
+      else 'complete' end as coverage
+    from snapshots
   )
 `;
 }
@@ -107,14 +119,20 @@ function argumentsFor(
         paused: favorite.tipsPaused ?? false,
       })),
     ),
-    Math.floor(now / (daySeconds * 1000)),
+    new Date(now).toISOString(),
   ];
 }
 
-function itemOf({ updated_at, covered_from, ...row }: ProfileRow): RecommendationItem {
+function itemOf({
+  updated_at,
+  covered_from,
+  next_check_at,
+  ...row
+}: ProfileRow): RecommendationItem {
   return {
     ...row,
     updatedAt: updated_at ? new Date(updated_at).toISOString() : null,
+    nextCheckAt: next_check_at ? new Date(next_check_at).toISOString() : null,
     coveredFrom: covered_from,
   };
 }
@@ -154,16 +172,28 @@ export function createPolymarketRecommendationStore(database: Database) {
       }
       await client.query('close recommendation_sources');
       signal?.throwIfAborted();
-      // Merge once, preserving the priority of favorites across all batches.
+      // Refresh priority only on seed, not on every claim. A trial contributes
+      // public wallets only, never user IDs, groups or private aliases.
       await client.query(
         `with candidates as (
         select wallet,user_name,priority*10000+rank as priority
         from jsonb_to_recordset($1::jsonb) as r(wallet text,user_name text,priority int,rank int)
         union all
-        select proxy_wallet, user_name, 0 from integration.polymarket_favorite
+        select lower(proxy_wallet), user_name, 0 from integration.polymarket_favorite
+        union all
+        select lower(member->>'wallet'), '', 1
+        from integration.polymarket_trial t join core.onboarding_state c using(user_id)
+        cross join lateral jsonb_array_elements(t.roster) as member
+        where c.polymarket_paper_state#>>'{state,startedAt}' is not null
+          and c.polymarket_paper_state#>>'{state,real,requestedAt}' is null
+          and (c.polymarket_paper_state#>>'{state,settings,paperUniverse}')::int > 0
+          and member->>'wallet' ~* '^0x[0-9a-f]{40}$'
       ), newest as (
-        select distinct on (wallet) wallet, user_name, priority from candidates
-        order by wallet, priority, (user_name=''), user_name
+        select distinct on (wallet) wallet, user_name, min(priority) over(partition by wallet) priority from candidates
+        order by wallet, (user_name=''), candidates.priority, user_name
+      ), retired as (
+        update integration.polymarket_recommendation_profile p set source_priority=40000
+        where source_priority in (0,1) and not exists (select 1 from newest n where n.wallet=p.wallet)
       )
       insert into integration.polymarket_recommendation_profile (wallet,user_name,source_priority)
       select wallet,user_name,priority from newest
@@ -185,34 +215,43 @@ export function createPolymarketRecommendationStore(database: Database) {
 
   async function requestWallet(wallet: string, name = '') {
     const result = await database.pool.query(
-      `insert into integration.polymarket_recommendation_profile (wallet,user_name,requested_at)
-       values ($1,$2,now())
+      `insert into integration.polymarket_recommendation_profile (wallet,user_name,requested_at,source_priority)
+       values ($1,$2,now(),40000)
        on conflict(wallet) do update set requested_at=now(),
          next_check_at=least(now(),polymarket_recommendation_profile.next_check_at)
        where (polymarket_recommendation_profile.requested_at is null or
               polymarket_recommendation_profile.requested_at < now()-interval '10 minutes')
          and (polymarket_recommendation_profile.attempted_at is null or
-              polymarket_recommendation_profile.attempted_at < now()-interval '10 minutes')`,
+              polymarket_recommendation_profile.attempted_at < now()-interval '10 minutes')
+         and (polymarket_recommendation_profile.next_check_at<=now()
+              or polymarket_recommendation_profile.attempted_at is null
+              or polymarket_recommendation_profile.collected_at >= polymarket_recommendation_profile.attempted_at)`,
       [wallet, name],
     );
     return (result.rowCount ?? 0) > 0;
   }
 
-  async function claim(limit: number): Promise<Claim[]> {
+  async function claim(
+    limit: number,
+    mode: 'priority' | 'oldest' | 'retry' = 'priority',
+  ): Promise<Claim[]> {
     const result = await database.pool.query<{ wallet: string; attempted_at: string }>(
       `with due as (
         select wallet from integration.polymarket_recommendation_profile
         where next_check_at<=now()
         order by
-          coalesce(requested_at > coalesce(attempted_at,'-infinity'::timestamptz), false) desc,
-          source_priority=0 desc, (collected_at is not null), source_priority, next_check_at, wallet
+          ($2='retry' and coverage='failed') desc,
+          ($2<>'oldest' and coalesce(requested_at > coalesce(attempted_at,'-infinity'::timestamptz), false)) desc,
+          ($2<>'oldest' and source_priority=0) desc,
+          ($2<>'oldest' and source_priority=1) desc,
+          next_check_at, source_priority, wallet
         for update skip locked limit $1
       )
       update integration.polymarket_recommendation_profile p
         set attempted_at=now(), next_check_at=now()+interval '5 minutes'
       from due where p.wallet=due.wallet
       returning p.wallet,p.attempted_at::text`,
-      [limit],
+      [limit, mode],
     );
     return result.rows.map((row) => ({ wallet: row.wallet, attemptedAt: row.attempted_at }));
   }
@@ -304,7 +343,7 @@ export function createPolymarketRecommendationStore(database: Database) {
   async function fail(task: Claim) {
     await database.pool.query(
       `update integration.polymarket_recommendation_profile
-       set coverage='failed', next_check_at=now()+case when collected_at is null
+       set coverage='failed', next_check_at=now()+case when coverage<>'failed'
                                     then interval '15 minutes' else interval '1 hour' end
        where wallet=$1 and attempted_at=$2::timestamptz
          and next_check_at=attempted_at+interval '5 minutes'`,
@@ -328,6 +367,12 @@ export function createPolymarketRecommendationStore(database: Database) {
         failed: number;
         pending: number;
         last_update: Date | null;
+        due: number;
+        stale: number;
+        updated_hour: number;
+        retries_due: number;
+        next_retry_at: Date | null;
+        oldest_due_at: Date | null;
       }>(
         scopedProfiles(filters) +
           `,
@@ -343,7 +388,7 @@ export function createPolymarketRecommendationStore(database: Database) {
             and ($2='OVERALL' and $3='' and $4='' and $5='' or metrics is not null
                 or $8<>'' or $9='following')
         ), page as (
-          select wallet,name,coverage,updated_at,covered_from,following,copying,metrics,
+          select wallet,name,coverage,freshness,next_check_at,updated_at,covered_from,following,copying,metrics,
                  row_number() over (order by ${orderings[filters.sort]}, wallet) position
           from filtered
           order by ${orderings[filters.sort]}, wallet limit $12 offset $13
@@ -356,7 +401,13 @@ export function createPolymarketRecommendationStore(database: Database) {
           count(*) filter(where coverage='partial')::int partial,
           count(*) filter(where coverage='failed')::int failed,
           count(*) filter(where coverage='pending')::int pending,
-          max(updated_at) last_update
+          max(updated_at) filter(where updated_at <= $7) last_update,
+          count(*) filter(where next_check_at <= $7)::int due,
+          count(*) filter(where freshness='stale')::int stale,
+          count(*) filter(where updated_at between $7::timestamptz - interval '1 hour' and $7)::int updated_hour,
+          count(*) filter(where failed and next_check_at <= $7)::int retries_due,
+          min(next_check_at) filter(where failed and next_check_at > $7) next_retry_at,
+          min(next_check_at) filter(where next_check_at <= $7) oldest_due_at
         from profiles`,
         [
           ...args,
@@ -400,6 +451,15 @@ export function createPolymarketRecommendationStore(database: Database) {
         failed: row.failed,
         pending: row.pending,
         lastUpdate: row.last_update?.toISOString() ?? null,
+        queue: {
+          asOf: new Date(now).toISOString(),
+          due: row.due,
+          stale: row.stale,
+          updatedHour: row.updated_hour,
+          retriesDue: row.retries_due,
+          nextRetryAt: row.next_retry_at?.toISOString() ?? null,
+          oldestDueAt: row.oldest_due_at?.toISOString() ?? null,
+        },
       },
       options,
     };
@@ -414,7 +474,7 @@ export function createPolymarketRecommendationStore(database: Database) {
     const result = await database.pool.query<ProfileRow>(
       scopedProfiles(filters, true) +
         `
-       select wallet,name,coverage,updated_at,covered_from,following,copying,metrics
+       select wallet,name,coverage,freshness,next_check_at,updated_at,covered_from,following,copying,metrics
          from profiles where wallet=any($8::text[]) order by array_position($8::text[],wallet)`,
       [...argumentsFor(filters, favorites, now), wallets],
     );

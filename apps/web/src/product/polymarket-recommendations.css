@@ -58,8 +58,94 @@
 }
 
 .recommendation-data details {
-  max-width: 46rem;
+  max-width: 100%;
+  min-width: 0;
   font-size: 0.8rem;
+}
+
+.recommendation-data details[open] {
+  flex-basis: 100%;
+  line-height: 1.5;
+}
+
+.recommendation-catalog {
+  margin-top: 12px;
+  padding: 16px;
+  border-radius: 12px;
+  border: 1px solid var(--sf-line, #424858);
+  color: var(--sf-text, inherit);
+}
+
+.recommendation-catalog .catalog-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.recommendation-catalog .catalog-bar {
+  margin: 12px 0;
+  height: 7px;
+  display: flex;
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--sf-hover, #424858);
+}
+
+.recommendation-catalog dl {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 10px 0 0;
+}
+
+.recommendation-catalog dt,
+.recommendation-catalog p {
+  color: var(--sf-dim, inherit);
+}
+
+.recommendation-catalog p {
+  margin: 8px 0 0;
+}
+
+.recommendation-catalog dt i {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+
+.recommendation-catalog .is-complete {
+  background: var(--sf-positive, #2cb58d);
+}
+.recommendation-catalog .is-partial {
+  background: var(--sf-warn, #efb847);
+}
+.recommendation-catalog .is-pending {
+  background: var(--sf-tone, #5f96fa);
+}
+.recommendation-catalog .is-failed {
+  background: var(--sf-negative, #ee6575);
+}
+
+.recommendation-catalog dd {
+  font-size: 1.15rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  margin: 2px 0 0;
+}
+
+.recommendation-catalog .catalog-queue {
+  border-top: 1px solid var(--sf-line, #424858);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+
+@media (max-width: 660px) {
+  .recommendation-catalog dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .recommendation-data summary {
@@ -159,11 +245,11 @@
 }
 
 .recommendation-coverage.is-complete {
-  color: #9bd58b;
+  color: var(--sf-positive, #9bd58b);
 }
 
-.recommendation-coverage:is(.is-partial, .is-failed) {
-  color: #ffca77;
+.recommendation-coverage.is-limited {
+  color: var(--sf-warn, #ffca77);
 }
 
 .recommendation-comparison {

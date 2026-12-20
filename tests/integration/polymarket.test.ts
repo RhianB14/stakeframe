@@ -545,6 +545,61 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
       ).rejects.toThrow();
     });
 
+    it('preserva carteiras novas após sobreposição e não certifica a janela como completa', async () => {
+      const full = Array.from({ length: 50 }, (_, index) =>
+        entry({ rank: String(index + 1), proxyWallet: `0x${String(index).padStart(40, '0')}` }),
+      );
+      const fetchPage = vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse(pageBody(full)))
+        .mockResolvedValueOnce(
+          jsonResponse(
+            pageBody(
+              [{ ...full[0], rank: '51' }, entry({ rank: '52' }), entry({ rank: '53' })],
+              'final-page',
+            ),
+          ),
+        )
+        .mockResolvedValueOnce(
+          jsonResponse(pageBody([entry({ rank: '54', proxyWallet: '0x' + 'a'.repeat(40) })])),
+        );
+      const result = await createPolymarketIngestJob(database, { fetchImpl: fetchPage }).runOnce(
+        WINDOW,
+      );
+      expect(fetchPage).toHaveBeenCalledTimes(3);
+      expect(result).toMatchObject({
+        status: 'partial',
+        succeeded: false,
+        accepted: 52,
+        rejected: 2,
+        failedPages: 0,
+        errors: ['POLYMARKET_PAGE_OVERLAP'],
+      });
+      expect(result.pages[1]).toMatchObject({ received: 3, accepted: 1 });
+      const { rows } = await database.pool.query(
+        'select cardinality(ranking_source_keys) as size from integration.polymarket_series',
+      );
+      expect(rows[0]?.size).toBe(52);
+    });
+
+    it('impede o avanço quando o cursor se repete mesmo com dados novos', async () => {
+      const fetchPage = vi
+        .fn()
+        .mockResolvedValueOnce(jsonResponse(pageBody([entry()], 'loop')))
+        .mockResolvedValueOnce(
+          jsonResponse(pageBody([entry({ proxyWallet: '0x' + 'a'.repeat(40) })], 'loop')),
+        );
+      const result = await createPolymarketIngestJob(database, { fetchImpl: fetchPage }).runOnce(
+        WINDOW,
+      );
+      expect(result).toMatchObject({
+        status: 'partial',
+        accepted: 1,
+        failedPages: 1,
+        errors: ['POLYMARKET_CURSOR_LOOP'],
+      });
+    });
+
     it('recusa uma página final curta que repete uma carteira da página anterior', async () => {
       const full = Array.from({ length: 50 }, (_, index) =>
         entry({ rank: String(index + 1), proxyWallet: `0x${String(index).padStart(40, '0')}` }),

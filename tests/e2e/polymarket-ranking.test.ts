@@ -174,12 +174,21 @@ test('recomendações pesquisa, filtra, compara e pede confirmação para ativar
   };
   const second = { ...first, wallet: otherWallet, name: 'Perfil Beta' };
   const coverage = {
-    candidates: 2,
-    complete: 2,
-    partial: 0,
-    failed: 0,
-    pending: 0,
+    candidates: 200,
+    complete: 140,
+    partial: 42,
+    failed: 8,
+    pending: 10,
     lastUpdate: first.updatedAt,
+    queue: {
+      asOf: first.updatedAt,
+      due: 25,
+      stale: 12,
+      updatedHour: 61,
+      retriesDue: 3,
+      nextRetryAt: new Date(Date.now() + 900000).toISOString(),
+      oldestDueAt: new Date(Date.now() - 7200000).toISOString(),
+    },
   };
   const options = {
     sports: [{ value: 'cs2', label: 'Counter-Strike 2' }],
@@ -277,6 +286,29 @@ test('recomendações pesquisa, filtra, compara e pede confirmação para ativar
 
   await page.goto('/#pm-recommendations');
   const section = page.getByRole('region', { name: 'Tipsters para acompanhar' });
+  const summary = section.locator('summary').filter({ hasText: 'Cobertura da coleta' });
+  await expect(summary).toContainText('70%');
+  await summary.click();
+  const catalog = section.getByRole('region', { name: 'Históricos do catálogo' });
+  await expect(catalog).toContainText('Próxima tentativa agendada');
+  await expect(catalog.getByText('Falhas na fila').locator('..')).toContainText('3');
+  const viewport = page.viewportSize()!;
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 860 });
+    await expect(catalog).toBeVisible();
+    expect(
+      await catalog.evaluate(
+        (node) =>
+          node.scrollWidth <= node.clientWidth &&
+          node.getBoundingClientRect().right <= window.innerWidth,
+      ),
+    ).toBe(true);
+    await test
+      .info()
+      .attach('Cobertura ' + width, { body: await catalog.screenshot(), contentType: 'image/png' });
+  }
+  await page.setViewportSize(viewport);
+  await summary.click();
   await section.getByRole('button', { name: 'Esportes', exact: true }).click();
   await expect(section.getByRole('alert')).toContainText('Não foi possível carregar');
   failed = false;

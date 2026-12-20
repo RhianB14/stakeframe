@@ -101,6 +101,25 @@ describe('catálogo de recomendações no Postgres', () => {
       items: [{ wallet, coverage: 'complete', metrics: { positions: 21 } }],
     });
     expect(all.items[0]?.metrics?.curve).toBeUndefined();
+    expect(all.items[0]?.freshness).toBe('current');
+    expect(all.coverage.queue).toMatchObject({ updatedHour: 1, stale: 0 });
+    const tomorrow = now + 6 * 3600000;
+    expect(await store.list(overall, [], tomorrow)).toMatchObject({
+      total: 0,
+      coverage: { partial: 1, queue: { stale: 0 } },
+    });
+    expect((await store.compare(overall, [], [wallet], tomorrow))[0]).toMatchObject({
+      coverage: 'partial',
+      freshness: 'previous',
+    });
+    const expired = await store.list({ ...overall, view: 'all' }, [], now + 86400000);
+    expect(expired.coverage.queue).toMatchObject({ updatedHour: 0, stale: 1 });
+    expect(expired.items[0]).toMatchObject({
+      coverage: 'partial',
+      freshness: 'stale',
+      metrics: { positions: 21 },
+    });
+    expect((await store.list(overall, [], now - 1)).total).toBe(0);
     const compared = await store.compare(overall, [], [pendingWallet, wallet], now);
     expect(compared.map((row) => row.wallet)).toEqual([pendingWallet, wallet]);
     expect(compared[0]?.metrics).toBeNull();
@@ -176,6 +195,25 @@ describe('catálogo de recomendações no Postgres', () => {
     await store.fail(retry);
     expect(await store.list({ ...filters, view: 'all' }, [], now)).toMatchObject({
       items: [{ wallet, coverage: 'failed', metrics: { positions: 21 } }],
+    });
+    expect(await store.list(filters, [], now)).toMatchObject({ total: 0 });
+    await database.pool.query(
+      'update integration.polymarket_recommendation_profile set next_check_at=now() where wallet=$1',
+      [wallet],
+    );
+    const recovered = (await store.claim(1, 'retry'))[0]!;
+    expect(recovered.wallet).toBe(wallet);
+    await store.save(recovered, {
+      name: 'Carteira Alpha',
+      now,
+      coveredFrom: at - 20,
+      markets: new Map(),
+      metrics: summaries,
+    });
+    await store.fail(retry);
+    expect(await store.list(filters, [], now)).toMatchObject({
+      total: 1,
+      coverage: { failed: 0, complete: 1 },
     });
   });
 
@@ -328,5 +366,74 @@ describe('catálogo de recomendações no Postgres', () => {
     expect(await favoritePriority()).toBe(10001);
     await store.seed();
     expect(await favoritePriority()).toBe(0);
+  });
+
+  it('prioriza teste ativo e favoritos, recupera falhas e reserva vez ao perfil mais atrasado', async () => {
+    const userId = 'queue-owner';
+    await database.pool.query(
+      `insert into auth."user"(id,name,email) values($1,'Queue','queue@example.test')`,
+      [userId],
+    );
+    const context = await createTenantContext(database).ensureOrganizationMembership(userId);
+    const [favorite, trial, other, broken] = ['c', 'd', 'e', 'f'].map(
+      (c) => '0x' + c.repeat(40),
+    ) as [string, string, string, string];
+    await createPolymarketAlertsService(database).addFavorite(context, userId, {
+      proxyWallet: favorite,
+      userName: 'Favorite',
+    });
+    await database.pool.query(
+      `insert into core.onboarding_state(user_id,organization_id,polymarket_paper_state)
+      values ($1,$2,'{"state":{"startedAt":1,"settings":{"paperUniverse":2}}}')`,
+      [userId, context.organizationId],
+    );
+    await database.pool.query(
+      `insert into integration.polymarket_trial(user_id,roster) values($1,$2)`,
+      [userId, JSON.stringify([{ wallet: trial, userName: 'Private' }, { wallet: favorite }])],
+    );
+    await store.seed();
+    await database.pool.query(
+      `update integration.polymarket_recommendation_profile set next_check_at=now()+interval '1 day' where wallet<>all($1::text[])`,
+      [[favorite, trial]],
+    );
+    await database.pool.query(
+      `insert into integration.polymarket_recommendation_profile(wallet,source_priority,coverage,next_check_at) values
+      ($1,31000,'pending',now()-interval '3 days'),($2,11000,'failed',now()-interval '1 hour')`,
+      [other, broken],
+    );
+    expect((await store.claim(1))[0]?.wallet).toBe(favorite);
+    const retry = (await store.claim(1, 'retry'))[0]!;
+    expect(retry.wallet).toBe(broken);
+    await store.fail(retry);
+    expect((await store.claim(1, 'oldest'))[0]?.wallet).toBe(other);
+    expect((await store.claim(1))[0]?.wallet).toBe(trial);
+    expect(await store.claim(1, 'retry')).toHaveLength(0);
+    const list = await store.list(
+      recommendationListQuerySchema.parse({ view: 'all', q: trial, minPositions: 0 }),
+      [],
+    );
+    expect(list.items[0]?.name).toBe('');
+    expect(list.coverage.queue).toMatchObject({
+      due: 0,
+      retriesDue: 0,
+      nextRetryAt: expect.any(String),
+    });
+    const retryAt = Date.parse(list.coverage.queue.nextRetryAt!);
+    expect(retryAt - Date.now()).toBeGreaterThan(50 * 60000);
+    await database.pool.query(
+      `update integration.polymarket_recommendation_profile set attempted_at=now()-interval '11 minutes' where wallet=$1`,
+      [broken],
+    );
+    expect(await store.requestWallet(broken)).toBe(false);
+    await database.pool.query(
+      `update core.onboarding_state set polymarket_paper_state=null where user_id=$1`,
+      [userId],
+    );
+    await store.seed();
+    const { rows } = await database.pool.query(
+      'select source_priority from integration.polymarket_recommendation_profile where wallet=$1',
+      [trial],
+    );
+    expect(rows[0]?.source_priority).toBe(40000);
   });
 });

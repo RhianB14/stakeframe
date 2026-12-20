@@ -67,6 +67,11 @@ describe('métricas de recomendações da Polymarket', () => {
     expect(level({ profit: -1 })).toBe('low');
     expect(level({ positions: recommendationMinimumPositions - 1 })).toBe('insufficient');
     expect(recommendationLevel({ coverage: 'partial', metrics })).toBe('insufficient');
+    for (const freshness of ['stale', 'unknown', 'previous'] as const) {
+      expect(recommendationLevel({ coverage: 'complete', freshness, metrics })).toBe(
+        'insufficient',
+      );
+    }
     expect(recommendationLevel({ coverage: 'complete', metrics: null })).toBe('insufficient');
   });
 

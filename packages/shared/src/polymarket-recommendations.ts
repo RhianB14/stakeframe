@@ -60,6 +60,8 @@ export const recommendationItemSchema = z.object({
   wallet: polymarketWalletSchema,
   name: z.string(),
   coverage: recommendationCoverageSchema,
+  freshness: z.enum(['current', 'previous', 'stale', 'unknown']).optional(),
+  nextCheckAt: z.iso.datetime().nullable().optional(),
   updatedAt: z.iso.datetime().nullable(),
   coveredFrom: z.number().int().nonnegative().nullable(),
   following: z.boolean(),
@@ -77,6 +79,17 @@ export const recommendationListSchema = z.object({
     failed: z.number().int().nonnegative(),
     pending: z.number().int().nonnegative(),
     lastUpdate: z.iso.datetime().nullable(),
+    queue: z
+      .object({
+        asOf: z.iso.datetime(),
+        due: z.number().int().nonnegative(),
+        stale: z.number().int().nonnegative(),
+        updatedHour: z.number().int().nonnegative(),
+        retriesDue: z.number().int().nonnegative(),
+        nextRetryAt: z.iso.datetime().nullable(),
+        oldestDueAt: z.iso.datetime().nullable(),
+      })
+      .optional(),
   }),
   options: z.object({
     sports: z.array(choice),
@@ -116,8 +129,14 @@ export type RecommendationCoverage = z.infer<typeof recommendationCoverageSchema
 export function recommendationLevel({
   coverage,
   metrics,
-}: Pick<RecommendationItem, 'coverage' | 'metrics'>) {
-  if (coverage !== 'complete' || !metrics || metrics.positions < recommendationMinimumPositions)
+  freshness,
+}: Pick<RecommendationItem, 'coverage' | 'metrics' | 'freshness'>) {
+  if (
+    coverage !== 'complete' ||
+    (freshness && freshness !== 'current') ||
+    !metrics ||
+    metrics.positions < recommendationMinimumPositions
+  )
     return 'insufficient';
   if (metrics.profit <= 0 || metrics.units <= 0) return 'low';
   const consistency = (1 + metrics.positiveWeeks) / (2 + metrics.activeWeeks);

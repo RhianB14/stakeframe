@@ -168,7 +168,7 @@ export function createPolymarketIngestJob(database: Database, options: Options =
     let nextCursor: string | undefined;
     const errors: string[] = [];
     let accepted = 0;
-    const rejected = 0;
+    let rejected = 0;
     let failedPages = 0;
     let cursor: number | null = null;
     let observedEnd = false;
@@ -191,11 +191,18 @@ export function createPolymarketIngestJob(database: Database, options: Options =
           if (page.nextCursor !== null && seenCursors.has(page.nextCursor)) {
             throw new IntegrationError('POLYMARKET_CURSOR_LOOP');
           }
-          const wallets = new Set(page.entries.map((entry) => entry.proxyWallet.toLowerCase()));
-          if (
-            wallets.size !== page.entries.length ||
-            [...wallets].some((wallet) => seenWallets.has(wallet))
-          ) {
+          // Ranks can move between cursor reads. Keep the first observation per
+          // wallet, but never infer the end from the size of a filtered page.
+          const wallets = new Set<string>();
+          const entries = page.entries.filter((entry) => {
+            const wallet = entry.proxyWallet.toLowerCase();
+            if (wallets.has(wallet) || seenWallets.has(wallet)) return false;
+            wallets.add(wallet);
+            return true;
+          });
+          const duplicates = page.entries.length - entries.length;
+          if (duplicates && !entries.length) {
+            rejected += duplicates;
             throw new IntegrationError('POLYMARKET_PAGE_OVERLAP');
           }
           const inserted = await store.recordPage({
@@ -203,18 +210,17 @@ export function createPolymarketIngestJob(database: Database, options: Options =
             page: {
               offset,
               received: page.entries.length,
-              accepted: page.entries.length,
+              accepted: entries.length,
               complete: !page.observedEnd,
               errorCode: null,
               retryAfterSeconds: null,
             },
-            entries: page.entries,
+            entries,
             window,
           });
           accepted += inserted;
-          rankingSourceKeys.push(
-            ...page.entries.map((entry) => leaderboardSourceKey(entry, window)),
-          );
+          rejected += duplicates;
+          rankingSourceKeys.push(...entries.map((entry) => leaderboardSourceKey(entry, window)));
           for (const wallet of wallets) seenWallets.add(wallet);
           if (page.nextCursor !== null) seenCursors.add(page.nextCursor);
           nextCursor = page.nextCursor ?? undefined;
@@ -277,11 +283,11 @@ export function createPolymarketIngestJob(database: Database, options: Options =
       if (observedEnd) break;
     }
 
-    // (4) A COMPLETUDE. Derivada do que foi OBSERVADO, nunca da ausencia de
-    // linhas: falha de pagina => partial; teto de paginas sem fim
-    // observado => truncated; fim observado => complete.
+    // An overlap can conceal a gap even when the final cursor is exhausted.
+    if (rejected && !errors.includes('POLYMARKET_PAGE_OVERLAP'))
+      errors.push('POLYMARKET_PAGE_OVERLAP');
     const status: BackfillStatus =
-      failedPages > 0 ? 'partial' : observedEnd ? 'complete' : 'truncated';
+      failedPages > 0 || rejected > 0 ? 'partial' : observedEnd ? 'complete' : 'truncated';
 
     await store.closeSeries({
       seriesId,
