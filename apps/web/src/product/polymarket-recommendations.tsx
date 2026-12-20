@@ -149,25 +149,124 @@ function Choice({
   );
 }
 
+function historyQuality(row: RecommendationItem) {
+  if (row.coverage === 'failed' || row.coverage === 'pending') return coverageLabels[row.coverage];
+  if (row.freshness === 'stale') return 'Desatualizado há 24 h ou mais';
+  if (row.freshness === 'previous') return 'Período anterior';
+  if (row.freshness === 'unknown') return 'Data a verificar';
+  if (row.coverage === 'partial') return coverageLabels.partial;
+  if (!row.metrics) return 'Sem posições no recorte';
+  if (row.metrics.positions < recommendationMinimumPositions) return 'Amostra pequena';
+  return coverageLabels.complete;
+}
+
 function ProfileIdentity({ row }: { row: RecommendationItem }) {
+  const quality = historyQuality(row);
+  const current =
+    row.coverage === 'complete' &&
+    (!row.freshness || row.freshness === 'current') &&
+    (row.metrics?.positions ?? 0) >= recommendationMinimumPositions;
   return (
     <div className="recommendation-identity">
       <a href={'#/polymarket/tipster/' + row.wallet} title={row.wallet}>
         {profileName(row)}
       </a>
-      <small className={'recommendation-coverage is-' + row.coverage}>
-        {coverageLabels[row.coverage]}
+      <small className={'recommendation-coverage is-' + (current ? 'complete' : 'limited')}>
+        {quality}
       </small>
       {row.updatedAt && (
-        <time dateTime={row.updatedAt}>
-          Atualizado {dateTime.format(new Date(row.updatedAt))}
-          {Date.now() - Date.parse(row.updatedAt) > 12 * 3600000 ? ' · há mais de 12 h' : ''}
-        </time>
+        <time dateTime={row.updatedAt}>Atualizado {dateTime.format(new Date(row.updatedAt))}</time>
       )}
-      {row.coverage === 'partial' && row.coveredFrom !== null && (
+      {row.coverage !== 'complete' && row.nextCheckAt && (
+        <small>
+          {Date.parse(row.nextCheckAt) <= Date.now()
+            ? 'Na fila de coleta'
+            : 'Nova leitura a partir de ' + dateTime.format(new Date(row.nextCheckAt))}
+        </small>
+      )}
+      {row.coverage === 'partial' && row.freshness === 'current' && row.coveredFrom !== null && (
         <small>Posição mais antiga coletada {date.format(row.coveredFrom * 1000)}</small>
       )}
     </div>
+  );
+}
+
+function CatalogCoverage({
+  coverage,
+}: {
+  coverage: ReturnType<typeof recommendationListSchema.parse>['coverage'];
+}) {
+  const { candidates, complete, partial, pending, failed, lastUpdate, queue } = coverage;
+  const statuses = [
+    ['Completos', complete, 'complete'],
+    ['Parciais', partial, 'partial'],
+    ['Aguardando', pending, 'pending'],
+    ['Com falha', failed, 'failed'],
+  ] as const;
+  const share = candidates ? percent.format(complete / candidates) : '—';
+  return (
+    <section className="recommendation-catalog" aria-label="Históricos do catálogo">
+      <div className="catalog-title">
+        <strong>{integer.format(candidates)} perfis no catálogo</strong>
+        <span>{share} completos</span>
+      </div>
+      <div className="catalog-bar" aria-hidden="true">
+        {statuses.map(([label, count, key]) => (
+          <span key={label} className={'is-' + key} style={{ flexGrow: count }} />
+        ))}
+      </div>
+      <dl>
+        {statuses.map(([label, count, key]) => (
+          <div key={label}>
+            <dt>
+              <i className={'is-' + key} />
+              {label}
+            </dt>
+            <dd>{integer.format(count)}</dd>
+          </div>
+        ))}
+      </dl>
+      {queue && (
+        <div className="catalog-queue">
+          <strong>Fila de atualização · {dateTime.format(new Date(queue.asOf))}</strong>
+          <dl>
+            <div>
+              <dt>Na fila</dt>
+              <dd>{integer.format(queue.due)}</dd>
+            </div>
+            <div>
+              <dt>Sem atualizar há 24 h ou mais</dt>
+              <dd>{integer.format(queue.stale)}</dd>
+            </div>
+            <div>
+              <dt>Atualizados na última hora</dt>
+              <dd>{integer.format(queue.updatedHour)}</dd>
+            </div>
+            <div>
+              <dt>Falhas na fila</dt>
+              <dd>{integer.format(queue.retriesDue)}</dd>
+            </div>
+          </dl>
+          {queue.oldestDueAt && (
+            <p>
+              O perfil mais atrasado aguarda desde {dateTime.format(new Date(queue.oldestDueAt))}.
+            </p>
+          )}
+          {queue.nextRetryAt && (
+            <p>
+              Próxima tentativa agendada a partir de {dateTime.format(new Date(queue.nextRetryAt))}.
+              O horário depende da fila e dos limites da Polymarket.
+            </p>
+          )}
+        </div>
+      )}
+      <p>
+        Todos os perfis, antes dos filtros de busca e de desempenho. A cobertura considera o período
+        e o mercado selecionados.
+        {lastUpdate &&
+          ' Última atualização em ' + dateTime.format(new Date(lastUpdate)) + ' (Brasília).'}
+      </p>
+    </section>
   );
 }
 
@@ -669,17 +768,16 @@ export default function PolymarketRecommendationsPage() {
         <div className="recommendation-data">
           <span>{integer.format(data.total)} perfis no recorte</span>
           <details>
-            <summary>Cobertura da coleta</summary>
+            <summary>
+              Cobertura da coleta
+              {data.coverage.candidates > 0 &&
+                ' · ' + percent.format(data.coverage.complete / data.coverage.candidates)}
+            </summary>
+            <CatalogCoverage coverage={data.coverage} />
             <p>
-              {integer.format(data.coverage.candidates)} carteiras no catálogo ·{' '}
-              {integer.format(data.coverage.complete)} completas ·{' '}
-              {integer.format(data.coverage.partial)} parciais ·{' '}
-              {integer.format(data.coverage.pending)} aguardando ·{' '}
-              {integer.format(data.coverage.failed)} com falha.
+              Os períodos mudam às 21h de Brasília. Perfis do período anterior, incompletos ou com
+              falha ficam sem indicação até a próxima coleta válida.
             </p>
-            {data.coverage.lastUpdate && (
-              <p>Última coleta em {dateTime.format(new Date(data.coverage.lastUpdate))}.</p>
-            )}
             <p>
               O resultado em unidades soma o retorno líquido por 1 U de cada posição. A ordem de
               consistência usa a proporção de semanas positivas ajustada pelo tamanho da amostra,

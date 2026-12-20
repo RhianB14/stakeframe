@@ -93,36 +93,32 @@ export function createPolymarketStore(database: Database) {
     let inserted = 0;
     try {
       await client.query('BEGIN');
-      for (const entry of input.entries) {
-        // A chave e calculada AQUI, no limite do banco, e nunca pode ser
-        // vazia: `leaderboardSourceKey` recusa uma entrada sem carteira.
-        const sourceKey = leaderboardSourceKey(entry, input.window);
+      if (input.entries.length) {
+        // One statement per page. Canonical keys are calculated before the
+        // insert and decimals remain strings until the Postgres numeric cast.
+        const rows = input.entries.map((entry) => ({
+          ...entry,
+          proxyWallet: entry.proxyWallet.toLowerCase(),
+          sourceKey: leaderboardSourceKey(entry, input.window),
+        }));
         const result = await client.query(
           `insert into integration.polymarket_trader
              (proxy_wallet, user_name, x_username, profile_image, verified_badge,
               source_key, vol, pnl, rank, category, time_period, order_by)
-           values ($1, $2, $3, $4, $5, $6, $7::numeric, $8::numeric, $9, $10, $11, $12)
+           select "proxyWallet","userName","xUsername","profileImage","verifiedBadge",
+             "sourceKey",vol::numeric,pnl::numeric,rank,$2,$3,$4
+           from jsonb_to_recordset($1::jsonb) as t(
+             "proxyWallet" text,"userName" text,"xUsername" text,"profileImage" text,
+             "verifiedBadge" boolean,"sourceKey" text,vol text,pnl text,rank text)
            on conflict (source_key) do nothing`,
           [
-            // A carteira e guardada em minusculas: a chave de dedup e
-            // canonica e `0xAB` e `0xab` sao o mesmo trader.
-            entry.proxyWallet.toLowerCase(),
-            entry.userName,
-            entry.xUsername,
-            entry.profileImage,
-            entry.verifiedBadge,
-            sourceKey,
-            // Os decimais entram como TEXTO e sao convertidos pelo cast do
-            // Postgres. Nenhum `Number` toca estes valores.
-            entry.vol,
-            entry.pnl,
-            entry.rank,
+            JSON.stringify(rows),
             input.window.category,
             input.window.timePeriod,
             input.window.orderBy,
           ],
         );
-        inserted += result.rowCount ?? 0;
+        inserted = result.rowCount ?? 0;
       }
       // O rastro da pagina, gravado na MESMA transacao das linhas. `offset`
       // e palavra reservada do Postgres (verificado no psql 18: a coluna

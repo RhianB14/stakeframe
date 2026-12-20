@@ -34,8 +34,15 @@ export function ResponsiveTable({ children, ...props }: ComponentPropsWithoutRef
       table.toggleAttribute('data-stacked', true);
     };
     fit();
+    // Switching to cards changes the observed box's height. Perform that
+    // write outside the resize callback and coalesce rapid width changes.
+    let frame: number | undefined;
     const resize = new ResizeObserver(() => {
-      if (box.clientWidth !== width) fit();
+      if (box.clientWidth === width || frame !== undefined) return;
+      frame = requestAnimationFrame(() => {
+        frame = undefined;
+        if (box.clientWidth !== width) fit();
+      });
     });
     resize.observe(box);
     // Language changes can update text nodes without a React render.
@@ -43,6 +50,7 @@ export function ResponsiveTable({ children, ...props }: ComponentPropsWithoutRef
     language.observe(head, { characterData: true, childList: true, subtree: true });
     return () => {
       resize.disconnect();
+      if (frame !== undefined) cancelAnimationFrame(frame);
       language.disconnect();
     };
   }, [children]);

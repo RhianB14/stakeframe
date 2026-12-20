@@ -125,6 +125,7 @@ export function startPolymarketRecommendations(database: Database, deferHistory 
 
   const running = (async () => {
     let seedAt = 0;
+    let turn = 0;
     while (!signal.aborted) {
       // Yield before reserving work. Already claimed profiles complete normally.
       if (deferHistory()) {
@@ -150,7 +151,18 @@ export function startPolymarketRecommendations(database: Database, deferHistory 
           );
           continue;
         }
-        const claims = await store.claim(profilesPerCycle);
+        // A scan can take long enough for a slow signal cycle or backup to start.
+        if (deferHistory()) {
+          await delay(pollMs, undefined, { signal }).catch(() => undefined);
+          continue;
+        }
+        // Three priority batches, one recovery batch and one oldest-first.
+        // Each falls back to due work without increasing traffic.
+        const claims = await store.claim(
+          profilesPerCycle,
+          turn === 4 ? 'oldest' : turn === 2 ? 'retry' : 'priority',
+        );
+        if (claims.length) turn = (turn + 1) % 5;
         await Promise.allSettled(
           claims.map(async (claim) => {
             try {
