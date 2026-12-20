@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   nextBackupAt,
+  activeRehearsal,
   backupHealth,
   restoreTestHealth,
   syncHealth,
@@ -16,6 +17,33 @@ import { validateMetadata } from '../../apps/ops/src/bundle.mjs';
 import { snapshots, restic } from '../../apps/ops/src/backup.mjs';
 import { replicate, retentionForgetArgs } from '../../apps/ops/src/replicate.mjs';
 import { restoreDiskReady } from '../../scripts/deployment/restore-capacity.mjs';
+import { restoreWindow } from '../../scripts/deployment/restore-status.mjs';
+
+test('serializes a shared-host rehearsal only behind a recent retained and mirrored backup', () => {
+  const start = Date.parse('2026-12-19T22:30:00Z');
+  const at = (minutes) => new Date(start + minutes * 60000).toISOString();
+  const b = { version: 1, state: 'ready', cutoff: at(0.1), completedAt: at(8), retention: true };
+  const dual = { version: 1, sync: { state: 'ready', at: at(11) } };
+  const now = start + 12 * 60000;
+  const marker = restoreWindow(b, dual, now);
+  assert.equal(marker.until, start + 38 * 60000);
+  for (const patch of [
+    { state: 'running' },
+    { retention: false },
+    { state: 'failed' },
+    { cutoff: at(-1) },
+    { completedAt: at(12) },
+  ])
+    assert.equal(restoreWindow({ ...b, ...patch }, dual, now), null);
+  assert.equal(restoreWindow(b, null, now), null);
+  assert.equal(restoreWindow(b, dual, start + 16 * 60000), null);
+  assert.equal(activeRehearsal(b, marker, start + 30 * 60000), true);
+  assert.equal(activeRehearsal(b, marker, marker.until), false);
+  assert.equal(activeRehearsal(b, { ...marker, until: marker.until + 1 }, now), false);
+  assert.equal(activeRehearsal({ ...b, cutoff: at(1) }, marker, now), false);
+  assert.equal(activeRehearsal({ ...b, state: 'failed' }, marker, now), false);
+  assert.equal(activeRehearsal(b, { version: 1, until: 0 }, now), false);
+});
 
 test('reserves host disk capacity before restore and aborts before exhausting it', () => {
   const disk = (free, total) => ({

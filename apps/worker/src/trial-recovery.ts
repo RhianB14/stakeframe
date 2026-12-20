@@ -108,6 +108,12 @@ export async function liveWindow(
   return { rows: rows.sort(byTime), head, complete: false, resume: span };
 }
 const byTime = (a: Trade, b: Trade) => a.timestamp - b.timestamp;
+// Pending pages can be repaired. A permanently missing range must never
+// authorize an entry, even after the last pending cursor has been removed.
+export function entryCoverage(state: Recovery, second: number) {
+  if (second <= (state.unsafeThrough ?? 0)) return 'lost';
+  return state.pending.some((job) => second <= job.spans[0]!.to) ? 'waiting' : 'complete';
+}
 const saleKey = (t: Trade) =>
   createHash('sha256')
     .update(t.proxy_wallet.toLowerCase() + ':' + t.token_id)
@@ -250,13 +256,13 @@ export async function recoverWindows(
       state.sales = {};
       state.unsafeThrough = second;
     }
-    const unsafe = Math.max(state.unsafeThrough ?? 0, ...pending.map((j) => j.spans[0]!.to));
     for (const t of rows) {
       t.recovered = true;
       if (t.side === 'BUY') {
         if ((state.sales[saleKey(t)] ?? 0) >= t.timestamp)
           t.recoveryBlock = 'Tipster vendeu antes da recuperação';
-        else if (t.timestamp <= unsafe) t.recoveryBlock = 'Cobertura posterior ainda incompleta';
+        else if (entryCoverage(state, t.timestamp) === 'lost')
+          t.recoveryBlock = 'Cobertura posterior ainda incompleta';
       }
     }
   }

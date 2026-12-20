@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { collect, marketData } from '../../apps/worker/src/polymarket-trial.js';
-import { savePulse, systemProbe, type Pulse } from '../../apps/worker/src/trial-pulse.js';
+import {
+  prioritizeCollection,
+  savePulse,
+  systemProbe,
+  type Pulse,
+} from '../../apps/worker/src/trial-pulse.js';
 const pulse = (): Pulse => ({
   outcome: 'processing',
   pages: 0,
@@ -10,6 +15,14 @@ const pulse = (): Pulse => ({
 });
 const signal = new AbortController().signal;
 describe('trial diagnostics', () => {
+  it('gives the collector priority during restores, backups and slow cycles', () => {
+    const idle = { cpu: null, ram: null, disk: null, backup: 'ready' };
+    expect(prioritizeCollection(idle, 0, 10000)).toBe(false);
+    expect(prioritizeCollection({ ...idle, restoring: true }, 0, 10000)).toBe(true);
+    expect(prioritizeCollection({ ...idle, backup: 'running' }, 0, 10000)).toBe(true);
+    expect(prioritizeCollection(undefined, 5000, 10000)).toBe(true);
+    expect(prioritizeCollection(idle, 5001, 10000)).toBe(false);
+  });
   afterEach(() => vi.restoreAllMocks());
   it('persists fresh readings across successive 40s cycles and stops on abort', async () => {
     vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
@@ -19,9 +32,12 @@ describe('trial diagnostics', () => {
       let backup = 'ready';
       const fetcher = vi
         .spyOn(globalThis, 'fetch')
-        .mockImplementation(async () => Response.json({ lastRun: backup, backup: 'ready' }));
+        .mockImplementation(async () =>
+          Response.json({ lastRun: backup, backup: 'ready', restoring: backup === 'ready' }),
+        );
       const latest = systemProbe(controller.signal);
       await vi.waitFor(() => expect(latest()?.backup).toBe('ready'), { interval: 5 });
+      expect(latest()?.restoring).toBe(true);
       const query = vi.fn().mockResolvedValue({});
       const db = { pool: { query } } as unknown as Parameters<typeof savePulse>[0];
       for (const state of ['running', 'ready', 'running']) {

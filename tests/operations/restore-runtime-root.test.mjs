@@ -614,6 +614,8 @@ test('only allowlisted failure codes reach the report', () => {
     'RECOVERY_COMMAND_FAILED',
   );
   assert.equal(sanitizeFailureCode(new Error('RECOVERY_BOGUS')), RESTORE_FAILURE_GENERIC);
+  for (const code of ['RESTORE_WINDOW_EXPIRED', 'RESTORE_WINDOW_UNAVAILABLE'])
+    assert.equal(sanitizeFailureCode(new Error(code)), code);
   assert.equal(
     sanitizeFailureCode(new Error('ENOENT: no such file or directory')),
     RESTORE_FAILURE_GENERIC,
@@ -652,4 +654,5 @@ test('service and manual command keep RESTORE_REHEARSAL_CONFIRM and DOCKER_CONFI
     assert.match(content, new RegExp(`DOCKER_CONFIG=${dockerConfig.replaceAll('/', '\\/')}`));
   }
   assert.match(service, /^RuntimeDirectory=stakeframe-restore$/m);
+  assert.match(service, /^Environment=RESTORE_COORDINATE=shared-host$/m);
 });

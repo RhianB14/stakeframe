@@ -18,6 +18,7 @@ const names = {
   hourly: 'Relatório da hora',
   daily: 'Resumo diário',
   test: 'Teste de conexão',
+  'trial-delay': 'Teste · Atraso na coleta',
 };
 const states = {
   pending: 'Na fila',

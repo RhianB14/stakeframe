@@ -12,6 +12,7 @@ import {
   syncHealth,
   integrityHealth,
   readRestoreTestHealth,
+  restoring,
 } from './config.mjs';
 import { backup, restic } from './backup.mjs';
 import { replicate, SCHEDULED_COPY_MS } from './replicate.mjs';
@@ -152,6 +153,7 @@ async function main() {
               integrity: integrityHealth(dual),
               disk,
               restoreTest: await readRestoreTestHealth(),
+              restoring: await restoring(status),
             }),
           );
       })
@@ -164,6 +166,10 @@ async function main() {
   console.info('OPS_SCHEDULER_READY');
   try {
     while (!controller.signal.aborted) {
+      while (!controller.signal.aborted && (await restoring(await readStatus()))) {
+        await delay(5000, undefined, { signal: controller.signal }).catch(() => {});
+      }
+      if (controller.signal.aborted) break;
       try {
         await backup(config, process.env, controller.signal);
         console.info('OPS_BACKUP_VERIFIED');

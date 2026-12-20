@@ -15,6 +15,8 @@ export const RESTORE_FAILURE_GENERIC = 'RESTORE_FAILURE_GENERIC';
 // Strict allowlist for the private report: this module's codes plus the fixed
 // codes already defined by the recovery runtime the runner depends on.
 const failureCodeAllowlist = [
+  'RESTORE_WINDOW_UNAVAILABLE',
+  'RESTORE_WINDOW_EXPIRED',
   RESTORE_RUNTIME_ROOT_REFUSED,
   RESTORE_INDIVIDUAL_DIRECTORY_REFUSED,
   RESTORE_RUNTIME_ROOT_CLEANUP_REFUSED,

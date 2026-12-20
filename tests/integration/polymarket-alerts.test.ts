@@ -12,6 +12,7 @@ import { clutchTick } from '../../apps/worker/src/clutch-trial.js';
 import { TelegramOperationError } from '../../apps/worker/src/telegram.js';
 import {
   drainPaperTelegram,
+  queueTrialDelay,
   startPaperTelegram,
 } from '../../apps/worker/src/polymarket-paper-telegram.js';
 import { randomUUID } from 'node:crypto';
@@ -2019,6 +2020,7 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     });
     const current = trade('121', now - 1),
       late = trade('122', now - 39),
+      sold = trade('124', now - 44),
       expired = trade('123', now - 390, true);
     const quote = (token: string) => ({
       asset_id: token,
@@ -2040,10 +2042,17 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
         if (cursor === 18) {
           if (fail) return new Response(null, { status: 503 });
           return Response.json({
-            pagination: { next_cursor: null },
-            data: [current, late, late, expired],
+            pagination: { next_cursor: '19' },
+            data: [current, late, late, expired, sold],
           });
         }
+        if (cursor >= 19 && cursor <= 21)
+          return Response.json({ pagination: { next_cursor: String(cursor + 1) }, data: [late] });
+        if (cursor === 22)
+          return Response.json({
+            pagination: { next_cursor: null },
+            data: [{ ...sold, side: 'SELL', timestamp: now - 42 }],
+          });
         return Response.json({ pagination: { next_cursor: null }, data: [current] });
       }
       if (url.pathname === '/markets')
@@ -2070,11 +2079,23 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       expect(retry.coverage?.pending).toBe(1);
       fail = false;
       await trialTick(database, config, signal);
+      const checking = await health();
+      expect(checking.coverage?.pending).toBe(1);
+      expect(checking.health?.diagnostics?.profiles?.[0]?.waiting).toBe(2);
+      const staged = await database.pool.query(
+        "select token,stage,opened_at from integration.polymarket_trial_pick where user_id=$1 and stage='queue' order by token",
+        [uid],
+      );
+      expect(staged.rows).toEqual([
+        { token: '122', stage: 'queue', opened_at: null },
+        { token: '124', stage: 'queue', opened_at: null },
+      ]);
+      await trialTick(database, config, signal);
       const done = await health();
       expect(done.coverage).toMatchObject({ pending: 0, repaired: 1, unresolved: 0 });
       expect(done.health?.last).toMatchObject({ outcome: 'ok', repaired: 1 });
       expect(done.health?.recoveryDay).toMatchObject({
-        cycles: 3,
+        cycles: 4,
         incomplete: 1,
         failed: 0,
         retries: 1,
@@ -2086,8 +2107,12 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
         await service.trialReport(owner, { wallet, stage: 'signals' }),
       );
       expect(data.gaps).toBe(1);
-      expect(data.decisions).toMatchObject({ entered: 2, skipped: 1, repeat: 0 });
-      expect(data.members?.[0]?.recovery).toMatchObject({ signals: 2, entered: 1, skipped: 1 });
+      expect(data.decisions).toMatchObject({ entered: 2, skipped: 2, repeat: 0 });
+      expect(data.members?.[0]?.recovery).toMatchObject({ signals: 3, entered: 1, skipped: 2 });
+      expect(data.signals?.find((s) => s.token === '124')).toMatchObject({
+        stage: 'skipped',
+        reason: 'Tipster vendeu antes da entrada',
+      });
       expect(data.signals?.find((s) => s.token === '123')).toMatchObject({
         stage: 'skipped',
         reason: 'Rodada de Bitcoin encerrada',
@@ -2118,6 +2143,38 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       );
       expect(alerts.rows).toHaveLength(1);
       expect(alerts.rows[0].message_text).toContain('relidas por completo');
+      const delays = async () =>
+        (
+          await database.pool.query(
+            'select message_text from integration.polymarket_paper_telegram_delivery where user_id=$1 and event_kind is null and trial_created=$2',
+            [uid, created],
+          )
+        ).rows;
+      await queueTrialDelay(database, config, 13);
+      expect(await delays()).toHaveLength(0);
+      await database.pool.query(
+        "update integration.polymarket_trial set heartbeat=now()-interval '110 seconds' where user_id=$1",
+        [uid],
+      );
+      await Promise.all([
+        queueTrialDelay(database, config, 13),
+        queueTrialDelay(database, config, 13),
+      ]);
+      expect(await delays()).toHaveLength(1);
+      expect((await delays())[0].message_text).toContain('90 segundos');
+      expect(
+        (await service.telegramReceipts(owner, 1)).items.some((x) => x.kind === 'trial-delay'),
+      ).toBe(true);
+      await database.pool.query(
+        "update core.onboarding_state set polymarket_paper_state=jsonb_set(polymarket_paper_state,'{state,real,requestedAt}','123') where user_id=$1",
+        [uid],
+      );
+      await database.pool.query(
+        "update integration.polymarket_trial set heartbeat=now()-interval '180 seconds' where user_id=$1",
+        [uid],
+      );
+      await queueTrialDelay(database, config, 13);
+      expect(await delays()).toHaveLength(1);
     } finally {
       mock.mockRestore();
     }
@@ -2569,6 +2626,18 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       waiting: 1,
     });
     expect(health.diagnostics!.examples).toHaveLength(5);
+    expect(health.diagnostics!.profiles).toEqual([
+      {
+        name: 'Teste',
+        wallet: w,
+        decided: 10,
+        coverage: 1,
+        data: 3,
+        conflict: 1,
+        waiting: 0,
+        recovered: 1,
+      },
+    ]);
     expect(health.diagnostics!.examples[0]).toMatchObject({
       name: 'Teste',
       market: 'Jogo 1',

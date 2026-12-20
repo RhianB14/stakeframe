@@ -1,4 +1,4 @@
-import type { TrialReport } from '@stakeframe/shared';
+import { trialCoverageWait, type TrialReport } from '@stakeframe/shared';
 import type { PoolClient } from 'pg';
 import { trialBatches } from './trial-deliveries.js';
 
@@ -20,7 +20,8 @@ async function readDiagnostics(
   roster: SessionMember[],
 ): Promise<Diagnostics> {
   const { rows } = await client.query<
-    Omit<Diagnostics, 'from' | 'examples'> & {
+    Omit<Diagnostics, 'from' | 'examples' | 'profiles'> & {
+      profiles: Omit<NonNullable<Diagnostics['profiles']>[number], 'name'>[];
       examples: Omit<Diagnostics['examples'][number], 'name'>[];
     }
   >(
@@ -29,12 +30,24 @@ async function readDiagnostics(
         detail ? 'dataRetry' as retry, detail ? 'recovered' as reread, detail->>'marketRead' as lookup
       from integration.polymarket_trial_signal
       where user_id=$1 and signal_at between $2 and $3 and stage in ('skipped','entered','queued')
-    ), affected as materialized (
+    ), classified as materialized (
       select *, case
+        when stage<>'skipped' then null
+        when reason=$5 then 'coverage'
         when reason in ('Cobertura posterior ainda incompleta','Prazo encerrado antes da recuperação') then 'coverage'
         when reason in ('Respostas divergentes para a seleção','Contrato divergente na reconsulta') then 'conflict'
         when reason ~ '^(Prazo encerrado · )?(Dados do mercado indisponíveis|Livro de ofertas indisponível|Taxa não confirmada)( · |$)' then 'data'
-      end cause from observed where stage='skipped'
+      end cause from observed
+    ), profiles as (
+      select wallet,count(*)filter(where stage<>'queued')::int decided,
+      count(*)filter(where cause='coverage')::int coverage,
+      count(*)filter(where cause='data')::int data,
+      count(*)filter(where cause='conflict')::int conflict,
+      count(*)filter(where stage='queued' and reason=$4)::int waiting,
+      count(*)filter(where stage='entered' and (retry or reread))::int recovered
+      from classified group by wallet
+    ), affected as (
+      select * from classified where stage='skipped'
     ), latest as (
       select * from affected where cause is not null order by signal_at desc,wallet,token,signal_id limit 8
     )
@@ -45,6 +58,7 @@ async function readDiagnostics(
       count(*)filter(where cause='coverage')::int coverage,
       count(*)filter(where cause='conflict')::int conflict,
       count(distinct wallet)filter(where cause is not null)::int impacted,
+      coalesce((select jsonb_agg(p order by (p.data+p.conflict+p.coverage) desc, p.waiting desc,p.decided desc,p.wallet) from profiles p),'[]'::jsonb) profiles,
       (select count(*)::int from observed where stage='entered' and (retry or reread)) recovered,
       (select count(*)::int from observed where stage='queued' and reason in
         ('Dados do mercado indisponíveis','Livro de ofertas indisponível','Taxa não confirmada')) waiting,
@@ -56,13 +70,17 @@ async function readDiagnostics(
         from latest l join integration.polymarket_trial_signal s
           on s.user_id=$1 and s.wallet=l.wallet and s.token=l.token and s.signal_id=l.signal_id),'[]'::jsonb) examples
       from affected`,
-    [user, from, now],
+    [user, from, now, trialCoverageWait, 'Fila de entradas cheia · ' + trialCoverageWait],
   );
   const result = rows[0]!;
   const names = new Map(roster.map((m) => [m.wallet.toLowerCase(), m.userName]));
   return {
     ...result,
     from,
+    profiles: result.profiles.map((p) => ({
+      ...p,
+      name: names.get(p.wallet.toLowerCase()) || p.wallet,
+    })),
     examples: result.examples.map((item) => ({
       ...item,
       name: names.get(item.wallet.toLowerCase()) || item.wallet,

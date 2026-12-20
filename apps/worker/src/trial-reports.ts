@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { checkTrialFigures, type Database } from '@stakeframe/db';
 import {
   TRIAL_COMPARISON_CUT,
+  trialCoverageWait,
   trialSelectionTiming,
   reconcileTrialLot,
   type TrialAudit,
@@ -439,8 +440,10 @@ export function collectionNotice(sample: {
   unresolved: number;
   retries: number;
   resumed: number;
+  coverage?: number;
 }) {
   const items = [
+    sample.coverage && 'Descartes por histórico incompleto ou tardio · ' + sample.coverage,
     sample.failed && 'Falhas de ciclo · ' + sample.failed,
     sample.partial && 'Leituras parciais · ' + sample.partial,
     sample.retries && 'Falhas de releitura · ' + sample.retries,
@@ -449,7 +452,9 @@ export function collectionNotice(sample: {
     sample.repaired && 'Janelas relidas por completo · ' + sample.repaired,
   ].filter(Boolean);
   return items.length
-    ? (sample.failed || sample.partial || sample.retries || sample.unresolved ? '⚠️ ' : '✅ ') +
+    ? (sample.coverage || sample.failed || sample.partial || sample.retries || sample.unresolved
+        ? '⚠️ '
+        : '✅ ') +
         'Coleta · ' +
         items.join(' | ')
     : '';
@@ -577,33 +582,40 @@ export async function sendTrialReports(
               )
             ).rows[0];
       const declines = (
-        await client.query<{ total: number; reason: string }>(
-          `select (sum(count(*))over())::int total,detail->>'reason' reason
+        await client.query<{ total: number; reason: string; coverage: number }>(
+          `select (sum(count(*))over())::int total,detail->>'reason' reason,
+          coalesce(sum(count(*))filter(where detail->>'reason' in ('Cobertura posterior ainda incompleta','Prazo encerrado antes da recuperação',$4))over(),0)::int coverage
       from integration.polymarket_trial_signal where user_id=$1 and stage='skipped' and signal_at>=$2 and signal_at<$3
       group by 2 order by count(*)desc,reason limit 1`,
-          [uid, Math.max(end - span, created), end],
+          [
+            uid,
+            Math.max(end - span, created),
+            end,
+            'Fila de entradas cheia · ' + trialCoverageWait,
+          ],
         )
       ).rows[0];
       // Only transitions and incidents in this Telegram window. The preceding
       // cycle disambiguates recovery on the other side of a five-minute boundary.
-      const collection = collectionNotice(
-        (
+      const collection = collectionNotice({
+        coverage: declines?.coverage,
+        ...(
           await client.query(
             `with cycles as (
           (select sampled_at,outcome,repaired,unresolved,recovery_failed from integration.polymarket_trial_cycle where user_id=$1 and sampled_at<to_timestamp($2::float8/1000) order by sampled_at desc limit 1)
           union all select sampled_at,outcome,repaired,unresolved,recovery_failed from integration.polymarket_trial_cycle where user_id=$1 and sampled_at>=to_timestamp($2::float8/1000) and sampled_at<to_timestamp($3::float8/1000)
         ), changes as (
-          select *,lag(outcome)over(order by sampled_at) prior from cycles
+          select *,lag(outcome)over(order by sampled_at) prior,lag(sampled_at)over(order by sampled_at) previous_at from cycles
         ) select count(*)filter(where outcome in ('feed','timeout','processing'))::int failed,
           count(*)filter(where outcome in ('pagination','cursor','both'))::int partial,
           count(*)filter(where recovery_failed)::int retries,coalesce(sum(repaired),0)::int repaired,
           coalesce(sum(unresolved),0)::int unresolved,
-          count(*)filter(where outcome='ok' and prior in ('feed','timeout','processing'))::int resumed
+          count(*)filter(where outcome='ok' and (prior in ('feed','timeout','processing','pagination','cursor','both') or sampled_at-previous_at>interval '90 seconds'))::int resumed
          from changes where sampled_at>=to_timestamp($2::float8/1000)`,
             [uid, from, end],
           )
         ).rows[0],
-      );
+      });
       const messages = trialDigest(picks, from, end, kind, size, capital, open, missed_windows, {
         collection,
         queued,

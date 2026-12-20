@@ -180,6 +180,24 @@ supervisionada passou e a próxima ocorrência observada é 01/10/2026. Node
 permanecem pré-requisitos para reinstalação ou recuperação do host. Qualquer
 mudança ou execução adicional fora do timer exige nova janela autorizada.
 
+Na VPS compartilhada, atualizar a imagem de operações, os scripts do host e
+a unidade `stakeframe-restore.service` na mesma publicação. Recarregar as
+unidades do systemd e conferir `RESTORE_COORDINATE=shared-host` antes de
+iniciar o ensaio. O timer mantém o horário anterior. A unidade aguarda até
+46 minutos por uma cópia com retenção e réplica confirmadas nos primeiros
+15 minutos de uma janela de meia hora. Sem essa condição o ensaio termina
+com `RESTORE_WINDOW_UNAVAILABLE`.
+
+O marcador temporário `restore-active.json` avisa o agendador e o coletor
+da restauração em andamento. O agendador verifica a liberação a cada cinco
+segundos. O marcador só vale para o corte da cópia confirmada e expira
+oito minutos depois do próximo horário previsto para o backup. Um minuto
+antes desse limite, o ensaio é interrompido com `RESTORE_WINDOW_EXPIRED`
+para limpar os recursos isolados. Conferir o resultado da limpeza e o corte
+da próxima cópia. Uma nova tentativa de backup após falha não fica bloqueada.
+O comando manual sem essa variável continua independente do agendador.
+Na VPS compartilhada, usar a unidade coordenada para o ensaio.
+
 O primeiro ensaio foi executado na ativação da STK-M0-30. Para uma futura
 reinstalação autorizada, a execução supervisionada equivalente usa:
 

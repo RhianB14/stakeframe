@@ -23,7 +23,11 @@ import {
 } from './deployment/restore-runtime-root.mjs';
 import { assertRestoreConfig } from './deployment/restore-config.mjs';
 import { restoreDiskReady } from './deployment/restore-capacity.mjs';
-import { publishRestoreStatus } from './deployment/restore-status.mjs';
+import {
+  publishRestoreStatus,
+  reserveRestoreWindow,
+  releaseRestoreWindow,
+} from './deployment/restore-status.mjs';
 
 // Host-side monthly runner. Activation, secret provisioning and timer installation
 // require the reviewed production authorization. No Docker socket enters a container.
@@ -40,6 +44,7 @@ let directory;
 let runtimeRoot = undefined;
 let image;
 let capacityTimer;
+let windowTimer;
 let report = { version: 1, project, status: 'failed', startedAt: new Date().toISOString() };
 
 async function owned(kind) {
@@ -165,6 +170,14 @@ try {
       .catch(() => controller.abort());
   }, 5000).unref();
   await compose(['pull'], { timeoutMs: 600000 });
+  if (process.env.RESTORE_COORDINATE === 'shared-host') {
+    const until = await reserveRestoreWindow(controller.signal);
+    windowTimer = setTimeout(
+      () => controller.abort(new Error('RESTORE_WINDOW_EXPIRED')),
+      Math.max(1, until - Date.now() - 60000),
+    ).unref();
+    assert.ok(restoreDiskReady(await statfs(dataRoot, { bigint: true }), true));
+  }
   await compose(['up', '-d', '--wait', 'restore-postgres']);
   const result = await compose(
     [
@@ -216,10 +229,11 @@ try {
   process.exitCode = 1;
   report.status = 'failed';
   report.completedAt = new Date().toISOString();
-  report.failureCode = sanitizeFailureCode(error);
+  report.failureCode = sanitizeFailureCode(controller.signal.reason ?? error);
   console.error('RESTORE_REHEARSAL_FAILED');
 } finally {
   clearInterval(capacityTimer);
+  clearTimeout(windowTimer);
   try {
     if (compose) {
       await Promise.all(['container', 'volume', 'network'].map(owned));
@@ -243,6 +257,7 @@ try {
       await rmdir(directory);
     }
     if (runtimeRoot) await removeRuntimeRoot({ ...runtimeRoot, rootPath: RESTORE_RUNTIME_ROOT });
+    if (windowTimer) await releaseRestoreWindow();
     report.cleanup = 'passed';
   } catch (error) {
     // The cleanup failure keeps its own sanitized code beside the main one;

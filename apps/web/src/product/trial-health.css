@@ -1,3 +1,103 @@
+.th-profiles {
+  padding: 12px 0;
+  border-block: 1px solid var(--sf-line);
+  margin-bottom: 14px;
+  font-size: 14px;
+}
+.th-profiles summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.th-profiles input[type='search'] {
+  width: min(100%, 380px);
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 10px;
+  border-radius: 8px;
+  border: 1px solid var(--sf-line);
+  background: transparent;
+  color: inherit;
+}
+.th-profiles p {
+  margin-block: 8px 12px;
+  color: var(--sf-dim);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.th-profile {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2.3fr);
+  align-items: center;
+  gap: 12px 24px;
+  padding: 16px 0;
+  font-variant-numeric: tabular-nums;
+}
+.th-profile-label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 12px;
+  align-items: center;
+}
+.th-profile progress {
+  width: 100%;
+  grid-column: 1/-1;
+  height: 5px;
+  appearance: none;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--sf-line);
+}
+.th-profile progress::-webkit-progress-bar {
+  background: var(--sf-line);
+}
+.th-profile progress::-webkit-progress-value {
+  background: var(--sf-tone);
+}
+.th-profile progress::-moz-progress-bar {
+  background: var(--sf-tone);
+}
+.th-profile dl {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+.th-profile dl div {
+  border-left: 1px solid var(--sf-line);
+  padding-left: 12px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+}
+.th-profile dt {
+  font-size: 12px;
+  color: var(--sf-dim);
+}
+.th-profile dd {
+  margin: 0;
+  font-weight: 600;
+}
+@media (max-width: 900px) {
+  .th-profile {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .th-profile dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.th-profile + .th-profile {
+  border-top: 1px solid var(--sf-line);
+}
+.th-profile small {
+  grid-column: 1/-1;
+  color: var(--sf-dim);
+}
+.th-profile a {
+  color: var(--sf-tone);
+  font-weight: 600;
+}
 .th-coverage {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr));
