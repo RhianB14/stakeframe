@@ -26,6 +26,7 @@ export const recommendationFiltersSchema = z.object({
   market: dimension.default(''),
 });
 export const recommendationListQuerySchema = recommendationFiltersSchema.extend({
+  omitOptions: z.literal('1').optional(),
   q: z.string().trim().max(100).default(''),
   view: z.enum(['eligible', 'all', 'following']).default('eligible'),
   sort: recommendationSortSchema.default('consistency'),
@@ -42,6 +43,12 @@ export const recommendationLookupResultSchema = z.object({ queued: z.boolean() }
 export const recommendationCopySchema = z.strictObject({ active: z.boolean() });
 
 const choice = z.object({ value: z.string(), label: z.string() });
+export const recommendationOptionsSchema = z.object({
+  sports: z.array(choice),
+  leagues: z.array(choice),
+  markets: z.array(choice),
+});
+export type RecommendationOptions = z.infer<typeof recommendationOptionsSchema>;
 export const recommendationCoverageSchema = z.enum(['pending', 'complete', 'partial', 'failed']);
 export const recommendationMetricsSchema = z.object({
   positions: z.number().int().nonnegative(),
@@ -91,11 +98,7 @@ export const recommendationListSchema = z.object({
       })
       .optional(),
   }),
-  options: z.object({
-    sports: z.array(choice),
-    leagues: z.array(choice),
-    markets: z.array(choice),
-  }),
+  options: recommendationOptionsSchema,
 });
 export const recommendationBotSchema = z.object({
   signals: z.number().int().nonnegative(),

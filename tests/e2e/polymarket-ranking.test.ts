@@ -199,8 +199,20 @@ test('recomendações pesquisa, filtra, compara e pede confirmação para ativar
   const updates: unknown[] = [];
   let failed = true;
   const batches: string[] = [];
+  const emptyOptions = { sports: [], markets: [], leagues: [] };
+  let unblock!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    unblock = resolve;
+  });
+  let failOptions = true;
+  await page.route('**/api/v1/polymarket/recommendations/options?*', async (route) => {
+    await blocked;
+    if (failOptions) return route.fulfill({ status: 503, json: {} });
+    return route.fulfill({ json: options });
+  });
   await page.route('**/api/v1/polymarket/recommendations?*', (route) => {
     const params = new URL(route.request().url()).searchParams;
+    expect(params.get('omitOptions')).toBe('1');
     if (params.get('q') === 'paginado') {
       const pageNumber = Number(params.get('page'));
       const limit = Number(params.get('limit'));
@@ -217,7 +229,7 @@ test('recomendações pesquisa, filtra, compara e pede confirmação para ativar
           total: 92,
           page: pageNumber,
           coverage: { ...coverage, candidates: 92, complete: 92 },
-          options,
+          options: emptyOptions,
         },
       });
     }
@@ -227,7 +239,9 @@ test('recomendações pesquisa, filtra, compara e pede confirmação para ativar
       params.get('category') === 'SPORTS' || params.get('q')?.startsWith('0x')
         ? []
         : [first, second];
-    return route.fulfill({ json: { items, total: items.length, page: 1, coverage, options } });
+    return route.fulfill({
+      json: { items, total: items.length, page: 1, coverage, options: emptyOptions },
+    });
   });
   await page.route('**/api/v1/polymarket/recommendations/lookup', async (route) => {
     lookups.push(route.request().postDataJSON());
@@ -288,6 +302,23 @@ test('recomendações pesquisa, filtra, compara e pede confirmação para ativar
   const section = page.getByRole('region', { name: 'Tipsters para acompanhar' });
   const summary = section.locator('summary').filter({ hasText: 'Cobertura da coleta' });
   await expect(summary).toContainText('70%');
+  await expect(section.getByText('Carregando opções dos filtros…')).toBeVisible();
+  await expect(section.getByLabel('Comparar Perfil Alpha')).toBeVisible();
+  await expect(section.getByText(/Consulta às .* BRT/)).toBeVisible();
+  unblock();
+  const retryOptions = section.getByRole('button', { name: 'Recarregar filtros' });
+  await expect(retryOptions).toBeVisible({ timeout: 20_000 });
+  await expect(section.getByLabel('Comparar Perfil Alpha')).toBeVisible();
+  failOptions = false;
+  await retryOptions.click();
+  await expect(retryOptions).toHaveCount(0);
+  await test.info().attach('Lista de recomendações', {
+    body: await page.screenshot(),
+    contentType: 'image/png',
+  });
+  await expect(section.getByRole('combobox', { name: 'Modalidade' })).toContainText(
+    'Counter-Strike 2',
+  );
   await summary.click();
   const catalog = section.getByRole('region', { name: 'Históricos do catálogo' });
   await expect(catalog).toContainText('Próxima tentativa agendada');

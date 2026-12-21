@@ -123,6 +123,26 @@ export function startPolymarketRecommendations(database: Database, deferHistory 
     });
   }
 
+  // Rebuild at most one small batch per cycle, outside the signal/HTTP path.
+  // A busy database must never hold up the next reservation or cancel a collection.
+  let filling: Promise<void> | undefined;
+  let fillAt = 0;
+  function fillSummaries() {
+    if (filling || Date.now() < fillAt || signal.aborted || deferHistory()) return;
+    filling = store
+      .backfillSummaries()
+      .then((count) => {
+        fillAt = count ? 0 : Date.now() + rescanMs;
+      })
+      .catch(() => {
+        fillAt = Date.now() + 60_000;
+        if (!signal.aborted) console.warn('POLYMARKET_RECOMMENDATION_SUMMARY_RETRY');
+      })
+      .finally(() => {
+        filling = undefined;
+      });
+  }
+
   const running = (async () => {
     let seedAt = 0;
     let turn = 0;
@@ -187,6 +207,7 @@ export function startPolymarketRecommendations(database: Database, deferHistory 
             }
           }),
         );
+        fillSummaries();
       } catch {
         if (!signal.aborted) console.warn('POLYMARKET_RECOMMENDATION_WORKER_UNAVAILABLE');
       }
@@ -200,6 +221,7 @@ export function startPolymarketRecommendations(database: Database, deferHistory 
     async stop() {
       controller.abort();
       await running;
+      await filling;
     },
   };
 }

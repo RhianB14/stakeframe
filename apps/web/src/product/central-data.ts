@@ -77,7 +77,7 @@ async function profiles(signal: AbortSignal) {
   const out = new Map<string, RecommendationItem>();
   for (let page = 1; ; page++) {
     const result = await request(
-      '/api/v1/polymarket/recommendations?view=following&minPositions=0&limit=100&days=30&page=' +
+      '/api/v1/polymarket/recommendations?view=following&minPositions=0&limit=100&days=30&omitOptions=1&page=' +
         page,
       recommendationListSchema,
       { signal },

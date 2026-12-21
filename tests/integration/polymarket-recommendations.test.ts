@@ -101,6 +101,52 @@ describe('catálogo de recomendações no Postgres', () => {
       items: [{ wallet, coverage: 'complete', metrics: { positions: 21 } }],
     });
     expect(all.items[0]?.metrics?.curve).toBeUndefined();
+    // Simulate the rollout, a missing period and a writer running the older build.
+    const snapshots = async () => {
+      const result = [];
+      for (const days of [14, 30, 60] as const) {
+        for (const category of ['OVERALL', 'ESPORTS', 'SPORTS'] as const) {
+          result.push(
+            await store.list(
+              {
+                ...overall,
+                days,
+                category,
+                minPositions: 0,
+                view: 'all',
+                omitOptions: '1',
+              },
+              [],
+              now,
+            ),
+          );
+        }
+      }
+      return result;
+    };
+    const warm = await snapshots();
+    expect(await store.backfillSummaries()).toBe(0);
+    await database.pool.query(
+      'delete from integration.polymarket_recommendation_summary where wallet=$1',
+      [wallet],
+    );
+    expect(await snapshots()).toEqual(warm);
+    expect(await store.backfillSummaries()).toBe(1);
+    expect(await snapshots()).toEqual(warm);
+    await database.pool.query(
+      'delete from integration.polymarket_recommendation_summary where wallet=$1 and days=60',
+      [wallet],
+    );
+    expect(await store.backfillSummaries()).toBe(1);
+    await database.pool.query(
+      `update integration.polymarket_recommendation_summary
+        set collected_at=collected_at-interval '1 day',categories='{}' where wallet=$1`,
+      [wallet],
+    );
+    expect(await snapshots()).toEqual(warm);
+    expect(await store.backfillSummaries()).toBe(1);
+    expect(await store.backfillSummaries()).toBe(0);
+    expect(await snapshots()).toEqual(warm);
     expect(all.items[0]?.freshness).toBe('current');
     expect(all.coverage.queue).toMatchObject({ updatedHour: 1, stale: 0 });
     const tomorrow = now + 6 * 3600000;
@@ -157,6 +203,13 @@ describe('catálogo de recomendações no Postgres', () => {
       ],
     });
     expect(first.options.sports.map((option) => option.value)).toContain('cs2');
+    const cachedOptions = store.choices(filters);
+    expect(store.choices({ ...filters, market: '' })).toBe(cachedOptions);
+    expect(await cachedOptions).toEqual(first.options);
+    expect(await store.choices({ ...filters, sport: 'other' })).toMatchObject({
+      leagues: [],
+      markets: [],
+    });
     expect(first.options.leagues).toContainEqual({ value: 'pgl', label: 'PGL' });
     expect(first.options.markets.map((option) => option.value)).toContain('moneyline');
     expect(first.items[0]?.metrics?.curve).toBeUndefined();
@@ -193,6 +246,7 @@ describe('catálogo de recomendações no Postgres', () => {
     );
     const retry = (await store.claim(2)).find((item) => item.wallet === wallet)!;
     await store.fail(retry);
+    expect(store.choices(filters)).toBe(cachedOptions);
     expect(await store.list({ ...filters, view: 'all' }, [], now)).toMatchObject({
       items: [{ wallet, coverage: 'failed', metrics: { positions: 21 } }],
     });
@@ -210,6 +264,9 @@ describe('catálogo de recomendações no Postgres', () => {
       markets: new Map(),
       metrics: summaries,
     });
+    const refreshedOptions = store.choices(filters);
+    expect(refreshedOptions).not.toBe(cachedOptions);
+    expect(await refreshedOptions).toEqual(first.options);
     await store.fail(retry);
     expect(await store.list(filters, [], now)).toMatchObject({
       total: 1,
@@ -250,6 +307,20 @@ describe('catálogo de recomendações no Postgres', () => {
       expect(followed.json().favorites[0]).toMatchObject({ tipsPaused: true });
       const listing = await app.inject(endpoint + '/recommendations?view=following&minPositions=0');
       expect(listing.statusCode, listing.body).toBe(200);
+      expect(listing.headers['server-timing']).toMatch(/^ranking;dur=\d+$/);
+      const light = await app.inject(
+        endpoint + '/recommendations?view=following&minPositions=0&omitOptions=1',
+      );
+      expect(light.json().options).toEqual({ sports: [], leagues: [], markets: [] });
+      expect(light.json().items).toEqual(listing.json().items);
+      const options = await app.inject(endpoint + '/recommendations/options?days=30');
+      expect(options.statusCode, options.body).toBe(200);
+      expect(options.headers['cache-control']).toBe('no-store');
+      expect(options.headers['server-timing']).toMatch(/^options;dur=\d+$/);
+      expect(options.json()).toEqual(listing.json().options);
+      expect((await app.inject(endpoint + '/recommendations/options?days=365')).statusCode).toBe(
+        400,
+      );
       expect(listing.json().items[0]).toMatchObject({ wallet, following: true, copying: false });
       const copy = endpoint + '/recommendations/' + wallet + '/copy';
       const disallowed = await app.inject({
@@ -435,5 +506,21 @@ describe('catálogo de recomendações no Postgres', () => {
       [trial],
     );
     expect(rows[0]?.source_priority).toBe(40000);
+  });
+
+  it('recupera históricos vencidos antes dos mais recentes sem tomar a vez do mais atrasado', async () => {
+    const stale = '0x' + '7'.repeat(40);
+    const recent = '0x' + '8'.repeat(40);
+    await database.pool.query(
+      `update integration.polymarket_recommendation_profile set next_check_at=now()+interval '1 day'`,
+    );
+    await database.pool.query(
+      `insert into integration.polymarket_recommendation_profile (wallet,source_priority,collected_at,next_check_at)
+      values ($1,10000,now()-interval '26 hours',now()-interval '1 minute'),
+             ($2,10000,now()-interval '14 hours',now()-interval '1 hour')`,
+      [stale, recent],
+    );
+    expect((await store.claim(1))[0]?.wallet).toBe(stale);
+    expect((await store.claim(1, 'oldest'))[0]?.wallet).toBe(recent);
   });
 });

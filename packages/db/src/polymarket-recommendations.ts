@@ -8,6 +8,7 @@ import {
   type RecommendationListQuery,
   type RecommendationMetricRow,
   type RecommendationMetrics,
+  type RecommendationOptions,
 } from '@stakeframe/shared';
 import type { Database } from './index.js';
 
@@ -38,24 +39,67 @@ const orderings: Record<RecommendationListQuery['sort'], string> = {
   activity: 'last_activity desc nulls last',
 };
 
-// Read each requested slice through the scope index once. Joining profiles
-// directly to the full metric history can cause a random lookup per wallet.
+// One compact row per wallet and period. Read only the nine broad scopes,
+// preserving PostgreSQL numeric precision and the original completeness flags.
+const refreshSummary = `
+  insert into integration.polymarket_recommendation_summary(wallet,days,collected_at,categories)
+  select p.wallet,d.days,p.collected_at,coalesce(s.categories,'{}'::jsonb)
+  from batch p cross join (values (14),(30),(60)) d(days)
+  cross join lateral (
+    select jsonb_object_agg(category,jsonb_build_object('complete',complete,
+      'sample',sample,'last_activity',last_activity,'metrics',metrics-'curve')) categories
+    from integration.polymarket_recommendation_metric
+    where wallet=p.wallet and days=d.days and sport='' and league='' and market=''
+  ) s
+  order by p.wallet,d.days
+  on conflict (days,wallet) do update set
+    collected_at=excluded.collected_at,categories=excluded.categories`;
+
+const missingSummary = `
+  select p.wallet,p.collected_at from integration.polymarket_recommendation_profile p
+  left join integration.polymarket_recommendation_summary s
+    on s.wallet=p.wallet and s.days=$1 and s.collected_at=p.collected_at
+  where p.collected_at is not null and s.wallet is null`;
+
+// The readiness check and ranking use the same MVCC snapshot. Never mix
+// revisions or drop a profile during backfill or a rollback to an older writer.
 function scopedProfiles(filters: RecommendationFilters, compare = false) {
   // The comparison endpoint requests a small, explicit set rather than a ranking.
   const restrictWallets = compare ? 'and wallet = any($8::text[])' : '';
   const overall =
     filters.category === 'OVERALL' && !filters.sport && !filters.league && !filters.market;
+  const compact = !compare && !filters.sport && !filters.league && !filters.market;
+  const ready = compact ? `ready as materialized (select not exists (${missingSummary}) ok),` : '';
+  const fallback = compact ? 'and not (select ok from ready)' : '';
+  const summary = compact
+    ? `
+    select wallet,(categories->$2::text->>'complete')::boolean,
+      (categories->$2::text->>'sample')::int,(categories->$2::text->>'last_activity')::bigint,
+      categories->$2::text->'metrics' metrics
+    from integration.polymarket_recommendation_summary
+    where days=$1 and (select ok from ready) and categories ? $2
+    union all`
+    : '';
   return `
-  with scoped as materialized (
+  with ${ready} scoped(wallet,complete,sample,last_activity,metrics) as materialized (
+    ${summary}
     select wallet,complete,sample,last_activity,${compare ? 'metrics' : "metrics-'curve' metrics"}
     from integration.polymarket_recommendation_metric
     where days=$1 and category=$2 and sport=$3 and league=$4 and market=$5 ${restrictWallets}
+    ${fallback}
   ), ${
     overall
       ? ''
       : `baseline as materialized (
+    ${
+      compact
+        ? `select wallet,(categories->'OVERALL'->>'complete')::boolean as complete
+      from integration.polymarket_recommendation_summary
+      where days=$1 and (select ok from ready) and categories ? 'OVERALL' union all`
+        : ''
+    }
     select wallet,complete from integration.polymarket_recommendation_metric
-    where days=$1 and category='OVERALL' and sport='' and league='' and market='' ${restrictWallets}
+    where days=$1 and category='OVERALL' and sport='' and league='' and market='' ${restrictWallets} ${fallback}
   ),`
   } favorites as (
     select * from jsonb_to_recordset($6::jsonb)
@@ -138,6 +182,23 @@ function itemOf({
 }
 
 export function createPolymarketRecommendationStore(database: Database) {
+  async function backfillSummaries() {
+    // Reserve a small batch without waiting for a wallet being refreshed.
+    // Live saves lock the same profile first and replace all three periods.
+    const result = await database.pool.query(
+      `with batch as materialized (
+        select p.wallet,p.collected_at from integration.polymarket_recommendation_profile p
+        left join (
+          select wallet,collected_at,count(*) periods from integration.polymarket_recommendation_summary
+          group by wallet,collected_at
+        ) s on s.wallet=p.wallet and s.collected_at=p.collected_at
+        where p.collected_at is not null and s.periods is distinct from 3
+        order by p.wallet limit 100 for update of p skip locked
+      ) ${refreshSummary}`,
+    );
+    return (result.rowCount ?? 0) / 3;
+  }
+
   async function seed(signal?: AbortSignal) {
     signal?.throwIfAborted();
     const client = await database.pool.connect();
@@ -244,6 +305,7 @@ export function createPolymarketRecommendationStore(database: Database) {
           ($2<>'oldest' and coalesce(requested_at > coalesce(attempted_at,'-infinity'::timestamptz), false)) desc,
           ($2<>'oldest' and source_priority=0) desc,
           ($2<>'oldest' and source_priority=1) desc,
+          ($2='priority' and (collected_at is null or collected_at<=now()-interval '24 hours')) desc,
           next_check_at, source_priority, wallet
         for update skip locked limit $1
       )
@@ -306,6 +368,11 @@ export function createPolymarketRecommendationStore(database: Database) {
           );
         }
         await client.query(
+          `with batch as (select wallet,collected_at from integration.polymarket_recommendation_profile where wallet=$1)
+           ${refreshSummary}`,
+          [task.wallet],
+        );
+        await client.query(
           `insert into integration.polymarket_recommendation_market (token,classification)
            select token, classification
            from jsonb_to_recordset($1::jsonb) as m(token text, classification jsonb)
@@ -320,6 +387,7 @@ export function createPolymarketRecommendationStore(database: Database) {
         );
       }
       await client.query('commit');
+      if (landed.rowCount) optionCache.clear();
     } catch (error) {
       await client.query('rollback');
       throw error;
@@ -351,13 +419,54 @@ export function createPolymarketRecommendationStore(database: Database) {
     );
   }
 
+  // These labels depend only on the public catalog. Never cache user flags,
+  // ranking results, or a failure. Share concurrent reads of the same scope.
+  const optionCache = new Map<string, { until: number; value: Promise<RecommendationOptions> }>();
+  async function readChoices({ days, category, sport, league }: RecommendationFilters) {
+    const result = await database.pool.query<{
+      kind: 'sports' | 'leagues' | 'markets';
+      value: string;
+      label: string;
+    }>(
+      `with recursive
+           ${choiceScope('sport', "league='' and market=''")},
+           ${choiceScope('league', "sport=$3 and market=''")},
+           ${choiceScope('market', 'sport=$3 and league=$4')}
+         select * from (
+           select 'sports' kind, value,label from sport_choices
+           union all select 'leagues',value,label from league_choices
+           union all select 'markets',value,label from market_choices
+         ) options order by kind,label,value`,
+      [days, category, sport, league],
+    );
+    const options: RecommendationOptions = { sports: [], leagues: [], markets: [] };
+    for (const choice of result.rows)
+      options[choice.kind].push({ value: choice.value, label: choice.label });
+    return options;
+  }
+
+  function choices(filters: RecommendationFilters) {
+    const { days, category, sport, league } = filters;
+    const key = JSON.stringify([days, category, sport, league]);
+    const cached = optionCache.get(key);
+    if (cached && cached.until > Date.now()) return cached.value;
+    optionCache.delete(key);
+    if (optionCache.size >= 12) optionCache.delete(optionCache.keys().next().value!);
+    const value = readChoices(filters).catch((error: unknown) => {
+      if (optionCache.get(key)?.value === value) optionCache.delete(key);
+      throw error;
+    });
+    optionCache.set(key, { until: Date.now() + 60_000, value });
+    return value;
+  }
+
   async function list(
     filters: RecommendationListQuery,
     favorites: PolymarketFavorite[],
     now = Date.now(),
   ) {
     const args = argumentsFor(filters, favorites, now);
-    const [result, choices] = await Promise.all([
+    const [result, options] = await Promise.all([
       database.pool.query<{
         total: number;
         items: ProfileRow[];
@@ -419,27 +528,9 @@ export function createPolymarketRecommendationStore(database: Database) {
           (filters.page - 1) * filters.limit,
         ],
       ),
-      database.pool.query<{ kind: 'sports' | 'leagues' | 'markets'; value: string; label: string }>(
-        `with recursive
-           ${choiceScope('sport', "league='' and market=''")},
-           ${choiceScope('league', "sport=$3 and market=''")},
-           ${choiceScope('market', 'sport=$3 and league=$4')}
-         select * from (
-           select 'sports' kind, value,label from sport_choices
-           union all select 'leagues',value,label from league_choices
-           union all select 'markets',value,label from market_choices
-         ) options order by kind,label,value`,
-        args.slice(0, 4),
-      ),
+      filters.omitOptions ? { sports: [], leagues: [], markets: [] } : choices(filters),
     ]);
     const row = result.rows[0]!;
-    const options = {
-      sports: [] as { value: string; label: string }[],
-      leagues: [] as { value: string; label: string }[],
-      markets: [] as { value: string; label: string }[],
-    };
-    for (const choice of choices.rows)
-      options[choice.kind].push({ value: choice.value, label: choice.label });
     return {
       items: row.items.map(itemOf),
       total: row.total,
@@ -492,7 +583,19 @@ export function createPolymarketRecommendationStore(database: Database) {
     return new Map(result.rows.map(({ token, classification }) => [token, classification]));
   }
 
-  return { seed, requestWallet, claim, save, defer, fail, list, compare, classifyMarkets };
+  return {
+    seed,
+    requestWallet,
+    claim,
+    save,
+    defer,
+    fail,
+    list,
+    choices,
+    compare,
+    classifyMarkets,
+    backfillSummaries,
+  };
 }
 
 export type PolymarketRecommendationStore = ReturnType<typeof createPolymarketRecommendationStore>;
