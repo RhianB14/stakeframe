@@ -52,10 +52,12 @@ import {
   recommendationCompareQuerySchema,
   recommendationComparisonSchema,
   recommendationCopySchema,
+  recommendationFiltersSchema,
   recommendationListQuerySchema,
   recommendationListSchema,
   recommendationLookupResultSchema,
   recommendationLookupSchema,
+  recommendationOptionsSchema,
   summarizeRecommendationBot,
   type PolymarketFavorite,
 } from '@stakeframe/shared';
@@ -193,6 +195,27 @@ export function registerPolymarketAlertsRoutes(
   const common = { tags: ['Integrações'], security: ownerSessionSecurity };
   const walletParams = z.object({ proxyWallet: polymarketWalletSchema });
 
+  async function measureRecommendation<T>(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    operation: 'ranking' | 'options',
+    read: () => Promise<T>,
+  ) {
+    reply.header('Cache-Control', 'no-store');
+    const start = performance.now();
+    let failed = true;
+    try {
+      const result = await read();
+      failed = false;
+      return result;
+    } finally {
+      const durationMs = Math.round(performance.now() - start);
+      reply.header('Server-Timing', operation + ';dur=' + durationMs);
+      if (failed || durationMs > 2000)
+        request.log.warn({ operation, durationMs, failed }, 'POLYMARKET_RECOMMENDATION_READ');
+    }
+  }
+
   app.get(
     '/api/v1/polymarket/recommendations',
     {
@@ -207,11 +230,33 @@ export function registerPolymarketAlertsRoutes(
     },
     async (request, reply) => {
       if (!recommendations) return sendApiError(request, reply, 503, 'AUTH_UNAVAILABLE');
-      reply.header('Cache-Control', 'no-store');
       const context = contexts.get(request)!;
       const filters = recommendationListQuerySchema.parse(request.query);
-      const { favorites } = await service!.listFavorites(context, context.userId);
-      return recommendations.list(filters, favorites);
+      return measureRecommendation(request, reply, 'ranking', async () => {
+        const { favorites } = await service!.listFavorites(context, context.userId);
+        return recommendations.list(filters, favorites);
+      });
+    },
+  );
+
+  app.get(
+    '/api/v1/polymarket/recommendations/options',
+    {
+      onRequest: authorize,
+      schema: {
+        ...common,
+        operationId: 'getPolymarketRecommendationOptions',
+        summary: 'Consultar modalidades, ligas e mercados do catálogo de tipsters',
+        querystring: recommendationFiltersSchema,
+        response: { 200: recommendationOptionsSchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      if (!recommendations) return sendApiError(request, reply, 503, 'AUTH_UNAVAILABLE');
+      const filters = recommendationFiltersSchema.parse(request.query);
+      return measureRecommendation(request, reply, 'options', () =>
+        recommendations.choices(filters),
+      );
     },
   );
 

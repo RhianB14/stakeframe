@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { createPolymarketRecommendationStore } from '../../packages/db/src/polymarket-recommendations.js';
+import type { Database } from '../../packages/db/src/index.js';
 import {
   calculateRecommendationHistory,
   classifyRecommendationMarket,
@@ -18,6 +20,30 @@ const now = Date.parse('2026-12-08T18:00:00Z');
 const ts = Math.floor(now / 1000);
 const day = 86400;
 const wallet = '0x' + 'a'.repeat(40);
+
+it('compartilha apenas consultas de filtros compatíveis, descarta erros e limita idade e tamanho do cache', async () => {
+  const query = vi.fn().mockRejectedValueOnce(new Error('timeout')).mockResolvedValue({ rows: [] });
+  const store = createPolymarketRecommendationStore({ pool: { query } } as unknown as Database);
+  const scope = recommendationFiltersSchema.parse({});
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+  try {
+    const pending = store.choices(scope);
+    expect(store.choices(scope)).toBe(pending);
+    await expect(pending).rejects.toThrow('timeout');
+    await store.choices(scope);
+    await store.choices({ ...scope, market: 'moneyline' });
+    expect(query).toHaveBeenCalledTimes(2);
+    clock.mockReturnValue(now + 60_001);
+    await store.choices(scope);
+    expect(query).toHaveBeenCalledTimes(3);
+    for (let n = 0; n < 12; n++) await store.choices({ ...scope, league: 'league-' + n });
+    await store.choices(scope);
+    expect(query).toHaveBeenCalledTimes(16);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 const market = classifyRecommendationMarket(
   {
     title: 'Time A x Time B',

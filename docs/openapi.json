@@ -22827,6 +22827,12 @@
             "required": false
           },
           {
+            "schema": { "type": "string", "enum": ["1"] },
+            "in": "query",
+            "name": "omitOptions",
+            "required": false
+          },
+          {
             "schema": { "default": "", "type": "string", "maxLength": 100 },
             "in": "query",
             "name": "q",
@@ -23139,6 +23145,150 @@
                     }
                   },
                   "required": ["items", "total", "page", "coverage", "options"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/polymarket/recommendations/options": {
+      "get": {
+        "operationId": "getPolymarketRecommendationOptions",
+        "summary": "Consultar modalidades, ligas e mercados do catálogo de tipsters",
+        "tags": ["Integrações"],
+        "parameters": [
+          {
+            "schema": {
+              "default": "OVERALL",
+              "type": "string",
+              "enum": ["OVERALL", "SPORTS", "ESPORTS"]
+            },
+            "in": "query",
+            "name": "category",
+            "required": false
+          },
+          {
+            "schema": { "default": 30, "type": "number" },
+            "in": "query",
+            "name": "days",
+            "required": false
+          },
+          {
+            "schema": { "default": "", "type": "string", "maxLength": 100 },
+            "in": "query",
+            "name": "sport",
+            "required": false
+          },
+          {
+            "schema": { "default": "", "type": "string", "maxLength": 100 },
+            "in": "query",
+            "name": "league",
+            "required": false
+          },
+          {
+            "schema": { "default": "", "type": "string", "maxLength": 100 },
+            "in": "query",
+            "name": "market",
+            "required": false
+          }
+        ],
+        "security": [{ "localOwnerSession": [] }, { "secureOwnerSession": [] }],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "sports": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "value": { "type": "string" },
+                          "label": { "type": "string" }
+                        },
+                        "required": ["value", "label"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "leagues": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "value": { "type": "string" },
+                          "label": { "type": "string" }
+                        },
+                        "required": ["value", "label"],
+                        "additionalProperties": false
+                      }
+                    },
+                    "markets": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "value": { "type": "string" },
+                          "label": { "type": "string" }
+                        },
+                        "required": ["value", "label"],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": ["sports", "leagues", "markets"],
                   "additionalProperties": false
                 }
               }

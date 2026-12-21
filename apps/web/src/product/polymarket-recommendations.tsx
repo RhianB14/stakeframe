@@ -22,6 +22,7 @@ import {
   recommendationListSchema,
   recommendationLookupResultSchema,
   recommendationMinimumPositions,
+  recommendationOptionsSchema,
   type RecommendationFilters,
   type RecommendationItem,
   type RecommendationListQuery,
@@ -139,6 +140,9 @@ function Choice({
       {label}
       <select value={value} onChange={(event) => change(event.target.value)}>
         <option value="">Todas</option>
+        {value && !choices.some((option) => option.value === value) && (
+          <option value={value}>{value}</option>
+        )}
         {choices.map((option) => (
           <option key={option.value} value={option.value}>
             {option.label}
@@ -507,12 +511,26 @@ export default function PolymarketRecommendationsPage() {
     q,
     page: Math.ceil(page / pagesPerRequest),
     limit: settings.limit * pagesPerRequest,
+    omitOptions: '1',
   }).toString();
   const query = useQuery({
     queryKey: ['polymarket', 'recommendations', params],
-    queryFn: ({ signal }) => request(url + '?' + params, recommendationListSchema, { signal }),
+    queryFn: async ({ signal }) => {
+      const start = performance.now();
+      const result = await request(url + '?' + params, recommendationListSchema, { signal });
+      return { ...result, elapsedMs: Math.round(performance.now() - start) };
+    },
     refetchInterval: (result) => (result.state.data?.coverage.pending ? 20_000 : 60_000),
     staleTime: 15_000,
+  });
+  const optionParams = searchParams({ category, days, sport, league }).toString();
+  const options = useQuery({
+    queryKey: ['polymarket', 'recommendation-options', optionParams],
+    queryFn: ({ signal }) =>
+      request(url + '/options?' + optionParams, recommendationOptionsSchema, { signal }),
+    staleTime: 60_000,
+    gcTime: 120_000,
+    refetchInterval: 120_000,
   });
   const favorites = useMutation({
     mutationFn: async ({ row, action }: Change) => {
@@ -598,7 +616,7 @@ export default function PolymarketRecommendationsPage() {
   const visibleRows = levelFilter
     ? rows.filter((row) => recommendationLevel(row) === levelFilter)
     : rows;
-  const opts = data?.options;
+  const opts = options.data ?? data?.options;
   const pageCount = Math.max(1, Math.ceil((data?.total ?? 0) / settings.limit));
   const exact = /^0x[0-9a-f]{40}$/.test(q);
   const showLookup =
@@ -703,7 +721,7 @@ export default function PolymarketRecommendationsPage() {
         </div>
       </div>
 
-      <div className="recommendation-filters">
+      <div className="recommendation-filters" aria-busy={options.isFetching}>
         <Choice
           label="Modalidade"
           value={sport}
@@ -764,9 +782,33 @@ export default function PolymarketRecommendationsPage() {
         </label>
       </div>
 
+      {options.isPending && <small>Carregando opções dos filtros…</small>}
+      {options.isError && (
+        <div className="notice warning" role="alert">
+          <span>Não foi possível atualizar as opções de modalidade, liga e mercado.</span>
+          <Button
+            variant="secondary"
+            disabled={options.isFetching}
+            onClick={() => void options.refetch()}
+          >
+            Recarregar filtros
+          </Button>
+        </div>
+      )}
       {data && (
         <div className="recommendation-data">
           <span>{integer.format(data.total)} perfis no recorte</span>
+          <span>
+            {query.isFetching
+              ? 'Atualizando lista…'
+              : 'Consulta às ' +
+                new Date(query.dataUpdatedAt).toLocaleTimeString('pt-BR', {
+                  timeZone: 'America/Sao_Paulo',
+                }) +
+                ' BRT · ' +
+                (data.elapsedMs / 1000).toFixed(2).replace('.', ',') +
+                ' s'}
+          </span>
           <details>
             <summary>
               Cobertura da coleta
