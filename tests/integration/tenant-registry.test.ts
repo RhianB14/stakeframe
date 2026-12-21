@@ -57,6 +57,7 @@ async function reopenCoreMigration() {
     'drop table if exists integration.trial_capital_market, integration.polymarket_trial_cycle, integration.polymarket_trial_cohort, integration.polymarket_trial_clutch, integration.polymarket_trial_signal, integration.polymarket_trial_pick, integration.polymarket_trial',
   );
   await database.pool.query('DROP TABLE IF EXISTS integration.dot_bet_access');
+  await database.pool.query('DROP TABLE IF EXISTS integration.polymarket_recommendation_summary');
   await database.pool.query('DROP SCHEMA "core" CASCADE');
   await database.pool.query(
     'ALTER TABLE finance.bet DROP CONSTRAINT IF EXISTS bet_organization_id_ticket_number_idx, DROP CONSTRAINT IF EXISTS bet_ticket_number_positive',
