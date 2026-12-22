@@ -1,8 +1,9 @@
 -- NULL preserves unrestricted copying for existing favorites. An empty list is never "all".
 ALTER TABLE integration.polymarket_favorite
   ALTER COLUMN tips_paused SET DEFAULT true,
-  ADD COLUMN alerts_paused boolean NOT NULL DEFAULT true,
-  ADD COLUMN copy_sports text[],
+  ADD COLUMN IF NOT EXISTS alerts_paused boolean,
+  ADD COLUMN IF NOT EXISTS copy_sports text[],
+  DROP CONSTRAINT IF EXISTS polymarket_favorite_copy_sports_valid,
   ADD CONSTRAINT polymarket_favorite_copy_sports_valid CHECK (
     copy_sports IS NULL OR (
       cardinality(copy_sports) BETWEEN 1 AND 18
@@ -16,6 +17,11 @@ ALTER TABLE integration.polymarket_favorite
     )
   );--> statement-breakpoint
 
--- Preserve current subscriptions when separating alerts from copy execution.
+-- Only rows from before the split need a value. A replay must never reset
+-- a user's independent Telegram preference to the current copy setting.
 UPDATE integration.polymarket_favorite SET alerts_paused = tips_paused
-WHERE alerts_paused IS DISTINCT FROM tips_paused;
+WHERE alerts_paused IS NULL;--> statement-breakpoint
+
+ALTER TABLE integration.polymarket_favorite
+  ALTER COLUMN alerts_paused SET DEFAULT true,
+  ALTER COLUMN alerts_paused SET NOT NULL;

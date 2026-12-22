@@ -226,6 +226,51 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
   // -------------------------------------------------------------------------
   // 1) O limite de dez é do BANCO
   // -------------------------------------------------------------------------
+  it('splits existing copy settings once and preserves independent alerts and sports on replay', async () => {
+    const migration = readFileSync(
+      new URL('../../packages/db/migrations/0062_favorite_copy_sports.sql', import.meta.url),
+      'utf8',
+    );
+    const client = await database.pool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        'ALTER TABLE integration.polymarket_favorite DROP COLUMN alerts_paused, DROP COLUMN copy_sports',
+      );
+      await client.query(
+        `INSERT INTO integration.polymarket_favorite (organization_id, user_id, proxy_wallet, tips_paused)
+         VALUES ($1, $2, $3, false), ($1, $2, $4, true)`,
+        [context.organizationId, context.userId, wallet(1), wallet(2)],
+      );
+      const read = async () =>
+        (
+          await client.query(
+            `SELECT tips_paused, alerts_paused, copy_sports FROM integration.polymarket_favorite
+           WHERE organization_id=$1 AND user_id=$2 ORDER BY proxy_wallet`,
+            [context.organizationId, context.userId],
+          )
+        ).rows;
+      await client.query(migration);
+      expect(await read()).toEqual([
+        { tips_paused: false, alerts_paused: false, copy_sports: null },
+        { tips_paused: true, alerts_paused: true, copy_sports: null },
+      ]);
+      await client.query(
+        `UPDATE integration.polymarket_favorite SET alerts_paused=NOT tips_paused, copy_sports=ARRAY['tennis']
+         WHERE organization_id=$1 AND user_id=$2`,
+        [context.organizationId, context.userId],
+      );
+      await client.query(migration);
+      expect(await read()).toEqual([
+        { tips_paused: false, alerts_paused: true, copy_sports: ['tennis'] },
+        { tips_paused: true, alerts_paused: false, copy_sports: ['tennis'] },
+      ]);
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  });
+
   it('isolates report reads from the operational connection pool', async () => {
     const url = new URL(sourceUrl);
     url.pathname = `/${name}`;
