@@ -202,6 +202,44 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
     expect(result.trades[1]?.exposure).toBeNull();
     expect((await trades.recent(['0x' + 'b'.repeat(40)])).trades).toEqual([]);
   });
+  it('combina os 250 sinais recentes sem duplicar carteiras nem alterar a amostra de compras', async () => {
+    const trades = createPolymarketTradeStore(database);
+    const a = '0x' + '1'.repeat(40);
+    const b = '0x' + '2'.repeat(40);
+    const now = 1796200000;
+    const cutoff = now - 30 * 86400;
+    const buy = (wallet: string, id: string, timestamp: number, quantity = 10) => ({
+      id,
+      wallet,
+      timestamp,
+      market: 'Teste de histórico',
+      eventSlug: 'teste',
+      tokenId: '1',
+      outcome: 'Sim',
+      side: 'BUY' as const,
+      price: 0.5,
+      quantity,
+    });
+    await trades.record(a, now, [
+      ...Array.from({ length: 260 }, (_, i) => buy(a, 'a-' + i, now - 261 + i, i < 160 ? 90 : 10)),
+      { ...buy(a, 'sale', now - 1, 900), side: 'SELL' },
+      buy(a, 'a-latest', now, 20),
+    ]);
+    await trades.record(b, now, [
+      buy(b, 'expired', cutoff - 1, 900),
+      ...Array.from({ length: 10 }, (_, i) => buy(b, 'b-' + i, cutoff + i)),
+      buy(b, 'b-latest', now, 30),
+    ]);
+    const { trades: feed } = await trades.recent([a, b, a]);
+    expect(feed).toHaveLength(250);
+    expect(new Set(feed.map((row) => row.id)).size).toBe(250);
+    expect(feed.slice(0, 3).map(({ id, exposure }) => ({ id, exposure }))).toEqual([
+      { id: 'b-latest', exposure: { multiple: 3, sample: 10 } },
+      { id: 'a-latest', exposure: { multiple: 2, sample: 100 } },
+      { id: 'sale', exposure: null },
+    ]);
+    expect(feed.at(-1)?.id).toBe('a-13');
+  });
   it('reserva uma entrega por operação sem cota diária para tips', async () => {
     const trades = createPolymarketTradeStore(database);
     const organizationId = randomUUID();
