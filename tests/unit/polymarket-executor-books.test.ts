@@ -6,7 +6,12 @@ import { expect, it } from 'vitest';
 
 // Run the deployed entry point with an isolated engine, wallet and HTTP transport.
 // Nothing from the real trading runtime or the local credentials is loaded.
-function cycle(failingBatch = 0, includeRejected = false, includeQueued = false, legacy = false) {
+function cycle(
+  failingBatch = 0,
+  includeRejected = false,
+  includeQueued = false,
+  runtime: 'current' | 'legacy' | 'paper' = 'current',
+) {
   const dir = mkdtempSync(join(tmpdir(), 'stakeframe-books-'));
   try {
     copyFileSync('scripts/deployment/polymarket-paper-executor.mjs', join(dir, 'executor.mjs'));
@@ -16,7 +21,11 @@ function cycle(failingBatch = 0, includeRejected = false, includeQueued = false,
     put(
       'polymarket-paper-engine.js',
       `
-      export const defaults = {}, applyPaperEntries = null, applyPaperSettlements = null;
+      export const defaults = {}, applyPaperSettlements = null;
+      export function applyPaperEntries(state, trades) {
+        console.log('RESULT', JSON.stringify({paperTrades: trades.length, ...globalThis.calls}));
+        return state;
+      }
       export const eligiblePaperTrades = (_, feed, traders) => feed.filter(t => traders.has(t.wallet));
     `,
     );
@@ -28,7 +37,7 @@ function cycle(failingBatch = 0, includeRejected = false, includeQueued = false,
         check: async () => ({balance: 50, allowance: 50, closedOnly: false}),
         balances: async () => ({available: 50}),
       });
-      ${legacy ? '' : 'export function copySportBlock() { return null; }'}
+      ${runtime === 'legacy' ? '' : 'export function copySportBlock() { return null; }'}
       export function copyPositions({state, trades, books, resolutions}) {
         const quoted = trades.filter(t => books.has(t.tokenId));
         console.log('RESULT', JSON.stringify({
@@ -64,12 +73,12 @@ function cycle(failingBatch = 0, includeRejected = false, includeQueued = false,
         const body = init.body && JSON.parse(init.body);
         const ok = value => ({ok: true, json: async () => value});
         if (path === 'paper-state') return ok(init.method === 'PUT' ? {saved:true} : {
-          executor: true, state: {settings: {stake: 5}, startedAt: null, entries: [], real: {requestedAt: 1, entries, rejected, liquidityQueue}}
+          executor: true, state: {settings: {stake: 5}, startedAt: ${runtime === 'paper' ? 1 : 'null'}, entries: [], real: {requestedAt: 1, entries, rejected, liquidityQueue}}
         });
         if (path === 'favorites') {
           calls.sportHeader = init.headers['x-stakeframe-copy-sports'] ?? null;
           return ok({favorites: [
-            {proxyWallet: wallet, copySports: ['hockey']},
+            {proxyWallet: wallet, copySports: ['hockey'], tipsPaused: ${runtime === 'paper'} && calls.sportHeader !== '1'},
             {proxyWallet: '0x' + '2'.repeat(40), copySports: null},
           ]});
         }
@@ -95,7 +104,11 @@ function cycle(failingBatch = 0, includeRejected = false, includeQueued = false,
       ['--import', './transport.mjs', 'executor.mjs', '--once'],
       {
         cwd: dir,
-        env: { ...process.env, CREDENTIALS_DIRECTORY: dir, POLYMARKET_ORDER_JOURNAL: dir },
+        env: {
+          ...process.env,
+          CREDENTIALS_DIRECTORY: dir,
+          POLYMARKET_ORDER_JOURNAL: runtime === 'paper' ? '' : dir,
+        },
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: 10000,
@@ -122,13 +135,20 @@ it('deduplicates 212 overlapping buy and exit tokens within the 16 KiB API limit
 });
 
 it('keeps exits and unrestricted signals available with a legacy runtime during an update', () => {
-  expect(cycle(0, true, false, true)).toMatchObject({
+  expect(cycle(0, true, false, 'legacy')).toMatchObject({
     sportHeader: null,
     signalIds: ['other'],
     trades: 1,
     first: true,
     last: true,
     resolutions: 212,
+  });
+});
+
+it('keeps sport-restricted favorites in paper-only simulations without the trading runtime', () => {
+  expect(cycle(0, false, false, 'paper')).toMatchObject({
+    sportHeader: '1',
+    paperTrades: 212,
   });
 });
 

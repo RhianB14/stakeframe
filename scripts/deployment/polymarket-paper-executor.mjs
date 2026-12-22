@@ -18,7 +18,9 @@ const credential = process.env.CREDENTIALS_DIRECTORY;
 const trading = process.env.POLYMARKET_ORDER_JOURNAL
   ? await import('./polymarket-executor-runtime.mjs')
   : null;
-const supportsCopySports = typeof trading?.copySportBlock === 'function';
+// A paper-only installation never places real orders. It can safely read
+// the original favorites without the API's pause for legacy trading clients.
+const supportsCopySports = !trading || typeof trading.copySportBlock === 'function';
 let tradingExecutor;
 let checkedAt = 0;
 let bankrollCheckedAt = 0;
