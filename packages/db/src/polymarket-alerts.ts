@@ -30,6 +30,7 @@ import {
   type PolymarketAlertConfig,
   type PolymarketAlertConfigInput,
   type PolymarketFavorite,
+  type FavoriteCopyChange,
   type PolymarketPaperStateUpdate,
   type PolymarketWallet,
 } from '@stakeframe/shared';
@@ -92,6 +93,8 @@ type FavoriteRow = {
   proxy_wallet: string;
   tip_category: PolymarketTipCategory;
   tips_paused: boolean;
+  alerts_paused: boolean;
+  copy_sports: PolymarketFavorite['copySports'];
   copy_enabled_at: Date | null;
   user_name: string;
   created_at: Date;
@@ -105,6 +108,8 @@ function favoriteOf(row: FavoriteRow): PolymarketFavorite {
     userName: row.user_name,
     tipCategory: row.tip_category,
     tipsPaused: row.tips_paused,
+    alertsPaused: row.alerts_paused,
+    ...(row.copy_sports != null ? { copySports: row.copy_sports } : {}),
     ...(row.copy_enabled_at ? { copyEnabledAt: row.copy_enabled_at.getTime() } : {}),
     createdAt: row.created_at.toISOString(),
   };
@@ -419,7 +424,7 @@ export function createPolymarketAlertsService(database: Database, reportDatabase
     return read(context, async (client) => {
       const rows = (
         await client.query<FavoriteRow>(
-          `select id,user_id,proxy_wallet,user_name,created_at,tip_category,tips_paused,copy_enabled_at
+          `select id,user_id,proxy_wallet,user_name,created_at,tip_category,tips_paused,alerts_paused,copy_enabled_at,copy_sports
              from integration.polymarket_favorite
             where organization_id=${ORG} and user_id=$1
             order by created_at asc, id asc`,
@@ -446,7 +451,7 @@ export function createPolymarketAlertsService(database: Database, reportDatabase
   async function addFavorite(
     context: OrganizationContext,
     userId: string,
-    input: { proxyWallet: string; userName: string; tipsPaused?: boolean | undefined },
+    input: { proxyWallet: string; userName: string },
   ): Promise<{ favorite: PolymarketFavorite; created: boolean }> {
     // A carteira é canônica em minúsculas ANTES de qualquer consulta: `0xAB` e
     // `0xab` são o mesmo trader, e a chave de dedup depende disso.
@@ -454,7 +459,7 @@ export function createPolymarketAlertsService(database: Database, reportDatabase
     return write(context, async (client) => {
       const existing = (
         await client.query<FavoriteRow>(
-          `select id,user_id,proxy_wallet,user_name,created_at,tip_category,tips_paused,copy_enabled_at
+          `select id,user_id,proxy_wallet,user_name,created_at,tip_category,tips_paused,alerts_paused,copy_enabled_at,copy_sports
              from integration.polymarket_favorite
             where organization_id=${ORG} and user_id=$1 and proxy_wallet=$2
             for update`,
@@ -465,10 +470,10 @@ export function createPolymarketAlertsService(database: Database, reportDatabase
       const inserted = (
         await client.query<{ id: string }>(
           `insert into integration.polymarket_favorite (user_id,proxy_wallet,user_name,tips_paused)
-           values($1,$2,$3,$4)
+           values($1,$2,$3,true)
            on conflict (organization_id,user_id,proxy_wallet) do nothing
            returning id`,
-          [userId, wallet, input.userName.slice(0, 200), input.tipsPaused ?? false],
+          [userId, wallet, input.userName.slice(0, 200)],
         )
       ).rows[0];
       if (!inserted) {
@@ -476,7 +481,7 @@ export function createPolymarketAlertsService(database: Database, reportDatabase
         // A releitura devolve o registro real em vez de inventar um erro.
         const row = (
           await client.query<FavoriteRow>(
-            `select id,user_id,proxy_wallet,user_name,created_at,tip_category,tips_paused,copy_enabled_at
+            `select id,user_id,proxy_wallet,user_name,created_at,tip_category,tips_paused,alerts_paused,copy_enabled_at,copy_sports
                from integration.polymarket_favorite
               where organization_id=${ORG} and user_id=$1 and proxy_wallet=$2`,
             [userId, wallet],
@@ -486,7 +491,7 @@ export function createPolymarketAlertsService(database: Database, reportDatabase
       }
       const row = (
         await client.query<FavoriteRow>(
-          `select id,user_id,proxy_wallet,user_name,created_at,tip_category,tips_paused,copy_enabled_at
+          `select id,user_id,proxy_wallet,user_name,created_at,tip_category,tips_paused,alerts_paused,copy_enabled_at,copy_sports
              from integration.polymarket_favorite
             where organization_id=${ORG} and user_id=$1 and proxy_wallet=$2`,
           [userId, wallet],
@@ -496,21 +501,67 @@ export function createPolymarketAlertsService(database: Database, reportDatabase
     });
   }
 
-  /** Remove um favorito. Não toca a configuração de alerta — as duas coisas são
-   * independentes, e remover um favorito não pode desligar o alerta de outro. */
+  /** Os avisos do Telegram não podem iniciar nem pausar a cópia real. */
   async function setFavoriteTipCategory(
     context: OrganizationContext,
     userId: string,
     wallet: string,
-    category: PolymarketTipCategory | null,
+    category: PolymarketTipCategory,
     paused?: boolean,
   ) {
     return write(context, async (client) => {
       const result = await client.query(
-        `update integration.polymarket_favorite set tip_category=coalesce($3, tip_category), tips_paused=coalesce($4, tips_paused),
-           copy_enabled_at=case when $4=false and tips_paused then clock_timestamp() else copy_enabled_at end
+        `update integration.polymarket_favorite set tip_category=$3, alerts_paused=coalesce($4, alerts_paused)
          where organization_id=${ORG} and user_id=$1 and proxy_wallet=$2`,
         [userId, wallet.toLowerCase(), category, paused ?? null],
+      );
+      return result.rowCount === 1;
+    });
+  }
+
+  async function setFavoriteCopyPaused(
+    context: OrganizationContext,
+    wallet: string,
+    paused: boolean,
+  ) {
+    return write(context, async (client) => {
+      const result = await client.query(
+        `update integration.polymarket_favorite set tips_paused=$3,
+           copy_enabled_at=case when $3=false and tips_paused then clock_timestamp() else copy_enabled_at end
+         where organization_id=${ORG} and user_id=$1 and proxy_wallet=$2`,
+        [context.userId, wallet.toLowerCase(), paused],
+      );
+      return result.rowCount === 1;
+    });
+  }
+
+  async function setFavoriteCopyRule(
+    context: OrganizationContext,
+    wallet: string,
+    change: FavoriteCopyChange,
+  ) {
+    const { id, before, after } = change;
+    return write(context, async (client) => {
+      // Compare-and-set protects both the selected favorite and changes from other sessions.
+      // Starting or expanding a copy must not backfill trades from before the change.
+      const result = await client.query(
+        `update integration.polymarket_favorite
+            set tips_paused = $6, copy_sports = $7::text[],
+                copy_enabled_at = case
+                  when not $6 and (tips_paused or
+                    (copy_sports is not null and ($7::text[] is null or not (copy_sports @> $7::text[]))))
+                  then clock_timestamp() else copy_enabled_at end
+          where organization_id=${ORG} and user_id=$1 and proxy_wallet=$2 and id=$3
+            and tips_paused=$4 and copy_sports is not distinct from $5::text[]`,
+        [
+          context.userId,
+          wallet.toLowerCase(),
+          id,
+          before.paused,
+          before.sports,
+          after.paused,
+          after.sports,
+        ],
       );
       return result.rowCount === 1;
     });
@@ -954,6 +1005,8 @@ export function createPolymarketAlertsService(database: Database, reportDatabase
     addFavorite,
     removeFavorite,
     setFavoriteTipCategory,
+    setFavoriteCopyPaused,
+    setFavoriteCopyRule,
     alertConfig,
     saveAlertConfig,
     runAlertsOnce,

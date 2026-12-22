@@ -1,8 +1,10 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Route } from '@playwright/test';
 import {
   ALERT_DEFAULT_DAILY_LIMIT,
   ALERT_DEFAULT_THRESHOLD,
   ALERT_WINDOW_MINUTES,
+  favoriteCopyChangeSchema,
+  type CopySport,
   rankingCompleteness,
   rankingSample,
   type PolymarketRanking,
@@ -98,8 +100,23 @@ const favoritesPayload = (
 async function openFavorites(
   page: Page,
   body: { ranking: PolymarketRanking; favorites: ReturnType<typeof favoritesPayload> },
+  trial = false,
 ) {
   await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await page.route('**/api/v1/polymarket/paper-state', (route) => {
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({
+      json: {
+        revision: 1,
+        state: {
+          startedAt: trial ? Date.now() : null,
+          settings: { paperUniverse: trial ? 2412 : 0 },
+          entries: [],
+          real: { requestedAt: null, entries: [] },
+        },
+      },
+    });
+  });
   await page.route('**/api/v1/system/status', (route) =>
     route.fulfill({
       json: {
@@ -184,6 +201,258 @@ async function openFavorites(
     .getByRole('heading', { name: 'Favoritos do ranking Polymarket' })
     .waitFor({ state: 'visible' });
 }
+
+async function openCopy(page: Page, trial = false) {
+  const base = favoritesPayload(4, true);
+  const favorites = base.favorites.map((row, index) => ({
+    ...row,
+    userName: ['Aurora', 'Atlético', 'Luar', '0x' + 'e'.repeat(40) + '-123456'][index]!,
+    tipsPaused: index === 2,
+    copySports: null as CopySport[] | null,
+    tipCategory: index === 0 ? 'ESPORTS' : 'ALL',
+  }));
+  const changes: { id: string; paused: boolean; sports: CopySport[] | null }[] = [];
+  let fail = '';
+  await openFavorites(
+    page,
+    { ranking: rankingPayload(), favorites: { ...base, favorites } },
+    trial,
+  );
+  await page.route('**/api/v1/polymarket/favorites', (route) => {
+    expect(route.request().method()).toBe('GET');
+    return route.fulfill({ json: { ...base, favorites, used: favorites.length } });
+  });
+  await page.route('**/api/v1/polymarket/favorites/*/copy', (route) => {
+    const req = route.request();
+    expect(req.method()).toBe('PUT');
+    const row = favorites.find((x) => req.url().includes(x.proxyWallet))!;
+    const { id, before, after: body } = favoriteCopyChangeSchema.parse(req.postDataJSON());
+    expect(id).toBe(row.id);
+    expect(before).toEqual({ paused: row.tipsPaused, sports: row.copySports });
+    changes.push({ id: row.userName, ...body });
+    if (row.userName === fail) return route.fulfill({ status: 503, json: {} });
+    row.tipsPaused = body.paused;
+    row.copySports = body.sports;
+    return route.fulfill({ json: body });
+  });
+  await page.getByRole('link', { name: 'Editar cópia real dos favoritos →' }).click();
+  await expect(page.getByRole('heading', { name: 'Favoritos para copiar' })).toBeVisible();
+  return {
+    changes,
+    favorites,
+    failOn: (name: string) => {
+      fail = name;
+    },
+  };
+}
+
+test('cópia real filtra todos os favoritos e salva somente as alterações confirmadas', async ({
+  page,
+}) => {
+  const { changes, favorites } = await openCopy(page);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await expect(page.getByText('Bot real pausado')).toBeVisible();
+  await expect(button('Incluídos 3')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Cópia real', exact: true })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  const search = page.getByRole('searchbox', { name: 'Buscar favorito' });
+  await search.fill('atletico');
+  await expect(button('Pausar Atlético')).toBeVisible();
+  await expect(button('Pausar Aurora')).toHaveCount(0);
+  await search.fill(favorites[0]!.proxyWallet);
+  await button('Pausar Aurora').click();
+  await search.clear();
+  await button('Pausados 1').click();
+  await button('Incluir Luar').click();
+  await expect(page.getByText(/1 inclusão · 1 pausa/)).toBeVisible();
+  await button('Revisar alterações (2)').click();
+  await expect(page.getByRole('dialog')).toContainText('Aurora');
+  await expect(page.getByRole('dialog')).toContainText('Luar');
+  await button('Cancelar').click();
+  expect(changes).toEqual([]);
+  await button('Revisar alterações (2)').click();
+  await button('Confirmar alterações').click();
+  await expect(page.getByText(/Seleção salva/)).toBeVisible();
+  expect(changes).toEqual([
+    { id: 'Aurora', sports: null, paused: true },
+    { id: 'Luar', sports: null, paused: false },
+  ]);
+  await page.reload();
+  await expect(button('Incluir Aurora')).toBeVisible();
+  await expect(button('Pausar Luar')).toBeVisible();
+  await expect(button('Todos 4')).toBeVisible();
+  const region = page.getByRole('region', { name: 'Cópia dos favoritos' });
+  expect(await region.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+});
+
+test('cópia real permite filtrar por esporte sem ligar um pausado e voltar a todos os mercados', async ({
+  page,
+}) => {
+  const { changes, favorites } = await openCopy(page);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  await button('Esportes de Luar: Todos os mercados').click();
+  await button('Só esportes').click();
+  await expect(button('Aplicar à seleção')).toBeDisabled();
+  await page.getByRole('checkbox', { name: 'Futebol', exact: true }).check();
+  await page.getByRole('searchbox', { name: 'Buscar esporte' }).fill('cs2');
+  await page.getByRole('checkbox', { name: 'Counter-Strike 2' }).check();
+  const dialog = page.getByRole('dialog');
+  expect(await dialog.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(1);
+  await button('Aplicar à seleção').click();
+  await expect(page.getByText('1 filtro alterado', { exact: false })).toBeVisible();
+  await button('Revisar alterações (1)').click();
+  await expect(dialog).toContainText('Todos os mercados → Futebol, Counter-Strike 2');
+  expect(changes).toHaveLength(0);
+  await button('Confirmar alterações').click();
+  await expect(page.getByText(/Seleção salva/)).toBeVisible();
+  expect(changes).toEqual([{ id: 'Luar', paused: true, sports: ['football', 'cs2'] }]);
+  expect(favorites[0]?.copySports).toBeNull();
+  await page.reload();
+  await expect(button('Incluir Luar')).toBeVisible();
+  await button('Esportes de Luar: Futebol, Counter-Strike 2').click();
+  await button('Todos os mercados').click();
+  await button('Aplicar à seleção').click();
+  await button('Revisar alterações (1)').click();
+  await button('Confirmar alterações').click();
+  await expect(page.getByText(/Seleção salva/)).toBeVisible();
+  expect(changes[1]).toEqual({ id: 'Luar', paused: true, sports: null });
+});
+
+test('cópia real respeita a busca ao pausar em grupo e bloqueia novas inclusões na falha', async ({
+  page,
+}) => {
+  const { changes, failOn, favorites } = await openCopy(page);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  failOn('Atlético');
+  const search = page.getByRole('searchbox', { name: 'Buscar favorito' });
+  await search.fill('a');
+  await button('Incluídos 3').click();
+  await button('Pausar exibidos (2)').click();
+  await search.clear();
+  await button('Todos 4').click();
+  await button('Incluir Luar').click();
+  await button('Revisar alterações (3)').click();
+  await button('Confirmar alterações').click();
+  await expect(page.getByText(/Não foi possível confirmar todas/)).toBeVisible();
+  await expect(button('Revisar alterações (2)')).toBeVisible();
+  expect(changes.map((x) => x.id)).toEqual(['Aurora', 'Atlético']);
+  expect(favorites.map((x) => x.tipsPaused)).toEqual([true, false, true, false]);
+  await button('Descartar').click();
+  await expect(button('Pausar Atlético')).toBeVisible();
+  await expect(button('Incluir Luar')).toBeVisible();
+});
+
+test('cópia real exige a visualização Real, mantém o teste e não recria um favorito removido', async ({
+  page,
+}) => {
+  const { changes, favorites } = await openCopy(page, true);
+  await expect(page.getByRole('button', { name: 'Incluir Luar' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Ver em Real' }).click();
+  await page.getByRole('button', { name: 'Incluir Luar' }).click();
+  await page.getByRole('button', { name: 'Revisar alterações (1)' }).click();
+  favorites.splice(2, 1);
+  await page.getByRole('button', { name: 'Confirmar alterações' }).click();
+  await expect(page.getByText(/Não foi possível confirmar todas/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Todos 3' })).toBeVisible();
+  expect(changes).toHaveLength(0);
+});
+
+test('cópia real permite preparar a primeira configuração e bloqueia estado incompleto', async ({
+  page,
+}) => {
+  const { changes } = await openCopy(page);
+  let revision = 0;
+  await page.route('**/api/v1/polymarket/paper-state', (route) =>
+    route.fulfill({ json: { revision, state: null } }),
+  );
+  await page.reload();
+  await expect(page.getByText('Bot ainda não configurado')).toBeVisible();
+  const toggle = page.getByRole('button', { name: 'Incluir Luar' });
+  await expect(toggle).toBeEnabled();
+  revision = 1;
+  await page.reload();
+  await expect(page.getByText(/Confirme o estado do bot/)).toBeVisible();
+  await expect(toggle).toHaveCount(0);
+  expect(changes).toHaveLength(0);
+});
+
+test('cópia real bloqueia edições enquanto não consegue verificar o modo do bot', async ({
+  page,
+}) => {
+  const { changes } = await openCopy(page);
+  const url = '**/api/v1/polymarket/paper-state';
+  const fail = (route: Route) => route.fulfill({ status: 503, json: {} });
+  await page.route(url, fail);
+  await page.reload();
+  await expect(page.getByText(/Confirme o estado do bot/)).toBeVisible();
+  const toggle = page.getByRole('button', { name: 'Incluir Luar' });
+  await expect(toggle).toHaveCount(0);
+  await page.unroute(url, fail);
+  await page
+    .getByRole('region', { name: 'Cópia dos favoritos' })
+    .getByRole('button', { name: 'Tentar novamente' })
+    .click();
+  await expect(toggle).toBeVisible();
+  expect(changes).toHaveLength(0);
+});
+
+test('estrela salva com a cópia pausada e o perfil leva direto ao favorito fora do ranking', async ({
+  page,
+}) => {
+  const body = favoritesPayload(4, false);
+  const unranked = body.favorites[3]!;
+  unranked.userName = 'Órbita';
+  await openFavorites(page, { ranking: rankingPayload(), favorites: body });
+  const search = page.getByRole('searchbox', { name: 'Buscar tipster' });
+  await search.fill('orbita');
+  const cards = page.getByTestId('global-card');
+  await expect(cards).toHaveCount(1);
+  await expect(cards.first()).toHaveAttribute('data-wallet', unranked.proxyWallet);
+  await page.route('**/api/v1/polymarket/traders/*/positions?*', (route) =>
+    route.fulfill({ json: { name: unranked.userName, positions: [], nextCursor: null } }),
+  );
+  await cards.first().getByRole('link').click();
+  const link = page.getByRole('link', { name: 'Editar cópia real →', exact: true });
+  await expect(link).toHaveAttribute('href', '#pm-bot-copy?wallet=' + unranked.proxyWallet);
+  await link.click();
+  await expect(page.getByRole('searchbox', { name: 'Buscar favorito' })).toHaveValue(
+    unranked.proxyWallet,
+  );
+  await expect(page.getByText('1 de 4 favoritos')).toBeVisible();
+  const updates: unknown[] = [];
+  let saved = false;
+  await page.route('**/api/v1/polymarket/favorites', (route) => {
+    const post = route.request().method() === 'POST';
+    if (post) {
+      updates.push(route.request().postDataJSON());
+      saved = true;
+    }
+    const next = favoritesPayload(saved ? 1 : 0, false);
+    return route.fulfill({
+      json: {
+        ...next,
+        favorites: next.favorites.map((row) => ({ ...row, tipsPaused: true, alertsPaused: true })),
+        ...(post ? { created: true } : {}),
+      },
+    });
+  });
+  await page.goto('/#pm-global');
+  await page.reload();
+  const star = page
+    .getByTestId('global-card')
+    .first()
+    .getByRole('button', { name: /aos favoritos/ });
+  await star.click();
+  await expect(
+    page
+      .getByTestId('global-card')
+      .first()
+      .getByRole('button', { name: /dos favoritos/ }),
+  ).toHaveAttribute('aria-pressed', 'true');
+  expect(updates).toEqual([{ proxyWallet: trader(1).proxyWallet, tipsPaused: true }]);
+});
 
 test('a tela lista mais de dez favoritos e mantém a ação de adicionar disponível', async ({
   page,
@@ -297,7 +566,8 @@ test('mantém as operações fora de Favoritos e mostra as notificações do bot
         favorites: favorites.favorites.map((item) => ({
           ...item,
           tipCategory: category,
-          tipsPaused: paused,
+          tipsPaused: true,
+          alertsPaused: paused,
         })),
       },
     }),
@@ -347,4 +617,12 @@ test('mantém as operações fora de Favoritos e mostra as notificações do bot
   await expect(page.getByRole('checkbox', { name: 'Apostas encerradas' })).toBeChecked();
   await expect(page.getByRole('checkbox', { name: 'Relatório a cada hora' })).toBeChecked();
   await expect(page.getByRole('checkbox', { name: /Resumo diário por tipster/ })).toBeChecked();
+  await page.getByText('Avisos de compras dos favoritos', { exact: true }).click();
+  await page.getByRole('button', { name: /Editar categoria de/ }).click();
+  const pause = page.getByRole('checkbox', { name: 'Pausar tips deste tipster' });
+  await expect(pause).not.toBeChecked();
+  await pause.check();
+  await page.getByRole('button', { name: 'Salvar', exact: true }).click();
+  await expect(page.getByText('Avisos pausados', { exact: true })).toBeVisible();
+  expect(paused).toBe(true);
 });

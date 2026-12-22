@@ -3741,7 +3741,7 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     expect(saved.favorites.find((item) => item.id === favorite.id)?.tipCategory).toBe(
       'SPORTS_AND_ESPORTS',
     );
-    expect(saved.favorites.find((item) => item.id === favorite.id)?.tipsPaused).toBe(true);
+    expect(saved.favorites.find((item) => item.id === favorite.id)?.alertsPaused).toBe(true);
     await service.setFavoriteTipCategory(
       context,
       context.userId,

@@ -12,6 +12,7 @@ import {
   type PolymarketTradeAlertMode,
 } from '@stakeframe/shared';
 import { Button } from '../components/ui/button.js';
+import { refreshFavoriteViews } from './polymarket-favorite-actions.js';
 import { ApiFailure, request } from './api.js';
 
 /**
@@ -35,11 +36,11 @@ export function FavoriteButton({ proxyWallet }: { proxyWallet: string }) {
       request('/api/v1/polymarket/favorites', polymarketFavoriteCreatedSchema, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ proxyWallet }),
+        body: JSON.stringify({ proxyWallet, tipsPaused: true }),
       }),
     onSuccess: () => {
       setError(null);
-      void client.invalidateQueries({ queryKey: ['polymarket', 'favorites'] });
+      return refreshFavoriteViews(client);
     },
     onError: (cause) =>
       setError(
@@ -168,7 +169,7 @@ function FavoritePurchaseAlerts() {
             ...current,
             favorites: current.favorites.map((item) =>
               item.proxyWallet === wallet
-                ? { ...item, tipCategory: category, tipsPaused: paused ?? item.tipsPaused }
+                ? { ...item, tipCategory: category, alertsPaused: paused ?? item.alertsPaused }
                 : item,
             ),
           },
@@ -190,7 +191,9 @@ function FavoritePurchaseAlerts() {
   const { alertMode: savedMode } = feed.data;
   const tracked = favorites.data?.favorites ?? [];
   const count = tracked.length;
-  const included = tracked.filter((favorite) => !favorite.tipsPaused).length;
+  const included = tracked.filter(
+    (favorite) => !(favorite.alertsPaused ?? favorite.tipsPaused),
+  ).length;
   const active = savedMode !== 'off';
   const selectedMode = purchaseModes.find(({ value }) => value === savedMode);
   return (
@@ -237,115 +240,125 @@ function FavoritePurchaseAlerts() {
         aria-label="Status dos favoritos"
         className="global-grid global-grid-ranking telegram-tips-cards"
       >
-        {tracked.map(({ proxyWallet, userName, tipCategory = 'ALL', tipsPaused = false }) => {
-          const name =
-            userName.trim().replace(/^@+/, '') ||
-            `${proxyWallet.slice(0, 8)}…${proxyWallet.slice(-4)}`;
-          const changed = editing?.category !== tipCategory || editing?.paused !== tipsPaused;
-          return (
-            <li key={proxyWallet}>
-              <article className="global-card global-card-ranking">
-                <a className="global-card-link" href={`#/polymarket/tipster/${proxyWallet}`}>
-                  <header className="global-card-head">
-                    <span className="global-avatar" aria-hidden="true" />
-                    <span className="global-card-identity">
-                      <span className="global-card-name" title={name}>
-                        {name}
+        {tracked.map(
+          ({
+            proxyWallet,
+            userName,
+            tipCategory = 'ALL',
+            tipsPaused = false,
+            alertsPaused = tipsPaused,
+          }) => {
+            const name =
+              userName.trim().replace(/^@+/, '') ||
+              `${proxyWallet.slice(0, 8)}…${proxyWallet.slice(-4)}`;
+            const changed = editing?.category !== tipCategory || editing?.paused !== alertsPaused;
+            return (
+              <li key={proxyWallet}>
+                <article className="global-card global-card-ranking">
+                  <a className="global-card-link" href={`#/polymarket/tipster/${proxyWallet}`}>
+                    <header className="global-card-head">
+                      <span className="global-avatar" aria-hidden="true" />
+                      <span className="global-card-identity">
+                        <span className="global-card-name" title={name}>
+                          {name}
+                        </span>
+                        <small className="global-card-scope">
+                          {alertsPaused
+                            ? 'Avisos pausados'
+                            : active
+                              ? 'Incluído no envio'
+                              : 'Envio geral pausado'}
+                        </small>
                       </span>
-                      <small className="global-card-scope">
-                        {tipsPaused
-                          ? 'Tipster pausado'
-                          : active
-                            ? 'Incluído no envio'
-                            : 'Envio geral pausado'}
-                      </small>
-                    </span>
-                  </header>
-                </a>
-                <div className="telegram-tip-card-settings">
-                  {editing?.wallet === proxyWallet ? (
-                    <form
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        if (!favoriteCategory.isPending && changed)
-                          favoriteCategory.mutate(editing);
-                      }}
-                    >
-                      <label>
-                        Categoria das tips
-                        <select
-                          aria-label={`Categoria das tips de ${name}`}
-                          value={editing.category}
-                          disabled={favoriteCategory.isPending}
-                          onChange={(event) =>
-                            setEditing({
-                              ...editing,
-                              wallet: proxyWallet,
-                              category: polymarketTipCategorySchema.parse(event.target.value),
-                            })
-                          }
-                        >
-                          {polymarketTipCategorySchema.options.map((category) => (
-                            <option key={category} value={category}>
-                              {tipCategoryLabels[category]}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="telegram-tip-card-pause">
-                        <input
-                          type="checkbox"
-                          checked={editing.paused}
-                          disabled={favoriteCategory.isPending}
-                          onChange={(event) =>
-                            setEditing({ ...editing, paused: event.target.checked })
-                          }
-                        />
-                        Pausar tips deste tipster
-                      </label>
+                    </header>
+                  </a>
+                  <div className="telegram-tip-card-settings">
+                    {editing?.wallet === proxyWallet ? (
+                      <form
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          if (!favoriteCategory.isPending && changed)
+                            favoriteCategory.mutate(editing);
+                        }}
+                      >
+                        <label>
+                          Categoria das tips
+                          <select
+                            aria-label={`Categoria das tips de ${name}`}
+                            value={editing.category}
+                            disabled={favoriteCategory.isPending}
+                            onChange={(event) =>
+                              setEditing({
+                                ...editing,
+                                wallet: proxyWallet,
+                                category: polymarketTipCategorySchema.parse(event.target.value),
+                              })
+                            }
+                          >
+                            {polymarketTipCategorySchema.options.map((category) => (
+                              <option key={category} value={category}>
+                                {tipCategoryLabels[category]}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="telegram-tip-card-pause">
+                          <input
+                            type="checkbox"
+                            checked={editing.paused}
+                            disabled={favoriteCategory.isPending}
+                            onChange={(event) =>
+                              setEditing({ ...editing, paused: event.target.checked })
+                            }
+                          />
+                          Pausar tips deste tipster
+                        </label>
+                        <div className="telegram-tip-card-actions">
+                          <Button type="submit" disabled={favoriteCategory.isPending || !changed}>
+                            {favoriteCategory.isPending ? 'Salvando…' : 'Salvar'}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            disabled={favoriteCategory.isPending}
+                            onClick={() => setEditing(undefined)}
+                          >
+                            Cancelar
+                          </Button>
+                        </div>
+                        {favoriteCategory.isError && (
+                          <p role="alert">
+                            Não foi possível salvar as configurações deste tipster.
+                          </p>
+                        )}
+                      </form>
+                    ) : (
                       <div className="telegram-tip-card-actions">
-                        <Button type="submit" disabled={favoriteCategory.isPending || !changed}>
-                          {favoriteCategory.isPending ? 'Salvando…' : 'Salvar'}
-                        </Button>
+                        <span>{tipCategoryLabels[tipCategory]}</span>
                         <Button
                           type="button"
                           variant="secondary"
+                          aria-label={`Editar categoria de ${name}`}
                           disabled={favoriteCategory.isPending}
-                          onClick={() => setEditing(undefined)}
+                          onClick={() => {
+                            favoriteCategory.reset();
+                            setEditing({
+                              wallet: proxyWallet,
+                              category: tipCategory,
+                              paused: alertsPaused,
+                            });
+                          }}
                         >
-                          Cancelar
+                          Editar
                         </Button>
                       </div>
-                      {favoriteCategory.isError && (
-                        <p role="alert">Não foi possível salvar as configurações deste tipster.</p>
-                      )}
-                    </form>
-                  ) : (
-                    <div className="telegram-tip-card-actions">
-                      <span>{tipCategoryLabels[tipCategory]}</span>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        aria-label={`Editar categoria de ${name}`}
-                        disabled={favoriteCategory.isPending}
-                        onClick={() => {
-                          favoriteCategory.reset();
-                          setEditing({
-                            wallet: proxyWallet,
-                            category: tipCategory,
-                            paused: tipsPaused,
-                          });
-                        }}
-                      >
-                        Editar
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              </article>
-            </li>
-          );
-        })}
+                    )}
+                  </div>
+                </article>
+              </li>
+            );
+          },
+        )}
       </ul>
       <p className="panel-footnote">
         O modo de envio vale para a lista. A categoria é escolhida individualmente. Os filtros por
@@ -356,17 +369,15 @@ function FavoritePurchaseAlerts() {
 }
 
 export function PolymarketTelegramPage() {
+  const [expanded, setExpanded] = useState(false);
   return (
-    <section className="panel" aria-labelledby="polymarket-telegram-title">
-      <div className="section-heading">
-        <div>
-          <h2 id="polymarket-telegram-title">Tips dos favoritos</h2>
-          <p>
-            Escolha quais compras dos seus tipsters favoritos quer receber no bot da Polymarket.
-          </p>
-        </div>
-      </div>
-      <FavoritePurchaseAlerts />
-    </section>
+    <details className="notice" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+      <summary>Avisos de compras dos favoritos</summary>
+      <p>
+        Escolha os avisos que deseja receber no Telegram. A <a href="#pm-bot-copy">cópia real</a> é
+        configurada separadamente.
+      </p>
+      {expanded && <FavoritePurchaseAlerts />}
+    </details>
   );
 }

@@ -3065,6 +3065,36 @@
             "enum": ["ALL", "SPORTS", "ESPORTS", "SPORTS_AND_ESPORTS"]
           },
           "tipsPaused": { "type": "boolean" },
+          "alertsPaused": { "type": "boolean" },
+          "copySports": {
+            "nullable": true,
+            "minItems": 1,
+            "maxItems": 18,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "football",
+                "basketball",
+                "tennis",
+                "american-football",
+                "hockey",
+                "baseball",
+                "mma",
+                "boxing",
+                "cricket",
+                "rugby",
+                "chess",
+                "darts",
+                "motorsport",
+                "cs2",
+                "dota",
+                "lol",
+                "valorant",
+                "other-esports"
+              ]
+            }
+          },
           "copyEnabledAt": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
           "createdAt": {
             "type": "string",
@@ -3079,7 +3109,7 @@
         "type": "object",
         "properties": {
           "proxyWallet": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" },
-          "tipsPaused": { "type": "boolean" }
+          "tipsPaused": { "type": "boolean", "enum": [true] }
         },
         "required": ["proxyWallet"],
         "additionalProperties": false
@@ -9177,6 +9207,36 @@
             "enum": ["ALL", "SPORTS", "ESPORTS", "SPORTS_AND_ESPORTS"]
           },
           "tipsPaused": { "type": "boolean" },
+          "alertsPaused": { "type": "boolean" },
+          "copySports": {
+            "nullable": true,
+            "minItems": 1,
+            "maxItems": 18,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "football",
+                "basketball",
+                "tennis",
+                "american-football",
+                "hockey",
+                "baseball",
+                "mma",
+                "boxing",
+                "cricket",
+                "rugby",
+                "chess",
+                "darts",
+                "motorsport",
+                "cs2",
+                "dota",
+                "lol",
+                "valorant",
+                "other-esports"
+              ]
+            }
+          },
           "copyEnabledAt": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
           "createdAt": {
             "type": "string",
@@ -9191,7 +9251,7 @@
         "type": "object",
         "properties": {
           "proxyWallet": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" },
-          "tipsPaused": { "type": "boolean" }
+          "tipsPaused": { "type": "boolean", "enum": [true] }
         },
         "required": ["proxyWallet"],
         "additionalProperties": false
@@ -28959,6 +29019,29 @@
                                       "side": { "type": "string", "enum": ["BUY"] },
                                       "price": { "type": "number", "minimum": 0, "maximum": 1 },
                                       "quantity": { "type": "number", "minimum": 0 },
+                                      "copySport": {
+                                        "type": "string",
+                                        "enum": [
+                                          "football",
+                                          "basketball",
+                                          "tennis",
+                                          "american-football",
+                                          "hockey",
+                                          "baseball",
+                                          "mma",
+                                          "boxing",
+                                          "cricket",
+                                          "rugby",
+                                          "chess",
+                                          "darts",
+                                          "motorsport",
+                                          "cs2",
+                                          "dota",
+                                          "lol",
+                                          "valorant",
+                                          "other-esports"
+                                        ]
+                                      },
                                       "fee": {
                                         "type": "object",
                                         "properties": {
@@ -29779,6 +29862,29 @@
                                     "side": { "type": "string", "enum": ["BUY"] },
                                     "price": { "type": "number", "minimum": 0, "maximum": 1 },
                                     "quantity": { "type": "number", "minimum": 0 },
+                                    "copySport": {
+                                      "type": "string",
+                                      "enum": [
+                                        "football",
+                                        "basketball",
+                                        "tennis",
+                                        "american-football",
+                                        "hockey",
+                                        "baseball",
+                                        "mma",
+                                        "boxing",
+                                        "cricket",
+                                        "rugby",
+                                        "chess",
+                                        "darts",
+                                        "motorsport",
+                                        "cs2",
+                                        "dota",
+                                        "lol",
+                                        "valorant",
+                                        "other-esports"
+                                      ]
+                                    },
                                     "fee": {
                                       "type": "object",
                                       "properties": {
@@ -30561,6 +30667,29 @@
                                       "side": { "type": "string", "enum": ["BUY"] },
                                       "price": { "type": "number", "minimum": 0, "maximum": 1 },
                                       "quantity": { "type": "number", "minimum": 0 },
+                                      "copySport": {
+                                        "type": "string",
+                                        "enum": [
+                                          "football",
+                                          "basketball",
+                                          "tennis",
+                                          "american-football",
+                                          "hockey",
+                                          "baseball",
+                                          "mma",
+                                          "boxing",
+                                          "cricket",
+                                          "rugby",
+                                          "chess",
+                                          "darts",
+                                          "motorsport",
+                                          "cs2",
+                                          "dota",
+                                          "lol",
+                                          "valorant",
+                                          "other-esports"
+                                        ]
+                                      },
                                       "fee": {
                                         "type": "object",
                                         "properties": {
@@ -31280,6 +31409,29 @@
                           "side": { "type": "string", "enum": ["BUY", "SELL"] },
                           "price": { "type": "number", "minimum": 0, "maximum": 1 },
                           "quantity": { "type": "number", "minimum": 0 },
+                          "copySport": {
+                            "type": "string",
+                            "enum": [
+                              "football",
+                              "basketball",
+                              "tennis",
+                              "american-football",
+                              "hockey",
+                              "baseball",
+                              "mma",
+                              "boxing",
+                              "cricket",
+                              "rugby",
+                              "chess",
+                              "darts",
+                              "motorsport",
+                              "cs2",
+                              "dota",
+                              "lol",
+                              "valorant",
+                              "other-esports"
+                            ]
+                          },
                           "fee": {
                             "type": "object",
                             "properties": {
@@ -31410,10 +31562,213 @@
         }
       }
     },
+    "/api/v1/polymarket/favorites/{proxyWallet}/copy": {
+      "put": {
+        "operationId": "setPolymarketFavoriteCopyRule",
+        "summary": "Alterar a pausa e os esportes permitidos na cópia real de um favorito",
+        "tags": ["Integrações"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  },
+                  "before": {
+                    "type": "object",
+                    "properties": {
+                      "paused": { "type": "boolean" },
+                      "sports": {
+                        "nullable": true,
+                        "minItems": 1,
+                        "maxItems": 18,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "football",
+                            "basketball",
+                            "tennis",
+                            "american-football",
+                            "hockey",
+                            "baseball",
+                            "mma",
+                            "boxing",
+                            "cricket",
+                            "rugby",
+                            "chess",
+                            "darts",
+                            "motorsport",
+                            "cs2",
+                            "dota",
+                            "lol",
+                            "valorant",
+                            "other-esports"
+                          ]
+                        }
+                      }
+                    },
+                    "required": ["paused", "sports"],
+                    "additionalProperties": false
+                  },
+                  "after": {
+                    "type": "object",
+                    "properties": {
+                      "paused": { "type": "boolean" },
+                      "sports": {
+                        "nullable": true,
+                        "minItems": 1,
+                        "maxItems": 18,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "enum": [
+                            "football",
+                            "basketball",
+                            "tennis",
+                            "american-football",
+                            "hockey",
+                            "baseball",
+                            "mma",
+                            "boxing",
+                            "cricket",
+                            "rugby",
+                            "chess",
+                            "darts",
+                            "motorsport",
+                            "cs2",
+                            "dota",
+                            "lol",
+                            "valorant",
+                            "other-esports"
+                          ]
+                        }
+                      }
+                    },
+                    "required": ["paused", "sports"],
+                    "additionalProperties": false
+                  }
+                },
+                "required": ["id", "before", "after"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "schema": { "type": "string", "pattern": "^0x[0-9a-f]{40}$" },
+            "in": "path",
+            "name": "proxyWallet",
+            "required": true
+          }
+        ],
+        "security": [{ "localOwnerSession": [] }, { "secureOwnerSession": [] }],
+        "responses": {
+          "200": {
+            "description": "Default Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "paused": { "type": "boolean" },
+                    "sports": {
+                      "nullable": true,
+                      "minItems": 1,
+                      "maxItems": 18,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "football",
+                          "basketball",
+                          "tennis",
+                          "american-football",
+                          "hockey",
+                          "baseball",
+                          "mma",
+                          "boxing",
+                          "cricket",
+                          "rugby",
+                          "chess",
+                          "darts",
+                          "motorsport",
+                          "cs2",
+                          "dota",
+                          "lol",
+                          "valorant",
+                          "other-esports"
+                        ]
+                      }
+                    }
+                  },
+                  "required": ["paused", "sports"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "401": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "403": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "404": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "409": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "500": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "503": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          },
+          "default": {
+            "description": "Default Response",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ApiError" } }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/polymarket/favorites/{proxyWallet}/tip-category": {
       "put": {
         "operationId": "setPolymarketFavoriteTipCategory",
-        "summary": "Definir a categoria e a pausa das tips de um favorito",
+        "summary": "Configurar somente os avisos do favorito no Telegram",
         "tags": ["Integrações"],
         "requestBody": {
           "required": true,
@@ -31669,7 +32024,7 @@
       },
       "post": {
         "operationId": "createPolymarketFavorite",
-        "summary": "Favoritar um trader do ranking oficial",
+        "summary": "Salvar um favorito com a cópia e os avisos inicialmente pausados",
         "tags": ["Integrações"],
         "requestBody": {
           "required": true,

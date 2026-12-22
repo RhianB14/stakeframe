@@ -19,6 +19,9 @@ import {
   ALERT_DEFAULT_THRESHOLD,
   ALERT_WINDOW_MINUTES,
   apiErrorSchema,
+  favoriteCopyChangeSchema,
+  favoriteCopyRuleSchema,
+  identifyCopySport,
   polymarketAlertConfigInputSchema,
   polymarketAlertConfigSchema,
   polymarketAlertLimitsSchema,
@@ -302,18 +305,9 @@ export function registerPolymarketAlertsRoutes(
         await service!.addFavorite(context, context.userId, {
           proxyWallet,
           userName: await traderName(proxyWallet),
-          tipsPaused: true,
         });
       }
-      if (
-        !(await service!.setFavoriteTipCategory(
-          context,
-          context.userId,
-          proxyWallet,
-          null,
-          !setting.active,
-        ))
-      ) {
+      if (!(await service!.setFavoriteCopyPaused(context, proxyWallet, !setting.active))) {
         return sendApiError(request, reply, 404, 'FAVORITE_NOT_FOUND');
       }
       return setting;
@@ -831,13 +825,39 @@ export function registerPolymarketAlertsRoutes(
       const tagsOf = await marketTags(feed.trades.map((trade) => trade.eventSlug));
       return {
         ...feed,
-        trades: feed.trades.map((trade) => ({
-          ...trade,
-          ...tagsOf(trade.eventSlug, trade.timestamp, trade.tokenId),
-        })),
+        trades: feed.trades.map((trade) => {
+          const metadata = tagsOf(trade.eventSlug, trade.timestamp, trade.tokenId);
+          const copySport = executorRequests.has(request)
+            ? identifyCopySport(trade.eventSlug, trade.market, metadata.tags)
+            : undefined;
+          return { ...trade, ...metadata, ...(copySport ? { copySport } : {}) };
+        }),
         alertMode: preference?.mode ?? 'off',
         deliveries,
       };
+    },
+  );
+
+  app.put(
+    '/api/v1/polymarket/favorites/:proxyWallet/copy',
+    {
+      onRequest: authorize,
+      schema: {
+        ...common,
+        operationId: 'setPolymarketFavoriteCopyRule',
+        summary: 'Alterar a pausa e os esportes permitidos na cópia real de um favorito',
+        params: walletParams,
+        body: favoriteCopyChangeSchema,
+        response: { 200: favoriteCopyRuleSchema, ...errors },
+      },
+    },
+    async (request, reply) => {
+      const context = contexts.get(request)!;
+      const { proxyWallet } = walletParams.parse(request.params);
+      const change = favoriteCopyChangeSchema.parse(request.body);
+      if (!(await service!.setFavoriteCopyRule(context, proxyWallet, change)))
+        return sendApiError(request, reply, 409, 'STATE_CONFLICT');
+      return change.after;
     },
   );
 
@@ -848,7 +868,7 @@ export function registerPolymarketAlertsRoutes(
       schema: {
         ...common,
         operationId: 'setPolymarketFavoriteTipCategory',
-        summary: 'Definir a categoria e a pausa das tips de um favorito',
+        summary: 'Configurar somente os avisos do favorito no Telegram',
         params: walletParams,
         body: polymarketTipCategorySettingSchema,
         response: { 200: polymarketTipCategorySettingSchema, ...errors },
@@ -931,8 +951,13 @@ export function registerPolymarketAlertsRoutes(
         ]);
         return {
           ...favorites,
+          // Legacy executors must see a restricted profile as paused until upgraded.
           favorites: executorRequests.has(request)
-            ? favorites.favorites
+            ? favorites.favorites.map((row) =>
+                row.copySports && request.headers['x-stakeframe-copy-sports'] !== '1'
+                  ? { ...row, tipsPaused: true }
+                  : row,
+              )
             : favorites.favorites.map(favoriteForBrowser),
           alertEnabled: config.enabled,
           alertThreshold: config.threshold,
@@ -955,7 +980,7 @@ export function registerPolymarketAlertsRoutes(
       schema: {
         ...common,
         operationId: 'createPolymarketFavorite',
-        summary: 'Favoritar um trader do ranking oficial',
+        summary: 'Salvar um favorito com a cópia e os avisos inicialmente pausados',
         body: polymarketFavoriteInputSchema,
         response: {
           200: polymarketFavoriteCreatedSchema,
@@ -974,7 +999,6 @@ export function registerPolymarketAlertsRoutes(
         const added = await service!.addFavorite(context, context.userId, {
           proxyWallet: input.proxyWallet,
           userName: known,
-          tipsPaused: input.tipsPaused,
         });
         const [favorites, config] = await Promise.all([
           service!.listFavorites(context, context.userId),

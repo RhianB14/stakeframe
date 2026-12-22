@@ -388,8 +388,15 @@ test('recomendações pesquisa, filtra, compara e pede confirmação para ativar
   await row.getByRole('button', { name: 'Acompanhar', exact: true }).click();
   await expect(row.getByRole('button', { name: 'Deixar de acompanhar' })).toBeVisible();
   expect(updates).toEqual([{ proxyWallet: wallet, tipsPaused: true }]);
+  await expect(section.getByRole('link', { name: 'Configurar cópia real →' })).toHaveAttribute(
+    'href',
+    '#pm-bot-copy?wallet=' + wallet,
+  );
   await row.getByRole('button', { name: 'Ativar cópia' }).click();
   expect(updates).toHaveLength(1);
+  await expect(
+    page.getByRole('dialog').getByRole('link', { name: 'Conferir esportes antes de ativar →' }),
+  ).toHaveAttribute('href', '#pm-bot-copy?wallet=' + wallet);
   await page.getByRole('dialog').getByRole('button', { name: 'Confirmar ativação' }).click();
   await expect(row.getByRole('button', { name: 'Pausar cópia' })).toBeVisible();
   expect(updates.at(-1)).toEqual({ active: true });

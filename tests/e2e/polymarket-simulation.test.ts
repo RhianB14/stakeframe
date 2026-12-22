@@ -303,6 +303,7 @@ test('a página cabe na tela e mantém os dois destinos do Telegram', async ({ p
   for (const route of [
     'pm-bot-account',
     'pm-bot-settings',
+    'pm-bot-copy',
     'pm-bot-activate',
     'pm-bot-results',
     'pm-telegram',

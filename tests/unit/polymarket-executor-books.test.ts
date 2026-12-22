@@ -6,7 +6,7 @@ import { expect, it } from 'vitest';
 
 // Run the deployed entry point with an isolated engine, wallet and HTTP transport.
 // Nothing from the real trading runtime or the local credentials is loaded.
-function cycle(failingBatch = 0, includeRejected = false, includeQueued = false) {
+function cycle(failingBatch = 0, includeRejected = false, includeQueued = false, legacy = false) {
   const dir = mkdtempSync(join(tmpdir(), 'stakeframe-books-'));
   try {
     copyFileSync('scripts/deployment/polymarket-paper-executor.mjs', join(dir, 'executor.mjs'));
@@ -17,7 +17,7 @@ function cycle(failingBatch = 0, includeRejected = false, includeQueued = false)
       'polymarket-paper-engine.js',
       `
       export const defaults = {}, applyPaperEntries = null, applyPaperSettlements = null;
-      export const eligiblePaperTrades = (_, feed) => feed;
+      export const eligiblePaperTrades = (_, feed, traders) => feed.filter(t => traders.has(t.wallet));
     `,
     );
     put(
@@ -28,6 +28,7 @@ function cycle(failingBatch = 0, includeRejected = false, includeQueued = false)
         check: async () => ({balance: 50, allowance: 50, closedOnly: false}),
         balances: async () => ({available: 50}),
       });
+      ${legacy ? '' : 'export function copySportBlock() { return null; }'}
       export function copyPositions({state, trades, books, resolutions}) {
         const quoted = trades.filter(t => books.has(t.tokenId));
         console.log('RESULT', JSON.stringify({
@@ -65,7 +66,13 @@ function cycle(failingBatch = 0, includeRejected = false, includeQueued = false)
         if (path === 'paper-state') return ok(init.method === 'PUT' ? {saved:true} : {
           executor: true, state: {settings: {stake: 5}, startedAt: null, entries: [], real: {requestedAt: 1, entries, rejected, liquidityQueue}}
         });
-        if (path === 'favorites') return ok({favorites: [{proxyWallet:wallet}]});
+        if (path === 'favorites') {
+          calls.sportHeader = init.headers['x-stakeframe-copy-sports'] ?? null;
+          return ok({favorites: [
+            {proxyWallet: wallet, copySports: ['hockey']},
+            {proxyWallet: '0x' + '2'.repeat(40), copySports: null},
+          ]});
+        }
         if (path === 'feed') return ok({trades: [...tokens.map(tokenId => ({id: 'feed-' + tokenId, tokenId, wallet})), ...signals]});
         if (path === 'positions') return ok({positions: []});
         if (path === 'paper-books' || path === 'paper-resolutions') {
@@ -103,6 +110,7 @@ function cycle(failingBatch = 0, includeRejected = false, includeQueued = false)
 it('deduplicates 212 overlapping buy and exit tokens within the 16 KiB API limit', () => {
   const result = cycle();
   expect(result).toMatchObject({
+    sportHeader: '1',
     groups: [100, 100, 12],
     settlementGroups: [100, 100, 12],
     trades: 212,
@@ -111,6 +119,17 @@ it('deduplicates 212 overlapping buy and exit tokens within the 16 KiB API limit
     resolutions: 212,
   });
   expect(Math.max(...result.sizes)).toBeLessThan(16_384);
+});
+
+it('keeps exits and unrestricted signals available with a legacy runtime during an update', () => {
+  expect(cycle(0, true, false, true)).toMatchObject({
+    sportHeader: null,
+    signalIds: ['other'],
+    trades: 1,
+    first: true,
+    last: true,
+    resolutions: 212,
+  });
 });
 
 it('allows fresh follow-ups without replaying rejected trades or stale follow-ups on restart', () => {

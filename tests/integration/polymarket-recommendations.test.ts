@@ -297,14 +297,36 @@ describe('catálogo de recomendações no Postgres', () => {
     try {
       const endpoint = '/api/v1/polymarket';
       const headers = { origin, 'content-type': 'application/json' };
+      const forcedCopy = await app.inject({
+        method: 'POST',
+        url: endpoint + '/favorites',
+        headers,
+        payload: { proxyWallet: wallet, tipsPaused: false },
+      });
+      expect(forcedCopy.statusCode).toBe(400);
       const followed = await app.inject({
         method: 'POST',
         url: endpoint + '/favorites',
         headers,
-        payload: { proxyWallet: wallet, tipsPaused: true },
+        payload: { proxyWallet: wallet },
       });
       expect(followed.statusCode, followed.body).toBe(200);
-      expect(followed.json().favorites[0]).toMatchObject({ tipsPaused: true });
+      expect(followed.json().favorites[0]).toMatchObject({ tipsPaused: true, alertsPaused: true });
+      const setTelegram = (paused: boolean) =>
+        app.inject({
+          method: 'PUT',
+          url: endpoint + '/favorites/' + wallet + '/tip-category',
+          headers,
+          payload: { category: 'ESPORTS', paused },
+        });
+      expect((await setTelegram(false)).statusCode).toBe(200);
+      const watched = (await alerts.listFavorites(context, userId)).favorites[0];
+      expect(watched).toMatchObject({
+        tipsPaused: true,
+        alertsPaused: false,
+        tipCategory: 'ESPORTS',
+      });
+      expect(watched).not.toHaveProperty('copyEnabledAt');
       const listing = await app.inject(endpoint + '/recommendations?view=following&minPositions=0');
       expect(listing.statusCode, listing.body).toBe(200);
       expect(listing.headers['server-timing']).toMatch(/^ranking;dur=\d+$/);
@@ -339,7 +361,20 @@ describe('catálogo de recomendações no Postgres', () => {
       });
       expect(activated.statusCode, activated.body).toBe(200);
       const favorite = (await alerts.listFavorites(context, userId)).favorites[0];
-      expect(favorite).toMatchObject({ tipsPaused: false, copyEnabledAt: expect.any(Number) });
+      expect(favorite).toMatchObject({
+        tipsPaused: false,
+        alertsPaused: false,
+        copyEnabledAt: expect.any(Number),
+      });
+      expect((await setTelegram(true)).statusCode).toBe(200);
+      const repeated = await app.inject({
+        method: 'POST',
+        url: endpoint + '/favorites',
+        headers,
+        payload: { proxyWallet: wallet, tipsPaused: true },
+      });
+      expect(repeated.json().created).toBe(false);
+      expect(repeated.json().favorites[0]).toMatchObject({ tipsPaused: false, alertsPaused: true });
       const browserFavorites = await app.inject(endpoint + '/favorites');
       expect(browserFavorites.json().favorites[0]).not.toHaveProperty('copyEnabledAt');
       const token = 'a'.repeat(64);
@@ -366,6 +401,61 @@ describe('catálogo de recomendações no Postgres', () => {
         copying: true,
         bot: { signals: 0 },
       });
+      const all = { paused: false, sports: null };
+      const restricted = { paused: false, sports: ['football', 'cs2'] };
+      const saveRule = (before: unknown, after: unknown, id = favorite!.id) =>
+        app.inject({
+          method: 'PUT',
+          url: endpoint + '/favorites/' + wallet + '/copy',
+          headers,
+          payload: { id, before, after },
+        });
+      for (const sports of [[], ['anything'], ['cs2', 'cs2']]) {
+        expect((await saveRule(all, { paused: false, sports })).statusCode).toBe(400);
+      }
+      expect((await saveRule(all, restricted, randomUUID())).statusCode).toBe(409);
+      const saved = await saveRule(all, restricted);
+      expect(saved.statusCode, saved.body).toBe(200);
+      expect(saved.json()).toEqual(restricted);
+      expect((await saveRule(all, all)).statusCode).toBe(409);
+      const forExecutor = async (modern: boolean) =>
+        (
+          await app.inject({
+            url: endpoint + '/favorites',
+            headers: {
+              authorization: 'Bearer ' + token,
+              ...(modern ? { 'x-stakeframe-copy-sports': '1' } : {}),
+            },
+          })
+        ).json().favorites[0];
+      expect(await forExecutor(false)).toMatchObject({ tipsPaused: true });
+      expect(await forExecutor(true)).toMatchObject({
+        tipsPaused: false,
+        copySports: restricted.sports,
+        copyEnabledAt: favorite!.copyEnabledAt,
+      });
+      const browser = (await app.inject(endpoint + '/favorites')).json().favorites[0];
+      expect(browser).toMatchObject({
+        tipsPaused: false,
+        alertsPaused: true,
+        copySports: restricted.sports,
+      });
+      expect(browser).not.toHaveProperty('copyEnabledAt');
+      expect((await setTelegram(false)).statusCode).toBe(200);
+      expect(await forExecutor(true)).toMatchObject({
+        copySports: restricted.sports,
+        tipsPaused: false,
+        alertsPaused: false,
+        copyEnabledAt: favorite!.copyEnabledAt,
+      });
+      const paused = { ...restricted, paused: true };
+      expect((await saveRule(restricted, paused)).statusCode).toBe(200);
+      expect(await forExecutor(true)).toMatchObject({ tipsPaused: true, alertsPaused: false });
+      expect((await saveRule(paused, restricted)).statusCode).toBe(200);
+      expect((await saveRule(restricted, all)).statusCode).toBe(200);
+      expect((await forExecutor(true)).copyEnabledAt).toBeGreaterThan(favorite!.copyEnabledAt!);
+      expect(await forExecutor(false)).toMatchObject({ tipsPaused: false, tipCategory: 'ESPORTS' });
+      expect(await forExecutor(true)).not.toHaveProperty('copySports');
     } finally {
       await app.close();
     }

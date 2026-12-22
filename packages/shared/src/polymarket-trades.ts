@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { copySportSchema } from './polymarket-copy-sports.js';
 import { scheduleSource } from './market-schedule.js';
 import { capitalReportSchema, efficiencySchema } from './trial-capital.js';
 import { auditCauses, auditStates, auditLimits, opportunitySchema } from './trial-opportunities.js';
@@ -29,6 +30,7 @@ export const polymarketTradeSchema = z.object({
 });
 export type PolymarketTrade = z.infer<typeof polymarketTradeSchema>;
 const tradeWithMarketData = polymarketTradeSchema.extend({
+  copySport: copySportSchema.optional(),
   fee: z.object({ rate: amount.max(1), exponent: amount.max(10) }).optional(),
   eventDate: z.iso.date().optional(),
   timing: z

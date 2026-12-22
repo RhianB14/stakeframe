@@ -1,4 +1,6 @@
 import { ResponsiveTable } from './responsive-table.js';
+import { copySettingsHref, refreshFavoriteViews } from './polymarket-favorite-actions.js';
+import { searchKey } from './central-more.js';
 import { recommendationSportOf, recommendationSports } from './polymarket-sports.js';
 import { LoadingStatus } from '../components/ui/loading-status.js';
 import { useSavedFilter } from './saved-filter.js';
@@ -342,7 +344,7 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
   const [page, setPage] = useState(1);
   const [roiSampleSize, setRoiSampleSize] = useState(ROI_TRADER_BATCH);
   const [favoritesOnly, setFavoritesOnly] = useSavedFilter('pm-global.only-favorites', false);
-  const [search, setSearch] = useSavedFilter('pm-global.search', '');
+  const [search, setSearch] = useSavedFilter(`${filterScope}.search`, '');
   const [rankingSport, setRankingSport] = useSavedFilter('pm-global.sport', '');
   const [ranges, setRanges] = useSavedFilter('pm-global.ranges', {
     profitMin: '',
@@ -352,7 +354,7 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
     positions: '',
   });
   const [historyNow] = useState(() => Math.floor(Date.now() / 1000));
-  const term = onlyFavorites ? '' : search.trim().replace(/^@+/, '').toLowerCase();
+  const term = searchKey(search.trim().replace(/^@+/, ''));
   const sportOptions = recommendationSports.filter(
     (item) => filter === 'ALL' || item.category === filter,
   );
@@ -364,7 +366,7 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
   const matchesSearch = (trader: { proxyWallet: string; userName: string }) =>
     !term ||
     trader.proxyWallet.toLowerCase().includes(term) ||
-    trader.userName.toLowerCase().includes(term);
+    searchKey(trader.userName).includes(term);
   const matchesProfit = (profit: string | number | null) =>
     onlyFavorites ||
     (!ranges.profitMin && !ranges.profitMax) ||
@@ -515,6 +517,15 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
               (onlyFavorites ? 'Favoritos do ranking Polymarket' : 'Ranking global · Polymarket')}
           </h2>
           <p>{view?.subtitle ?? 'Ranking oficial da Polymarket · valores em US$ da origem'}</p>
+          {!view &&
+            (onlyFavorites ? (
+              <a href="#pm-bot-copy">Editar cópia real dos favoritos →</a>
+            ) : (
+              <p className="panel-footnote">
+                A estrela salva o perfil com a cópia pausada.{' '}
+                <a href="#pm-bot-copy">Configurar cópia real →</a>
+              </p>
+            ))}
         </div>
         <span
           className={onlyFavorites ? 'panel-footnote' : 'live-label'}
@@ -538,7 +549,7 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
             outro.
           </p>
         )}
-      {!view && !onlyFavorites && (
+      {!view && (
         <div className="ranking-search-row">
           <label>
             Buscar tipster
@@ -553,18 +564,22 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
               }}
             />
           </label>
-          <button
-            className={`global-chip${period === 'WEEK' && sort === 'VOLUME' ? ' is-active' : ''}`}
-            aria-pressed={period === 'WEEK' && sort === 'VOLUME'}
-            title="Ordenar por volume nos últimos 7 dias"
-            type="button"
-            onClick={() => {
-              setPeriod('WEEK');
-              changeSort('VOLUME');
-            }}
-          >
-            Em alta na semana
-          </button>
+          {onlyFavorites ? (
+            <a href="#pm-global">Buscar no ranking →</a>
+          ) : (
+            <button
+              className={`global-chip${period === 'WEEK' && sort === 'VOLUME' ? ' is-active' : ''}`}
+              aria-pressed={period === 'WEEK' && sort === 'VOLUME'}
+              title="Ordenar por volume nos últimos 7 dias"
+              type="button"
+              onClick={() => {
+                setPeriod('WEEK');
+                changeSort('VOLUME');
+              }}
+            >
+              Em alta na semana
+            </button>
+          )}
         </div>
       )}
       {exactWallet && query.isSuccess && (
@@ -1786,8 +1801,8 @@ function FavoriteStar({
     queryKey: ['polymarket', 'favorites'],
     queryFn: () => request('/api/v1/polymarket/favorites', polymarketFavoritesResponseSchema),
   });
-  const isFavorite =
-    favorites.data?.favorites.some((favorite) => favorite.proxyWallet === proxyWallet) ?? false;
+  const favorite = favorites.data?.favorites.find((item) => item.proxyWallet === proxyWallet);
+  const isFavorite = !!favorite;
   const limit = favorites.data?.limit;
   const atLimit = limit != null && (favorites.data?.used ?? 0) >= limit;
   const add = useMutation({
@@ -1795,11 +1810,11 @@ function FavoriteStar({
       request('/api/v1/polymarket/favorites', polymarketFavoriteCreatedSchema, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ proxyWallet }),
+        body: JSON.stringify({ proxyWallet, tipsPaused: true }),
       }),
     onSuccess: () => {
       setError(null);
-      void client.invalidateQueries({ queryKey: ['polymarket', 'favorites'] });
+      return refreshFavoriteViews(client);
     },
     onError: (cause) =>
       setError(
@@ -1815,7 +1830,7 @@ function FavoriteStar({
       }),
     onSuccess: () => {
       setError(null);
-      void client.invalidateQueries({ queryKey: ['polymarket', 'favorites'] });
+      return refreshFavoriteViews(client);
     },
     onError: () => setError('Não foi possível remover este favorito.'),
   });
@@ -1837,7 +1852,7 @@ function FavoriteStar({
             ? actionLabel
             : isFavorite
               ? 'Remover dos favoritos'
-              : 'Adicionar aos favoritos'
+              : 'Adicionar aos favoritos com a cópia pausada'
         }
         disabled={pending || blockedByLimit}
         onClick={() => {
@@ -1851,6 +1866,11 @@ function FavoriteStar({
         </svg>
         {showLabel && <span>{isFavorite ? 'Favoritado' : 'Adicionar aos favoritos'}</span>}
       </button>
+      {showLabel && favorite && (
+        <a href={copySettingsHref(proxyWallet)}>
+          {favorite.tipsPaused ? 'Configurar cópia real' : 'Editar cópia real'} →
+        </a>
+      )}
       {error ? (
         <span className="global-favorite-error" role="alert">
           {error}

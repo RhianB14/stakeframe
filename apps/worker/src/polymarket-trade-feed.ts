@@ -219,7 +219,7 @@ export function startPolymarketTradeFeed(
         const favorite = byWallet.get(trade.wallet);
         if (
           !favorite ||
-          favorite.tipsPaused ||
+          (favorite.alertsPaused ?? favorite.tipsPaused) ||
           trade.side !== 'BUY' ||
           trade.timestamp * 1000 <
             Math.max(
