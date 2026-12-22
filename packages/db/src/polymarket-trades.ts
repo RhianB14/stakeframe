@@ -185,13 +185,21 @@ export function createPolymarketTradeStore(database: Database) {
       }
     },
     async recent(wallets: string[]) {
+      // Use the wallet/time index for both limits. The global top 250 cannot
+      // include a trade outside its own wallet's top 250. Likewise, taking
+      // the last 100 buys before trimming older dates preserves the sample
+      // because every expired buy sorts after every in-window buy.
       const [trades, sync] = await Promise.all([
         database.pool.query<{
           payload: PolymarketTrade;
           exposure: { multiple: number; sample: number } | null;
         }>(
           `with recent as (
-             select * from integration.polymarket_trade_feed where wallet=any($1::text[])
+             select r.* from (select distinct unnest($1::text[]) as wallet) w
+             cross join lateral (
+               select * from integration.polymarket_trade_feed f where f.wallet=w.wallet
+               order by f.occurred_at desc, f.source_key desc limit 250
+             ) r
              order by occurred_at desc, source_key desc limit 250
            )
            select recent.payload, case when base.sample >= 10 and base.average > 0 then
@@ -200,14 +208,14 @@ export function createPolymarketTradeStore(database: Database) {
            end as exposure
            from recent left join lateral (
              select count(*) as sample, avg(stake) as average from (
-               select (prior.payload->>'price')::numeric * (prior.payload->>'quantity')::numeric as stake
+               select prior.occurred_at, (prior.payload->>'price')::numeric * (prior.payload->>'quantity')::numeric as stake
                from integration.polymarket_trade_feed prior
                where prior.wallet=recent.wallet and prior.occurred_at < recent.occurred_at
-                 and prior.occurred_at >= recent.occurred_at - interval '30 days'
-                 and prior.payload->>'side'='BUY'
+                 and recent.payload->>'side'='BUY'
+                 and prior.payload @> '{"side":"BUY"}'::jsonb
                order by prior.occurred_at desc, prior.source_key desc limit 100
-             ) history
-           ) base on recent.payload->>'side'='BUY'
+             ) history where history.occurred_at >= recent.occurred_at - interval '30 days'
+           ) base on true
            order by recent.occurred_at desc, recent.source_key desc`,
           [wallets],
         ),
