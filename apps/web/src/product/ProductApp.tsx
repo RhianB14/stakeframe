@@ -108,6 +108,7 @@ const OverviewReport = lazy(() =>
 const PolymarketGlobalPage = lazy(() =>
   import('./polymarket-global.js').then((module) => ({ default: module.PolymarketGlobalPage })),
 );
+const FavoriteCopyPage = lazy(() => import('./polymarket-favorite-copy.js'));
 const PolymarketRecommendationsPage = lazy(() => import('./polymarket-recommendations.js'));
 const PolymarketTipsterPage = lazy(() =>
   import('./polymarket-global.js').then((module) => ({ default: module.PolymarketTipsterPage })),
@@ -176,6 +177,7 @@ type Page =
   | 'pm-tipster'
   | 'pm-bot-account'
   | 'pm-bot-settings'
+  | 'pm-bot-copy'
   | 'pm-bot-activate'
   | 'pm-bot-results';
 // STK-F2-18: `icon` é um identificador do traçado em nav-icons.tsx, não um
@@ -244,6 +246,7 @@ const polymarketItems = [
   { id: 'pm-simulation', title: 'Simulação', icon: 'simulation' },
   { id: 'pm-bot-account', title: 'Conta Polymarket', icon: 'simulation' },
   { id: 'pm-bot-settings', title: 'Configurar bot', icon: 'simulation' },
+  { id: 'pm-bot-copy', title: 'Cópia real', icon: 'favorite' },
   { id: 'pm-bot-activate', title: 'Ativar bot', icon: 'simulation' },
   { id: 'pm-bot-results', title: 'Resultados do bot', icon: 'simulation' },
 ] as const satisfies ReadonlyArray<{
@@ -954,6 +957,7 @@ function ProductShell({
         // terceiros, então essa navegação também não entra em replay.
         page === 'pm-global' ||
         page === 'pm-recommendations' ||
+        page === 'pm-bot-copy' ||
         page === 'pm-tipster' ||
         page === 'settings' ||
         modal !== null,
@@ -1083,7 +1087,7 @@ function ProductShell({
           {modern && (!center || trialSection) && (
             <SectionNav route={centralHash} trialAvailable={available} />
           )}
-          {trialView && !trialSection && page !== 'pm-bot-activate' && (
+          {trialView && !trialSection && page !== 'pm-bot-activate' && page !== 'pm-bot-copy' && (
             <div className="tr-shared" role="note">
               <b>Teste</b> Esta área é compartilhada com a conta. Alterações em favoritos,
               configurações e integrações também valem fora da simulação.{' '}
@@ -1138,6 +1142,7 @@ function ProductShell({
                         'pm-simulation': 'SIMULATION',
                         'pm-bot-account': 'Conta Polymarket',
                         'pm-bot-settings': 'Configurar bot',
+                        'pm-bot-copy': 'Cópia real',
                         'pm-bot-activate': 'Ativar bot',
                         'pm-bot-results': 'Resultados do bot',
                         'pm-tipster': 'TIPSTER',
@@ -1327,6 +1332,13 @@ function ProductShell({
             <Suspense fallback={<LoadingStatus>Carregando Polymarket…</LoadingStatus>}>
               {page === 'pm-favorites' ? (
                 <PolymarketGlobalPage key="favorites" onlyFavorites />
+              ) : page === 'pm-bot-copy' ? (
+                <FavoriteCopyPage
+                  key={owner.id + ':' + centralHash}
+                  initialWallet={new URLSearchParams(centralHash.split('?')[1]).get('wallet')}
+                  trialView={trialView}
+                  showReal={() => changeView(false)}
+                />
               ) : page === 'pm-bot-account' ||
                 page === 'pm-bot-settings' ||
                 page === 'pm-bot-activate' ||

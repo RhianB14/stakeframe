@@ -26,7 +26,14 @@ const categories: { title: string; icon: NavIcon; ids: string[] }[] = [
   {
     title: 'Bot Polymarket',
     icon: 'play',
-    ids: ['central/bot', 'pm-bot-results', 'pm-bot-activate', 'pm-bot-settings', 'pm-telegram'],
+    ids: [
+      'central/bot',
+      'pm-bot-copy',
+      'pm-bot-results',
+      'pm-bot-activate',
+      'pm-bot-settings',
+      'pm-telegram',
+    ],
   },
   {
     title: 'Apostas',
@@ -75,6 +82,7 @@ const menuLabels: Record<string, string> = {
 const aliases: Record<string, string> = {
   finance: 'deposito saque extrato',
   'pm-bot-account': 'carteira saldo',
+  'pm-bot-copy': 'copiar editar favoritos tipsters',
   'pm-recommendations': 'recomendados',
   'telegram-bilhetes': 'telegram',
   'central/conciliacao': 'auditoria',

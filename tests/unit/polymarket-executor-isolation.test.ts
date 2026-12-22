@@ -1,4 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  identifyCopySport,
+  favoriteCopyRuleSchema,
+  copySportOptions,
+} from '../../packages/shared/src/index.js';
 // @ts-expect-error The executor is an ESM module run directly on the VPS.
 import * as copy from '../../apps/api/src/polymarket-executor-copy.mjs';
 // @ts-expect-error The executor is an ESM module run directly on the VPS.
@@ -126,10 +131,59 @@ it('records a wallet block once and still copies the signal once funding is rest
   ]);
 });
 
+describe('esportes permitidos por favorito', () => {
+  it('aceita esportes conhecidos e bloqueia dados ausentes ou conflitantes', () => {
+    expect(identifyCopySport('nba-bos-atl', 'Winner', [])).toBe('basketball');
+    expect(identifyCopySport('epl-che-ars', 'Total', [])).toBe('football');
+    expect(
+      identifyCopySport('nfl-buf-bal', 'Winner', [{ slug: 'football', label: 'Football' }]),
+    ).toBe('american-football');
+    expect(identifyCopySport('unknown', 'Counter-Strike: A vs B', [])).toBe('cs2');
+    expect(identifyCopySport('unknown', 'Home', [{ slug: 'tennis', label: 'Tennis' }])).toBe(
+      'tennis',
+    );
+    expect(
+      identifyCopySport('nba-test', 'Home', [{ slug: 'soccer', label: 'Soccer' }]),
+    ).toBeUndefined();
+    expect(identifyCopySport('btc-updown-5m', 'Bitcoin', [])).toBeUndefined();
+    expect(identifyCopySport('unknown', 'Team A vs B', [])).toBeUndefined();
+    expect(copySportOptions).toHaveLength(18);
+    for (const sports of [[], ['bad'], ['cs2', 'cs2']])
+      expect(favoriteCopyRuleSchema.safeParse({ paused: false, sports }).success).toBe(false);
+  });
+  it('separa carteiras e não usa uma vaga com sinal bloqueado', async () => {
+    const options = setup();
+    const traders = new Map(options.traders);
+    traders.set(wallet, { ...traders.get(wallet)!, ...{ copySports: ['football', 'cs2'] } });
+    const execute = vi
+      .fn()
+      .mockResolvedValue({ status: 'confirmed', orderId: 'ok', shares: 10, collateral: 5 });
+    const result: State = await copyPositions({
+      ...options,
+      traders,
+      executor: { wallet, execute },
+      trades: [
+        { ...trade('wrong', '42'), copySport: 'basketball' },
+        trade('missing', '43'),
+        { ...trade('allowed', '44'), copySport: 'cs2' },
+        trade('other', '42', otherWallet),
+      ],
+    });
+    expect(execute).toHaveBeenCalledTimes(2);
+    expect(result.real?.entries.map((e) => e.id)).toEqual(['allowed', 'other']);
+    expect(result.real?.rejected?.map((e) => e.reason)).toEqual([
+      expect.stringContaining('fora da seleção'),
+      expect.stringContaining('não identificado'),
+    ]);
+    expect(result.real?.liquidityQueue ?? []).toEqual([]);
+  });
+});
+
 describe('real liquidity queue', () => {
-  async function queueSignal() {
+  async function queueSignal(sport?: Trade['copySport']) {
     const options = setup();
     const signal = trade('waiting', '42');
+    if (sport) signal.copySport = sport;
     const now = vi.spyOn(Date, 'now').mockReturnValue(timestamp * 1000 + 2000);
     const execute = vi.fn().mockResolvedValue({
       status: 'confirmed',
@@ -158,6 +212,51 @@ describe('real liquidity queue', () => {
     ]);
     return { options, signal, now, execute, executor, thin, state };
   }
+
+  it.each([
+    ['football', true],
+    ['basketball', false],
+    [undefined, false],
+  ] as const)('revalida o esporte %s ao voltar a liquidez', async (sport, permitted) => {
+    const { options, signal, execute, executor, state } = await queueSignal(sport);
+    const traders = new Map([[wallet, { userName: 'Tipster', copySports: ['football'] }]]);
+    const result: State = await copyPositions({
+      ...options,
+      traders,
+      executor,
+      state,
+      trades: [signal],
+    });
+    expect(result.real?.liquidityQueue).toEqual([]);
+    expect(execute).toHaveBeenCalledTimes(permitted ? 1 : 0);
+    if (!permitted) expect(result.real?.rejected?.[0]?.reason).toContain('Esporte');
+  });
+
+  it('evita enviar a ordem se o filtro muda depois da cotação ou não pode ser relido', async () => {
+    const { options, signal, execute, executor, state } = await queueSignal('hockey');
+    const args = { ...options, executor, state, trades: [signal] };
+    const unavailable: State = await copyPositions({
+      ...args,
+      refreshFavorite: async () => {
+        throw new Error('offline');
+      },
+    });
+    expect(unavailable.real?.liquidityQueue).toEqual(state.real?.liquidityQueue);
+    expect(unavailable.real?.rejected).toEqual([]);
+    const result: State = await copyPositions({
+      ...args,
+      refreshFavorite: async () => ({ copySports: ['football'] }),
+    });
+    expect(result.real?.liquidityQueue).toEqual([]);
+    expect(result.real?.rejected?.[0]?.reason).toContain('Esporte');
+    expect(execute).not.toHaveBeenCalled();
+    const allowed: State = await copyPositions({
+      ...args,
+      refreshFavorite: async () => ({ copySports: ['hockey'] }),
+    });
+    expect(allowed.real?.entries[0]?.id).toBe(signal.id);
+    expect(execute).toHaveBeenCalledTimes(1);
+  });
 
   it('retains a signal when data is briefly unavailable and submits once when the fresh book fills the stake', async () => {
     const { options, now, execute, executor, state } = await queueSignal();

@@ -51,6 +51,7 @@ const nav = [
 const more = [
   ['finance', 'Lançamentos da banca'],
   ['pm-bot-activate', 'Ativação e decisões'],
+  ['pm-bot-copy', 'Cópia real'],
   ['bets', 'Gestão de bilhetes'],
   ['telegram-bilhetes', 'Telegram · Bilhetes'],
   ['analytics', 'Análises detalhadas'],
@@ -85,7 +86,7 @@ export function useCentralPreferences(owner: string) {
 }
 const groups = [
   ['pm-recommendations', 'pm-global', 'pm-favorites', 'pm-simulation'],
-  ['central/bot', 'pm-bot-activate', 'pm-bot-results', 'pm-telegram'],
+  ['central/bot', 'pm-bot-copy', 'pm-bot-activate', 'pm-bot-results', 'pm-telegram'],
   ['settings', 'pm-bot-account', 'pm-bot-settings', 'profile', 'central/personalizar'],
   [
     'central/relatorio',

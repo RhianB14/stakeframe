@@ -2,6 +2,7 @@ import { ResponsiveTable } from './responsive-table.js';
 import { DeclinedSignals } from './polymarket-decisions.js';
 import { PolymarketProfit } from './polymarket-profit.js';
 import { DeliveryReceipts } from './polymarket-delivery.js';
+import { PolymarketTelegramPage } from './polymarket-favorites.js';
 import {
   botPositionHref,
   displayedGameTime,
@@ -1562,6 +1563,7 @@ export function PolymarketBot({
             </div>
           )}
           <small>O token do bot Polymarket fica no servidor.</small>
+          {!massTest && <PolymarketTelegramPage />}
           <DeliveryReceipts />
         </section>
       ) : page === 'pm-bot-settings' ? (
@@ -1744,7 +1746,10 @@ export function PolymarketBot({
               {rulesSaved && <span role="status">Regras salvas.</span>}
             </div>
           </form>
-          <h3>Tipsters monitorados ({followed.length})</h3>
+          <div className="section-heading">
+            <h3>Tipsters monitorados ({followed.length})</h3>
+            <a href="#pm-bot-copy">Editar cópia real dos favoritos →</a>
+          </div>
           <ul className="paper-wallets">
             {followed.map((item) => (
               <li key={item.id}>

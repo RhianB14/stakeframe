@@ -1,0 +1,286 @@
+.sf-modern .sf-copy {
+  padding: clamp(14px, 2.5vw, 26px);
+  border: 1px solid var(--sf-line);
+  background: var(--sf-card);
+  border-radius: 16px;
+}
+.sf-modern .sf-copy-state {
+  padding: 5px 10px;
+  border-radius: 8px;
+  background: var(--sf-hover);
+  font-size: 12px;
+  font-weight: 600;
+}
+.sf-modern .sf-copy-bar {
+  margin: 20px 0 8px;
+}
+.sf-modern .sf-copy-bar .sf-tabs span {
+  margin-left: 3px;
+  color: var(--sf-tone);
+}
+.sf-modern .sf-copy-draft,
+.sf-modern .sf-copy-note {
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--sf-pill);
+  font-size: 13px;
+}
+.sf-modern .sf-copy-draft {
+  position: sticky;
+  z-index: 2;
+  top: 118px;
+  border: 1px solid var(--sf-tone);
+  margin: 12px 0;
+}
+.sf-modern .sf-copy-count,
+.sf-modern .sf-copy-footer {
+  font-size: 13px;
+  color: var(--sf-dim);
+  min-height: 44px;
+}
+.sf-modern .sf-copy-footer {
+  padding-top: 12px;
+}
+.sf-modern .sf-copy-list,
+.sf-copy-review {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.sf-modern .sf-copy-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(160px, 30%) minmax(92px, 17%) 92px;
+  gap: 12px;
+  align-items: center;
+  border-bottom: 1px solid var(--sf-line);
+  padding: 12px 0;
+}
+.sf-modern .sf-copy-list a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--sf-text);
+  overflow-wrap: anywhere;
+}
+.sf-modern .sf-copy-list a:hover {
+  color: var(--sf-tone);
+}
+.sf-modern .sf-copy-list a > span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  font-size: 12px;
+  background: var(--sf-pill);
+  color: var(--sf-tone);
+}
+.sf-modern .sf-copy-list button {
+  min-width: 92px;
+}
+.sf-modern .sf-copy-list .sf-copy-sport {
+  justify-content: space-between;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  font-size: 13px;
+  white-space: normal;
+  min-width: 0;
+}
+.sf-modern .sf-copy-list .sf-copy-sport[data-changed='true'] {
+  border-color: var(--sf-tone);
+  color: var(--sf-tone);
+}
+.sf-copy-picker {
+  margin: 18px 0;
+}
+.sf-modern .sf-sheet[open]:has(> .sf-copy-picker) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+}
+.sf-modern .sf-sheet > .sf-copy-picker {
+  margin: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 2px 10px;
+}
+.sf-copy-picker + .sf-copy-confirm {
+  border-top: 1px solid var(--sf-line);
+  padding-bottom: 4px;
+  flex: none;
+}
+.sf-copy-picker .sf-tabs {
+  margin: 16px 0 0;
+  width: 100%;
+}
+.sf-copy-picker .sf-tabs button {
+  flex: auto;
+  white-space: normal;
+}
+.sf-copy-picker input[type='search'] {
+  width: 100%;
+}
+.sf-copy-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+  gap: 8px;
+  margin: 14px 0;
+}
+.sf-copy-picker .sf-copy-choices label {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  gap: 9px;
+  border: 1px solid var(--sf-line);
+  border-radius: 9px;
+  padding: 9px;
+  min-height: 44px;
+  font-size: 14px;
+  color: var(--sf-text);
+}
+.sf-copy-choices label:has(:checked) {
+  background: var(--sf-pill);
+  border-color: var(--sf-tone);
+}
+.sf-copy-picker .sf-copy-choices input[type='checkbox'] {
+  accent-color: var(--sf-tone);
+  height: 17px;
+  width: 17px;
+  min-height: 0;
+  flex: none;
+  margin: 0;
+}
+.sf-copy-scope {
+  margin-top: 6px;
+  color: var(--sf-tone);
+}
+.sf-copy-scope span,
+.sf-copy-confirm > span {
+  color: var(--sf-dim);
+}
+.sf-copy-confirm > span {
+  margin-right: auto;
+  font-size: 13px;
+}
+.sf-modern .sf-copy-status {
+  color: var(--sf-positive);
+  font-weight: 600;
+  font-size: 13px;
+}
+.sf-modern .sf-copy-status[data-paused='true'] {
+  color: var(--sf-dim);
+}
+.sf-modern .sf-copy-status::before {
+  content: '';
+  display: inline-block;
+  border-radius: 50%;
+  background: currentColor;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+}
+.sf-modern .sf-copy-status small,
+.sf-modern .sf-copy [role='alert'] {
+  color: var(--sf-warn);
+}
+.sf-modern .sf-copy [role='status'] {
+  color: var(--sf-positive);
+}
+.sf-copy-review {
+  margin: 12px 0;
+}
+.sf-copy-review li {
+  display: flex;
+  padding: 10px 0;
+  gap: 14px;
+  border-bottom: 1px solid var(--sf-line);
+  overflow-wrap: anywhere;
+}
+.sf-copy-review strong {
+  flex: 0 0 54px;
+  color: var(--sf-positive);
+}
+.sf-copy-review strong[data-paused='true'] {
+  color: var(--sf-warn);
+}
+.sf-copy-confirm {
+  position: sticky;
+  bottom: 0;
+  background: var(--sf-card);
+  padding: 12px 0;
+  justify-content: flex-end;
+}
+@media (max-width: 860px) {
+  .sf-modern .sf-copy-draft {
+    top: 6px;
+  }
+}
+@media (max-width: 680px) {
+  .sf-copy-picker .sf-copy-choices {
+    gap: 6px;
+    margin: 10px 0;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sf-copy-picker .sf-copy-choices label {
+    min-height: 40px;
+    padding: 6px;
+    gap: 6px;
+    font-size: 13px;
+    overflow-wrap: anywhere;
+  }
+  .sf-modern .sf-copy-picker .sf-tabs button {
+    font-size: 13px;
+    padding-inline: 6px;
+  }
+  .sf-copy-picker .sf-tabs {
+    margin-top: 10px;
+  }
+  .sf-modern .sf-copy .sf-copy-bar input[type='search'],
+  .sf-modern .sf-copy-bar .sf-tabs {
+    width: 100%;
+  }
+  .sf-modern .sf-copy-bar .sf-tabs button {
+    flex: 1;
+    padding: 6px 3px;
+    font-size: 12px;
+  }
+  .sf-modern .sf-copy-list li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 8px;
+  }
+  .sf-modern .sf-copy-list li button:not(.sf-copy-sport) {
+    grid-area: 1 / 2 / 3 / 3;
+    min-width: 76px;
+    min-height: 42px;
+  }
+  .sf-modern .sf-copy-list li .sf-copy-sport,
+  .sf-modern .sf-copy-list li > small {
+    grid-row: 3;
+    grid-column: 1 / -1;
+    margin-top: 6px;
+    min-height: 38px;
+  }
+  .sf-copy-confirm {
+    flex-wrap: wrap;
+  }
+  .sf-modern .sf-copy-list a > span {
+    display: none;
+  }
+  .sf-modern .sf-copy-status small {
+    display: inline;
+    margin-left: 8px;
+  }
+  .sf-modern .sf-copy-draft .sf-tools {
+    flex: 1 0 100%;
+  }
+  .sf-modern .sf-copy-draft button {
+    flex: auto;
+    padding: 8px 5px;
+    font-size: 12px;
+  }
+}

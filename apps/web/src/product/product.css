@@ -7050,6 +7050,18 @@
   display: flex;
   align-items: center;
   gap: 14px;
+  flex-wrap: wrap;
+}
+.tipster-detail-heading .global-favorite-control {
+  position: static;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+@media (max-width: 680px) {
+  .tipster-detail-heading .global-favorite-control {
+    flex-basis: 100%;
+  }
 }
 .tipster-profile-identity {
   flex: 1;

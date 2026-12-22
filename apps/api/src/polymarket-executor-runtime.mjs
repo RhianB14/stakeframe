@@ -268,6 +268,16 @@ export async function createTradingExecutor(credentialFile, journal) {
   };
 }
 
+// Only the server's sport ID is authoritative. No title guessing on the VPS.
+export function copySportBlock(trade, trader) {
+  const allowed = trader?.copySports;
+  if (allowed == null) return null;
+  if (!trade.copySport) return 'Esporte não identificado para a cópia deste tipster.';
+  return Array.isArray(allowed) && allowed.includes(trade.copySport)
+    ? null
+    : 'Esporte fora da seleção de cópia deste tipster.';
+}
+
 export async function copyPositions({
   executor,
   state,
@@ -275,6 +285,7 @@ export async function copyPositions({
   traders,
   feedTrades = [],
   favoritesAvailable = true,
+  refreshFavorite,
   books = new Map(),
   profiles,
   resolutions = new Map(),
@@ -487,6 +498,7 @@ export async function copyPositions({
   };
   for (const { trade, account, expiresAt } of queue.values()) {
     const trader = traders.get(trade.wallet.toLowerCase());
+    const sportBlock = copySportBlock(trade, trader);
     if (
       real.requestedAt === null ||
       state.startedAt !== null ||
@@ -501,6 +513,8 @@ export async function copyPositions({
       rejectWaiting(trade, 'Prazo para aguardar liquidez encerrado.');
     } else if (signalWasSold(trade) || resolutions.has(trade.tokenId)) {
       rejectWaiting(trade, 'Sinal deixou de ser válido enquanto aguardava liquidez.');
+    } else if (sportBlock) {
+      rejectWaiting(trade, sportBlock);
     } else if (
       trade.timestamp * 1000 < Math.max(real.requestedAt, trader?.copyEnabledAt ?? 0) ||
       (favoritesAvailable && !trader)
@@ -536,12 +550,18 @@ export async function copyPositions({
     reinforcementPending: {},
     log: [],
   };
-  const eligible = trades.filter(
-    (trade) =>
-      !pendingAssets.has(trade.tokenId.toLowerCase()) &&
-      !rejected.has(trade.id) &&
-      !resolutions.has(trade.tokenId),
-  );
+  const eligible = trades.filter((trade) => {
+    if (rejected.has(trade.id) || decided.has(trade.id) || resolutions.has(trade.tokenId))
+      return false;
+    const trader = traders.get(trade.wallet.toLowerCase());
+    if (!favoritesAvailable || !trader || trader.tipsPaused) return false;
+    const sportBlock = copySportBlock(trade, trader);
+    if (sportBlock) {
+      rejectWaiting(trade, sportBlock);
+      return false;
+    }
+    return !pendingAssets.has(trade.tokenId.toLowerCase());
+  });
   const signals = new Map(eligible.map((trade) => [trade.id, trade]));
   const candidates = selectEntries(copyState, eligible, traders, books);
   let issue = '';
@@ -577,6 +597,38 @@ export async function copyPositions({
         ruleAtDecision,
       });
       continue;
+    }
+    // The profile can change during the book lookup and reconciliation.
+    // Re-read before an actionable buy, without blocking exits or recording
+    // a permanent rejection on transient transport failure.
+    if (refreshFavorite) {
+      const wallet = signal.wallet.toLowerCase();
+      let latest;
+      try {
+        latest = await refreshFavorite(wallet);
+      } catch {
+        issue = 'Não foi possível conferir os filtros de cópia. Nova tentativa no próximo ciclo.';
+        break;
+      }
+      const checkedAt = Date.now();
+      if (waiting && waiting.expiresAt <= checkedAt) {
+        rejectWaiting(signal, 'Prazo para aguardar liquidez encerrado.', checkedAt);
+        continue;
+      }
+      if (
+        !latest ||
+        latest.id !== traders.get(wallet)?.id ||
+        latest.tipsPaused ||
+        signal.timestamp * 1000 < (latest.copyEnabledAt ?? 0)
+      ) {
+        rejectWaiting(signal, 'A seleção de cópia mudou antes da compra.', checkedAt);
+        continue;
+      }
+      const block = copySportBlock(signal, latest);
+      if (block) {
+        rejectWaiting(signal, block, checkedAt);
+        continue;
+      }
     }
     queue.delete(entry.id);
     const price =

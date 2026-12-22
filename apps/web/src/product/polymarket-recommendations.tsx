@@ -1,4 +1,5 @@
 import { ResponsiveTable } from './responsive-table.js';
+import { copySettingsHref, refreshFavoriteViews } from './polymarket-favorite-actions.js';
 import { Badge } from './central-ui.js';
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -499,7 +500,7 @@ export default function PolymarketRecommendationsPage() {
   const [compareOpen, setCompareOpen] = useState(false);
   const [copyDetail, setCopyDetail] = useState<RecommendationItem | null>(null);
   const [confirm, setConfirm] = useState<RecommendationItem | null>(null);
-  const [feedback, setFeedback] = useState('');
+  const [feedback, setFeedback] = useState<{ message: string; wallet?: string } | null>(null);
   const { category, days, sport, league, market } = settings;
   const filters = { category, days, sport, league, market };
   // Adjacent pages share one sorted response and its coverage, up to the API's
@@ -552,21 +553,20 @@ export default function PolymarketRecommendationsPage() {
         });
       }
     },
-    onMutate: () => setFeedback(''),
-    onSuccess: async (_result, { action }) => {
+    onMutate: () => setFeedback(null),
+    onSuccess: async (_result, { action, row }) => {
       const labels = {
-        follow: 'Perfil salvo para acompanhar.',
+        follow: 'Perfil salvo nos favoritos. A cópia começa pausada.',
         remove: 'Acompanhamento removido.',
         activate: 'Cópia ativada para novos sinais.',
         pause: 'Cópia pausada.',
       };
-      setFeedback(labels[action]);
+      setFeedback({
+        message: labels[action],
+        ...(action === 'follow' ? { wallet: row.wallet } : {}),
+      });
       setConfirm(null);
-      await Promise.all([
-        client.invalidateQueries({ queryKey: ['polymarket', 'recommendations'] }),
-        client.invalidateQueries({ queryKey: ['polymarket', 'recommendation-compare'] }),
-        client.invalidateQueries({ queryKey: ['polymarket', 'favorites'] }),
-      ]);
+      await refreshFavoriteViews(client);
     },
   });
   const lookup = useMutation({
@@ -577,11 +577,11 @@ export default function PolymarketRecommendationsPage() {
         body: JSON.stringify({ wallet }),
       }),
     onSuccess: async (data) => {
-      setFeedback(
-        data.queued
+      setFeedback({
+        message: data.queued
           ? 'Análise solicitada. A coleta será exibida nesta lista.'
           : 'A análise já está na fila ou foi consultada recentemente.',
-      );
+      });
       await client.invalidateQueries({ queryKey: ['polymarket', 'recommendations'] });
     },
   });
@@ -598,7 +598,7 @@ export default function PolymarketRecommendationsPage() {
     setQuery(term);
     if (term) apply({ view: 'all', minPositions: 0, activeDays: 0 });
     else apply({});
-    setFeedback('');
+    setFeedback(null);
   }
 
   function select(row: RecommendationItem) {
@@ -838,7 +838,10 @@ export default function PolymarketRecommendationsPage() {
       )}
       {feedback && (
         <p role="status" className="recommendation-feedback">
-          {feedback}
+          {feedback.message}
+          {feedback.wallet && (
+            <a href={copySettingsHref(feedback.wallet)}> Configurar cópia real →</a>
+          )}
         </p>
       )}
       {query.isPending && <LoadingStatus>Carregando históricos…</LoadingStatus>}
@@ -1097,6 +1100,17 @@ export default function PolymarketRecommendationsPage() {
           }}
         >
           <p className="recommendation-confirm-wallet">{confirm.wallet}</p>
+          {confirm.following ? (
+            <p>
+              Os filtros salvos serão mantidos.{' '}
+              <a href={copySettingsHref(confirm.wallet)}>Conferir esportes antes de ativar →</a>
+            </p>
+          ) : (
+            <p>
+              Ao confirmar, este perfil será favoritado e incluído em todos os mercados elegíveis.
+              Para escolher esportes primeiro, use Acompanhar.
+            </p>
+          )}
           {favorites.isError && (
             <p role="alert">Não foi possível ativar a cópia. Tente novamente.</p>
           )}

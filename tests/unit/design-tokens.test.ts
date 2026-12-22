@@ -727,6 +727,7 @@ describe('casca do produto (STK-F2-18)', () => {
       'pm-simulation',
       'pm-bot-account',
       'pm-bot-settings',
+      'pm-bot-copy',
       'pm-bot-activate',
       'pm-bot-results',
     ];

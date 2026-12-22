@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { copySportsSchema } from './polymarket-copy-sports.js';
 import {
   LEADERBOARD_ORDER_BY,
   LEADERBOARD_TIME_PERIODS,
@@ -116,16 +117,19 @@ export const polymarketFavoriteSchema = z
     /** O nome que a origem publicou no momento do favored — nunca um alias nosso. */
     userName: z.string().max(200),
     tipCategory: polymarketTipCategorySchema.optional(),
+    /** Legacy field consumed by the copy executor. Telegram has its own pause. */
     tipsPaused: z.boolean().optional(),
+    alertsPaused: z.boolean().optional(),
+    copySports: copySportsSchema.optional(),
     copyEnabledAt: z.number().int().nonnegative().optional(),
     createdAt: z.iso.datetime({ offset: true }),
   })
   .meta({ id: 'PolymarketFavorite' });
 export type PolymarketFavorite = z.infer<typeof polymarketFavoriteSchema>;
 
-/** Uma nova carteira pode começar pausada para acompanhamento. */
+/** Favoritar nunca autoriza compras. Aceita a pausa explícita de clientes anteriores. */
 export const polymarketFavoriteInputSchema = z
-  .strictObject({ proxyWallet: polymarketWalletSchema, tipsPaused: z.boolean().optional() })
+  .strictObject({ proxyWallet: polymarketWalletSchema, tipsPaused: z.literal(true).optional() })
   .meta({ id: 'PolymarketFavoriteRequest' });
 export type PolymarketFavoriteInput = z.infer<typeof polymarketFavoriteInputSchema>;
 

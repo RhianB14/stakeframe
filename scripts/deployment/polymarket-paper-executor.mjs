@@ -18,6 +18,9 @@ const credential = process.env.CREDENTIALS_DIRECTORY;
 const trading = process.env.POLYMARKET_ORDER_JOURNAL
   ? await import('./polymarket-executor-runtime.mjs')
   : null;
+// A paper-only installation never places real orders. It can safely read
+// the original favorites without the API's pause for legacy trading clients.
+const supportsCopySports = !trading || typeof trading.copySportBlock === 'function';
 let tradingExecutor;
 let checkedAt = 0;
 let bankrollCheckedAt = 0;
@@ -37,6 +40,7 @@ async function request(path, token, body, method = 'POST') {
     signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]),
     headers: {
       ...(token && { authorization: 'Bearer ' + token }),
+      ...(path === '/favorites' && supportsCopySports ? { 'x-stakeframe-copy-sports': '1' } : {}),
       ...(body && { 'content-type': 'application/json' }),
     },
     ...(body && { method, body: JSON.stringify(body) }),
@@ -214,7 +218,9 @@ async function tick(token) {
         const feedTrades = feed?.trades ?? [];
         const traders = new Map(
           (favorites?.favorites ?? [])
-            .filter((row) => !row.tipsPaused)
+            // During a rolling update, old runtimes can still manage exits but
+            // must never receive restricted favorites as buy candidates.
+            .filter((row) => !row.tipsPaused && (row.copySports == null || supportsCopySports))
             .map((row) => [row.proxyWallet.toLowerCase(), row]),
         );
         const copyState = {
@@ -259,6 +265,8 @@ async function tick(token) {
               );
             })
           : [];
+        const sportAllowed = (trade) =>
+          !trading.copySportBlock?.(trade, traders.get(trade.wallet.toLowerCase()));
         if (monitoring && !allowBuy && watched.length) {
           const reason = realState.closedOnly
             ? 'Conta em modo somente encerramento.'
@@ -267,7 +275,7 @@ async function tick(token) {
               : 'Saldo autorizado abaixo da stake.';
           realState.blockedSignals = trading.observeBlockedSignals(
             realState,
-            watched,
+            watched.filter(sportAllowed),
             traders,
             state.settings,
             reason,
@@ -275,11 +283,12 @@ async function tick(token) {
           );
           state = { ...state, real: realState };
         }
+        const quoteCandidates = eligible.filter(sportAllowed);
         const open = state.real.entries.filter((entry) => entry.pnl === undefined);
         const [{ books, failed }, profiles, resolutions] = await Promise.all([
           getBooks(
-            [...eligible.map((row) => row.tokenId), ...open.map((row) => row.token)].filter((id) =>
-              tokenPattern.test(id),
+            [...quoteCandidates.map((row) => row.tokenId), ...open.map((row) => row.token)].filter(
+              (id) => tokenPattern.test(id),
             ),
             token,
           ),
@@ -294,7 +303,9 @@ async function tick(token) {
               [
                 ...new Set([
                   ...open.map((row) => row.token),
-                  ...eligible.filter((row) => queuedIds.has(row.id)).map((row) => row.tokenId),
+                  ...quoteCandidates
+                    .filter((row) => queuedIds.has(row.id))
+                    .map((row) => row.tokenId),
                 ]),
               ].filter((id) => tokenPattern.test(id)),
             ).map((tokens) => request('/paper-resolutions', token, { tokens })),
@@ -304,10 +315,14 @@ async function tick(token) {
           executor: tradingExecutor,
           state,
           // A failed HTTP request is not a permanent rejection of the signal.
-          trades: eligible.filter((trade) => !failed.has(trade.tokenId)),
+          trades: eligible.filter((trade) => !sportAllowed(trade) || !failed.has(trade.tokenId)),
           traders,
           feedTrades,
           favoritesAvailable: Boolean(favorites),
+          refreshFavorite: async (wallet) => {
+            const current = await request('/favorites', token);
+            return current.favorites.find((row) => row.proxyWallet.toLowerCase() === wallet);
+          },
           books,
           profiles,
           resolutions: new Map(

@@ -41,6 +41,26 @@ vinculada ao executor, o navegador só sincroniza o estado e envia comandos de
 ativação e regras. O executor usa revisão do estado para rejeitar gravações
 desatualizadas.
 
+## Filtros de esporte por favorito
+
+Aplique a migração `0062_favorite_copy_sports` antes de publicar a API e o
+serviço de avisos do Telegram. A migração preserva o estado de cada favorito
+nos dois controles. A coluna `tips_paused` continua indicando a pausa de
+cópia e `alerts_paused` passa a controlar apenas os avisos de compra do
+favorito. Novos favoritos começam com as duas opções pausadas. Atualize
+`polymarket-paper-executor.mjs` junto com `polymarket-executor-runtime.mjs`.
+Publique a interface depois de confirmar que o executor recebe `copySports` em
+`/favorites` e a classificação `copySport` em `/favorites/feed` nos eventos
+identificados. A API mostra perfis restritos como pausados para executores
+sem o cabeçalho `x-stakeframe-copy-sports: 1`. Mantenha a API compatível ao
+reverter o executor. Pause o modo real antes de reverter a API para uma
+versão que desconheça os filtros.
+
+O valor nulo preserva todos os mercados. Uma lista exige um esporte reconhecido
+e permitido. O executor verifica a fila e relê a regra antes de comprar.
+Ampliar a lista ou retomar a cópia reinicia o corte dos sinais para esse
+favorito. O filtro não altera vendas, resgates, testes ou categorias do Telegram.
+
 ## Execução real
 
 A unidade padrão inicia em simulação. Para instalar o modo real, copie
