@@ -48,7 +48,7 @@ import { Button } from '../components/ui/button.js';
 import { Dialog } from '../components/ui/dialog.js';
 import { ProductErrorIcon } from './product-error-icon.js';
 import { ActionProvider, PendingOperation, useFinanceActions } from './actions.js';
-import { request, type CommandInput } from './api.js';
+import { ApiFailure, request, type CommandInput } from './api.js';
 import {
   displayCurrencyReady,
   fetchReferenceRates,
@@ -693,8 +693,14 @@ export function ProductApp({
     queryFn: () => request('/api/v1/workspace', workspaceSchema),
     refetchInterval: variant === 'web' ? 10_000 : 30_000,
     refetchOnWindowFocus: 'always',
+    refetchOnReconnect: 'always',
   });
-  if (!workspace.data || workspace.isError)
+  // Keep the current screen (and its draft) mounted during a transient refresh failure.
+  // Authentication and permission failures still close the workspace.
+  const temporaryFailure =
+    workspace.error instanceof ApiFailure &&
+    (workspace.error.status === 0 || workspace.error.status >= 500);
+  if (!workspace.data || (workspace.isError && !temporaryFailure))
     return (
       <div className="product-loading">
         <h1>Seu espaço</h1>
@@ -713,6 +719,11 @@ export function ProductApp({
     );
   return (
     <ActionProvider key={owner.id} owner={owner.id} version={workspace.data.version}>
+      {temporaryFailure && (
+        <div role="status" className="notice warning">
+          Falha ao atualizar. Exibindo os últimos dados salvos até a conexão voltar.
+        </div>
+      )}
       <ProductShell owner={owner} workspace={workspace.data} release={release} variant={variant} />
     </ActionProvider>
   );

@@ -30,9 +30,10 @@ export function Bank({ ctx, workspace }: { ctx: Context; workspace: Workspace })
     value != null && value > 0 && cash != null && cash >= 0 && cash <= value ? cash / value : null;
   const capital = bank?.initial == null ? null : bank.initial + deposits - withdrawals;
   const url = pm ? '#finance?bank=polymarket' : '#finance';
-  const exposure = rows.filter((r) => r.open);
   const residual = rows.filter((r) => r.residual);
-  const subset = tab === 0 ? exposure : tab === 1 ? rows : rows.filter((r) => r.pm);
+  const selectRows = (all: Context['rows']) =>
+    tab === 0 ? all.filter((r) => r.open) : tab === 1 ? all : all.filter((r) => r.pm);
+  const subset = selectRows(rows);
   return (
     <>
       <div className="sf-grid">
@@ -187,12 +188,15 @@ export function Bank({ ctx, workspace }: { ctx: Context; workspace: Workspace })
         ) : (
           <>
             {pm && tab === 0 && residual.length > 0 && (
-              <button className="sf-line" onClick={() => open('Frações após vendas', residual)}>
+              <button
+                className="sf-line"
+                onClick={() => open('Frações após vendas', (all) => all.filter((r) => r.residual))}
+              >
                 {residual.length} com saldo residual · {format(totals(residual).held)} incluídos na
                 banca
               </button>
             )}
-            <Summary rows={subset} coin={coin} open={open} />
+            <Summary rows={subset} coin={coin} open={open} selectRows={selectRows} />
             <List rows={subset} detail={detail} />
           </>
         )}

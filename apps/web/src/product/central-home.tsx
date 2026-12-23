@@ -3,6 +3,24 @@ import type { Workspace } from '@stakeframe/shared';
 import { ChartCard, Delta, List, Summary, dayName, type Context } from './central-ui.js';
 import { defaultWidgets } from './central-bets.js';
 import { PolymarketProfit } from './polymarket-profit.js';
+
+const allRows = (rows: Context['rows']) => rows;
+const openPositions = (rows: Context['rows']) => rows.filter((row) => row.open && row.pm);
+const withoutDate = (rows: Context['rows']) => rows.filter((r) => !r.day && r.net !== null);
+function wealthNote({ data, coin, rows }: Context, workspace: Workspace) {
+  const { cash, positions } = account(data.state, workspace, coin, rows);
+  return 'Disponível + posições. ' + format(cash, coin) + ' + ' + format(positions, coin);
+}
+function priceNote({ data, rows }: Context) {
+  const marks = data.portfolio.data?.marks;
+  const missing = openPositions(rows).filter(
+    (r) => r.pm && marks?.get(r.pm.token)?.currentPrice == null,
+  );
+  return (
+    'Preços de referência da Polymarket. A oferta de venda pode variar. ' +
+    (marks ? missing.length + ' sem preço nesta consulta.' : 'Aguardando leitura de preços.')
+  );
+}
 export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace }) {
   const { coin, rows, today, open, detail, data, prefs } = ctx;
   const { value, cash, profit, float, positions, seen, sum } = account(
@@ -13,7 +31,7 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
   );
   const pm = coin === 'USD',
     bank = data.state?.bankroll;
-  const opened = pm ? rows.filter((row) => row.open && row.pm) : [];
+  const opened = pm ? openPositions(rows) : [];
   const { portfolio } = data;
   const priced = opened.filter(
     (row) => row.pm && portfolio.data?.marks.get(row.pm.token)?.currentPrice != null,
@@ -21,10 +39,10 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
   const priceTime = portfolio.dataUpdatedAt;
   const days = Array.from({ length: 7 }, (_, i) => shift(today, i - 4));
   const weekday = (new Date(today + 'T12:00:00Z').getUTCDay() + 6) % 7;
-  const undated = rows.filter((r) => !r.day && r.net !== null);
-  const future = rows.filter(
-    (r) => r.day > today && r.day.slice(0, 7) === today.slice(0, 7) && r.net !== null,
-  );
+  const undated = withoutDate(rows);
+  const futureRows = (all: Context['rows']) =>
+    all.filter((r) => r.day > today && r.day.slice(0, 7) === today.slice(0, 7) && r.net !== null);
+  const future = futureRows(rows);
   const measures = [
     ['Hoje', today, today],
     ['Ontem', shift(today, -1), shift(today, -1)],
@@ -41,16 +59,7 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
               {pm ? (seen ? 'Leitura de ' + stamp(seen) : 'Sem leitura') : 'Contas em reais'}
             </small>
           </div>
-          <button
-            className="sf-money"
-            onClick={() =>
-              open(
-                'Patrimônio',
-                rows,
-                'Disponível + posições. ' + format(cash, coin) + ' + ' + format(positions, coin),
-              )
-            }
-          >
+          <button className="sf-money" onClick={() => open('Patrimônio', allRows, wealthNote)}>
             {format(value, coin)}
           </button>
           <dl>
@@ -67,7 +76,7 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
                   onClick={() =>
                     open(
                       'Exposição',
-                      rows.filter((r) => r.open || r.held),
+                      (all) => all.filter((r) => r.open || r.held),
                       'Custo das entradas, sem reavaliação individual.',
                     )
                   }
@@ -93,16 +102,7 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
                 <dd>
                   <button
                     type="button"
-                    onClick={() =>
-                      open(
-                        'Cotações das entradas abertas',
-                        opened,
-                        'Preços de referência da Polymarket. A oferta de venda pode variar. ' +
-                          (portfolio.data
-                            ? opened.length - priced.length + ' sem preço nesta consulta.'
-                            : 'Aguardando leitura de preços.'),
-                      )
-                    }
+                    onClick={() => open('Cotações das entradas abertas', openPositions, priceNote)}
                   >
                     {portfolio.data
                       ? priced.length +
@@ -124,7 +124,7 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
                   onClick={() =>
                     open(
                       'Resultado total',
-                      rows,
+                      allRows,
                       pm
                         ? 'Patrimônio menos o capital líquido. Inclui a variação em aberto e eventuais operações externas ao bot.'
                         : 'Resultado das apostas registradas.',
@@ -172,7 +172,12 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
             const a = rangeRows(rows, start, end),
               s = totals(a);
             return (
-              <button key={title} onClick={() => open(title, a, 'Pela data do jogo em Brasília.')}>
+              <button
+                key={title}
+                onClick={() =>
+                  open(title, (all) => rangeRows(all, start, end), 'Pela data do jogo em Brasília.')
+                }
+              >
                 <small>{title}</small>
                 <strong>{s.used.length ? <Delta v={s.net} coin={coin} /> : '—'}</strong>
                 <small>{s.used.length} com resultado</small>
@@ -187,7 +192,9 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
         {future.length > 0 && (
           <button
             className="sf-line"
-            onClick={() => open('Resultados já realizados em eventos futuros deste mês', future)}
+            onClick={() =>
+              open('Resultados já realizados em eventos futuros deste mês', futureRows)
+            }
           >
             Eventos futuros do mês · {format(totals(future).net, coin)}
           </button>
@@ -195,12 +202,12 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
         {undated.length > 0 && (
           <button
             className="sf-line"
-            onClick={() => open('Resultados fora dos períodos por data', undated)}
+            onClick={() => open('Resultados fora dos períodos por data', withoutDate)}
           >
             Sem data do evento · {format(totals(undated).net, coin)} no histórico
           </button>
         )}
-        <Summary rows={rows} coin={coin} open={open} />
+        <Summary rows={rows} coin={coin} open={open} selectRows={allRows} />
         {pm && <PolymarketProfit sync={bank?.sync} />}
       </section>
     ),
@@ -218,7 +225,7 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
               <button
                 key={day}
                 aria-current={day === today ? 'date' : undefined}
-                onClick={() => open(dayName(day), list)}
+                onClick={() => open(dayName(day), (all) => rangeRows(all, day, day))}
               >
                 <small>{dayName(day).slice(0, 5)}</small>
                 <b>{s.used.length ? <Delta v={s.net} coin={coin} /> : '—'}</b>

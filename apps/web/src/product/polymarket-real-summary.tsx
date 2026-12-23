@@ -14,6 +14,7 @@ import {
   saoPauloDate,
 } from '@stakeframe/shared';
 import { request } from './api.js';
+import { realLedgerQuery } from './central-data.js';
 import { recommendationSportOf } from './polymarket-sports.js';
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' });
@@ -44,9 +45,7 @@ export function formatExecutionDelay(value: number | undefined) {
 }
 
 const polymarketRealQuery = {
-  queryKey: ['product', 'polymarket-real-entries'],
-  queryFn: ({ signal }: { signal: AbortSignal }) =>
-    request('/api/v1/polymarket/paper-state', polymarketPaperStateSchema, { signal }),
+  ...realLedgerQuery,
   refetchInterval: 8000,
 };
 

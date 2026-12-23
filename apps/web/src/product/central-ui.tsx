@@ -1,5 +1,10 @@
 import { useId, useEffect, useRef, useState, type ReactNode } from 'react';
-import { botPositionHref, positionBalance, type CentralPreferences } from '@stakeframe/shared';
+import {
+  botPositionHref,
+  positionBalance,
+  type CentralPreferences,
+  type Workspace,
+} from '@stakeframe/shared';
 import { PositionTimeline } from './polymarket-position-timeline.js';
 import {
   entryStatus,
@@ -12,7 +17,9 @@ import {
   type Currency,
 } from './central-model.js';
 import type { CentralData } from './central-data.js';
-export type Open = (name: string, rows: Entry[], note?: string) => void;
+export type RowSelection = (rows: Entry[]) => Entry[];
+export type SheetNote = string | ((ctx: Context, workspace: Workspace) => string);
+export type Open = (name: string, rows: Entry[] | RowSelection, note?: SheetNote) => void;
 export type Save = (patch: CentralPreferences) => void;
 export type Context = {
   rows: Entry[];
@@ -155,32 +162,43 @@ export function Sheet({
     </dialog>
   );
 }
-export function Summary({ rows, coin, open }: { rows: Entry[]; coin: Currency; open: Open }) {
+export function Summary({
+  rows,
+  coin,
+  open,
+  selectRows,
+}: {
+  rows: Entry[];
+  coin: Currency;
+  open: Open;
+  selectRows?: RowSelection;
+}) {
   const s = totals(rows);
+  const tiles: [string, ReactNode, RowSelection][] = [
+    ['Volume', format(s.volume, coin), (all) => all],
+    [
+      s.residual ? 'Custo restante' : 'Em aberto',
+      format(s.held, coin),
+      (all) => all.filter((x) => x.open || !!x.held),
+    ],
+    ['Realizado', <Delta coin={coin} v={s.net} />, (all) => totals(all).used],
+    ['Taxas incluídas', format(s.fees?.total, coin), (all) => all],
+  ];
   return (
     <div className="sf-tiles">
-      {[
-        ['Volume', format(s.volume, coin), rows],
-        [
-          s.residual ? 'Custo restante' : 'Em aberto',
-          format(s.held, coin),
-          rows.filter((x) => x.open || !!x.held),
-        ],
-        ['Realizado', <Delta coin={coin} v={s.net} />, s.used],
-        ['Taxas incluídas', format(s.fees?.total, coin), rows],
-      ].map(([name, value, items]) => (
+      {tiles.map(([name, value, subset]) => (
         <button
-          key={String(name)}
+          key={name}
           onClick={() =>
             open(
-              String(name),
-              items as Entry[],
+              name,
+              selectRows ? (all) => subset(selectRows(all)) : subset(rows),
               'Valores na moeda de origem. Taxas conhecidas já estão descontadas.',
             )
           }
         >
-          <small>{String(name)}</small>
-          <strong>{value as ReactNode}</strong>
+          <small>{name}</small>
+          <strong>{value}</strong>
         </button>
       ))}
     </div>
