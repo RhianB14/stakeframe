@@ -11,7 +11,16 @@ import { BotUptime } from './app-shell.js';
 import { NavGlyph } from './nav-icons.js';
 import { account, format, dateOf, pmEntries, tickets, type Entry } from './central-model.js';
 import { useCentralData, useCentralLedger } from './central-data.js';
-import { Detail, List, Sheet, Summary, type Context, type Save } from './central-ui.js';
+import {
+  Detail,
+  List,
+  Sheet,
+  Summary,
+  type Context,
+  type RowSelection,
+  type SheetNote,
+  type Save,
+} from './central-ui.js';
 import { updatePolymarketBetAnnotation } from './polymarket-real-summary.js';
 import { Internal, Origins, Reports, Risk } from './central-reports.js';
 import { Layout, Register } from './central-bets.js';
@@ -532,6 +541,14 @@ type Props = {
   saveArchive: (patch: CentralPreferences) => Promise<unknown>;
   route: string;
 };
+// Fixed groups keep their original membership and order, but use the latest records.
+function selectedRows(list: Entry[]): RowSelection {
+  const ids = list.map((item) => item.id);
+  return (all) => {
+    const byId = new Map(all.map((item) => [item.id, item]));
+    return ids.flatMap((id) => byId.get(id) ?? []);
+  };
+}
 export function Central({ owner, workspace, prefs, changes, save, saveArchive, route }: Props) {
   const segment = route.split('?')[0]!.split('/')[1] ?? '';
   const tab = (Object.hasOwn(sections, segment) ? segment : 'painel') as Tab;
@@ -547,8 +564,8 @@ export function Central({ owner, workspace, prefs, changes, save, saveArchive, r
   }, []);
   const [drawer, show] = useState<{
     name: string;
-    list: Entry[];
-    note?: string | undefined;
+    selectRows: RowSelection;
+    note: SheetNote | undefined;
   } | null>(null);
   const [selected, select] = useState<string | null>(null);
   const [pending, ask] = useState<Entry | null>(null);
@@ -585,10 +602,12 @@ export function Central({ owner, workspace, prefs, changes, save, saveArchive, r
     prefs,
     save,
     today: dateOf(now),
-    open: (name, list, note) => show({ name, list, note }),
+    open: (name, list, note) =>
+      show({ name, selectRows: typeof list === 'function' ? list : selectedRows(list), note }),
     detail: (r) => select(r.id),
   };
   const row = rows.find((r) => r.id === selected);
+  const drawerRows = drawer?.selectRows(rows);
   const ready = coin === 'USD' ? ledger : bets;
   const last = state?.real?.balances?.checkedAt;
   const old = coin === 'USD' && !ready.isPending && (!last || now - last > 120000);
@@ -597,7 +616,7 @@ export function Central({ owner, workspace, prefs, changes, save, saveArchive, r
     show(null);
     select(null);
     ask(null);
-  }, [scope.wallet, scope.from, scope.blocked]);
+  }, [scope.wallet, scope.from, scope.blocked, coin, owner]);
   const panels = {
     banca: <Bank ctx={ctx} workspace={workspace} />,
     bot: <BotDesk ctx={ctx} owner={owner} />,
@@ -704,11 +723,11 @@ export function Central({ owner, workspace, prefs, changes, save, saveArchive, r
         <Sheet title="Detalhes da aposta" close={() => select(null)}>
           <Detail row={row} data={data} archive={ask} />
         </Sheet>
-      ) : !bad && drawer ? (
+      ) : !bad && drawer && drawerRows ? (
         <Sheet title={drawer.name} close={() => show(null)}>
-          <p>{drawer.note}</p>
-          <Summary rows={drawer.list} coin={coin} open={ctx.open} />
-          <List rows={drawer.list} detail={ctx.detail} />
+          <p>{typeof drawer.note === 'function' ? drawer.note(ctx, workspace) : drawer.note}</p>
+          <Summary rows={drawerRows} coin={coin} open={ctx.open} selectRows={drawer.selectRows} />
+          <List rows={drawerRows} detail={ctx.detail} />
         </Sheet>
       ) : null}
     </div>

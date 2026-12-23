@@ -321,6 +321,8 @@ export async function copyPositions({
     }
     if (result.status !== 'confirmed') continue;
     if (intent.side === 'buy' && intent.entry) {
+      if (entries.some((row) => row.orderId === result.orderId || row.id === intent.entry.id))
+        continue;
       entries.push(confirmedBuy(intent.entry, result));
     } else if (intent.side === 'sell') {
       const entry = entries.find((row) => row.id === intent.entry?.id);

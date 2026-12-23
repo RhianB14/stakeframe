@@ -244,7 +244,8 @@ export function Reports({ rows, coin, today, open, detail, data }: Context) {
     [start, setStart] = useState(shift(today, -13)),
     [end, setEnd] = useState(shift(today, -7));
   const [feedback, setFeedback] = useState('');
-  const selected = rangeRows(rows, day, day),
+  const onDay = (all: Context['rows']) => rangeRows(all, day, day);
+  const selected = onDay(rows),
     s = totals(selected);
   const best = by(selected, (r) => r.name)
     .map(([name, a]) => ({ name, a, v: totals(a).net }))
@@ -294,7 +295,7 @@ export function Reports({ rows, coin, today, open, detail, data }: Context) {
           <p role="alert">Confira as datas do período.</p>
         ) : (
           <>
-            <button className="sf-money" onClick={() => open(i, group)}>
+            <button className="sf-money" onClick={() => open(i, (all) => rangeRows(all, a, b))}>
               <Delta coin={coin} v={totals(group).net} />
             </button>
             <Performance rows={group} coin={coin} />
@@ -335,7 +336,7 @@ export function Reports({ rows, coin, today, open, detail, data }: Context) {
           }}
         />
       </div>
-      <Summary rows={selected} coin={coin} open={open} />
+      <Summary rows={selected} coin={coin} open={open} selectRows={onDay} />
       <div className="sf-grid">
         <section>
           <h3>Por tipster</h3>

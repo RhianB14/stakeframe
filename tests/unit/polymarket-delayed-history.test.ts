@@ -1,0 +1,199 @@
+import { describe, expect, it, vi } from 'vitest';
+// @ts-expect-error The executor runs ESM directly on the VPS.
+import * as copy from '../../apps/api/src/polymarket-executor-copy.mjs';
+// @ts-expect-error The executor runs ESM directly on the VPS.
+import * as runtime from '../../apps/api/src/polymarket-executor-runtime.mjs';
+// @ts-expect-error The executor runs ESM directly on the VPS.
+import * as costs from '../../apps/api/src/polymarket-executor-costs.mjs';
+import { pmEntries } from '../../apps/web/src/product/central-model.js';
+import { polymarketPaperStateSchema } from '../../packages/shared/src/polymarket-trades.js';
+
+const wallet = '0x' + '1'.repeat(40);
+const client = { account: { wallet } };
+const at = Date.parse('2026-12-01T01:20:00Z');
+const intent = {
+  id: 'buy:example',
+  side: 'buy',
+  amount: 5,
+  assetId: '42',
+  entry: {
+    id: 'example',
+    token: '42',
+    wallet: '0x' + '2'.repeat(40),
+    at,
+    trader: 'Exemplo',
+    market: 'Evento',
+    side: 'A',
+    stake: 5,
+    odd: 2,
+  },
+};
+const order = {
+  id: 'order-1',
+  side: 'BUY',
+  assetId: '42',
+  status: 'MATCHED',
+  sizeMatched: '10',
+  associateTrades: [],
+};
+const first = {
+  id: 'a',
+  assetId: '42',
+  takerOrderId: order.id,
+  side: 'BUY',
+  traderSide: 'TAKER',
+  size: '6',
+  price: '0.50',
+  status: 'TRADE_STATUS_CONFIRMED',
+  matchedAt: new Date(at + 5000).toISOString(),
+  transactionHash: '0x' + 'a'.repeat(64),
+};
+const second = {
+  ...first,
+  id: 'b',
+  size: '4',
+  price: '0.49',
+  status: 'CONFIRMED',
+  matchedAt: new Date(at + 6000).toISOString(),
+  transactionHash: '0x' + 'b'.repeat(64),
+};
+const pending = { status: 'pending-reconciliation', orderId: order.id };
+const check = (
+  pages: { items: (typeof first)[]; limitReached?: boolean }[],
+  overrides: Partial<typeof order> = {},
+  original = intent,
+) =>
+  copy.reconcileDelayedFill(client, original, order.id, true, {
+    fetchOrder: async () => ({ ...order, ...overrides }),
+    listAccountTrades: () => pages,
+  });
+
+describe('histórico de compras confirmadas sem vínculos na consulta da ordem', () => {
+  it('mantém a consulta direta quando a ordem já traz os identificadores das execuções', async () => {
+    const listAccountTrades = vi.fn((_client: unknown, { id }: { id: string }) => ({
+      firstPage: async () => ({ items: [first, second].filter((row) => row.id === id) }),
+    }));
+    const result = await copy.reconcileDelayedFill(client, intent, order.id, true, {
+      fetchOrder: async () => ({ ...order, associateTrades: [first.id, second.id, first.id] }),
+      listAccountTrades,
+    });
+    expect(result).toMatchObject({ status: 'confirmed', orderId: order.id, shares: 10 });
+    expect(listAccountTrades).toHaveBeenCalledTimes(2);
+  });
+
+  it('não considera a ausência da ordem uma confirmação nem uma autorização de reenvio', async () => {
+    const listAccountTrades = vi.fn();
+    const result = await copy.reconcileDelayedFill(client, intent, order.id, true, {
+      fetchOrder: async () => {
+        throw Object.assign(new Error('Not found'), { status: 404 });
+      },
+      listAccountTrades,
+    });
+    expect(result).toEqual({ ...pending, orderNotFound: true });
+    expect(listAccountTrades).not.toHaveBeenCalled();
+  });
+
+  it('confere as páginas, ignora outra ordem do mesmo ativo e registra a compra e a taxa uma só vez', async () => {
+    const result = await check([
+      { items: [first, { ...first, id: 'extra', takerOrderId: 'another' }] },
+      { items: [first, second] },
+    ]);
+    expect(result).toEqual({
+      status: 'confirmed',
+      orderId: order.id,
+      shares: 10,
+      collateral: 4.96,
+      executedAt: at + 6000,
+      settlement: [first.transactionHash, second.transactionHash],
+    });
+    const execute = vi.fn();
+    const executor = {
+      wallet,
+      execute,
+      recover: () => [
+        { intent, result },
+        { intent: { ...intent, entry: { ...intent.entry, id: 'another' } }, result },
+      ],
+      reconcileEntryCosts: (entries: unknown[]) =>
+        costs.reconcileEntryCosts(client, entries, () => [
+          {
+            items: [first, second].map((row) => ({
+              ...row,
+              type: 'TRADE',
+              wallet,
+              timestamp: Date.parse(row.matchedAt),
+              shares: Number(row.size),
+              amount: Number(row.size) * Number(row.price) + 0.025,
+            })),
+          },
+        ]),
+    };
+    let state = {
+      settings: {},
+      startedAt: null,
+      entries: [],
+      real: { requestedAt: null, entries: [] },
+    };
+    for (let i = 0; i < 2; i++) {
+      state = await runtime.copyPositions({
+        state,
+        executor,
+        profiles: new Map(),
+        trades: [],
+        allowBuy: false,
+      });
+      const snapshot = polymarketPaperStateSchema.parse({ revision: 1, state });
+      const rows = pmEntries(snapshot.state);
+      expect(snapshot.state?.real?.entries).toHaveLength(1);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ id: order.id, entered: at + 6000, fee: 0.05, cost: 5.01 });
+    }
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { status: 'MINED' },
+    { status: 'FAILED' },
+    { assetId: '43' },
+    { traderSide: 'MAKER' },
+    { side: 'SELL' },
+    { transactionHash: '' },
+    { matchedAt: '???' },
+    { size: '5' },
+    { price: 'NaN' },
+    { id: '' },
+    { takerOrderId: 'other' },
+  ])('mantém pendente quando os dados não conferem %o', async (change) => {
+    expect(await check([{ items: [{ ...first, ...change }, second] }])).toEqual(pending);
+  });
+
+  it('não presume execução com página limitada, repetição conflitante ou falha de rede', async () => {
+    expect(await check([{ items: [first, second], limitReached: true }])).toEqual(pending);
+    expect(await check([{ items: [first, second, { ...first, price: '0.51' }] }])).toEqual(pending);
+    expect(
+      await copy.reconcileDelayedFill(client, intent, order.id, true, {
+        fetchOrder: async () => order,
+        listAccountTrades: () => {
+          throw new Error('timeout');
+        },
+      }),
+    ).toEqual(pending);
+  });
+
+  it('não usa a busca por compras para outra ordem, ordem aberta, cancelada ou venda', async () => {
+    const pages = [{ items: [first, second] }];
+    for (const fields of [
+      { id: 'other' },
+      { side: 'SELL' },
+      { assetId: '77' },
+      { status: 'LIVE' },
+      { status: 'CANCELLED' },
+    ])
+      expect(await check(pages, fields)).toEqual(pending);
+    expect(await check(pages, {}, { ...intent, side: 'sell' })).toEqual(pending);
+    expect(await check(pages, { status: 'CANCELLED', sizeMatched: '0' })).toEqual({
+      status: 'rejected',
+      code: 'ORDEM_CANCELADA_SEM_EXECUCAO',
+    });
+  });
+});

@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 import {
   betPageSchema,
   polymarketProfileSchema,
@@ -13,12 +14,19 @@ import {
 import { request } from './api.js';
 import { positions, walletWindow, type Mark } from './central-model.js';
 
+// A stalled fetch otherwise holds the shared query open across polling ticks.
+function historyRead(signal: AbortSignal): RequestInit {
+  return { cache: 'no-store', signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]) };
+}
+
 async function readBets(signal: AbortSignal) {
   const items = new Map<string, Bet>();
   for (let page = 1; ; page++) {
-    const data = await request('/api/v1/bets?page=' + page + '&pageSize=100', betPageSchema, {
-      signal,
-    });
+    const data = await request(
+      '/api/v1/bets?page=' + page + '&pageSize=100',
+      betPageSchema,
+      historyRead(signal),
+    );
     for (const bet of data.items) items.set(bet.id, bet);
     if (items.size === data.total) return [...items.values()];
     if (!data.items.length || page * 100 >= data.total)
@@ -87,28 +95,44 @@ async function profiles(signal: AbortSignal) {
   }
   return out;
 }
-export function useCentralLedger(enabled = true) {
+export const realLedgerQuery = {
+  queryKey: ['product', 'polymarket-real-entries'],
+  queryFn: ({ signal }: { signal: AbortSignal }) =>
+    request('/api/v1/polymarket/paper-state', polymarketPaperStateSchema, historyRead(signal)),
+  refetchOnWindowFocus: 'always',
+  refetchOnReconnect: 'always',
+  retry: 1,
+} as const;
+export function useCentralLedger(enabled = true, interval = 15_000) {
   return useQuery({
+    ...realLedgerQuery,
     enabled,
-    queryKey: ['product', 'polymarket-real-entries'],
-    queryFn: ({ signal }) =>
-      request('/api/v1/polymarket/paper-state', polymarketPaperStateSchema, { signal }),
-    refetchInterval: 15000,
-    retry: 1,
+    refetchInterval: interval,
   });
 }
 export function useCentralData(owner: string, workspace: Workspace, tab: string, pm: boolean) {
-  const ledger = useCentralLedger();
+  const activeHistory = pm && ['painel', 'apostas', 'acompanhar'].includes(tab);
+  const ledger = useCentralLedger(true, activeHistory ? 5_000 : 15_000);
   const state = ledger.data?.state;
   const scope = walletWindow(state);
   const bets = useQuery({
-    queryKey: ['product', 'central', 'bets', owner, workspace.version],
+    queryKey: ['product', 'central', 'bets', owner],
     queryFn: ({ signal }) => readBets(signal),
     enabled: !pm,
-    staleTime: 30000,
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: 'always',
+    refetchOnReconnect: 'always',
     refetchInterval: 60000,
     retry: 1,
   });
+  // A version change refreshes the same account's list in place. A temporary
+  // error must leave the last successful page and the user's filters mounted.
+  const version = useRef(workspace.version);
+  const { refetch } = bets;
+  useEffect(() => {
+    if (!pm && version.current !== workspace.version) void refetch();
+    version.current = workspace.version;
+  }, [pm, workspace.version, refetch]);
   const delivery = useQuery({
     queryKey: ['product', 'central', 'receipts', owner, scope.wallet, scope.from],
     queryFn: ({ signal }) => receipts(signal),
