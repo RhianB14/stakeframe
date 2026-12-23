@@ -1,0 +1,29 @@
+[Unit]
+Description=StakeFrame Telegram signal observer
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=stakeframe-telegram
+Group=stakeframe-telegram
+WorkingDirectory=/opt/stakeframe-telegram
+Environment=PYTHONPATH=/opt/stakeframe-telegram/vendor
+Environment=PYTHONNOUSERSITE=1
+ExecStart=/usr/bin/python3 -B -s -u /opt/stakeframe-telegram/forward_signals.py run --state-dir /var/lib/stakeframe-telegram --send --preview --resolve-local --preview-path /var/lib/stakeframe-telegram-preview/sinais-telegram.html
+Restart=on-failure
+RestartSec=15s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/stakeframe-telegram /var/lib/stakeframe-telegram-preview
+TasksMax=48
+
+[Install]
+WantedBy=multi-user.target
