@@ -100,6 +100,7 @@ describe('histórico de compras confirmadas sem vínculos na consulta da ordem',
       side: 'BUY',
       wallet,
       shares: fill.size,
+      price: fill.price,
       amount: Number(fill.size) * Number(fill.price) + 0.025,
       transactionHash: fill.transactionHash,
     });
@@ -112,7 +113,18 @@ describe('histórico de compras confirmadas sem vínculos na consulta da ordem',
           throw Object.assign(new Error('Not found'), { status: 404 });
         },
         listAccountTrades: () => [
-          { items: [first, second, { ...first, id: 'other', takerOrderId: 'other' }] },
+          {
+            items: [
+              first,
+              second,
+              {
+                ...first,
+                id: 'other',
+                takerOrderId: 'other',
+                transactionHash: '0x' + 'c'.repeat(64),
+              },
+            ],
+          },
         ],
         listActivity: () => [{ items: [a] }, { items: receipts, limitReached: limited }],
       });
@@ -137,6 +149,30 @@ describe('histórico de compras confirmadas sem vínculos na consulta da ordem',
     ])
       expect(await lookup([{ ...b, ...change }])).toEqual(absent);
     expect(await lookup([{ ...a, amount: 6 }, b])).toEqual(absent);
+    expect(await lookup([{ ...a, price: '0.48' }, b])).toEqual(absent);
+  });
+
+  it('mantém pendentes duas ordens ausentes quando disputam o mesmo débito da carteira', async () => {
+    const other = {
+      ...first,
+      id: 'other',
+      takerOrderId: 'order-2',
+      transactionHash: '0x' + 'A'.repeat(64),
+    };
+    const listActivity = vi.fn(() => [
+      { items: [{ ...first, type: 'TRADE', wallet, shares: first.size, amount: 3.025 }] },
+    ]);
+    for (const orderId of [first.takerOrderId, other.takerOrderId]) {
+      const result = await copy.reconcileDelayedFill(client, intent, orderId, true, {
+        fetchOrder: async () => {
+          throw Object.assign(new Error('Not found'), { status: 404 });
+        },
+        listAccountTrades: () => [{ items: [first] }, { items: [other] }],
+        listActivity,
+      });
+      expect(result).toEqual({ status: 'pending-reconciliation', orderId, orderNotFound: true });
+    }
+    expect(listActivity).not.toHaveBeenCalled();
   });
 
   it('confere as páginas, ignora outra ordem do mesmo ativo e registra a compra e a taxa uma só vez', async () => {

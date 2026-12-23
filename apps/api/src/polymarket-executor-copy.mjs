@@ -308,6 +308,7 @@ async function verifyBuyDebits(client, intent, fills, readActivity, signal) {
       if (!expected.has(hash) || row.assetId !== intent.assetId) continue;
       const amount = Number(row.amount);
       const shares = Number(row.shares);
+      const prior = debits.get(hash);
       if (
         row.type !== 'TRADE' ||
         row.side !== 'BUY' ||
@@ -318,10 +319,11 @@ async function verifyBuyDebits(client, intent, fills, readActivity, signal) {
         !Number.isFinite(shares) ||
         shares <= 0 ||
         Math.abs(shares - expected.get(hash)) > 1e-6 ||
-        (debits.has(hash) && debits.get(hash) !== amount)
+        (prior &&
+          (prior.amount !== row.amount || prior.shares !== row.shares || prior.price !== row.price))
       )
         return false;
-      debits.set(hash, amount);
+      debits.set(hash, row);
     }
   }
   return debits.size === expected.size;
@@ -347,10 +349,21 @@ async function readUnlinkedBuy(client, intent, order, orderId, api, signal) {
     { signal },
   );
   const fills = new Map();
+  const otherBuys = new Set();
   for await (const { items, limitReached } of pages) {
     if (limitReached) return pending;
     for (const trade of items) {
-      if (trade.takerOrderId !== orderId) continue;
+      if (trade.takerOrderId !== orderId) {
+        // A wallet debit is keyed by asset and transaction, not by order.
+        if (
+          !order &&
+          trade.assetId === intent.assetId &&
+          trade.side === 'BUY' &&
+          trade.transactionHash
+        )
+          otherBuys.add(trade.transactionHash.toLowerCase());
+        continue;
+      }
       const shares = Number(trade.size);
       const price = Number(trade.price);
       const at = Date.parse(trade.matchedAt);
@@ -382,6 +395,7 @@ async function readUnlinkedBuy(client, intent, order, orderId, api, signal) {
   let executedAt = 0;
   const settlement = new Set();
   for (const fill of fills.values()) {
+    if (otherBuys.has(fill.hash)) return pending;
     shares += fill.shares;
     collateral += fill.shares * fill.price;
     executedAt = Math.max(executedAt, fill.at);
