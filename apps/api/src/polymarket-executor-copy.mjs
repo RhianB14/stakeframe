@@ -441,7 +441,7 @@ async function readUnlinkedFill(client, intent, order, orderId, api, signal) {
     !fills.size ||
     (order && Math.abs(shares - Number(order.sizeMatched)) > 1e-6) ||
     // The executor subtracts the actual fills, even if the order size was rounded.
-    (sale && (shares > intent.amount || intent.amount - shares >= 0.01 - 1e-9)) ||
+    (sale && (shares - intent.amount > 1e-6 || intent.amount - shares >= 0.01 - 1e-9)) ||
     !Number.isFinite(collateral) ||
     collateral <= 0
   )
@@ -450,7 +450,11 @@ async function readUnlinkedFill(client, intent, order, orderId, api, signal) {
     const paid = await readWalletSettlement(client, intent, fills, api.listActivity, signal);
     if (!Number.isFinite(paid) || paid <= 0) return pending;
     // Buys keep principal and fees separate. Sales use the net wallet credit.
-    if (sale) collateral = paid;
+    if (sale) {
+      // Clamp only a rounding excess, never increase a partial sale.
+      shares = Math.min(shares, intent.amount);
+      collateral = paid;
+    }
   }
   return {
     status: 'confirmed',

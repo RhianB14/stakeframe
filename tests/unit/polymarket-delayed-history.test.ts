@@ -131,6 +131,24 @@ describe('crédito de venda confirmada sem vínculos na consulta da ordem', () =
     expect(execute).not.toHaveBeenCalled();
   });
 
+  it('normaliza o excesso de arredondamento sem aceitar uma venda maior que o pedido', async () => {
+    const split = (amount: number) =>
+      copy.reconcileDelayedFill(client, { ...sale, amount }, order.id, true, {
+        fetchOrder: async () => ({ ...order, side: 'SELL', sizeMatched: '3.3' }),
+        listAccountTrades: () => [
+          {
+            items: [
+              { ...fill, size: '1.1' },
+              { ...fill, id: 'b', size: '2.2' },
+            ],
+          },
+        ],
+        listActivity: () => [{ items: [{ ...credit, shares: '3.3', amount: '3.296' }] }],
+      });
+    expect(await split(3.3)).toMatchObject({ status: 'confirmed', shares: 3.3, collateral: 3.296 });
+    expect(await split(3.29999)).toEqual(pending);
+  });
+
   it('mantém pendente a venda sem comprovante exclusivo ou com quantidade incompatível', async () => {
     for (const change of [
       { wallet: intent.entry.wallet },
