@@ -10,7 +10,7 @@ import { polymarketPaperStateSchema } from '../../packages/shared/src/polymarket
 
 const wallet = '0x' + '1'.repeat(40);
 const client = { account: { wallet } };
-const at = Date.parse('2026-12-01T01:20:00Z');
+const at = Date.now() - 3_600_000;
 const intent = {
   id: 'buy:example',
   side: 'buy',
@@ -82,7 +82,7 @@ describe('histórico de compras confirmadas sem vínculos na consulta da ordem',
   });
 
   it('não considera a ausência da ordem uma confirmação nem uma autorização de reenvio', async () => {
-    const listAccountTrades = vi.fn();
+    const listAccountTrades = vi.fn(() => [{ items: [] }]);
     const result = await copy.reconcileDelayedFill(client, intent, order.id, true, {
       fetchOrder: async () => {
         throw Object.assign(new Error('Not found'), { status: 404 });
@@ -90,7 +90,53 @@ describe('histórico de compras confirmadas sem vínculos na consulta da ordem',
       listAccountTrades,
     });
     expect(result).toEqual({ ...pending, orderNotFound: true });
-    expect(listAccountTrades).not.toHaveBeenCalled();
+    expect(listAccountTrades).toHaveBeenCalledTimes(1);
+  });
+
+  it('exige comprovantes da carteira com as quantidades de cada transação após um 404', async () => {
+    const debit = (fill: typeof first) => ({
+      assetId: fill.assetId,
+      type: 'TRADE',
+      side: 'BUY',
+      wallet,
+      shares: fill.size,
+      amount: Number(fill.size) * Number(fill.price) + 0.025,
+      transactionHash: fill.transactionHash,
+    });
+    const a = debit(first);
+    const b = debit(second);
+    const absent = { ...pending, orderNotFound: true };
+    const lookup = (receipts: (typeof a)[], limited = false, side = 'buy') =>
+      copy.reconcileDelayedFill(client, { ...intent, side }, order.id, true, {
+        fetchOrder: async () => {
+          throw Object.assign(new Error('Not found'), { status: 404 });
+        },
+        listAccountTrades: () => [
+          { items: [first, second, { ...first, id: 'other', takerOrderId: 'other' }] },
+        ],
+        listActivity: () => [{ items: [a] }, { items: receipts, limitReached: limited }],
+      });
+    expect(await lookup([a, b])).toEqual({
+      status: 'confirmed',
+      shares: 10,
+      collateral: 4.96,
+      orderId: order.id,
+      executedAt: at + 6000,
+      settlement: [first.transactionHash, second.transactionHash],
+    });
+    expect(await lookup([])).toEqual(absent);
+    expect(await lookup([b], true)).toEqual(absent);
+    expect(await lookup([b], false, 'sell')).toEqual(absent);
+    for (const change of [
+      { wallet: intent.entry.wallet },
+      { assetId: '43' },
+      { transactionHash: 'other' },
+      { side: 'SELL' },
+      { shares: '6' },
+      { amount: 0 },
+    ])
+      expect(await lookup([{ ...b, ...change }])).toEqual(absent);
+    expect(await lookup([{ ...a, amount: 6 }, b])).toEqual(absent);
   });
 
   it('confere as páginas, ignora outra ordem do mesmo ativo e registra a compra e a taxa uma só vez', async () => {
