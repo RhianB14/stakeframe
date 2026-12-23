@@ -10,7 +10,7 @@ import { polymarketPaperStateSchema } from '../../packages/shared/src/polymarket
 
 const wallet = '0x' + '1'.repeat(40);
 const client = { account: { wallet } };
-const at = Date.parse('2026-12-01T01:20:00Z');
+const at = Date.now() - 3_600_000;
 const intent = {
   id: 'buy:example',
   side: 'buy',
@@ -82,7 +82,7 @@ describe('histórico de compras confirmadas sem vínculos na consulta da ordem',
   });
 
   it('não considera a ausência da ordem uma confirmação nem uma autorização de reenvio', async () => {
-    const listAccountTrades = vi.fn();
+    const listAccountTrades = vi.fn(() => [{ items: [] }]);
     const result = await copy.reconcileDelayedFill(client, intent, order.id, true, {
       fetchOrder: async () => {
         throw Object.assign(new Error('Not found'), { status: 404 });
@@ -90,7 +90,125 @@ describe('histórico de compras confirmadas sem vínculos na consulta da ordem',
       listAccountTrades,
     });
     expect(result).toEqual({ ...pending, orderNotFound: true });
-    expect(listAccountTrades).not.toHaveBeenCalled();
+    expect(listAccountTrades).toHaveBeenCalledTimes(1);
+  });
+
+  it('exige comprovantes da carteira com as quantidades de cada transação após um 404', async () => {
+    const debit = (fill: typeof first) => ({
+      assetId: fill.assetId,
+      type: 'TRADE',
+      side: 'BUY',
+      wallet,
+      shares: fill.size,
+      price: fill.price,
+      amount: Number(fill.size) * Number(fill.price) + 0.025,
+      transactionHash: fill.transactionHash,
+    });
+    const a = debit(first);
+    const b = debit(second);
+    const absent = { ...pending, orderNotFound: true };
+    const lookup = (receipts: (typeof a)[], limited = false, side = 'buy') =>
+      copy.reconcileDelayedFill(client, { ...intent, side }, order.id, true, {
+        fetchOrder: async () => {
+          throw Object.assign(new Error('Not found'), { status: 404 });
+        },
+        listAccountTrades: () => [
+          {
+            items: [
+              first,
+              second,
+              {
+                ...first,
+                id: 'other',
+                takerOrderId: 'other',
+                transactionHash: '0x' + 'c'.repeat(64),
+              },
+            ],
+          },
+        ],
+        listActivity: () => [{ items: [a] }, { items: receipts, limitReached: limited }],
+      });
+    expect(await lookup([a, b])).toEqual({
+      status: 'confirmed',
+      shares: 10,
+      collateral: 4.96,
+      orderId: order.id,
+      executedAt: at + 6000,
+      settlement: [first.transactionHash, second.transactionHash],
+    });
+    expect(await lookup([])).toEqual(absent);
+    expect(await lookup([b], true)).toEqual(absent);
+    expect(await lookup([b], false, 'sell')).toEqual(absent);
+    for (const change of [
+      { wallet: intent.entry.wallet },
+      { assetId: '43' },
+      { transactionHash: 'other' },
+      { side: 'SELL' },
+      { shares: '6' },
+      { amount: 0 },
+      { amount: 0.01, price: '0.0025' },
+      { amount: 4.01 },
+      { amount: 1.959999, price: '0.48' },
+      { price: '0.90' },
+    ])
+      expect(await lookup([{ ...b, ...change }])).toEqual(absent);
+    expect(await lookup([{ ...b, amount: 1.96 - Number.EPSILON }])).toMatchObject({
+      status: 'confirmed',
+    });
+    expect(await lookup([{ ...a, amount: 6 }, b])).toEqual(absent);
+    expect(await lookup([{ ...a, price: '0.48' }, b])).toEqual(absent);
+  });
+
+  it('confere o custo agregado das execuções de cada transação sem compensar débitos entre elas', async () => {
+    const lookup = (amount: number) =>
+      copy.reconcileDelayedFill(client, intent, order.id, true, {
+        fetchOrder: async () => {
+          throw Object.assign(new Error('Not found'), { status: 404 });
+        },
+        listAccountTrades: () => [
+          { items: [first, { ...second, transactionHash: first.transactionHash }] },
+        ],
+        listActivity: () => [
+          {
+            items: [
+              {
+                assetId: first.assetId,
+                type: 'TRADE',
+                side: 'BUY',
+                wallet,
+                shares: 10,
+                amount,
+                transactionHash: first.transactionHash,
+              },
+            ],
+          },
+        ],
+      });
+    expect(await lookup(4.95)).toEqual({ ...pending, orderNotFound: true });
+    expect(await lookup(4.97)).toMatchObject({ status: 'confirmed', shares: 10, collateral: 4.96 });
+  });
+
+  it('mantém pendentes duas ordens ausentes quando disputam o mesmo débito da carteira', async () => {
+    const other = {
+      ...first,
+      id: 'other',
+      takerOrderId: 'order-2',
+      transactionHash: '0x' + 'A'.repeat(64),
+    };
+    const listActivity = vi.fn(() => [
+      { items: [{ ...first, type: 'TRADE', wallet, shares: first.size, amount: 3.025 }] },
+    ]);
+    for (const orderId of [first.takerOrderId, other.takerOrderId]) {
+      const result = await copy.reconcileDelayedFill(client, intent, orderId, true, {
+        fetchOrder: async () => {
+          throw Object.assign(new Error('Not found'), { status: 404 });
+        },
+        listAccountTrades: () => [{ items: [first] }, { items: [other] }],
+        listActivity,
+      });
+      expect(result).toEqual({ status: 'pending-reconciliation', orderId, orderNotFound: true });
+    }
+    expect(listActivity).not.toHaveBeenCalled();
   });
 
   it('confere as páginas, ignora outra ordem do mesmo ativo e registra a compra e a taxa uma só vez', async () => {
