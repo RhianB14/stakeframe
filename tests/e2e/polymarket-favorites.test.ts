@@ -414,6 +414,14 @@ test('estrela salva com a cópia pausada e o perfil leva direto ao favorito fora
     route.fulfill({ json: { name: unranked.userName, positions: [], nextCursor: null } }),
   );
   await cards.first().getByRole('link').click();
+  await expect(page.getByRole('link', { name: '← Favoritos' })).toHaveAttribute(
+    'href',
+    '#pm-favorites',
+  );
+  await expect(page.getByRole('link', { name: 'Meu desempenho com este tipster' })).toHaveAttribute(
+    'href',
+    '#central/tipsters?wallet=' + unranked.proxyWallet,
+  );
   const link = page.getByRole('link', { name: 'Editar cópia real →', exact: true });
   await expect(link).toHaveAttribute('href', '#pm-bot-copy?wallet=' + unranked.proxyWallet);
   await link.click();
@@ -528,24 +536,20 @@ test('Composite Score, badge e recomendação NÃO aparecem em lugar nenhum da t
   expect(nav.toLowerCase()).not.toContain('score');
 });
 
-test('favoritos são um destino próprio da navegação', async ({ page }) => {
-  // Premissa aposentada: a tela de ranking não existe mais e favoritos têm
-  // página própria; verificamos a rota e o cabeçalho dessa página.
+test('a carteira dá acesso à gestão de favoritos e mantém a rota anterior', async ({ page }) => {
   await openFavorites(page, {
     ranking: rankingPayload(),
     favorites: favoritesPayload(1, false),
   });
   const nav = await page.locator('.sf-section-nav a').allInnerTexts();
   // Os links da navegação também são renderizados em caixa alta.
-  expect(nav.join(' ').toLowerCase()).toContain('favoritos');
+  expect(nav.join(' ').toLowerCase()).toContain('minha carteira');
   await expect(
     page.getByRole('heading', { name: 'Favoritos do ranking Polymarket' }),
   ).toBeVisible();
-  // O link da navegação leva ao destino próprio, que também monta a seção real.
-  await page.getByRole('link', { name: 'Favoritos', exact: true }).click();
-  await expect(
-    page.getByRole('heading', { name: 'Favoritos do ranking Polymarket' }),
-  ).toBeVisible();
+  await page.getByRole('link', { name: 'Minha carteira', exact: true }).click();
+  await expect(page.locator('.sf-tp-row')).toHaveCount(1);
+  await page.getByRole('link', { name: 'Gerenciar favoritos' }).click();
   await expect(
     page.getByRole('heading', { name: 'Favoritos do ranking Polymarket' }),
   ).toBeVisible();

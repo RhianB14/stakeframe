@@ -367,7 +367,7 @@ test('recomendações pesquisa, filtra, compara e pede confirmação para ativar
   await expectTableFits(section.locator('.recommendation-table'));
   await section.getByLabel('Comparar Perfil Alpha').check();
   await section.getByLabel('Comparar Perfil Beta').check();
-  await section.getByRole('button', { name: 'Comparar 2/3' }).click();
+  await section.getByRole('button', { name: 'Comparar 2/4' }).click();
   const compare = page.getByRole('dialog', { name: 'Comparar tipsters' });
   await expect(compare.getByRole('heading', { name: 'Histórico dos tipsters' })).toBeVisible();
   await expect(compare.getByLabel('Evolução do resultado em unidades')).toBeVisible();

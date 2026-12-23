@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
+// @ts-expect-error The production executor runs as a standalone ESM module.
+import * as executor from '../../apps/api/src/polymarket-executor-runtime.mjs';
 import {
   fetchRecentVolume,
   readRecentVolume,
 } from '../../apps/api/src/polymarket-recent-volume.js';
 import {
   favoriteTradeIntervalMs,
+  pollWallets,
   rankingRefreshMs,
   recommendationRefreshMs,
   recommendationWindows,
@@ -76,4 +79,55 @@ describe('Polymarket collection cadence', () => {
       vi.unstubAllGlobals();
     }
   });
+});
+
+it('não deixa uma carteira lenta segurar o próximo sinal e respeita o limite de quatro', async () => {
+  vi.useFakeTimers();
+  try {
+    const start = Date.now();
+    const seen: number[] = [];
+    let active = 0,
+      max = 0;
+    const run = pollWallets(
+      ['1', '2', '3', '4', '5', '6'],
+      () => seen.length < 5,
+      async (wallet) => {
+        seen.push(Date.now() - start);
+        max = Math.max(++active, max);
+        await new Promise((resolve) => setTimeout(resolve, wallet === '1' ? 2000 : 100));
+        active--;
+      },
+    );
+    await vi.advanceTimersByTimeAsync(100);
+    expect(seen).toEqual([0, 0, 0, 0, 100]);
+    expect(max).toBe(4);
+    await vi.advanceTimersByTimeAsync(1900);
+    expect(await run).toBe(5);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+const { executionPollDelay, recordEquity } = executor;
+it('desconta o tempo do ciclo ativo e mantém folga após uma consulta lenta', () => {
+  expect(executionPollDelay(1000, 2000)).toBe(2000);
+  expect(executionPollDelay(1000, 7000)).toBe(500);
+  expect(executionPollDelay(2000, 1500)).toBe(3000);
+});
+it('registra a última leitura do dia de Brasília apenas da carteira correta', () => {
+  const wallet = '0x' + 'a'.repeat(40);
+  const state = { settings: {}, bankroll: { sync: { from: 0, wallet } } };
+  const latest = { checkedAt: Date.parse('2026-12-11T02:58:00Z'), portfolio: 50, available: 21 };
+  const before = recordEquity(state, wallet, latest);
+  const dailyEquity = recordEquity({ ...state, real: { dailyEquity: before } }, wallet, {
+    ...latest,
+    checkedAt: latest.checkedAt + 60000,
+  });
+  expect(dailyEquity.samples).toHaveLength(1);
+  const next = recordEquity({ ...state, real: { dailyEquity } }, wallet, {
+    ...latest,
+    checkedAt: latest.checkedAt + 120000,
+  });
+  expect(next.samples.map((v: { day: string }) => v.day)).toEqual(['2026-12-10', '2026-12-11']);
+  expect(recordEquity(state, '0x' + 'f'.repeat(40), latest)).toBeUndefined();
+  expect(recordEquity(state, wallet, { ...latest, portfolio: null })).toBeUndefined();
 });

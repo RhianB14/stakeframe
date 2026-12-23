@@ -21,12 +21,16 @@ export const calendarQuerySchema = pageQuerySchema.extend({
   to: z.iso.date(),
   view: z.enum(['scheduled', 'pending']).default('scheduled'),
   betState: z.enum(['open', 'settled', 'cancelled']).optional(),
+  calendarTipster: z.union([z.uuid(), z.literal('none')]).optional(),
+  calendarSport: z.string().trim().min(1).max(100).optional(),
 });
 export type CalendarQuery = z.infer<typeof calendarQuerySchema>;
 export const calendarItemSchema = z.object({
   selection: selectionInputSchema.extend({ id: z.uuid() }),
   betId: z.uuid(),
   betReference: z.string(),
+  tipsterId: z.uuid().nullish(),
+  tipsterName: z.string().nullish(),
   bookmaker: z.string(),
   betState: z.enum(['open', 'settled', 'cancelled']),
   dateSource: z.enum(['manual', 'thesportsdb', 'tavily']),
@@ -46,6 +50,16 @@ export const calendarPageSchema = z
         }),
       )
       .default([]),
+    dailyInvestment: z
+      .array(
+        z.object({
+          date: z.iso.date(),
+          volume: reportMoneySchema.nullable(),
+          realizedCost: reportMoneySchema,
+          cashProfit: reportMoneySchema,
+        }),
+      )
+      .optional(),
     total: z.number().int().nonnegative(),
     distinctBets: z.number().int().nonnegative(),
     pendingSelections: z.number().int().nonnegative(),
@@ -53,6 +67,9 @@ export const calendarPageSchema = z
     pageSize: z.number().int(),
   })
   .meta({ id: 'CalendarPage' });
+export type CalendarInvestment = NonNullable<
+  z.infer<typeof calendarPageSchema>['dailyInvestment']
+>[number];
 export const eventSearchInputSchema = z.strictObject({
   selectionId: z.uuid(),
   provider: eventProviderSchema,

@@ -768,6 +768,77 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
     return { account, uid, roster, midnight };
   }
 
+  it('compares all test entries for one profile by category and game date independently of pagination', async () => {
+    const { account, uid } = await seedTrialRun('profile-pairs');
+    const at = Date.parse('2026-12-02T16:00:00Z');
+    const base = {
+      wallet: wallet(9),
+      name: 'C',
+      market: 'A vs B',
+      side: 'A',
+      category: 'Basquete',
+      at,
+      stake: 5,
+      entryFee: 0.1,
+      fees: 0.1,
+      odd: 2,
+      price: 0.5,
+    };
+    const entries = Array.from({ length: 52 }, (_, i) => ({
+      ...base,
+      token: String(i + 1),
+      signal: at - 100 - i,
+      cycle: 1,
+      ...(i < 51 ? { start: '2026-12-03T02:59:59Z' } : {}),
+    }));
+    const rows = [
+      ...entries,
+      {
+        ...entries[0],
+        cycle: 2,
+        start: '2026-12-03T03:00:00Z',
+        settled: at + 500,
+        pnl: 4.9,
+        received: 10,
+      },
+      { ...entries[1], token: '60', category: 'Tênis' },
+      { ...entries[2], token: '61', wallet: wallet(8) },
+      { ...entries[3], token: '62', start: '2026-12-02T02:59:59Z' },
+    ];
+    await database.pool.query(
+      `insert into integration.polymarket_trial_pick(user_id,wallet,token,cycle,data,stage,opened_at,settled_at)
+       select $1,x->>'wallet',x->>'token',(x->>'cycle')::int,x,case when x?'settled' then 'closed' else 'open' end,
+       to_timestamp((x->>'at')::float8/1000),to_timestamp((x->>'settled')::float8/1000) from jsonb_array_elements($2::jsonb)x`,
+      [uid, JSON.stringify(rows)],
+    );
+    const query = {
+      pairing: '1',
+      wallet: base.wallet,
+      category: base.category,
+      pairFrom: '2026-12-02',
+      pairTo: '2026-12-02',
+    } as const;
+    const result = trialReportSchema.parse(
+      await service.trialReport(account, { ...query, page: 2 }),
+    );
+    expect(result.pairing).toMatchObject({
+      wallet: base.wallet,
+      category: base.category,
+      limited: false,
+    });
+    expect(result.matched).toBe(52);
+    expect(result.latest).toHaveLength(52);
+    expect(result.latest.find((e) => e.token === '1')?.repeatedSignal).toBe(true);
+    expect(result.latest.find((e) => e.token === '52')?.start).toBeUndefined();
+    expect(
+      result.latest.every((e) => e.category === base.category && e.wallet === base.wallet),
+    ).toBe(true);
+    expect((await service.trialReport(account, { ...query, pairTo: '2026-12-03' })).matched).toBe(
+      53,
+    );
+    expect((await service.trialReport(account, { pairing: '1' })).latest).toHaveLength(0);
+  });
+
   it('repairs exact open and closed schedules and reconciles amounts across BRT midnight', async () => {
     const { account, uid } = await seedTrialRun('calendar-repair');
     const opened = '2026-11-30T19:00:00Z',
@@ -3416,6 +3487,28 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       orderId: 'audit-order',
     });
     expect(list.items[0]).not.toHaveProperty('message_text');
+    const trialKey = 'e'.repeat(64);
+    await database.pool.query(
+      `insert into integration.polymarket_paper_telegram_delivery
+      (user_id,event_key,trial_created,delivery_state,attempts)
+      values($1,$2,123,'sent',1)`,
+      [context.userId, trialKey],
+    );
+    const focused = await service.telegramReceipts(context, 1, 'audit-order', true, 'real', key);
+    expect(focused).toEqual(list);
+    expect(
+      (await service.telegramReceipts(context, 1, undefined, false, 'test', key)).items,
+    ).toEqual([]);
+    expect(
+      (await service.telegramReceipts(context, 1, undefined, false, 'test', trialKey)).items[0]
+        ?.kind,
+    ).toBe('trial-delay');
+    expect(
+      (await service.telegramReceipts(context, 1, undefined, false, 'real', trialKey)).items,
+    ).toEqual([]);
+    expect(
+      (await service.telegramReceipts(otherContext, 1, undefined, false, undefined, key)).items,
+    ).toEqual([]);
     expect(
       (await service.telegramReceipts(context, 1, undefined, true)).items.map((x) => x.key),
     ).toContain(key);
@@ -3499,6 +3592,7 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
         label: '',
         sport: '',
         note: 'Revisada',
+        signalSource: 'Pomet Chasing' as const,
         archived: true,
         startsAt: '2026-12-10T12:00:00Z',
       },
@@ -3527,15 +3621,20 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
   it('preserva os saldos autenticados quando o usuário salva regras pelo navegador', async () => {
     const owner = await organizationFor('wallet-balances');
     const balances = { checkedAt: 1234, available: 41.5, portfolio: 70 };
+    const dailyEquity = {
+      wallet: '0x' + 'a'.repeat(40),
+      samples: [{ day: '1969-12-31', ...balances }],
+    };
     const state = {
       settings: { stake: 5 },
       startedAt: null,
       entries: [],
-      real: { requestedAt: null, entries: [], balances },
+      real: { requestedAt: null, entries: [], balances, dailyEquity },
     };
     const submitted = await service.paperState(owner, { revision: 0, state });
     expect(submitted.saved).toBe(true);
     expect(submitted.state).not.toHaveProperty('real.balances');
+    expect(submitted.state).not.toHaveProperty('real.dailyEquity');
     const fromExecutor = await service.paperState(owner, { revision: 1, state }, true);
     expect(fromExecutor.state).toMatchObject({ real: { balances } });
     const edited = await service.paperState(owner, {
@@ -3543,12 +3642,16 @@ describe('STK-F2-16 §15 — favoritos e alertas no banco', () => {
       state: {
         ...state,
         settings: { stake: 8 },
-        real: { ...state.real, balances: { ...balances, portfolio: 400 } },
+        real: {
+          ...state.real,
+          balances: { ...balances, portfolio: 400 },
+          dailyEquity: { ...dailyEquity, samples: [] },
+        },
       },
     });
     expect(edited).toMatchObject({
       saved: true,
-      state: { settings: { stake: 8 }, real: { balances } },
+      state: { settings: { stake: 8 }, real: { balances, dailyEquity } },
     });
     expect(await service.paperState(owner)).toMatchObject({ state: { real: { balances } } });
   });

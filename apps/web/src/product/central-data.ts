@@ -1,3 +1,4 @@
+import { isTrialReceipt } from './polymarket-delivery.js';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import {
@@ -57,7 +58,7 @@ async function receipts(signal: AbortSignal) {
   const list = new Map<string, TelegramReceipt>();
   for (let page = 1; page <= 5; page++) {
     const data = await request(
-      '/api/v1/polymarket/telegram-receipts?page=' + page,
+      '/api/v1/polymarket/telegram-receipts?mode=real&page=' + page,
       telegramReceiptPageSchema,
       { signal },
     );
@@ -68,7 +69,7 @@ async function receipts(signal: AbortSignal) {
   const seenPages = new Set<string>();
   for (let page = 1; ; page++) {
     const data = await request(
-      '/api/v1/polymarket/telegram-receipts?issues=1&page=' + page,
+      '/api/v1/polymarket/telegram-receipts?mode=real&issues=1&page=' + page,
       telegramReceiptPageSchema,
       { signal },
     );
@@ -110,14 +111,22 @@ export function useCentralLedger(enabled = true, interval = 15_000) {
     refetchInterval: interval,
   });
 }
+function betsQuery(owner: string) {
+  return {
+    queryKey: ['product', 'central', 'bets', owner],
+    queryFn: ({ signal }: { signal: AbortSignal }) => readBets(signal),
+    retry: 1,
+  };
+}
+export function useSearchBets(owner: string, enabled: boolean) {
+  return useQuery({ ...betsQuery(owner), enabled, staleTime: 60_000, refetchOnWindowFocus: false });
+}
 export function useCentralData(owner: string, workspace: Workspace, tab: string, pm: boolean) {
-  const activeHistory = pm && ['painel', 'apostas', 'acompanhar'].includes(tab);
-  const ledger = useCentralLedger(true, activeHistory ? 5_000 : 15_000);
+  const ledger = useCentralLedger(true, pm ? 5_000 : 15_000);
   const state = ledger.data?.state;
   const scope = walletWindow(state);
   const bets = useQuery({
-    queryKey: ['product', 'central', 'bets', owner],
-    queryFn: ({ signal }) => readBets(signal),
+    ...betsQuery(owner),
     enabled: !pm,
     refetchOnMount: 'always',
     refetchOnWindowFocus: 'always',
@@ -147,7 +156,18 @@ export function useCentralData(owner: string, workspace: Workspace, tab: string,
     enabled:
       pm &&
       !!scope.wallet &&
-      ['bot', 'acompanhar', 'conciliacao', 'exposicao', 'painel', 'banca'].includes(tab),
+      [
+        'bot',
+        'acompanhar',
+        'conciliacao',
+        'exposicao',
+        'painel',
+        'banca',
+        'apostas',
+        'relatorio',
+        'tipsters',
+        'ranking',
+      ].includes(tab),
     staleTime: 30000,
     refetchInterval: 60000,
     retry: 1,
@@ -155,7 +175,7 @@ export function useCentralData(owner: string, workspace: Workspace, tab: string,
   const ranking = useQuery({
     queryKey: ['product', 'central', 'profiles', owner],
     queryFn: ({ signal }) => profiles(signal),
-    enabled: pm && tab === 'ranking',
+    enabled: pm && (tab === 'ranking' || tab === 'tipsters'),
     staleTime: 120000,
     retry: 1,
   });
@@ -167,8 +187,7 @@ export function useCentralData(owner: string, workspace: Workspace, tab: string,
           (x) =>
             Date.parse(x.createdAt) >= scope.from &&
             (!x.orderId || orders.has(x.orderId)) &&
-            x.kind !== 'test' &&
-            x.kind !== 'trial-delay',
+            !isTrialReceipt(x),
         );
   return { ledger, state, scope, bets, portfolio, ranking, delivery, messages };
 }

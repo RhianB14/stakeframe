@@ -295,11 +295,9 @@ test('a página cabe na tela e mantém os dois destinos do Telegram', async ({ p
   await expect(page.locator('.sf-section-nav a[href="#pm-recommendations"]')).toHaveText(
     /Recomendações/i,
   );
-  await expect(page.locator('.sf-primary-nav a[href="#telegram-bilhetes"]')).toHaveText(
-    /Bilhetes/i,
-  );
-  await page.getByRole('button', { name: 'Mais opções' }).click();
+  await page.getByRole('button', { name: 'Buscar páginas' }).click();
   const nav = page.locator('.sf-menu');
+  await expect(nav.locator('a[href="#telegram-bilhetes"]')).toHaveText(/Bilhetes/i);
   for (const route of [
     'pm-bot-account',
     'pm-bot-settings',

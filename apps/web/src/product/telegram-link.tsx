@@ -5,10 +5,14 @@ import {
   telegramLinkStateResultSchema,
   telegramLinkStatusSchema,
   type TelegramLinkStatus,
+  type Workspace,
 } from '@stakeframe/shared';
 import { request, ApiFailure, dateLabel } from './api.js';
 import { Button } from '../components/ui/button.js';
 import { ProductErrorIcon } from './product-error-icon.js';
+import type { OpenModal } from './ProductApp.js';
+import { ImportsPage } from './imports.js';
+import './telegram-inbox.css';
 
 /**
  * Vínculo com a conta do Telegram (STK-F2-04).
@@ -91,6 +95,26 @@ export function TelegramLinkRequired() {
 
 function message(error: unknown, fallback: string) {
   return error instanceof ApiFailure ? error.message : fallback;
+}
+
+export function TelegramInbox({ workspace, open }: { workspace: Workspace; open: OpenModal }) {
+  const status = useTelegramLinkStatus();
+  const [previous, setPrevious] = useState(false);
+  const linked = Boolean(status.data?.linked);
+  // Keep confirmation reachable even if the history cannot be loaded.
+  return (
+    <div className="telegram-inbox">
+      <div className="telegram-inbox-link" data-linked={linked}>
+        <TelegramLinkPanel />
+      </div>
+      {!linked && !status.isPending && (
+        <Button variant="secondary" onClick={() => setPrevious(!previous)} aria-expanded={previous}>
+          {previous ? 'Ocultar bilhetes anteriores' : 'Ver bilhetes anteriores e envios pela web'}
+        </Button>
+      )}
+      {(linked || previous) && <ImportsPage workspace={workspace} open={open} inbox />}
+    </div>
+  );
 }
 
 export function TelegramLinkPanel() {

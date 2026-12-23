@@ -25,3 +25,20 @@ export function tradeRetryDelay(header: string | null, now: number) {
     retry && /^\d+$/.test(retry) ? Number(retry) * 1000 : retry ? Date.parse(retry) - now : NaN;
   return Number.isFinite(delay) ? Math.max(5_000, delay) : 10_000;
 }
+
+// Refill each slot immediately. Stop scheduling as soon as a worker detects a throttle.
+export async function pollWallets(
+  wallets: string[],
+  canStart: () => boolean,
+  visit: (wallet: string) => Promise<void>,
+) {
+  let cursor = 0;
+  async function next() {
+    while (cursor < wallets.length && canStart()) {
+      const wallet = wallets[cursor++]!;
+      await visit(wallet);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(4, wallets.length) }, next));
+  return cursor;
+}

@@ -153,6 +153,18 @@ test('keeps real entries, residuals and fee-inclusive costs consistent across th
   await expect(
     page.locator('.paper-metric').filter({ hasText: 'Variação em aberto' }),
   ).toContainText(/US\$\s*2,00/);
+  // None of these entries has a game date. Restricting results must not revalue the wallet.
+  await page.getByRole('combobox', { name: 'Período', exact: true }).selectOption('day');
+  await expect(
+    page.locator('.paper-metric').filter({ hasText: 'Valor apostado em aberto' }),
+  ).toContainText(/US\$\s*0,00/);
+  const wallet = page.getByRole('region', { name: 'Resumo da carteira completa' });
+  await expect(
+    wallet.locator('.paper-metric').filter({ hasText: 'Variação em aberto' }),
+  ).toContainText(/US\$\s*2,00/);
+  await expect(
+    wallet.locator('.paper-metric').filter({ hasText: 'Resultado patrimonial' }).first(),
+  ).toContainText(/US\$\s*1,00/);
 });
 
 test('copies a full trader exit using book bids without replaying partial fills after reload', async ({

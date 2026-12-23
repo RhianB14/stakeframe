@@ -204,11 +204,20 @@ export function createPolymarketAlertsService(database: Database, reportDatabase
     page: number,
     orderId?: string,
     issues = false,
+    mode?: 'real' | 'test',
+    key?: string,
   ) {
     const size = 30;
     return read(context, async (client) => {
       const values: (string | number)[] = [context.userId, (page - 1) * size, size + 1];
-      if (orderId) values.push(orderId);
+      const orderFilter = orderId ? 'and position_order_id=$' + values.push(orderId) : '';
+      const keyFilter = key ? 'and event_key=$' + values.push(key) : '';
+      const modeFilter =
+        mode === 'test'
+          ? 'and trial_created is not null'
+          : mode === 'real'
+            ? 'and trial_created is null'
+            : '';
       const { rows } = await client.query<TelegramReceipt>(
         `select event_key as key,
            case when event_kind is null and trial_created is not null and trial_window is null
@@ -225,7 +234,7 @@ export function createPolymarketAlertsService(database: Database, reportDatabase
              and (trial_created is null or exists(select 1 from integration.polymarket_trial t where t.user_id=$1
              and floor(extract(epoch from t.created_at)*1000)::bigint=trial_created))) as "canRetry"
          from integration.polymarket_paper_telegram_delivery
-         where user_id=$1 ${orderId ? 'and position_order_id=$4' : ''}
+         where user_id=$1 ${orderFilter} ${keyFilter} ${modeFilter}
          ${issues ? "and delivery_state in ('failed','unconfirmed')" : ''}
          order by claimed_at desc,event_key desc limit $3 offset $2`,
         values,
@@ -300,12 +309,14 @@ export function createPolymarketAlertsService(database: Database, reportDatabase
           type RealState = NonNullable<PolymarketPaperStateUpdate['state']['real']>;
           const snapshot = await client.query<{
             balances: RealState['balances'] | null;
+            equity: RealState['dailyEquity'] | null;
             executor_entries: RealState['entries'] | null;
             rejected: RealState['rejected'] | null;
             blocked: RealState['blockedSignals'] | null;
             liquidity_queue: RealState['liquidityQueue'] | null;
           }>(
             `select polymarket_paper_state#>'{state,real,balances}' as balances,
+                    polymarket_paper_state#>'{state,real,dailyEquity}' as equity,
                     case when executor.user_id is not null then polymarket_paper_state#>'{state,real,entries}' end as executor_entries,
                     polymarket_paper_state#>'{state,real,rejected}' as rejected,
                     polymarket_paper_state#>'{state,real,blockedSignals}' as blocked,
@@ -318,6 +329,8 @@ export function createPolymarketAlertsService(database: Database, reportDatabase
           );
           state.real = { ...state.real };
           delete state.real.balances;
+          delete state.real.dailyEquity;
+          if (snapshot.rows[0]?.equity) state.real.dailyEquity = snapshot.rows[0].equity;
           delete state.real.liquidityQueue;
           const {
             balances,

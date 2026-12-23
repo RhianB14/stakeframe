@@ -1,6 +1,7 @@
 import { recommendationSportOf } from './polymarket-sports.js';
 import {
   cents,
+  signalSourceSchema,
   displayedGameTime,
   positionBalance,
   positionState,
@@ -46,15 +47,7 @@ export interface Entry {
   bet?: Bet;
   funding?: 'cash' | 'promo' | 'hybrid' | 'unknown';
 }
-export const channels = [
-  'Bot automatizado',
-  'BOT DO FM',
-  'Pomet Chasing',
-  'Pomet Consensus',
-  'Telegram · Bilhetes',
-  'Web',
-  'Importação',
-];
+export const channels = [...signalSourceSchema.options, 'Telegram · Bilhetes', 'Web', 'Importação'];
 export const dateOf = (ts: number) => saoPauloDate(new Date(ts));
 export const stamp = (ts: number) =>
   new Date(ts).toLocaleString('pt-BR', {
@@ -109,19 +102,48 @@ export function positions(state: Snapshot | null | undefined) {
     ? []
     : state.real.entries.filter((r) => !r.reason && positionEntryTime(r) >= from);
 }
+// Keep raw duplicates available only to the reconciliation screen.
+export function uniquePositions(state: Snapshot | null | undefined) {
+  const seen = new Set<string>();
+  return positions(state).filter((row) => {
+    if (seen.has(row.orderId)) return false;
+    seen.add(row.orderId);
+    return true;
+  });
+}
+
+export function realEntryDetails(state: Snapshot | null | undefined, row: RealPosition, slug = '') {
+  const annotation = state?.real?.annotations?.[row.orderId];
+  return {
+    timing: displayedGameTime(row.timing, annotation?.startsAt),
+    manualTime: Boolean(annotation?.startsAt),
+    displayLabel: annotation?.label || row.market,
+    displaySport:
+      annotation?.sport ||
+      row.sport ||
+      recommendationSportOf({ eventSlug: slug, title: row.market })?.label ||
+      '',
+    note: annotation?.note || '',
+    source: annotation?.signalSource ?? row.signalSource ?? 'Bot automatizado',
+    sourceOverride: annotation?.signalSource ?? null,
+    archived: annotation?.archived ?? false,
+  };
+}
+
 export function pmEntries(
   state: Snapshot | null | undefined,
   marks: Map<string, Mark> = new Map(),
 ): Entry[] {
-  const seen = new Set<string>();
-  return positions(state).flatMap((r) => {
-    if (seen.has(r.orderId)) return [];
-    seen.add(r.orderId);
-    const annotation = state?.real?.annotations?.[r.orderId];
-    const timing = displayedGameTime(r.timing, annotation?.startsAt);
+  return uniquePositions(state).flatMap((r) => {
+    const slug = marks.get(r.token)?.eventSlug ?? '';
+    const {
+      timing,
+      displayLabel: event,
+      displaySport,
+      source,
+      archived,
+    } = realEntryDetails(state, r, slug);
     const day = positionEventDate({ timing, eventDate: r.eventDate }) ?? '';
-    const event = annotation?.label || r.market,
-      slug = marks.get(r.token)?.eventSlug ?? '';
     const game = slug.match(/^(.+?-\d{4}-\d{2}-\d{2})/)?.[1] || slug || r.market;
     const bal = positionBalance(r);
     return [
@@ -134,13 +156,9 @@ export function pmEntries(
         name: r.trader || r.wallet,
         event,
         choice: r.side,
-        sport:
-          annotation?.sport ||
-          r.sport ||
-          recommendationSportOf({ eventSlug: slug, title: r.market })?.label ||
-          'Sem esporte',
+        sport: displaySport || 'Sem esporte',
         league: leagueCodes[slug.split('-')[0] ?? ''] || 'Sem campeonato',
-        source: 'Bot automatizado',
+        source,
         house: 'Polymarket',
         coin: 'USD' as const,
         odd: r.odd,
@@ -150,7 +168,7 @@ export function pmEntries(
         fee: tradingFees([r]).total,
         open: positionState(r) === 'open',
         residual: bal.residual,
-        archived: !!annotation?.archived,
+        archived,
         game: game + '|' + day,
       },
     ];
@@ -163,17 +181,23 @@ export function tickets(bets: Bet[], workspace: Workspace, trash: string[] = [])
   return bets
     .filter((b) => b.state !== 'cancelled')
     .map((b) => {
-      const first = b.selections
-        .filter((s) => s.dateStatus === 'confirmed' && (s.eventAt || s.eventDate))
+      // Finance attributes a multiple to the last game, only once all dates are known.
+      const dated = b.selections
+        .filter((s) => s.eventAt || s.eventDate)
         .map((s) => ({
           choice: s,
           day: s.eventAt ? dateOf(Date.parse(s.eventAt)) : s.eventDate!,
           time: s.eventAt ? Date.parse(s.eventAt) : null,
-        }))
-        .sort(
-          (a, b) => a.day.localeCompare(b.day) || (a.time ?? Infinity) - (b.time ?? Infinity),
-        )[0];
-      const s = first?.choice ?? b.selections[0];
+        }));
+      const event =
+        dated.length === b.selections.length
+          ? dated
+              .sort(
+                (a, b) => a.day.localeCompare(b.day) || (a.time ?? Infinity) - (b.time ?? Infinity),
+              )
+              .at(-1)
+          : undefined;
+      const s = event?.choice ?? b.selections[0];
       const open = b.state === 'open';
       const cost = b.stake == null ? null : Number(b.stake);
       // Match finance-transaction: only a full promotional credit has zero cash at risk.
@@ -195,14 +219,14 @@ export function tickets(bets: Bet[], workspace: Workspace, trash: string[] = [])
         bet: b,
         coin: 'BRL' as const,
         entered: Date.parse(b.placedAt),
-        time: first?.time ?? null,
-        day: first?.day ?? '',
+        time: event?.time ?? null,
+        day: event?.day ?? '',
         name: labels.get(b.tipsterId ?? '') ?? 'Sem tipster',
         house: labels.get(b.bookmakerId ?? '') ?? 'Sem casa',
         event: s?.event || 'Bilhete #' + b.ticketNumber,
         choice:
           (s?.selection ?? '') + (b.selections.length > 1 ? ' +' + (b.selections.length - 1) : ''),
-        game: (s?.event ?? b.id) + '|' + (first?.day ?? ''),
+        game: (s?.event ?? b.id) + '|' + (event?.day ?? ''),
         sport: s?.sport || 'Sem esporte',
         league: 'Sem campeonato',
         source:

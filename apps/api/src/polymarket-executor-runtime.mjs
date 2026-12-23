@@ -12,7 +12,11 @@ import {
 import { reconcileManualSales } from './polymarket-executor-manual-sales.mjs';
 import { redeemWinningEntries } from './polymarket-executor-redemption.mjs';
 import { createLossSweep } from './polymarket-executor-loss-cleanup.mjs';
-import { listMarketOrderAttempts, recordSaleRecovery } from './polymarket-executor-orders.mjs';
+import {
+  listMarketOrderAttempts,
+  readOrderTick,
+  recordSaleRecovery,
+} from './polymarket-executor-orders.mjs';
 import {
   executeCopyIntent,
   reconcileCopyIntent,
@@ -24,6 +28,46 @@ import {
   connectTradingWallet,
   readTradingBalances,
 } from './polymarket-executor-wallet.mjs';
+
+// Match the public trade collector without overlapping cycles or busy-looping on slow requests.
+export function executionPollDelay(started, now) {
+  return Math.max(500, 3000 - Math.max(0, now - started));
+}
+
+const dayInBrazil = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Sao_Paulo' });
+export function recordEquity(state, wallet, balances) {
+  if (
+    !wallet ||
+    !balances ||
+    !Number.isFinite(balances.available) ||
+    !Number.isFinite(balances.portfolio)
+  )
+    return;
+  const { checkedAt, available, portfolio } = balances;
+  if (!Number.isSafeInteger(checkedAt) || checkedAt <= 0 || checkedAt > 8.64e15) return;
+  const sync = state.bankroll?.sync;
+  const from = Math.max(sync?.from ?? 0, state.settings.bankrollImportFrom ?? 0);
+  if (
+    checkedAt < from ||
+    sync?.issue === 'wallet-changed' ||
+    (sync && sync.wallet.toLowerCase() !== wallet.toLowerCase())
+  )
+    return;
+  const previous = state.real?.dailyEquity;
+  const samples =
+    previous?.wallet.toLowerCase() === wallet.toLowerCase()
+      ? previous.samples.filter((sample) => sample.checkedAt >= from)
+      : [];
+  if (samples.at(-1)?.checkedAt >= checkedAt) return;
+  const day = dayInBrazil.format(checkedAt);
+  return {
+    wallet,
+    samples: [
+      ...samples.filter((s) => s.day !== day),
+      { day, checkedAt, available, portfolio },
+    ].slice(-366),
+  };
+}
 
 const liquidityWindow = 15 * 60_000;
 const liquidityQueueLimit = 250;
@@ -254,8 +298,17 @@ export async function createTradingExecutor(credentialFile, journal) {
         });
     },
     async execute(intent) {
+      let preparedTick;
       if (intent.side === 'buy') {
-        const { collateral, restriction } = await checkTradingWallet(client);
+        // Overlap reads only. No signature, journal or submission before all checks succeed.
+        const [{ collateral, restriction }, tick] = await Promise.all([
+          checkTradingWallet(client),
+          readOrderTick(client, intent).then(
+            (value) => ({ value }),
+            () => ({ unavailable: true }),
+          ),
+        ]);
+        preparedTick = tick;
         const required = BigInt(Math.ceil(intent.amount * 1e6));
         if (restriction) return { status: 'rejected', code: 'CONTA_SOMENTE_ENCERRAMENTO' };
         if (collateral.balance < required)
@@ -263,7 +316,7 @@ export async function createTradingExecutor(credentialFile, journal) {
         if (!Object.values(collateral.allowances).some((value) => value >= required))
           return { status: 'rejected', code: 'AUTORIZACAO_INSUFICIENTE' };
       }
-      return executeCopyIntent(client, journal, intent);
+      return executeCopyIntent(client, journal, intent, preparedTick);
     },
   };
 }
@@ -594,6 +647,7 @@ export async function copyPositions({
       queue.delete(entry.id);
       rejected.set(entry.id, {
         ...entry,
+        ...signalMetadata(signal),
         decisionAt: Date.now(),
         executionAttempts: 0,
         ruleAtDecision,
@@ -641,6 +695,8 @@ export async function copyPositions({
       );
     const signalEntry = {
       ...entry,
+      ...signalMetadata(signal),
+      decisionAt,
       signalOdd: 1 / signal.price,
       signalAt: signal.timestamp * 1000,
     };
@@ -652,6 +708,11 @@ export async function copyPositions({
       amount: state.settings.stake,
       price,
     });
+    if (result.status === 'preflight-unavailable') {
+      if (waiting) queue.set(entry.id, waiting);
+      issue = 'Incremento de preço indisponível. Nenhuma compra enviada para a seleção.';
+      continue;
+    }
     if (result.status === 'confirmed') {
       entries.push(confirmedBuy(signalEntry, result));
     } else if (result.status === 'pending-reconciliation') {
@@ -660,6 +721,7 @@ export async function copyPositions({
       issue = 'Compra recusada pela Polymarket: ' + result.code;
       rejected.set(entry.id, {
         ...entry,
+        ...signalMetadata(signal),
         reason: issue,
         decisionAt: Date.now(),
         executionAttempts: 1,
@@ -689,8 +751,16 @@ function decisionRules(settings) {
     : undefined;
 }
 
+function signalMetadata(trade) {
+  return {
+    ...(trade.observedAt != null && { observedAt: trade.observedAt }),
+    ...(trade.signalSource && { signalSource: trade.signalSource }),
+  };
+}
+
 function signalDecision(trade, traders, stake, reason, at, ruleAtDecision) {
   return {
+    ...signalMetadata(trade),
     id: trade.id,
     wallet: trade.wallet,
     token: trade.tokenId,

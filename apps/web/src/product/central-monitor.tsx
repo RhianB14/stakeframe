@@ -1,6 +1,7 @@
 import { useState } from 'react';
+import { searchKey } from './central-more.js';
 import { positionBalance, type BotRuleChange } from '@stakeframe/shared';
-import { receiptTitle } from './polymarket-delivery.js';
+import { receiptHref, receiptTitle } from './polymarket-delivery.js';
 import {
   reconciliation,
   activeQueue,
@@ -19,18 +20,31 @@ export function Watch({ rows, data, coin, detail }: Context) {
   const now = Date.now(),
     resolved = portfolio.data?.resolved;
   const active = rows.filter((x) => x.open);
-  const next = active.filter((x) => x.time && x.time > now);
-  const due = reconciliation(rows, resolved).redeem;
+  const { closing, pending, redeem, untracked } = reconciliation(
+    rows,
+    resolved,
+    portfolio.data?.marks,
+  );
+  const waiting = new Set([...closing, ...pending]);
+  const regular = active.filter((r) => !waiting.has(r));
   const groups = [
     active,
-    next,
-    active.filter((x) => x.time && x.time <= now),
-    active.filter((x) => !x.time),
-    due,
+    regular.filter((x) => x.time && x.time > now),
+    regular.filter((x) => x.time && x.time <= now),
+    regular.filter((x) => !x.time),
+    redeem,
+    closing,
+    pending,
+    untracked,
   ];
-  const list = groups[mode]!.filter((x) =>
-    (x.name + ' ' + x.event + ' ' + x.choice).toLowerCase().includes(q.toLowerCase()),
-  ).sort((a, b) => (a.time ?? Infinity) - (b.time ?? Infinity));
+  const matches = (x: Context['rows'][number]) =>
+    searchKey(
+      [x.name, x.event, x.choice, x.sport, x.league, x.source, x.pm?.wallet, x.pm?.orderId].join(
+        ' ',
+      ),
+    ).includes(searchKey(q.trim()));
+  const lists = groups.map((g) => g.filter(matches));
+  const list = lists[mode]!.sort((a, b) => (a.time ?? Infinity) - (b.time ?? Infinity));
   const positionsCount = new Set(active.map((r) => r.pm?.token ?? r.id)).size;
   return (
     <section>
@@ -59,15 +73,35 @@ export function Watch({ rows, data, coin, detail }: Context) {
         </p>
       )}
       <div className="sf-tabs">
-        {['Abertas', 'Próximas', 'Horário passou', 'Sem horário', 'Conferir resgate'].map(
-          (key, i) =>
-            i === 4 && coin === 'BRL' ? null : (
-              <button key={key} aria-pressed={mode === i} onClick={() => choose(i)}>
-                {key} · {i === 4 && !resolved ? '—' : groups[i]!.length}
-              </button>
-            ),
+        {[
+          'Abertas',
+          'Próximas',
+          'Horário passou',
+          'Sem horário',
+          'Conferir resgate',
+          'Resolvidas',
+          'Saída pendente',
+          'Sem cotação',
+        ].map((key, i) =>
+          i >= 4 && coin === 'BRL' ? null : (
+            <button key={key} aria-pressed={mode === i} onClick={() => choose(i)}>
+              {key} · {(i === 4 || i === 7) && !resolved ? '—' : lists[i]!.length}
+            </button>
+          ),
         )}
       </div>
+      {mode >= 4 && (
+        <small>
+          As verificações podem incluir a mesma posição. A confirmação da saída depende do extrato.
+        </small>
+      )}
+      {mode === 5 && <p>O mercado foi resolvido, mas o encerramento ainda não foi conciliado.</p>}
+      {mode === 6 && (
+        <p>Há uma saída em verificação. Consulte o extrato antes de repetir a operação.</p>
+      )}
+      {mode === 7 && (
+        <p>A posição não apareceu na consulta da carteira. Isso não confirma o encerramento.</p>
+      )}
       {mode === 4 && (
         <p>
           Mercados listados como resolvidos sem transação de resgate associada. Podem incluir perdas
@@ -105,7 +139,13 @@ export function Watch({ rows, data, coin, detail }: Context) {
           </button>
         );
       })}
-      {!list.length && <p>Nenhum registro disponível neste filtro.</p>}
+      {!list.length && (
+        <p>
+          {(mode === 4 || mode === 7) && !resolved
+            ? 'Consulta da carteira indisponível.'
+            : 'Nenhum registro disponível neste filtro.'}
+        </p>
+      )}
     </section>
   );
 }
@@ -291,13 +331,7 @@ export function Audit({
               <p>Consultando…</p>
             ) : (
               visibleMessages.slice(0, shown).map((x) => (
-                <a
-                  className="sf-line sf-record"
-                  key={x.key}
-                  href={
-                    x.orderId ? '#bets?position=' + encodeURIComponent(x.orderId) : '#pm-telegram'
-                  }
-                >
+                <a className="sf-line sf-record" key={x.key} href={receiptHref(x)}>
                   <span>
                     {Date.parse(x.updatedAt ?? x.createdAt) > (prefs.readAt ?? 0) ? '● ' : ''}
                     {receiptTitle(x)}

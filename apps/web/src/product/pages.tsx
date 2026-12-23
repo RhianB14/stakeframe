@@ -3,6 +3,7 @@ import { PositionTimeline } from './polymarket-position-timeline.js';
 import {
   botPositionHref,
   formatPolymarketEventTime,
+  signalSourceSchema,
   positionBalance,
   positionCost,
   positionEntryTime,
@@ -640,7 +641,11 @@ function BotHistoryEditor({
         setSaving(true);
         setSaveError('');
         try {
+          const source = value('signalSource')
+            ? signalSourceSchema.parse(value('signalSource'))
+            : null;
           await updatePolymarketBetAnnotation(selected.orderId, {
+            ...(source !== selected.sourceOverride ? { signalSource: source } : {}),
             ...(value('label') !== original.label ? { label: value('label') } : {}),
             ...(value('sport') !== original.sport ? { sport: value('sport') } : {}),
             ...(value('note') !== original.note ? { note: value('note') } : {}),
@@ -676,6 +681,15 @@ function BotHistoryEditor({
       {selected.manualTime && (
         <small>Limpe os dois campos para voltar ao horário da Polymarket.</small>
       )}
+      <label>
+        Origem do sinal
+        <select name="signalSource" defaultValue={selected.sourceOverride ?? ''}>
+          <option value="">Automática · {selected.signalSource ?? 'Bot automatizado'}</option>
+          {signalSourceSchema.options.map((source) => (
+            <option key={source}>{source}</option>
+          ))}
+        </select>
+      </label>
       <label>
         Observações
         <textarea name="note" maxLength={1000} defaultValue={original.note} />
@@ -815,12 +829,31 @@ export function BetsPage({
   });
   const botBets = usePolymarketRealEntries(!compact);
   const [editingBotOrder, setEditingBotOrder] = useState('');
-  const editingBotBet = botBets.data?.find((row) => row.orderId === editingBotOrder);
-  const readOrder = () =>
-    new URLSearchParams(window.location.hash.split('?')[1]).get('position') ?? '';
-  const [viewingBotOrder, setViewingBotOrder] = useState(readOrder);
+  const readOrder = () => {
+    const params = new URLSearchParams(window.location.hash.split('?')[1]);
+    return {
+      position: params.get('position') ?? '',
+      edit: params.get('editPosition') ?? '',
+      central: params.get('from') === 'central',
+    };
+  };
+  const [linkedOrder, setLinkedOrder] = useState(readOrder);
+  const viewingBotOrder = linkedOrder.edit ? '' : linkedOrder.position;
+  const editingBotBet = botBets.data?.find(
+    (row) => row.orderId === (linkedOrder.edit || editingBotOrder),
+  );
+  function closeBotEditor() {
+    setEditingBotOrder('');
+    if (linkedOrder.edit && readOrder().edit === linkedOrder.edit)
+      window.location.replace(
+        linkedOrder.central ? '#central/apostas' : botPositionHref(linkedOrder.edit),
+      );
+  }
   useEffect(() => {
-    const changed = () => setViewingBotOrder(readOrder());
+    const changed = () => {
+      setEditingBotOrder('');
+      setLinkedOrder(readOrder());
+    };
     window.addEventListener('hashchange', changed);
     return () => window.removeEventListener('hashchange', changed);
   }, []);
@@ -1971,13 +2004,14 @@ export function BetsPage({
           </div>
         </div>
         {botBets.isError && <p role="status">Não foi possível consultar as apostas Polymarket.</p>}
-        {viewingBotOrder && !viewingBotBet && !botBets.isPending && (
-          <p role="status">
-            {botBets.isError
-              ? 'Não foi possível carregar esta aposta.'
-              : 'Esta posição não foi encontrada na conta.'}
-          </p>
-        )}
+        {((viewingBotOrder && !viewingBotBet) || (linkedOrder.edit && !editingBotBet)) &&
+          !botBets.isPending && (
+            <p role="status">
+              {botBets.isError
+                ? 'Não foi possível carregar esta aposta.'
+                : 'Esta posição não foi encontrada na conta.'}
+            </p>
+          )}
         {viewingBotBet && (
           <Dialog
             title="Aposta do bot Polymarket"
@@ -2005,6 +2039,10 @@ export function BetsPage({
               <div>
                 <dt>Tipster</dt>
                 <dd title={viewingBotBet.trader}>{shortTipster(viewingBotBet.trader)}</dd>
+              </div>
+              <div>
+                <dt>Origem do sinal</dt>
+                <dd>{viewingBotBet.source}</dd>
               </div>
               <div>
                 <dt>Odd de entrada</dt>
@@ -2037,6 +2075,16 @@ export function BetsPage({
                 </div>
               )}
             </dl>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => {
+                window.location.hash =
+                  '#bets?editPosition=' + encodeURIComponent(viewingBotBet.orderId);
+              }}
+            >
+              Editar aposta
+            </Button>
             <PositionTimeline key={viewingBotBet.orderId} row={viewingBotBet} />
           </Dialog>
         )}
@@ -2086,13 +2134,29 @@ export function BetsPage({
             </div>
           </Dialog>
         )}
-        {editingBotBet && (
-          <BotHistoryEditor
-            key={editingBotBet.orderId}
-            selected={editingBotBet}
-            refetch={() => botBets.refetch()}
-            close={() => setEditingBotOrder('')}
-          />
+        {editingBotBet && linkedOrder.edit ? (
+          <Dialog
+            title="Editar aposta do bot"
+            description={eventAndSelection(editingBotBet.displayLabel, editingBotBet.side)}
+            open
+            onClose={closeBotEditor}
+          >
+            <BotHistoryEditor
+              key={editingBotBet.orderId}
+              selected={editingBotBet}
+              refetch={() => botBets.refetch()}
+              close={closeBotEditor}
+            />
+          </Dialog>
+        ) : (
+          editingBotBet && (
+            <BotHistoryEditor
+              key={editingBotBet.orderId}
+              selected={editingBotBet}
+              refetch={() => botBets.refetch()}
+              close={closeBotEditor}
+            />
+          )
         )}
         {historyTotal > 0 ? (
           renderBetTable()
@@ -4043,11 +4107,13 @@ export function FinancePage({
   );
 }
 export function BetTrackSettingsPage({
+  section,
   workspace,
   open,
   savedSettings,
   onSettingsSaved,
 }: {
+  section?: string | null;
   workspace: Workspace;
   open: OpenModal;
   savedSettings: AccountWebSettings | null | undefined;
@@ -4143,210 +4209,241 @@ export function BetTrackSettingsPage({
     }
   }
 
+  const tab = section && ['casas', 'integracoes', 'dados'].includes(section) ? section : 'geral';
   return (
     <div className="bettrack-settings">
-      <div className="button-row">
-        <Button type="button" disabled={savingSettings} onClick={() => void saveSettings()}>
-          {savingSettings ? 'Salvando…' : 'Salvar preferências na conta'}
-        </Button>
-        <span role="status">{settingsFeedback}</span>
-      </div>
-      <section className="bettrack-settings-section bettrack-preferences">
-        <header className="bettrack-settings-heading">
-          <div>
-            <h2>PREFERENCES</h2>
-          </div>
-        </header>
-        <div className="bettrack-preference-grid">
-          <div className="bettrack-preference-item">
-            <label>
-              <span>LANGUAGE</span>
-              <select
-                aria-label="Language"
-                value={preferences.language}
-                onChange={(event) => updatePreference('language', event.target.value)}
-              >
-                <option value="en">English</option>
-                <option value="pt-BR">Português (Brasil)</option>
-              </select>
-            </label>
-            <p>
-              {preferences.language === 'pt-BR'
-                ? 'FULL INTERFACE IN PORTUGUÊS (BRASIL)'
-                : 'FULL INTERFACE LANGUAGE'}
-            </p>
-          </div>
-          <div className="bettrack-preference-item">
-            <label>
-              <span>CURRENCY</span>
-              <select
-                aria-label="Currency"
-                value={preferences.currency}
-                onChange={(event) => updatePreference('currency', event.target.value)}
-              >
-                <option value="USD">USD · $</option>
-                <option value="BRL">BRL · R$</option>
-                <option value="EUR">EUR · €</option>
-                <option value="MXN">MXN · $</option>
-              </select>
-            </label>
-            <p>DISPLAY CONVERSION ONLY · BRL REMAINS THE ACCOUNTING CURRENCY</p>
-          </div>
-          <div className="bettrack-preference-item">
-            <label>
-              <span>ODDS FORMAT</span>
-              <select
-                aria-label="Odds format"
-                value={preferences.odds}
-                onChange={(event) => updatePreference('odds', event.target.value)}
-              >
-                <option value="decimal">Decimal · 1.42 · 2.50</option>
-                <option value="fractional">Fractional · 2/5 · 3/2</option>
-                <option value="american">American · −250 · +150</option>
-              </select>
-            </label>
-            <p>HOW THEY’RE SHOWN · ENTRY ACCEPTS ALL THREE</p>
-          </div>
-          <div className="bettrack-preference-item">
-            <label>
-              <span>TIME ZONE</span>
-              <select
-                aria-label="Time zone"
-                value={preferences.timezone}
-                onChange={(event) => updatePreference('timezone', event.target.value)}
-              >
-                <option value="America/Sao_Paulo">America/Sao Paulo</option>
-                <option value="America/Mexico_City">America/Mexico City</option>
-                <option value="America/New_York">America/New York</option>
-                <option value="Europe/London">Europe/London</option>
-                <option value="UTC">UTC</option>
-              </select>
-            </label>
-            <p>DECIDES WHERE YOUR DAY ENDS</p>
-          </div>
+      {tab === 'integracoes' && (
+        <section className="sf-ui sf-integrations">
+          <h2>Conexões</h2>
+          <a href="#telegram-bilhetes">
+            Bilhetes do Telegram <small>Importar e revisar entradas</small>
+          </a>
+          <a href="#pm-telegram">
+            Notificações do bot <small>Entregas e relatórios</small>
+          </a>
+          <a href="#pm-bot-account">
+            Conta Polymarket <small>Carteira e autenticação</small>
+          </a>
+          <a href="#profile">
+            Acessos do Dot <small>Permissões e sessões</small>
+          </a>
+        </section>
+      )}
+      {(tab === 'geral' || tab === 'casas') && (
+        <div className="button-row">
+          <Button type="button" disabled={savingSettings} onClick={() => void saveSettings()}>
+            {savingSettings ? 'Salvando…' : 'Salvar preferências na conta'}
+          </Button>
+          <span role="status">{settingsFeedback}</span>
         </div>
-      </section>
-
-      <section className="bettrack-settings-section bettrack-sportsbooks">
-        <header className="bettrack-settings-heading">
-          <div>
-            <h2>MY SPORTSBOOKS</h2>
-          </div>
-          <button type="button" onClick={() => open({ kind: 'catalog', catalogKind: 'bookmaker' })}>
-            + ADD SPORTSBOOK
-          </button>
-        </header>
-        <p className="bettrack-sportsbooks-copy">
-          {preferences.language === 'pt-BR'
-            ? 'Marque as casas que você usa para exibi-las no formulário de registro de apostas.'
-            : 'Select the sportsbooks you use to show them in the bet entry form.'}
-        </p>
-        {books.length ? (
-          <div className="bettrack-book-list">
-            {visibleBooks.map((book) => (
-              <div className="bettrack-book-entry" key={book.id}>
-                <button
-                  type="button"
-                  className={selectedBooks.includes(book.id) ? 'is-selected' : ''}
-                  aria-pressed={selectedBooks.includes(book.id)}
-                  onClick={() => toggleBook(book.id)}
-                >
-                  <span className="bettrack-book-check" aria-hidden="true">
-                    {selectedBooks.includes(book.id) ? '✓' : ''}
-                  </span>
-                  <strong data-no-translate>{book.name}</strong>
-                </button>
-                <button
-                  type="button"
-                  className="bettrack-book-edit"
-                  aria-label={`Editar casa ${book.name}`}
-                  title="Editar casa"
-                  onClick={() => open({ kind: 'catalog', catalogKind: 'bookmaker', item: book })}
-                >
-                  <BetTrackActionIcon name="edit" />
-                </button>
+      )}
+      {tab === 'geral' && (
+        <>
+          {' '}
+          <section className="bettrack-settings-section bettrack-preferences">
+            <header className="bettrack-settings-heading">
+              <div>
+                <h2>Preferências</h2>
               </div>
-            ))}
-          </div>
-        ) : (
-          <button
-            type="button"
-            className="bettrack-settings-empty"
-            onClick={() => open({ kind: 'catalog', catalogKind: 'bookmaker' })}
-          >
-            <span>+</span>
-            <strong>ADD YOUR FIRST SPORTSBOOK</strong>
-            <small>Your bet history stays yours. Add the books you use to get started.</small>
-          </button>
-        )}
-        {books.length > 11 ? (
-          <button
-            type="button"
-            className="bettrack-see-books"
-            onClick={() => setShowAllBooks((value) => !value)}
-          >
-            {showAllBooks ? 'SHOW LESS' : `SEE ALL ${books.length}`}
-          </button>
-        ) : null}
-      </section>
-
-      <section className="bettrack-settings-section bettrack-responsible">
-        <header className="bettrack-settings-heading">
-          <div>
-            <h2>RESPONSIBLE GAMBLING</h2>
-          </div>
-        </header>
-        <div className="bettrack-responsible-grid">
-          <article className="is-limit">
-            <span>DAILY LIMIT</span>
-            <h3>REVIEW OR SET YOUR DAILY LIMIT</h3>
-            <p>
-              The limit is configured from your bankroll and recalculates when your bankroll
-              changes.
+            </header>
+            <div className="bettrack-preference-grid">
+              <div className="bettrack-preference-item">
+                <label>
+                  <span>Idioma</span>
+                  <select
+                    aria-label="Idioma"
+                    value={preferences.language}
+                    onChange={(event) => updatePreference('language', event.target.value)}
+                  >
+                    <option value="en">English</option>
+                    <option value="pt-BR">Português (Brasil)</option>
+                  </select>
+                </label>
+                <p>
+                  {preferences.language === 'pt-BR' ? 'Português do Brasil' : 'Idioma da interface'}
+                </p>
+              </div>
+              <div className="bettrack-preference-item">
+                <label>
+                  <span>Moeda</span>
+                  <select
+                    aria-label="Moeda"
+                    value={preferences.currency}
+                    onChange={(event) => updatePreference('currency', event.target.value)}
+                  >
+                    <option value="USD">USD · $</option>
+                    <option value="BRL">BRL · R$</option>
+                    <option value="EUR">EUR · €</option>
+                    <option value="MXN">MXN · $</option>
+                  </select>
+                </label>
+                <p>A conversão é apenas visual. A banca geral é contabilizada em reais.</p>
+              </div>
+              <div className="bettrack-preference-item">
+                <label>
+                  <span>Formato das odds</span>
+                  <select
+                    aria-label="Formato das odds"
+                    value={preferences.odds}
+                    onChange={(event) => updatePreference('odds', event.target.value)}
+                  >
+                    <option value="decimal">Decimal · 1.42 · 2.50</option>
+                    <option value="fractional">Fractional · 2/5 · 3/2</option>
+                    <option value="american">American · −250 · +150</option>
+                  </select>
+                </label>
+                <p>Você pode usar qualquer um dos três formatos ao registrar uma aposta.</p>
+              </div>
+              <div className="bettrack-preference-item">
+                <label>
+                  <span>Fuso horário</span>
+                  <select
+                    aria-label="Fuso horário"
+                    value={preferences.timezone}
+                    onChange={(event) => updatePreference('timezone', event.target.value)}
+                  >
+                    <option value="America/Sao_Paulo">America/Sao Paulo</option>
+                    <option value="America/Mexico_City">America/Mexico City</option>
+                    <option value="America/New_York">America/New York</option>
+                    <option value="Europe/London">Europe/London</option>
+                    <option value="UTC">UTC</option>
+                  </select>
+                </label>
+                <p>A data do jogo nos relatórios segue o horário de Brasília.</p>
+              </div>
+            </div>
+          </section>
+          <section className="bettrack-settings-section bettrack-responsible">
+            <header className="bettrack-settings-heading">
+              <div>
+                <h2>Limites e alertas</h2>
+              </div>
+            </header>
+            <div className="bettrack-responsible-grid">
+              <article className="is-limit">
+                <span>Limite diário</span>
+                <h3>Confira ou defina seu limite diário</h3>
+                <p>O limite acompanha o saldo da banca geral.</p>
+                <a href="#finance">
+                  Abrir banca <b>↗</b>
+                </a>
+              </article>
+              <article className="is-alert">
+                <span>Alertas</span>
+                <h3>Revise as regras da sua conta</h3>
+                <p>
+                  Os limites da banca geral não alteram as regras de execução do bot da Polymarket.
+                </p>
+                <a href="#pm-bot-settings">Ver regras do bot ↗</a>
+              </article>
+              <article className="bettrack-responsible-wide">
+                <span>Quando precisar de ajuda</span>
+                <h3>Faça uma pausa e converse com alguém de confiança.</h3>
+                <p>Você também pode buscar um serviço de apoio especializado na sua região.</p>
+              </article>
+            </div>
+          </section>
+        </>
+      )}
+      {tab === 'casas' && (
+        <>
+          {' '}
+          <section className="bettrack-settings-section bettrack-sportsbooks">
+            <header className="bettrack-settings-heading">
+              <div>
+                <h2>Minhas casas de aposta</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => open({ kind: 'catalog', catalogKind: 'bookmaker' })}
+              >
+                + Adicionar casa
+              </button>
+            </header>
+            <p className="bettrack-sportsbooks-copy">
+              {preferences.language === 'pt-BR'
+                ? 'Marque as casas que você usa para exibi-las no formulário de registro de apostas.'
+                : 'Select the sportsbooks you use to show them in the bet entry form.'}
             </p>
-            <a href="#finance">
-              OPEN BANKROLL <b>↗</b>
+            {books.length ? (
+              <div className="bettrack-book-list">
+                {visibleBooks.map((book) => (
+                  <div className="bettrack-book-entry" key={book.id}>
+                    <button
+                      type="button"
+                      className={selectedBooks.includes(book.id) ? 'is-selected' : ''}
+                      aria-pressed={selectedBooks.includes(book.id)}
+                      onClick={() => toggleBook(book.id)}
+                    >
+                      <span className="bettrack-book-check" aria-hidden="true">
+                        {selectedBooks.includes(book.id) ? '✓' : ''}
+                      </span>
+                      <strong data-no-translate>{book.name}</strong>
+                    </button>
+                    <button
+                      type="button"
+                      className="bettrack-book-edit"
+                      aria-label={`Editar casa ${book.name}`}
+                      title="Editar casa"
+                      onClick={() =>
+                        open({ kind: 'catalog', catalogKind: 'bookmaker', item: book })
+                      }
+                    >
+                      <BetTrackActionIcon name="edit" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <button
+                type="button"
+                className="bettrack-settings-empty"
+                onClick={() => open({ kind: 'catalog', catalogKind: 'bookmaker' })}
+              >
+                <span>+</span>
+                <strong>Cadastre sua primeira casa</strong>
+                <small>Selecione as casas que você usa para registrar os bilhetes.</small>
+              </button>
+            )}
+            {books.length > 11 ? (
+              <button
+                type="button"
+                className="bettrack-see-books"
+                onClick={() => setShowAllBooks((value) => !value)}
+              >
+                {showAllBooks ? 'Mostrar menos' : `Ver todas · ${books.length}`}
+              </button>
+            ) : null}
+          </section>
+          <details className="bettrack-workspace-settings">
+            <summary>
+              Gerenciar cadastros <span>Casas, tipsters e unidades</span>
+            </summary>
+            <div>
+              <SettingsPage workspace={workspace} open={open} />
+            </div>
+          </details>
+        </>
+      )}
+      {tab === 'dados' && (
+        <>
+          {' '}
+          <section className="bettrack-settings-export">
+            <div>
+              <p>
+                Bilhetes do mês atual com valores, odds e resultados. Para exportar outro período ou
+                a Polymarket, use Análises.
+              </p>
+            </div>
+            <a
+              href={`/api/v1/exports/csv?from=${saoPauloDate(new Date()).slice(0, 7)}-01&to=${saoPauloDate(new Date())}&kind=all&includeEstimated=false`}
+            >
+              Baixar bilhetes em CSV
             </a>
-          </article>
-          <article className="is-alert">
-            <span>ALERTS</span>
-            <h3>YOUR BETS STAY IN YOUR CONTROL</h3>
-            <p>
-              This workspace records bets and results. It does not place bets, hold funds, or block
-              a sportsbook account.
-            </p>
-            <small>STAKEFRAME DOES NOT PLACE BETS</small>
-          </article>
-          <article className="bettrack-responsible-wide">
-            <span>IF IT FEELS LIKE IT GOT AWAY FROM YOU</span>
-            <h3>Take a pause and talk to someone you trust.</h3>
-            <p>
-              For confidential help, contact a gambling support service in your country. Support
-              availability and phone numbers vary by location.
-            </p>
-          </article>
-        </div>
-      </section>
-
-      <section className="bettrack-settings-export">
-        <div>
-          <p>Your bets are yours. The file has one row per bet, with amounts, odds and results.</p>
-        </div>
-        <a
-          href={`/api/v1/exports/csv?from=${saoPauloDate(new Date()).slice(0, 7)}-01&to=${saoPauloDate(new Date())}&kind=all&includeEstimated=false`}
-        >
-          DOWNLOAD MY BETS AS CSV
-        </a>
-      </section>
-
-      <details className="bettrack-workspace-settings">
-        <summary>
-          STAKEFRAME WORKSPACE SETTINGS <span>CATALOG · UNITS · TELEGRAM</span>
-        </summary>
-        <div>
-          <SettingsPage workspace={workspace} open={open} />
-        </div>
-      </details>
+          </section>
+          <a href="#central/relatorio">Exportar por período em Análises ↗</a>
+        </>
+      )}
     </div>
   );
 }

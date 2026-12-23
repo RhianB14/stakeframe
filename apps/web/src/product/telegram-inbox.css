@@ -1,0 +1,39 @@
+.telegram-inbox {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.telegram-inbox-link[data-linked='true'] {
+  order: 1;
+}
+.telegram-inbox-filters {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+  gap: 8px;
+  margin-block: 16px;
+}
+.telegram-inbox-filters button {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text-secondary);
+  padding: 12px;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.telegram-inbox-filters button strong {
+  display: block;
+  font-size: 20px;
+  font-variant-numeric: tabular-nums;
+  margin-top: 4px;
+  color: var(--text-primary);
+}
+.telegram-inbox-filters button[aria-pressed='true'] {
+  background: var(--accent-soft);
+  border-color: var(--accent-ink);
+  color: var(--accent-ink);
+}
+.telegram-inbox .import-row {
+  overflow-wrap: anywhere;
+}

@@ -1,5 +1,6 @@
 import { ResponsiveTable } from './responsive-table.js';
 import { copySettingsHref, refreshFavoriteViews } from './polymarket-favorite-actions.js';
+import { profileOrigin, rememberProfileOrigin } from './central-tipster-links.js';
 import { searchKey } from './central-more.js';
 import { recommendationSportOf, recommendationSports } from './polymarket-sports.js';
 import { LoadingStatus } from '../components/ui/loading-status.js';
@@ -584,7 +585,7 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
       )}
       {exactWallet && query.isSuccess && (
         <p className="panel-footnote">
-          <a href={`#/polymarket/tipster/${exactWallet}`}>
+          <a onClick={rememberProfileOrigin} href={`#/polymarket/tipster/${exactWallet}`}>
             Abrir perfil da carteira {exactWallet.slice(0, 8)}…{exactWallet.slice(-4)}
           </a>
         </p>
@@ -882,6 +883,7 @@ export function PolymarketGlobalPage({ onlyFavorites = false }: { onlyFavorites?
                   <FavoriteStar proxyWallet={trader.proxyWallet} traderName={name} />
                   <a
                     className="global-card-link"
+                    onClick={rememberProfileOrigin}
                     href={`#/polymarket/tipster/${trader.proxyWallet}`}
                     aria-label={`${name}, rank ${sort === 'ROI' && roi.data?.[trader.proxyWallet] != null ? firstIndex + index + 1 : (trader.rank ?? '—')}, P and L ${trader.pnl === null ? 'Sem base' : formatExactDecimal(trader.pnl)}, ${sport ? 'investido' : 'volume'} ${trader.vol === null ? 'Sem base' : formatExactDecimal(trader.vol)}`}
                   >
@@ -1086,6 +1088,7 @@ function stakeByExposure(date: number, basis: number, history: { date: number; b
 const exposureLabels = { 0.5: 'Baixa', 1: 'Média', 1.5: 'Alta' } as const;
 
 export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
+  const origin = profileOrigin(wallet);
   const [status, setStatus] = useSavedFilter<'OPEN' | 'CLOSED'>('pm-tipster.tab', 'OPEN');
   const [showSimulation, setShowSimulation] = useState(false);
   const open = useInfiniteQuery({
@@ -1190,8 +1193,8 @@ export function PolymarketTipsterPage({ wallet }: { wallet: string }) {
 
   return (
     <section className="tipster-detail-page" aria-labelledby="tipster-detail-title">
-      <a className="tipster-back-link" href="#pm-global">
-        ← Ranking global
+      <a className="tipster-back-link" href={origin.href}>
+        ← {origin.title}
       </a>
       <header className="tipster-detail-heading">
         <span className="tipster-profile-monogram" aria-hidden="true">
@@ -1867,9 +1870,12 @@ function FavoriteStar({
         {showLabel && <span>{isFavorite ? 'Favoritado' : 'Adicionar aos favoritos'}</span>}
       </button>
       {showLabel && favorite && (
-        <a href={copySettingsHref(proxyWallet)}>
-          {favorite.tipsPaused ? 'Configurar cópia real' : 'Editar cópia real'} →
-        </a>
+        <>
+          <a href={'#central/tipsters?wallet=' + proxyWallet}>Meu desempenho com este tipster</a>
+          <a href={copySettingsHref(proxyWallet)}>
+            {favorite.tipsPaused ? 'Configurar cópia real' : 'Editar cópia real'} →
+          </a>
+        </>
       )}
       {error ? (
         <span className="global-favorite-error" role="alert">

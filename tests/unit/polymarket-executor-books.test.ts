@@ -82,6 +82,7 @@ function cycle(
             {proxyWallet: '0x' + '2'.repeat(40), copySports: null},
           ]});
         }
+        if (path === 'feed') calls.fastFeed=init.headers['x-stakeframe-feed']??null;
         if (path === 'feed') return ok({trades: [...tokens.map(tokenId => ({id: 'feed-' + tokenId, tokenId, wallet})), ...signals]});
         if (path === 'positions') return ok({positions: []});
         if (path === 'paper-books' || path === 'paper-resolutions') {
@@ -124,6 +125,7 @@ it('deduplicates 212 overlapping buy and exit tokens within the 16 KiB API limit
   const result = cycle();
   expect(result).toMatchObject({
     sportHeader: '1',
+    fastFeed: 'execution',
     groups: [100, 100, 12],
     settlementGroups: [100, 100, 12],
     trades: 212,
@@ -148,6 +150,7 @@ it('keeps exits and unrestricted signals available with a legacy runtime during 
 it('keeps sport-restricted favorites in paper-only simulations without the trading runtime', () => {
   expect(cycle(0, false, false, 'paper')).toMatchObject({
     sportHeader: '1',
+    fastFeed: null,
     paperTrades: 212,
   });
 });

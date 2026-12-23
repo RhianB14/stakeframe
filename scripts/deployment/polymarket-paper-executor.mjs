@@ -13,6 +13,8 @@ const walletPattern = /^0x[0-9a-f]{40}$/i;
 const controller = new AbortController();
 const executorStartedAt = Date.now();
 const interval = 8000;
+let activeCopy;
+const cooldown = new Map();
 const balanceRefreshInterval = 16_000;
 const credential = process.env.CREDENTIALS_DIRECTORY;
 const trading = process.env.POLYMARKET_ORDER_JOURNAL
@@ -34,18 +36,37 @@ function batches(values, size = 100) {
   );
 }
 
-async function request(path, token, body, method = 'POST') {
+async function request(path, token, body, method = 'POST', execution = false) {
+  // A throttled profile or book must not suspend account checks or unrelated exits.
+  const family = path.startsWith('/traders/') ? '/traders/' : path;
+  const key = (body ? method : 'GET') + family;
+  if (Date.now() < (cooldown.get(key) ?? 0)) throw new Error('StakeFrame HTTP 429');
   const response = await fetch(base + path, {
     redirect: 'error',
     signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]),
     headers: {
       ...(token && { authorization: 'Bearer ' + token }),
+      ...(path === '/favorites/feed' && trading && execution
+        ? { 'x-stakeframe-feed': 'execution' }
+        : {}),
       ...(path === '/favorites' && supportsCopySports ? { 'x-stakeframe-copy-sports': '1' } : {}),
       ...(body && { 'content-type': 'application/json' }),
     },
     ...(body && { method, body: JSON.stringify(body) }),
   });
-  if (!response.ok) throw new Error('StakeFrame HTTP ' + response.status);
+  if (!response.ok) {
+    const header = response.headers?.get?.('retry-after')?.trim();
+    const now = Date.now();
+    const until =
+      header && /^\d+$/.test(header) ? now + Number(header) * 1000 : Date.parse(header ?? '');
+    if (response.status === 429 || response.status === 503) {
+      cooldown.set(
+        key,
+        Math.max(cooldown.get(key) ?? 0, now + interval, Number.isFinite(until) ? until : 0),
+      );
+    }
+    throw new Error('StakeFrame HTTP ' + response.status);
+  }
   return response.json();
 }
 
@@ -213,7 +234,7 @@ async function tick(token) {
           (state.real.buyingPower ?? 0) >= state.settings.stake;
         const [favorites, feed] = await Promise.all([
           request('/favorites', token).catch(() => null),
-          request('/favorites/feed', token).catch(() => null),
+          request('/favorites/feed', token, undefined, 'GET', true).catch(() => null),
         ]);
         const feedTrades = feed?.trades ?? [];
         const traders = new Map(
@@ -333,6 +354,9 @@ async function tick(token) {
           selectEntries: applyPaperEntries,
           allowBuy,
         });
+        activeCopy = Boolean(
+          allowBuy && favorites && feed && traders.size && (!failed.size || books.size),
+        );
         if (current.startedAt === null && realState.requestedAt !== null) {
           const title = favorites && feed ? 'Monitoramento real' : 'Feed real indisponível';
           const at = Date.now();
@@ -479,7 +503,9 @@ async function tick(token) {
     }
   }
   if (state.real && balanceSync) {
-    state = { ...state, real: { ...state.real, balances: await balanceSync } };
+    const balances = await balanceSync;
+    const dailyEquity = trading.recordEquity?.(state, tradingExecutor.wallet, balances);
+    state = { ...state, real: { ...state.real, balances, ...(dailyEquity && { dailyEquity }) } };
   }
   if (bankrollSync) {
     const bankroll = await bankrollSync;
@@ -497,12 +523,22 @@ if (!credential) throw new Error('Credencial do executor ausente');
 const token = (await readFile(credential + '/executor-token', 'utf8')).trim();
 if (!/^[0-9a-f]{64}$/.test(token)) throw new Error('Credencial do executor inválida');
 do {
+  const started = Date.now();
+  activeCopy = false;
   try {
     await tick(token);
     if (once) console.info('EXECUTOR_ONLINE');
   } catch (error) {
+    activeCopy = false;
     if (once) throw error;
     if (!controller.signal.aborted) console.warn('ERRO_NO_CICLO_DO_EXECUTOR');
   }
-  if (!once) await delay(interval, undefined, { signal: controller.signal }).catch(() => undefined);
+  if (!once) {
+    const now = Date.now();
+    const wait =
+      activeCopy && trading?.executionPollDelay
+        ? trading.executionPollDelay(started, now)
+        : interval;
+    await delay(wait, undefined, { signal: controller.signal }).catch(() => undefined);
+  }
 } while (!once && !controller.signal.aborted);

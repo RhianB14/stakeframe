@@ -36,7 +36,7 @@ export const recommendationListQuerySchema = recommendationFiltersSchema.extend(
   limit: z.coerce.number().int().min(1).max(100).default(30),
 });
 export const recommendationCompareQuerySchema = recommendationFiltersSchema.extend({
-  wallets: z.string().regex(/^0x[0-9a-f]{40}(?:,0x[0-9a-f]{40}){0,2}$/i),
+  wallets: z.string().regex(/^0x[0-9a-f]{40}(?:,0x[0-9a-f]{40}){0,3}$/i),
 });
 export const recommendationLookupSchema = z.strictObject({ wallet: polymarketWalletSchema });
 export const recommendationLookupResultSchema = z.object({ queued: z.boolean() });

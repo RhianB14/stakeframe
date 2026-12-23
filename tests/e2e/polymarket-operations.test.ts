@@ -92,6 +92,19 @@ test('connects a partial sale, its receipt and independent blocked signals acros
   );
   await page.goto('/#pm-telegram');
   await expect(page.getByRole('heading', { name: 'Recibos do Telegram' })).toBeVisible();
+  await page.getByLabel('Modo dos recibos').selectOption('test');
+  await expect(page.getByText('Nenhum recibo nesta página.')).toBeVisible();
+  await page.getByLabel('Modo dos recibos').selectOption('real');
+  const detailRequest = page.waitForRequest(
+    (request) => new URL(request.url()).searchParams.get('key') === receipt.key,
+  );
+  await page.getByRole('link', { name: 'Ver recibo', exact: true }).click();
+  await detailRequest;
+  await expect(
+    page.getByRole('heading', { name: 'Recibo do Telegram', exact: true }),
+  ).toBeVisible();
+  await expect(page.getByText('Modo real · Recibo aaaaaaaa')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Salvar destino' })).toHaveCount(0);
   await page.getByRole('link', { name: 'Ver aposta', exact: true }).click();
   const dlg = page.getByRole('dialog');
   await expect(dlg.getByRole('heading', { name: 'Linha do tempo' })).toBeVisible();
@@ -111,6 +124,82 @@ test('connects a partial sale, its receipt and independent blocked signals acros
   ).toContainText('1');
   await page.getByRole('button', { name: 'Log de decisões' }).click();
   await expect(page.getByText('Entrada aguardando liquidez', { exact: true })).toBeVisible();
+  await page.goto('/#central/bot');
+  await expect(
+    page.getByRole('heading', { name: /Modo real · Aguardando leitura dos sinais/ }),
+  ).toBeVisible();
+  await page.getByRole('link', { name: 'Bloqueios', exact: true }).click();
+  const timeline = page.getByRole('list', { name: 'Linha do tempo de decisões' });
+  await expect(timeline.getByRole('listitem')).toHaveCount(1);
+  await expect(timeline).toContainText(blocked.reason);
+  await page.getByLabel('Tipo de evento').selectOption('entry');
+  await page.getByLabel('Buscar no log').fill(row.orderId);
+  await expect(timeline.getByRole('listitem')).toHaveCount(1);
+  await expect(timeline).toContainText('Entrada confirmada');
+  await page.getByLabel('Data da decisão').fill('2020-01-01');
+  await expect(page.getByText('Nenhum evento corresponde ao filtro.')).toBeVisible();
+  await page.getByLabel('Data da decisão').fill('');
+  await timeline.getByRole('link', { name: 'Ver entrada' }).click();
+  await expect(page.getByRole('dialog').getByText(/Restam 5 cotas/)).toBeVisible();
+});
+
+test('shows Telegram tickets and website uploads with actionable review totals', async ({
+  page,
+}) => {
+  await enabledProduct(page);
+  const now = new Date().toISOString();
+  const ticket = {
+    id: '00000000-0000-4000-8000-000000000001',
+    source: 'telegram',
+    createdAt: now,
+    updatedAt: now,
+    caption: 'Revisar Aurora',
+    state: 'review',
+    version: 1,
+    attempts: 1,
+    errorCode: null,
+    betId: null,
+    imageAvailable: true,
+  };
+  const failed = {
+    ...ticket,
+    id: '00000000-0000-4000-8000-000000000002',
+    source: 'web',
+    caption: 'Erro de leitura',
+    state: 'failed',
+    errorCode: 'AI_EXTRACTION_INVALID',
+  };
+  await page.route('**/api/v1/telegram/link', (route) =>
+    route.fulfill({
+      json: {
+        linked: true,
+        linkedAt: now,
+        deepLink: null,
+        expiresAt: null,
+        expiresInSeconds: null,
+      },
+    }),
+  );
+  await page.route('**/api/v1/imports?*', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const size = Number(params.get('pageSize'));
+    const state = params.get('state');
+    const items = [ticket, failed].filter((item) => !state || item.state === state);
+    return route.fulfill({
+      json: { items: items.slice(0, size), page: 1, pageSize: size, total: items.length },
+    });
+  });
+  await page.goto('/#telegram-bilhetes');
+  const filters = page.getByRole('group', { name: 'Filtrar bilhetes' });
+  await expect(filters.getByRole('button', { name: /Todos\s*2/ })).toBeVisible();
+  await filters.getByRole('button', { name: /Com falha\s*1/ }).click();
+  await expect(
+    page.getByText('A resposta da IA não trouxe dados válidos para revisão.'),
+  ).toBeVisible();
+  await expect(page.getByText('Revisar Aurora')).toHaveCount(0);
+  await filters.getByRole('button', { name: /Para revisar\s*1/ }).click();
+  await expect(page.getByRole('button', { name: /Revisar Aurora.*Telegram/ })).toBeVisible();
+  await expect(page.getByText('Erro de leitura')).toHaveCount(0);
 });
 
 test('uses the game day in the calendar, keeps unscheduled bot bets pending and shows the start on the web', async ({

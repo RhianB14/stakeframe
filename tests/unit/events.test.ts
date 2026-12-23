@@ -5,7 +5,31 @@ import {
   parseTavilyEvents,
 } from '../../apps/worker/src/event-providers.js';
 import { readEventSearchConfig } from '../../packages/db/src/events.js';
+import { calendarQuerySchema } from '../../packages/shared/src/events.js';
 import { localInstant } from '../../apps/web/src/product/api.js';
+
+describe('calendar query', () => {
+  it('accepts tipster identities, missing values and trimmed sports, but not free text as a tipster ID', () => {
+    const query = { from: '2026-12-01', to: '2026-12-31' };
+    const calendarTipster = '10000000-0000-4000-8000-000000000010';
+    expect(
+      calendarQuerySchema.parse({ ...query, calendarTipster, calendarSport: ' Tênis ' }),
+    ).toMatchObject({
+      calendarTipster,
+      calendarSport: 'Tênis',
+    });
+    expect(
+      calendarQuerySchema.parse({ ...query, calendarTipster: 'none', calendarSport: '__none__' }),
+    ).toMatchObject({
+      calendarTipster: 'none',
+      calendarSport: '__none__',
+    });
+    expect(calendarQuerySchema.safeParse({ ...query, calendarTipster: 'qualquer' }).success).toBe(
+      false,
+    );
+    expect(calendarQuerySchema.safeParse({ ...query, calendarSport: '  ' }).success).toBe(false);
+  });
+});
 
 describe('event provider boundaries', () => {
   it('keeps sources opt-in and rejects ambiguous flags', () => {

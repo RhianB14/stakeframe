@@ -85,15 +85,17 @@ import { ticketSportLabel } from './sports.js';
 import { ImportsPage, ImportReview, UploadForm } from './imports.js';
 import { ImportBatchForm } from './import-batch.js';
 import { savePendingUpload } from './upload-storage.js';
-import { CalendarPage } from './calendar.js';
 import { EventReview } from './events.js';
 import { OnboardingPage } from './onboarding.js';
 import { DotBetAccess } from './dot-bet-access.js';
-import { TelegramLinkPanel } from './telegram-link.js';
+import { TelegramInbox, TelegramLinkPanel } from './telegram-link.js';
 import { NavGlyph, type NavIcon } from './nav-icons.js';
 import { observeUiLanguage } from './ui-translation.js';
 import './product.css';
 import './visual.css';
+const CalendarPage = lazy(() =>
+  import('./calendar.js').then((module) => ({ default: module.CalendarPage })),
+);
 const AnalyticsPage = lazy(() => import('./analytics.js'));
 const BetTrackAnalyticsPage = lazy(() =>
   import('./analytics.js').then((module) => ({ default: module.BetTrackAnalyticsPage })),
@@ -1313,7 +1315,9 @@ function ProductShell({
           ) : page === 'imports' ? (
             <ImportsPage workspace={workspace} open={open} />
           ) : page === 'calendar' ? (
-            <CalendarPage workspace={workspace} open={open} />
+            <Suspense fallback={<LoadingStatus>Carregando calendário…</LoadingStatus>}>
+              <CalendarPage workspace={workspace} open={open} />
+            </Suspense>
           ) : page === 'analytics' ? (
             <Suspense fallback={<LoadingStatus>Carregando análises…</LoadingStatus>}>
               {variant === 'web' ? (
@@ -1379,7 +1383,7 @@ function ProductShell({
               ) : null}
             </Suspense>
           ) : page === 'telegram-bilhetes' ? (
-            <TelegramLinkPanel />
+            <TelegramInbox workspace={workspace} open={open} />
           ) : reservedPages.has(page) ? (
             <ReservedPage title={pageTitles[page as Page]!.title} />
           ) : page === 'reports' ? (
@@ -1397,6 +1401,7 @@ function ProductShell({
               key={accountSettings.data === undefined ? 'local' : 'account'}
               workspace={workspace}
               open={open}
+              section={new URLSearchParams(centralHash.split('?')[1]).get('tab')}
               savedSettings={accountSettings.data?.settings}
               onSettingsSaved={(settings) =>
                 client.setQueryData(accountSettingsKey, { ...accountSettings.data, settings })
@@ -1405,7 +1410,10 @@ function ProductShell({
           ) : (
             <SettingsPage workspace={workspace} open={open} />
           )}
-          {page === 'settings' && variant === 'web' && <DotBetAccess />}
+          {page === 'profile' && variant === 'web' && <DotBetAccess />}
+          {page === 'settings' && variant === 'web' && centralHash.includes('tab=integracoes') && (
+            <TelegramLinkPanel />
+          )}
         </main>
         <div className="product-footer">
           Seus movimentos, com contexto.

@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   botPositionHref,
@@ -13,10 +13,23 @@ import { LoadingStatus } from '../components/ui/loading-status.js';
 import { PolymarketRealSummary, usePolymarketRealEntries } from './polymarket-real-summary.js';
 import { useSavedFilter } from './saved-filter.js';
 import { formatDisplayMoney } from './preferences.js';
-import { calendarRows } from './calendar-data.js';
+import { format, pct } from './central-model.js';
+import { calendarRows, calendarTotals } from './calendar-data.js';
+import { CalendarCurve } from './calendar-curve.js';
+import { CalendarDayIndicators, CalendarHighlights } from './calendar-insights.js';
+import { shortTipster } from './polymarket-paper-engine.js';
 import type { OpenModal } from './ProductApp.js';
 import {
   calendarDates,
+  calendarPerformance,
+  botMonthMetrics,
+  manualMonthMetrics,
+  calendarScope,
+  calendarSport,
+  calendarTrader,
+  clearCalendarFilters,
+  manualTipster,
+  type CalendarFilters,
   calendarPolymarketResults,
   distinctBets,
   groupGames,
@@ -151,6 +164,7 @@ function Game({
   const opened = distinctBets(items.filter((item) => item.betState === 'open'));
   const cancelled = distinctBets(items.filter((item) => item.betState === 'cancelled'));
   const residualCount = distinctBets(items.filter((item) => item.residual));
+  const tipsters = [...new Set(items.map((item) => item.tipsterName || 'Sem tipster'))];
   const status = opened
     ? opened === total
       ? 'Em aberto'
@@ -195,6 +209,9 @@ function Game({
           <b>{title}</b>
           <span className="sf-meta sf-muted">
             {first.sport && <span>{first.sport}</span>}
+            <span className="sf-tipster" title={tipsters.join(', ')}>
+              {tipsters.length === 1 ? shortTipster(tipsters[0]!) : tipsters.length + ' tipsters'}
+            </span>
             <BotOrigin count={botCount} total={total} />
             {first.dateStatus === 'estimated' && <span>Data estimada</span>}
             {items[0]!.scheduleStatus !== 'scheduled' && (
@@ -229,6 +246,7 @@ function Game({
                 betId,
                 bookmaker,
                 betReference,
+                tipsterName,
                 betState,
                 residual,
                 pnl,
@@ -242,7 +260,11 @@ function Game({
                   <span>{[selection.market, selection.selection].filter(Boolean).join(' · ')}</span>
                   <span className="sf-meta sf-muted">
                     <span>
-                      {[bookmaker, betReference, certaintyNames[selection.dateStatus]]
+                      <span className="sf-tipster" title={tipsterName || undefined}>
+                        {tipsterName ? 'Tipster · ' + shortTipster(tipsterName) : 'Sem tipster'}
+                      </span>
+                      {' · '}
+                      {[bookmaker, !orderId && betReference, certaintyNames[selection.dateStatus]]
                         .filter(Boolean)
                         .join(' · ')}
                     </span>
@@ -301,11 +323,22 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
     : today.startsWith(month)
       ? today
       : month + '-01';
-  const [monthly, setMonthly] = useSavedFilter('calendar.monthly', false);
+  const [monthly, setMonthly] = useSavedFilter('calendar.monthly', true);
   const [view, setView] = useSavedFilter<'scheduled' | 'pending'>('calendar.view', 'scheduled');
   const [state, setState] = useSavedFilter('calendar.state', '');
+  const [criteria, setCriteria] = useSavedFilter<CalendarFilters>(
+    'calendar.scope',
+    clearCalendarFilters,
+  );
+  const scope = useMemo(() => calendarScope(criteria), [criteria]);
+  const hasSelection = Boolean(criteria.sport || criteria.tipster);
+  const hasFilters = hasSelection || Boolean(criteria.origin || state);
   const [resultMode, setResultMode] = useSavedFilter<'money' | 'units'>('calendar.units', 'units');
   const [wholeMonth, setWholeMonth] = useState(false);
+  const [showFilters, toggleFilters] = useState(false);
+  const filterId = useId();
+  const datesRef = useRef<HTMLDivElement>(null);
+  const agendaRef = useRef<HTMLElement>(null);
   const [expanded, setExpanded] = useState('');
   const [limit, setLimit] = useState(pageSize);
   const [year, number] = month.split('-').map(Number) as [number, number];
@@ -327,15 +360,67 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
     enabled: pending,
   });
   const query = pending ? pendingQuery : monthQuery;
+  const totalsQuery = useQuery({
+    queryKey: [
+      'product',
+      'calendar-totals',
+      from,
+      to,
+      criteria.tipster,
+      criteria.sport,
+      workspace.version,
+    ],
+    queryFn: ({ signal }) => calendarTotals(from, to, criteria.tipster, criteria.sport, signal),
+    enabled: scope.manual && hasSelection,
+  });
+  const manualSummary = hasSelection ? totalsQuery : monthQuery;
   const botQuery = usePolymarketRealEntries();
-  const botResults = useMemo(
-    () => calendarPolymarketResults(botQuery.data ?? [], month),
-    [botQuery.data, month],
+  const options = useMemo(() => {
+    const tipsters = new Map<string, string>();
+    const sports = new Map<string, string>();
+    const addSport = (value: string | null) =>
+      sports.set(calendarSport(value), value?.trim() || 'Sem esporte');
+    if (criteria.origin !== 'bot') {
+      for (const t of workspace.catalog)
+        if (t.kind === 'tipster') tipsters.set(manualTipster(t.id), t.name);
+      for (const item of [...(monthQuery.data?.items ?? []), ...(pendingQuery.data?.items ?? [])]) {
+        tipsters.set(manualTipster(item.tipsterId), item.tipsterName || 'Sem tipster');
+        addSport(item.selection.sport);
+      }
+    }
+    if (criteria.origin !== 'manual') {
+      for (const row of botQuery.data ?? []) {
+        if (row.reason) continue;
+        const key = calendarTrader(row);
+        if (!tipsters.has(key)) tipsters.set(key, shortTipster(row.trader || row.wallet));
+        addSport(row.displaySport);
+      }
+    }
+    const sorted = (list: Map<string, string>) =>
+      [...list].sort((a, b) => a[1].localeCompare(b[1], 'pt-BR'));
+    const seen = new Set<string>(),
+      duplicates = new Set<string>();
+    for (const name of tipsters.values()) {
+      if (seen.has(name)) duplicates.add(name);
+      seen.add(name);
+    }
+    for (const [key, name] of tipsters)
+      if (duplicates.has(name))
+        tipsters.set(
+          key,
+          name + ' · ' + (key.startsWith('bot:') ? shortTipster(key.slice(4)) : 'Outras casas'),
+        );
+    return { tipsters: sorted(tipsters), sports: sorted(sports) };
+  }, [workspace.catalog, criteria.origin, botQuery.data, monthQuery.data, pendingQuery.data]);
+  const botRows = useMemo(
+    () => (botQuery.data ?? []).filter((row) => !row.reason && scope.matchesBot(row)),
+    [botQuery.data, scope],
   );
+  const botResults = useMemo(() => calendarPolymarketResults(botRows, month), [botRows, month]);
   const botItems = useMemo<AgendaItem[]>(
     () =>
-      (botQuery.data ?? [])
-        .filter((row) => !row.archived && !row.reason)
+      botRows
+        .filter((row) => !row.archived)
         .map((row) => {
           const pnl = positionRealized(row);
           return {
@@ -344,7 +429,8 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
             betState: positionState(row) === 'settled' ? 'settled' : 'open',
             residual: positionState(row) === 'residual',
             bookmaker: 'Polymarket',
-            betReference: row.trader,
+            betReference: '',
+            tipsterName: row.trader || row.wallet,
             scheduleStatus: 'scheduled',
             ...(pnl !== undefined ? { pnl, units: positionUnits({ ...row, pnl }) } : {}),
             selection: {
@@ -359,11 +445,14 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
             },
           };
         }),
-    [botQuery.data],
+    [botRows],
   );
   const byDay = useMemo(() => {
     const grouped = new Map<string, AgendaItem[]>();
-    for (const item of [...(monthQuery.data?.items ?? []), ...botItems]) {
+    for (const item of [
+      ...(monthQuery.data?.items ?? []).filter(scope.matchesManual),
+      ...botItems,
+    ]) {
       const date = item.selection.eventDate;
       if (!date || date < from || date > to) continue;
       const rows = grouped.get(date) ?? [];
@@ -371,24 +460,69 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
       grouped.set(date, rows);
     }
     return grouped;
-  }, [monthQuery.data, botItems, from, to]);
+  }, [monthQuery.data, botItems, from, to, scope]);
   const unscheduled = botItems.filter((item) => !item.selection.eventDate);
-  const pendingCount = (monthQuery.data?.pendingSelections ?? 0) + unscheduled.length;
+  const pendingCount =
+    (scope.manual ? (manualSummary.data?.pendingSelections ?? 0) : 0) + unscheduled.length;
+  const monthItems = [...byDay.entries()]
+    .filter(([date]) => date.startsWith(month + '-'))
+    .flatMap(([, items]) => items);
   const all = pending
-    ? [...(pendingQuery.data?.items ?? []), ...unscheduled]
+    ? [...(pendingQuery.data?.items ?? []).filter(scope.matchesManual), ...unscheduled]
     : wholeMonth
-      ? [...byDay.values()].flat()
+      ? monthItems
       : (byDay.get(day) ?? []);
   const filtered = (items: AgendaItem[], filter = state) =>
     items.filter((item) => !filter || (item.residual ? 'residual' : item.betState) === filter);
   const agenda = filtered(all).sort(agendaOrder);
   const groups = groupGames(agenda);
-  const resultsByDay = new Map(
-    (monthQuery.data?.dailyResults ?? []).map((result) => [result.date, result]),
+  const dailyResults = scope.manual ? manualSummary.data?.dailyResults : undefined;
+  const resultsByDay = new Map(dailyResults?.map((result) => [result.date, result]));
+  const loading =
+    (scope.manual && (query.isPending || manualSummary.isPending)) ||
+    (scope.bot && botQuery.isPending);
+  const incomplete =
+    (scope.manual && (manualSummary.isError || !dailyResults)) ||
+    (scope.bot && (botQuery.isError || !botQuery.data));
+  const performance = calendarPerformance(
+    dates,
+    new Map(
+      dailyResults?.map((r) => [
+        r.date,
+        { money: Number(r.profit), units: r.profitUnits === null ? null : Number(r.profitUnits) },
+      ]),
+    ),
+    botResults.daily,
+    showUnits,
   );
-  const loading = query.isPending || botQuery.isPending;
-  const incomplete = monthQuery.isError || botQuery.isError || !monthQuery.data || !botQuery.data;
-  const monthlyTotal = monthQuery.data?.dailyResults.reduce<bigint | null>((total, result) => {
+  const tracks = performance.series
+    .filter((series) => series.daily.some((n) => n !== undefined))
+    .map((series) => ({
+      ...series,
+      label:
+        series.track === 'units'
+          ? 'Unidades'
+          : series.track === 'general'
+            ? 'Banca geral'
+            : 'Polymarket',
+      format:
+        series.track === 'units'
+          ? unitLabel
+          : series.track === 'general'
+            ? (value: number) => formatDisplayMoney(value.toFixed(2))
+            : (value: number) => calendarUsd.format(value),
+    }));
+  const showResults = !incomplete && !loading;
+  const monthlyBot = useMemo(
+    () => (monthly && scope.bot && showResults ? botMonthMetrics(botRows, month) : null),
+    [botRows, month, monthly, scope.bot, showResults],
+  );
+  const monthlyGeneral =
+    monthly && scope.manual && showResults
+      ? manualMonthMetrics(manualSummary.data?.dailyInvestment, month)
+      : null;
+  const unitTotal = showUnits && showResults ? tracks[0]?.points.at(-1)?.value : undefined;
+  const monthlyTotal = dailyResults?.reduce<bigint | null>((total, result) => {
     if (!result.date.startsWith(month)) return total;
     const value = resultMode === 'money' ? result.profit : result.profitUnits;
     return value === null || total === null ? null : total + BigInt(value.replace('.', ''));
@@ -414,6 +548,14 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
   function clearList() {
     setExpanded('');
     setLimit(pageSize);
+  }
+  function jumpTo(target: HTMLElement | null) {
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: 'start' });
+  }
+  function changeFilters(next: CalendarFilters) {
+    setCriteria(next);
+    clearList();
   }
   function chooseDay(date: string) {
     setMonth(date.slice(0, 7));
@@ -463,7 +605,12 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
       const net = Number(general?.profitUnits ?? 0) + (bot?.units ?? 0);
       return {
         label: 'resultado ' + unitLabel(net),
-        content: <span className={'sf-net ' + tone(net)}>{unitLabel(net)}</span>,
+        content: (
+          <span className={'sf-net ' + tone(net)}>
+            {unitLabel(net).replace(/ U$/, '')}
+            <span className="sf-cell-unit"> U</span>
+          </span>
+        ),
       };
     }
     const manualValue = general ? formatDisplayMoney(general.profit) : '';
@@ -479,12 +626,12 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
         <>
           {general && (
             <span title="Banca geral" className={'sf-net ' + tone(Number(general.profit))}>
-              {manualValue}
+              {manualValue.replaceAll('\u00a0', ' ')}
             </span>
           )}
           {bot && (
             <span title="Polymarket" className={'sf-net ' + tone(bot.money)}>
-              {botValue}
+              {botValue.replaceAll('\u00a0', ' ')}
             </span>
           )}
         </>
@@ -573,8 +720,160 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
               </button>
             </div>
           </header>
+          <button
+            type="button"
+            className="sf-control sf-calendar-filter-toggle"
+            aria-controls={filterId}
+            aria-expanded={showFilters}
+            onClick={() => toggleFilters(!showFilters)}
+          >
+            <span>
+              {showFilters ? 'Ocultar filtros' : 'Filtros'} ·{' '}
+              {hasFilters ? 'Recorte ativo' : 'Tipster, esporte e origem'}
+            </span>
+            <span aria-hidden="true">{showFilters ? '−' : '+'}</span>
+          </button>
+          <div
+            id={filterId}
+            data-expanded={showFilters}
+            className="sf-calendar-controls"
+            role="group"
+            aria-label="Filtros do calendário"
+          >
+            <label>
+              Tipster
+              <select
+                className="sf-control"
+                aria-label="Tipster do calendário"
+                value={criteria.tipster}
+                onChange={(e) => changeFilters({ ...criteria, tipster: e.target.value })}
+              >
+                <option value="">Todos os tipsters</option>
+                {criteria.tipster &&
+                  !options.tipsters.some(([key]) => key === criteria.tipster) && (
+                    <option value={criteria.tipster}>Tipster fora do período</option>
+                  )}
+                {options.tipsters.map(([key, name]) => (
+                  <option key={key} value={key}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Esporte
+              <select
+                className="sf-control"
+                aria-label="Esporte do calendário"
+                value={criteria.sport}
+                onChange={(e) => changeFilters({ ...criteria, sport: e.target.value })}
+              >
+                <option value="">Todos os esportes</option>
+                {criteria.sport && !options.sports.some(([key]) => key === criteria.sport) && (
+                  <option value={criteria.sport}>
+                    {criteria.sport === '__none__' ? 'Sem esporte' : criteria.sport}
+                  </option>
+                )}
+                {options.sports.map(([key, name]) => (
+                  <option key={key} value={key}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Origem
+              <select
+                className="sf-control"
+                aria-label="Origem do calendário"
+                value={criteria.origin}
+                onChange={(e) => {
+                  const origin = e.target.value as CalendarFilters['origin'];
+                  const compatible = !origin || criteria.tipster.startsWith(origin + ':');
+                  changeFilters({
+                    ...criteria,
+                    origin,
+                    tipster: compatible ? criteria.tipster : '',
+                  });
+                }}
+              >
+                <option value="">Todas as origens</option>
+                <option value="bot">Polymarket</option>
+                <option value="manual">Outras casas</option>
+              </select>
+            </label>
+            <button
+              className="sf-control"
+              type="button"
+              disabled={!hasFilters}
+              onClick={() => {
+                setState('');
+                changeFilters(clearCalendarFilters);
+              }}
+            >
+              Limpar filtros
+            </button>
+          </div>
+          {monthly && (
+            <div className="sf-month-stats" role="group" aria-label="Resumo do mês">
+              <div className="sf-month-counts">
+                {(
+                  [
+                    ['Apostas', monthItems],
+                    ['Abertas', filtered(monthItems, 'open')],
+                    ['Liquidadas', filtered(monthItems, 'settled')],
+                  ] as const
+                ).map(([label, items]) => (
+                  <span key={label}>
+                    {label}
+                    <b>{showResults ? distinctBets(items) : '—'}</b>
+                  </span>
+                ))}
+                {showUnits && (
+                  <span className="sf-stats-net">
+                    Resultado em U
+                    <b className={'sf-net ' + tone(unitTotal ?? 0)}>
+                      {unitTotal === undefined ? '—' : unitLabel(unitTotal)}
+                    </b>
+                  </span>
+                )}
+              </div>
+              <div className="sf-month-investments">
+                {(
+                  [
+                    ['Polymarket', 'USD', monthlyBot],
+                    ['Outras casas', 'BRL', monthlyGeneral],
+                  ] as const
+                ).map(
+                  ([label, coin, metrics]) =>
+                    metrics && (
+                      <div
+                        className="sf-month-account"
+                        key={coin}
+                        role="group"
+                        aria-label={label + ' · ' + coin}
+                      >
+                        <strong>
+                          {label}
+                          <small>{coin}</small>
+                        </strong>
+                        <span>
+                          Volume<b>{format(metrics.volume, coin)}</b>
+                        </span>
+                        <span>
+                          ROI
+                          <b className={'sf-net ' + tone(metrics.roi ?? 0)}>{pct(metrics.roi)}</b>
+                        </span>
+                      </div>
+                    ),
+                )}
+              </div>
+            </div>
+          )}
           <div
             className={'sf-dates' + (monthly ? ' all' : '')}
+            ref={datesRef}
+            tabIndex={-1}
             role="group"
             aria-label={monthly ? 'Dias do mês' : 'Dias da semana'}
           >
@@ -584,6 +883,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
                   {w.short}
                 </span>
               ))}
+            {monthly && <span className="sf-weekname sf-week-label">Sem.</span>}
             {dates.map((date, index) => {
               if (!date) return <span key={'blank' + index} />;
               const rows = byDay.get(date) ?? [];
@@ -600,7 +900,11 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
                 .join(', ');
               return (
                 <button
-                  className={date.startsWith(month) ? 'sf-date' : 'sf-date adjacent'}
+                  className={
+                    'sf-date ' +
+                    (date.startsWith(month) ? '' : 'adjacent ') +
+                    (showResults ? performance.heat[index] : '')
+                  }
                   type="button"
                   aria-label={label}
                   title={label}
@@ -630,32 +934,104 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
                 </button>
               );
             })}
+            <button
+              type="button"
+              className="sf-control sf-agenda-jump"
+              onClick={() => jumpTo(agendaRef.current)}
+            >
+              {pending
+                ? 'Ver pendências'
+                : wholeMonth
+                  ? 'Ver agenda do mês'
+                  : 'Ver agenda de ' + day.slice(8) + '/' + day.slice(5, 7)}
+              <span>{countLabel(total, 'aposta')} ↓</span>
+            </button>
+            {monthly && (
+              <div className={'sf-week-band' + (showUnits ? ' sf-week-units' : '')}>
+                {Array.from({ length: Math.ceil(dates.length / 7) }, (_, week) => {
+                  const values = tracks.filter((t) => t.weeks[week] !== undefined);
+                  return (
+                    <div
+                      key={'total' + week}
+                      className="sf-week-total"
+                      style={{ gridRow: week + 2 }}
+                      role="group"
+                      aria-label={'Resultado da semana ' + (week + 1)}
+                    >
+                      <small className="sf-week-index">Sem. {week + 1}</small>
+                      {showResults && values.length
+                        ? values.map((t) => {
+                            const n = t.weeks[week];
+                            return (
+                              <span
+                                key={t.track}
+                                className={'sf-net ' + tone(n ?? 0)}
+                                title={t.label}
+                              >
+                                {n == null ? (
+                                  '—'
+                                ) : t.track === 'units' ? (
+                                  <>
+                                    {t.format(n).replace(/ U$/, '')}
+                                    <span className="sf-cell-unit"> U</span>
+                                  </>
+                                ) : (
+                                  t.format(n)
+                                )}
+                              </span>
+                            );
+                          })
+                        : '—'}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
+          {monthly && showResults && (
+            <CalendarCurve series={tracks.filter((t) => t.points.length > 0)} />
+          )}
+          {showResults && (
+            <CalendarHighlights
+              dates={dates}
+              tracks={tracks}
+              chooseDay={chooseDay}
+              today={today}
+              units={showUnits}
+              criteria={criteria}
+              workspace={workspace}
+              bot={botResults.daily}
+            />
+          )}
           <div className="sf-flex sf-between sf-subbar sf-muted">
             <div
               className="sf-flex sf-totals"
               role="group"
               aria-label="Resultado líquido do mês por banca"
             >
-              <span>
-                Banca geral · Mês{' '}
-                <output aria-label="Resultado líquido do mês" className={'sf-net' + monthlyTone}>
-                  {monthlyResult}
-                </output>
-              </span>
-              <span>
-                Polymarket · Mês inteiro{' '}
-                <output
-                  aria-label="Resultado Polymarket no mês"
-                  className={'sf-net ' + tone(botResults.total)}
-                >
-                  {botQuery.data
-                    ? calendarUsd.format(botResults.total)
-                    : botQuery.isError
-                      ? 'Indisponível'
-                      : 'Carregando…'}
-                </output>
-              </span>
+              {scope.manual && (
+                <span>
+                  Banca geral · Mês{' '}
+                  <output aria-label="Resultado líquido do mês" className={'sf-net' + monthlyTone}>
+                    {monthlyResult}
+                  </output>
+                </span>
+              )}
+              {scope.bot && (
+                <span>
+                  {hasSelection ? 'Polymarket · Mês filtrado' : 'Polymarket · Mês inteiro'}{' '}
+                  <output
+                    aria-label="Resultado Polymarket no mês"
+                    className={'sf-net ' + tone(botResults.total)}
+                  >
+                    {botQuery.data
+                      ? calendarUsd.format(botResults.total)
+                      : botQuery.isError
+                        ? 'Indisponível'
+                        : 'Carregando…'}
+                  </output>
+                </span>
+              )}
             </div>
             <div className="sf-flex">
               {monthly && !wholeMonth && (
@@ -685,7 +1061,19 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
             </div>
           </div>
         </section>
-        <section className="sf-schedule" aria-label="Agenda de eventos">
+        <section
+          className="sf-schedule"
+          aria-label="Agenda de eventos"
+          ref={agendaRef}
+          tabIndex={-1}
+        >
+          <button
+            type="button"
+            className="sf-agenda-jump sf-text"
+            onClick={() => jumpTo(datesRef.current)}
+          >
+            ↑ Voltar aos dias
+          </button>
           <div className="sf-flex sf-between">
             <div aria-live="polite">
               <h2 className="sf-title">
@@ -732,8 +1120,28 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
             </div>
           </div>
           {pending && <p className="sf-muted">Eventos sem data ou adiados, de todos os meses.</p>}
+          {showResults && !pending && !wholeMonth && (
+            <CalendarDayIndicators
+              day={day}
+              units={showUnits}
+              unitLabel={unitLabel}
+              bot={botRows}
+              manual={
+                scope.manual && (all.some((item) => !('orderId' in item)) || resultsByDay.has(day))
+              }
+              manualResult={
+                resultsByDay.has(day) ? Number(resultsByDay.get(day)!.profit) : undefined
+              }
+              criteria={criteria}
+              workspace={workspace}
+              select={(tipster) => {
+                changeFilters({ ...criteria, tipster });
+                setState('');
+              }}
+            />
+          )}
           {loading && <LoadingStatus>Carregando agenda…</LoadingStatus>}
-          {botQuery.isError && (
+          {scope.bot && botQuery.isError && (
             <p role="alert">
               Não foi possível atualizar as apostas da Polymarket.{' '}
               <button className="sf-text" type="button" onClick={() => void botQuery.refetch()}>
@@ -741,7 +1149,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
               </button>
             </p>
           )}
-          {(query.isError || monthQuery.isError) && (
+          {scope.manual && (query.isError || monthQuery.isError || manualSummary.isError) && (
             <p role="alert">
               Não foi possível carregar o calendário.{' '}
               <button
@@ -749,6 +1157,7 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
                 type="button"
                 onClick={() => {
                   if (monthQuery.isError) void monthQuery.refetch();
+                  if (hasSelection && totalsQuery.isError) void totalsQuery.refetch();
                   if (pending) void pendingQuery.refetch();
                 }}
               >
@@ -757,40 +1166,39 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
             </p>
           )}
           <div className="sf-list">
-            {!groups.length && query.isSuccess && botQuery.isSuccess && (
-              <div className="sf-none">
-                {all.length
-                  ? 'Nenhuma aposta com este filtro.'
-                  : pending
-                    ? 'Nenhuma data pendente.'
-                    : wholeMonth
-                      ? 'Nenhum jogo neste mês.'
-                      : 'Nenhum jogo neste dia.'}
-                {all.length ? (
-                  <button
-                    type="button"
-                    className="sf-control"
-                    onClick={() => {
-                      setState('');
-                      clearList();
-                    }}
-                  >
-                    Ver todas
-                  </button>
-                ) : pending || wholeMonth || day !== today ? (
-                  <button
-                    type="button"
-                    className="sf-control"
-                    onClick={() => {
-                      chooseDay(today);
-                      setMonthly(false);
-                    }}
-                  >
-                    Voltar para hoje
-                  </button>
-                ) : null}
-              </div>
-            )}
+            {!groups.length &&
+              (!scope.manual || query.isSuccess) &&
+              (!scope.bot || botQuery.isSuccess) && (
+                <div className="sf-none">
+                  {hasFilters
+                    ? 'Nenhuma aposta com este filtro.'
+                    : pending
+                      ? 'Nenhuma data pendente.'
+                      : wholeMonth
+                        ? 'Nenhum jogo neste mês.'
+                        : 'Nenhum jogo neste dia.'}
+                  {hasFilters ? (
+                    <button
+                      type="button"
+                      className="sf-control"
+                      onClick={() => changeFilters(clearCalendarFilters)}
+                    >
+                      Ver todas
+                    </button>
+                  ) : pending || wholeMonth || day !== today ? (
+                    <button
+                      type="button"
+                      className="sf-control"
+                      onClick={() => {
+                        chooseDay(today);
+                        setMonthly(false);
+                      }}
+                    >
+                      Voltar para hoje
+                    </button>
+                  ) : null}
+                </div>
+              )}
             {groups.slice(0, limit).map((game) => (
               <Game
                 key={game.key}
@@ -813,6 +1221,12 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
             <details>
               <summary>Como calculamos</summary>
               <p>
+                O volume inclui todas as entradas do mês pela data do jogo, inclusive as abertas e
+                as promocionais. O ROI divide o lucro em dinheiro pelo custo da parcela encerrada,
+                com as taxas conhecidas. Sem capital realizado, mostramos um traço. Tipster, esporte
+                e origem filtram o mês. A situação filtra a agenda.
+              </p>
+              <p>
                 A agenda mostra cada jogo no seu dia. Vendas parciais e liquidações entram no
                 resultado do dia do jogo, mesmo quando acontecem depois. Para bilhetes com várias
                 seleções, o resultado entra na data do último jogo quando todas as datas estiverem
@@ -827,9 +1241,10 @@ export function CalendarPage({ workspace, open }: { workspace: Workspace; open: 
           </footer>
         </section>
       </div>
-      {!pending && (
+      {!pending && scope.bot && (
         <PolymarketRealSummary
           view="calendar"
+          calendarFilter={scope.matchesBot}
           from={wholeMonth ? month + '-01' : day}
           to={wholeMonth ? lastDay : day}
         />

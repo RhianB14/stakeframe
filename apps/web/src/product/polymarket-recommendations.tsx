@@ -1,5 +1,6 @@
 import { ResponsiveTable } from './responsive-table.js';
 import { copySettingsHref, refreshFavoriteViews } from './polymarket-favorite-actions.js';
+import { rememberProfileOrigin } from './central-tipster-links.js';
 import { Badge } from './central-ui.js';
 import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -106,7 +107,7 @@ const chartDay = new Intl.DateTimeFormat('pt-BR', {
   month: '2-digit',
   timeZone: 'UTC',
 });
-const lineColors = ['#bdf52d', '#64bbff', '#ffbd66'];
+const lineColors = ['#bdf52d', '#64bbff', '#ffbd66', '#d49dff'];
 const unit = (value: number | undefined) =>
   value === undefined ? '—' : units.format(value) + ' U';
 const ratio = (value: number | null | undefined) => (value == null ? '—' : percent.format(value));
@@ -173,9 +174,18 @@ function ProfileIdentity({ row }: { row: RecommendationItem }) {
     (row.metrics?.positions ?? 0) >= recommendationMinimumPositions;
   return (
     <div className="recommendation-identity">
-      <a href={'#/polymarket/tipster/' + row.wallet} title={row.wallet}>
+      <a
+        onClick={rememberProfileOrigin}
+        href={'#/polymarket/tipster/' + row.wallet}
+        title={row.wallet}
+      >
         {profileName(row)}
       </a>
+      {row.following && (
+        <small>
+          <a href={'#central/tipsters?wallet=' + row.wallet}>Meu desempenho →</a>
+        </small>
+      )}
       <small className={'recommendation-coverage is-' + (current ? 'complete' : 'limited')}>
         {quality}
       </small>
@@ -605,7 +615,7 @@ export default function PolymarketRecommendationsPage() {
     setSelection((previous) =>
       previous.some((item) => item.wallet === row.wallet)
         ? previous.filter((item) => item.wallet !== row.wallet)
-        : previous.length < 3
+        : previous.length < 4
           ? [...previous, row]
           : previous,
     );
@@ -893,7 +903,7 @@ export default function PolymarketRecommendationsPage() {
               </Button>
             ))}
           </div>
-          <Button onClick={() => setCompareOpen(true)}>Comparar {selection.length}/3</Button>
+          <Button onClick={() => setCompareOpen(true)}>Comparar {selection.length}/4</Button>
         </div>
       )}
 
@@ -933,7 +943,7 @@ export default function PolymarketRecommendationsPage() {
                         <input
                           type="checkbox"
                           checked={selected}
-                          disabled={!selected && selection.length >= 3}
+                          disabled={!selected && selection.length >= 4}
                           aria-label={'Comparar ' + profileName(row)}
                           onChange={() => select(row)}
                         />

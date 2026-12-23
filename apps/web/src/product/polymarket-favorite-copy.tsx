@@ -395,7 +395,7 @@ export default function FavoriteCopyPage({
                 <li key={row.id}>
                   <a
                     data-no-translate
-                    href={'#/polymarket/tipster/' + row.proxyWallet}
+                    href={'#central/tipsters?wallet=' + row.proxyWallet}
                     title={row.userName + ' · ' + row.proxyWallet}
                   >
                     <span aria-hidden="true">

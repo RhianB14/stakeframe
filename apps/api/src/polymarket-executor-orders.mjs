@@ -46,14 +46,17 @@ async function append(file, record) {
   await file.sync();
 }
 
-export async function executeMarketOrder(client, journal, intent) {
-  const tickSize = await fetchTickSize(
+export function readOrderTick(client, intent) {
+  return fetchTickSize(
     client,
     { assetId: intent.assetId },
     {
       signal: AbortSignal.timeout(5000),
     },
   );
+}
+export async function executeMarketOrder(client, journal, intent, preparedTick) {
+  const tickSize = preparedTick ?? (await readOrderTick(client, intent));
   const request = marketOrderRequest(intent, tickSize);
   await mkdir(journal, { recursive: true, mode: 0o700 });
   const id = createHash('sha256')

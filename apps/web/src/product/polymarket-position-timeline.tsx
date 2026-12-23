@@ -17,6 +17,14 @@ export function positionEvents(row: RealPosition): PositionEvent[] {
     title: 'Sinal do tipster',
     detail: row.trader + (row.signalOdd ? ' · Odd ' + qty.format(row.signalOdd) : ''),
   });
+  if (row.observedAt != null)
+    events.push({ key: 'observed', at: row.observedAt, title: 'Sinal recebido pelo coletor' });
+  if (row.decisionAt != null)
+    events.push({
+      key: 'decision',
+      at: row.decisionAt,
+      title: 'Entrada selecionada para validação',
+    });
   events.push({
     key: 'buy',
     at: positionEntryTime(row),

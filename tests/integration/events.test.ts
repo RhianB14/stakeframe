@@ -58,14 +58,17 @@ const candidate = (): EventCandidate => ({
   suggestedAt: '2026-09-01T00:30:00Z',
   postponed: false,
 });
-async function makeBet(selections: BetInput['selections'] = [selection]) {
+async function makeBet(
+  selections: BetInput['selections'] = [selection],
+  tipsterId: string | null = null,
+) {
   const bookmakerId = (await finance.workspace(tenantContext)).catalog.find(
     (row) => row.name === 'Bet365',
   )!.id;
   return run({
     type: 'bet.create',
     bookmakerId,
-    tipsterId: null,
+    tipsterId,
     stake: '100.00',
     odds: '2.00',
     placedAt: new Date().toISOString(),
@@ -210,7 +213,186 @@ describe('calendar and event search persistence', () => {
       reason: 'Correção de teste',
       effectiveAt: new Date().toISOString(),
     });
-    expect((await calendar()).dailyResults).toEqual([]);
+    expect(await calendar()).toMatchObject({
+      dailyResults: [],
+      dailyInvestment: [
+        { date: lastGame, volume: '100.00', realizedCost: '0.00', cashProfit: '0.00' },
+      ],
+    });
+  });
+  it('counts each ticket once, including open stakes but only realized cash in the ROI base', async () => {
+    const date = saoPauloDate(new Date());
+    const leg = { ...selection, eventDate: date, dateStatus: 'confirmed' as const };
+    const query = { from: date, to: date, view: 'scheduled', page: 1, pageSize: 1 } as const;
+    const ticket = await makeBet([leg, { ...leg, event: 'Segundo evento' }]);
+    await makeBet([leg]);
+    const partial = await run({
+      type: 'bet.settle',
+      id: ticket.id,
+      outcome: 'partial_cashout',
+      closedPrincipal: '40.00',
+      returnAmount: '25.00',
+      settledAt: new Date().toISOString(),
+      reason: 'Primeira saída',
+    });
+    expect((await events.calendar(tenantContext, query)).dailyInvestment).toEqual([
+      { date, volume: '200.00', realizedCost: '40.00', cashProfit: '-15.00' },
+    ]);
+    await run({
+      type: 'bet.settle',
+      id: ticket.id,
+      outcome: 'cashout',
+      closedPrincipal: '60.00',
+      returnAmount: '80.00',
+      settledAt: new Date().toISOString(),
+      reason: 'Encerramento',
+    });
+    expect((await events.calendar(tenantContext, query)).dailyInvestment).toEqual([
+      { date, volume: '200.00', realizedCost: '100.00', cashProfit: '5.00' },
+    ]);
+    await run({
+      type: 'settlement.reverse',
+      id: partial.id,
+      effectiveAt: new Date().toISOString(),
+      reason: 'Correção do resgate',
+    });
+    const bookmakerId = (await finance.workspace(tenantContext)).catalog.find(
+      (row) => row.name === 'Bet365',
+    )!.id;
+    const credit = await run({
+      type: 'freebet.create',
+      bookmakerId,
+      amount: '20.00',
+      expiresOn: '2099-12-31',
+      stakeReturned: false,
+      note: 'Teste de crédito',
+    });
+    const promo = await run({
+      type: 'bet.create',
+      bookmakerId,
+      tipsterId: null,
+      stake: '20.00',
+      odds: '3.00',
+      placedAt: new Date().toISOString(),
+      freebetId: credit.id,
+      reference: 'Teste de promoção',
+      allowMissingUnit: false,
+      selections: [leg],
+    });
+    await run({
+      type: 'bet.settle',
+      id: promo.id,
+      outcome: 'win',
+      closedPrincipal: '20.00',
+      returnAmount: '40.00',
+      settledAt: new Date().toISOString(),
+      reason: 'Liquidação de crédito',
+    });
+    expect(await events.calendar(tenantContext, query)).toMatchObject({
+      dailyInvestment: [{ date, volume: '220.00', realizedCost: '60.00', cashProfit: '20.00' }],
+      dailyResults: [{ date, profit: '60.00' }],
+    });
+  });
+  it('combines calendar filters without duplicating a mixed ticket or moving its result to the first leg', async () => {
+    const tipster = await run({
+      type: 'catalog.create',
+      kind: 'tipster',
+      name: 'Luan',
+      aliases: [],
+    });
+    const first = saoPauloDate(new Date(Date.now() - 2 * 86_400_000));
+    const last = saoPauloDate(new Date(Date.now() - 86_400_000));
+    const soccer = { ...selection, eventDate: first, dateStatus: 'confirmed' as const };
+    const bet = await makeBet(
+      [
+        soccer,
+        { ...soccer, event: 'Aurora × Norte' },
+        { ...soccer, event: 'Sul × Lago', sport: 'Basquete', eventDate: last },
+      ],
+      tipster.id,
+    );
+    await run({
+      type: 'bet.settle',
+      id: bet.id,
+      outcome: 'win',
+      returnAmount: '200.00',
+      closedPrincipal: '100.00',
+      settledAt: new Date().toISOString(),
+      reason: 'Liquidação de múltipla',
+    });
+    await makeBet([soccer, { ...selection, sport: null }]);
+    await makeBet([selection], tipster.id);
+    const query = { from: first, to: last, view: 'scheduled', page: 1, pageSize: 1 } as const;
+    const byBoth = { ...query, calendarTipster: tipster.id, calendarSport: '  fuTEbol  ' };
+    const result = await events.calendar(tenantContext, byBoth);
+    expect(result).toMatchObject({
+      total: 2,
+      distinctBets: 1,
+      pendingSelections: 1,
+      dailyResults: [{ date: last, profit: '100.00', profitUnits: '10.000000' }],
+      dailyInvestment: [
+        { date: last, volume: '100.00', realizedCost: '100.00', cashProfit: '100.00' },
+      ],
+      items: [
+        {
+          betId: bet.id,
+          tipsterId: tipster.id,
+          tipsterName: 'Luan',
+          betReference: 'fixture-ticket',
+        },
+      ],
+    });
+    expect(await events.selection(tenantContext, result.items[0]!.selection.id)).toMatchObject({
+      tipsterId: tipster.id,
+      tipsterName: 'Luan',
+      betReference: 'fixture-ticket',
+    });
+    expect(await events.calendar(tenantContext, { ...byBoth, page: 2 })).toMatchObject({
+      total: 2,
+      items: [{ betId: bet.id }],
+      dailyResults: result.dailyResults,
+      dailyInvestment: result.dailyInvestment,
+    });
+    expect(await events.calendar(tenantContext, { ...byBoth, to: first })).toMatchObject({
+      dailyResults: [],
+      dailyInvestment: [],
+    });
+    expect(
+      await events.calendar(tenantContext, { ...byBoth, calendarSport: 'Basquete' }),
+    ).toMatchObject({
+      total: 1,
+      pendingSelections: 0,
+      dailyResults: result.dailyResults,
+    });
+    expect(
+      await events.calendar(tenantContext, { ...byBoth, calendarTipster: 'none' }),
+    ).toMatchObject({
+      total: 1,
+      pendingSelections: 0,
+      dailyResults: [],
+      items: [{ tipsterId: null, tipsterName: null }],
+    });
+    expect(
+      await events.calendar(tenantContext, {
+        ...query,
+        view: 'pending',
+        calendarTipster: 'none',
+        calendarSport: '__none__',
+      }),
+    ).toMatchObject({
+      total: 1,
+      pendingSelections: 1,
+      dailyResults: [],
+      items: [{ tipsterId: null, selection: { sport: null } }],
+    });
+    expect(
+      await events.calendar(tenantContext, { ...query, calendarTipster: randomUUID() }),
+    ).toMatchObject({
+      total: 0,
+      pendingSelections: 0,
+      dailyResults: [],
+      items: [],
+    });
   });
   it('keeps selection IDs and source evidence through reorder/market correction, rejecting foreign IDs atomically', async () => {
     const bet = await makeBet([selection, { ...selection, event: 'Aurora × Norte' }]);

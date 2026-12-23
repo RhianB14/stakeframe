@@ -184,13 +184,16 @@ export function createPolymarketTradeStore(database: Database) {
         client.release();
       }
     },
-    async recent(wallets: string[]) {
+    async recent(wallets: string[], options?: { execution: boolean }) {
       const [trades, sync] = await Promise.all([
         database.pool.query<{
           payload: PolymarketTrade;
           exposure: { multiple: number; sample: number } | null;
         }>(
-          `with recent as (
+          options?.execution
+            ? `select payload, null as exposure from integration.polymarket_trade_feed
+               where wallet=any($1::text[]) order by occurred_at desc, source_key desc limit 250`
+            : `with recent as (
              select * from integration.polymarket_trade_feed where wallet=any($1::text[])
              order by occurred_at desc, source_key desc limit 250
            )

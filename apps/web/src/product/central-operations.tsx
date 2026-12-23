@@ -9,26 +9,29 @@ import {
   stamp,
   totals,
 } from './central-model.js';
-import { ChartCard, Delta, Export, List, Summary, type Context } from './central-ui.js';
+import { Delta, Export, List, Summary, type Context } from './central-ui.js';
+import { Evolution } from './central-evolution.js';
+import { bankHouses, reportWindow, type Horizon } from './central-performance.js';
 import { BotUptime } from './app-shell.js';
+import { DailyEquity, Latency } from './central-diagnostics.js';
 
 export function Bank({ ctx, workspace }: { ctx: Context; workspace: Workspace }) {
   const { rows, coin, data, open, detail } = ctx,
     pm = coin === 'USD';
-  const { value, cash, positions, profit, float, seen, sum } = account(
-    data.state,
-    workspace,
-    coin,
-    rows,
-  );
+  const { value, cash, positions, profit, seen, sum } = account(data.state, workspace, coin, rows);
   const bank = data.state?.bankroll;
-  const [tab, choose] = useState(0);
+  const [selectedTab, choose] = useState(0);
+  const tab = !pm && selectedTab === 2 ? 0 : selectedTab;
+  const [period, setPeriod] = useState<Horizon>(30);
+  const report = reportWindow(rows, ctx.today, period);
+  const [feeCount, setFeeCount] = useState(20);
   const movements = [...(bank?.movements ?? [])].sort((a, b) => b.at - a.at);
   const deposits = movements.reduce((n, m) => n + (m.kind === 'deposit' ? m.amount : 0), 0);
   const withdrawals = movements.reduce((n, m) => n + (m.kind === 'withdrawal' ? m.amount : 0), 0);
   const ratio =
     value != null && value > 0 && cash != null && cash >= 0 && cash <= value ? cash / value : null;
-  const capital = bank?.initial == null ? null : bank.initial + deposits - withdrawals;
+  const capital =
+    bank?.initial == null || bank.sync?.issue ? null : bank.initial + deposits - withdrawals;
   const url = pm ? '#finance?bank=polymarket' : '#finance';
   const residual = rows.filter((r) => r.residual);
   const selectRows = (all: Context['rows']) =>
@@ -76,6 +79,29 @@ export function Bank({ ctx, workspace }: { ctx: Context; workspace: Workspace })
               <dt>{pm ? 'Posições a mercado' : 'Em jogo'}</dt>
               <dd>{format(positions, coin)}</dd>
             </div>
+            {pm && (
+              <>
+                <div>
+                  <dt>Custo restante</dt>
+                  <dd>{format(sum.held, coin)}</dd>
+                </div>
+                <div>
+                  <dt>
+                    Taxas conhecidas
+                    <small>
+                      {sum.fees?.pending
+                        ? sum.fees.pending + ' pendentes'
+                        : 'Já incluídas no resultado'}
+                    </small>
+                  </dt>
+                  <dd>
+                    <button type="button" onClick={() => choose(2)}>
+                      {format(sum.fees?.total, coin)} ›
+                    </button>
+                  </dd>
+                </div>
+              </>
+            )}
           </dl>
           <div className="sf-tools">
             <a className="sf-primary" href={url}>
@@ -84,13 +110,9 @@ export function Bank({ ctx, workspace }: { ctx: Context; workspace: Workspace })
             <a href="#central/conciliacao">Conferir valores</a>
           </div>
         </section>
-        <ChartCard
-          rows={rows}
-          coin={coin}
-          base={pm ? (bank?.initial ?? null) : null}
-          variation={float}
-        />
+        <Evolution ctx={ctx} period={period} setPeriod={setPeriod} report={report} />
       </div>
+      {pm && <DailyEquity state={data.state} />}
       {pm ? (
         <section>
           <div className="sf-line">
@@ -139,12 +161,44 @@ export function Bank({ ctx, workspace }: { ctx: Context; workspace: Workspace })
             Os bilhetes entram pelo Telegram. Registre os depósitos e saques de cada casa na banca
             geral.
           </p>
-          {workspace.accounts.map((a) => (
-            <a className="sf-line sf-record" href={url} key={a.id}>
-              {a.name}
-              <strong>{format(Number(a.balance), coin)}</strong>
-            </a>
-          ))}
+          <div className="sf-house-list">
+            {bankHouses(rows, workspace.accounts).map(({ account: a, summary: s, matches }) =>
+              a.kind === 'reserve' ? (
+                <a href={url} key={a.id}>
+                  {a.name}
+                  <strong>{format(Number(a.balance), coin)}</strong>
+                  <small>Reserva da banca ›</small>
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  key={a.id}
+                  onClick={() =>
+                    open(
+                      a.name,
+                      (all) =>
+                        all.filter((r) => !!a.bookmakerId && r.bet?.bookmakerId === a.bookmakerId),
+                      'Saldo disponível na conta. O resultado considera os bilhetes desta casa.',
+                    )
+                  }
+                >
+                  {a.name}
+                  <strong>{format(Number(a.balance), coin)}</strong>
+                  <small>
+                    {matches.length} bilhetes · {s.open} em aberto
+                  </small>
+                  <small>
+                    Em jogo {format(s.missing ? null : s.held, coin)} · Resultado{' '}
+                    <Delta v={s.used.length ? s.net : null} coin={coin} />
+                  </small>
+                </button>
+              ),
+            )}
+          </div>
+          {!workspace.accounts.length && <p>Nenhuma conta cadastrada.</p>}
+          <div className="sf-tools">
+            <a href={url}>Abrir banca geral →</a>
+          </div>
         </section>
       )}
       <section>
@@ -167,11 +221,14 @@ export function Bank({ ctx, workspace }: { ctx: Context; workspace: Workspace })
               Compras {format(sum.fees?.buys)} · Vendas {format(sum.fees?.sales)} ·{' '}
               {sum.fees?.pending ?? 0} sem confirmação. As taxas já estão incluídas no resultado.
             </p>
-            {subset.map((r) => (
-              <button className="sf-line sf-record" key={r.id} onClick={() => detail(r)}>
+            {!subset.length && <p>Nenhuma operação neste histórico.</p>}
+            {subset.slice(0, feeCount).map((r) => (
+              <button className="sf-line sf-record sf-fee-row" key={r.id} onClick={() => detail(r)}>
                 <span>
                   {r.event}
-                  <small>{stamp(r.entered)}</small>
+                  <small>
+                    {stamp(r.entered)} · {r.name}
+                  </small>
                 </span>
                 <b>
                   {r.fee == null
@@ -184,6 +241,11 @@ export function Bank({ ctx, workspace }: { ctx: Context; workspace: Workspace })
                 </b>
               </button>
             ))}
+            {subset.length > feeCount && (
+              <button type="button" onClick={() => setFeeCount(feeCount + 20)}>
+                Ver mais taxas
+              </button>
+            )}
           </>
         ) : (
           <>
@@ -215,24 +277,57 @@ export function BotDesk({ ctx, owner }: { ctx: Context; owner: string }) {
     data.portfolio.data?.resolved,
     data.portfolio.data?.marks,
   );
-  const stale = data.ledger.data?.executor?.lastSeenAt;
+  const lastSeen = data.ledger.data?.executor?.lastSeenAt;
+  const now = Date.now();
+  const requested = real?.requestedAt;
+  const lastMonitor = data.state?.log?.findLast(
+    (event) => event.title === 'Monitoramento real' || event.title === 'Feed real indisponível',
+  );
+  function health() {
+    if (data.ledger.isError) return 'Falha de sincronização';
+    if (data.ledger.isPending) return 'Consultando executor…';
+    if (requested == null) return 'Pausado';
+    const seen = Date.parse(lastSeen ?? '');
+    if (!Number.isFinite(seen) || now - seen >= 120_000) return 'Sem comunicação recente com a VPS';
+    if (seen < requested) return 'Aguardando confirmação da VPS';
+    if (data.state?.startedAt != null) return 'Teste em andamento';
+    if (real?.closedOnly) return 'Somente encerramentos';
+    if (real?.issue) return 'Com aviso';
+    if (!real?.checkedAt || real.checkedAt < requested || now - real.checkedAt >= 120_000)
+      return 'Aguardando verificação da carteira';
+    // The executor writes the feed status every five minutes. Allow one minute for sync.
+    if (!lastMonitor || lastMonitor.at < requested || now - lastMonitor.at >= 6 * 60_000)
+      return 'Aguardando leitura dos sinais';
+    return lastMonitor.title === 'Feed real indisponível'
+      ? 'Leitura dos sinais indisponível'
+      : 'Monitoramento ativo';
+  }
   const odd = (n?: number) => (n == null ? '—' : n.toFixed(2).replace('.', ','));
   return (
     <>
       <div className="sf-grid">
         <section>
           <div className="sf-line">
-            <h2>{data.state?.startedAt != null ? 'Simulação em andamento' : 'Execução real'}</h2>
-            <BotUptime ownerId={owner} />
+            <h2>Modo real · {health()}</h2>
+            {requested != null && data.state?.startedAt == null && <BotUptime ownerId={owner} />}
           </div>
           <p>
-            {stale
-              ? 'Comunicação com a VPS · ' + stamp(Date.parse(stale))
+            {lastSeen
+              ? 'Comunicação com a VPS · ' + stamp(Date.parse(lastSeen))
               : 'Última comunicação não informada'}
           </p>
+          <p>
+            {lastMonitor
+              ? lastMonitor.title + ' · ' + stamp(lastMonitor.at)
+              : 'Sem registro de monitoramento real.'}
+            {requested != null && ' · Ativação solicitada em ' + stamp(requested)}
+          </p>
+          {data.state?.startedAt != null && (
+            <p>Há uma sessão de teste iniciada. Os dados desta tela são do modo real.</p>
+          )}
           {!!settings?.paperUniverse && (
             <p>
-              <a href="#pm-bot-results">
+              <a href="#pm-bot-results?lab=run">
                 Teste por tipster · {settings.paperUniverse.toLocaleString('pt-BR')} perfis ·{' '}
                 {format(settings.paperCapital ?? 0)} iniciais por carteira ›
               </a>
@@ -261,7 +356,7 @@ export function BotDesk({ ctx, owner }: { ctx: Context; owner: string }) {
           </dl>
           <div className="sf-tools">
             <a href="#pm-bot-activate" className="sf-primary">
-              Ativação e decisões
+              Ativação
             </a>
             <a href="#pm-bot-results">Resultados</a>
             <a href="#pm-telegram">Telegram</a>
@@ -304,6 +399,20 @@ export function BotDesk({ ctx, owner }: { ctx: Context; owner: string }) {
       </div>
       <section>
         <div className="sf-line">
+          <h2>Decisões do bot</h2>
+          <a href="#pm-bot-activate?section=log">Linha do tempo →</a>
+        </div>
+        <div className="sf-tools">
+          <a href="#pm-bot-activate?section=log&kind=entry">Entradas</a>
+          <a href="#pm-bot-activate?section=log&kind=exit">Saídas</a>
+          <a href="#pm-bot-activate?section=log&kind=discard">Descartes</a>
+          <a href="#pm-bot-activate?section=log&kind=blocked">Bloqueios</a>
+          <a href="#pm-bot-activate?section=log&kind=system">Monitoramento</a>
+        </div>
+      </section>
+      <Latency state={data.state} now={now} />
+      <section>
+        <div className="sf-line">
           <h2>Fila de liquidez · {queue.length}</h2>
           <a href="#central/acompanhar">Acompanhar posições →</a>
         </div>
@@ -315,6 +424,7 @@ export function BotDesk({ ctx, owner }: { ctx: Context; owner: string }) {
             <small>Até {stamp(expiresAt)}</small>
           </div>
         ))}
+        {!!queue.length && <a href="#pm-bot-activate?section=log&kind=queue">Ver fila no log →</a>}
         {!queue.length && (
           <p>
             {data.scope.wallet

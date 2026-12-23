@@ -68,6 +68,38 @@ const centralFiltersSchema = z.strictObject({
   from: z.union([z.iso.date(), z.literal('')]).optional(),
   to: z.union([z.iso.date(), z.literal('')]).optional(),
 });
+const filterOdd = z
+  .string()
+  .max(24)
+  .refine((x) => x === '' || (Number.isFinite(Number(x)) && Number(x) >= 1));
+const filterFields = {
+  rules: centralFiltersSchema.required().refine(({ from, to }) => !from || !to || from <= to),
+  search: z.string().max(320),
+  extra: z
+    .strictObject({
+      source: z.string().max(120),
+      min: filterOdd,
+      max: filterOdd,
+    })
+    .refine(({ min, max }) => !min || !max || Number(min) <= Number(max)),
+};
+export const centralSavedFilterSchema = z.strictObject({
+  ...filterFields,
+  name: z.string().trim().min(1).max(32),
+});
+export const centralFilterLimit = 50;
+export const centralFilterSetSchema = z.strictObject({
+  // USD without an address is a separate, unlinked workspace.
+  scope: z.string().regex(/^(?:BRL|USD(?::0x[0-9a-f]{40})?)$/),
+  revision: z.number().int().nonnegative().max(2147483647),
+  defaults: z.strictObject(filterFields).optional(),
+  views: z
+    .array(centralSavedFilterSchema)
+    .max(centralFilterLimit)
+    .refine((rows) => new Set(rows.map((row) => row.name.toLowerCase())).size === rows.length),
+});
+export type CentralSavedFilter = z.infer<typeof centralSavedFilterSchema>;
+export type CentralFilterSet = z.infer<typeof centralFilterSetSchema>;
 export const centralPreferencesSchema = z.strictObject({
   enabled: z.boolean().optional(),
   dense: z.boolean().optional(),
@@ -87,8 +119,13 @@ export const centralPreferencesSchema = z.strictObject({
   currency: z.enum(['USD', 'BRL']).optional(),
   filtersBRL: centralFiltersSchema.optional(),
   filtersUSD: centralFiltersSchema.optional(),
+  filterSets: z.array(centralFilterSetSchema).max(32).optional(),
   readAt: z.number().int().nonnegative().optional(),
   trash: z.array(z.uuid()).max(1000).optional(),
+});
+// A single write only addresses one wallet. Other settings retain patch semantics.
+export const centralPreferencesPatchSchema = centralPreferencesSchema.extend({
+  filterSets: z.array(centralFilterSetSchema).length(1).optional(),
 });
 export type CentralPreferences = z.infer<typeof centralPreferencesSchema>;
 export const trackedBotRules = [
