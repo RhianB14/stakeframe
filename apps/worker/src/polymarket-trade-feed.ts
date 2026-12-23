@@ -16,7 +16,12 @@ import {
   type PolymarketTrade,
 } from '@stakeframe/shared';
 
-import { favoriteTradeIntervalMs, remainingDelay, tradeRetryDelay } from './polymarket-cadence.js';
+import {
+  favoriteTradeIntervalMs,
+  pollWallets,
+  remainingDelay,
+  tradeRetryDelay,
+} from './polymarket-cadence.js';
 import { snapshotRefresh } from './polymarket-snapshots.js';
 import { createTelegramClient } from './telegram.js';
 import { createPolymarketTipCategoryResolver } from './polymarket-tip-category.js';
@@ -77,6 +82,7 @@ export function startPolymarketTradeFeed(
       taker_only: 'false',
     }).toString();
     for (let page = 0; page < 20; page += 1) {
+      if (controller.signal.aborted || Date.now() < resumeAt) return;
       const response = await fetch(url, {
         redirect: 'error',
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(4000)]),
@@ -118,6 +124,7 @@ export function startPolymarketTradeFeed(
             id,
             wallet,
             timestamp: row.timestamp,
+            observedAt: Date.now(),
             market: row.title || 'Mercado sem título',
             eventSlug: row.event_slug ?? '',
             tokenId: row.token_id,
@@ -139,31 +146,38 @@ export function startPolymarketTradeFeed(
     }
     const midpoint = Math.floor((start + end) / 2);
     if (midpoint <= (checkpoint ?? start)) throw new Error('POLYMARKET_TRADE_WINDOW_INCOMPLETE');
-    await sync(wallet, midpoint);
+    if (!controller.signal.aborted && Date.now() >= resumeAt) await sync(wallet, midpoint);
   }
 
+  let resumeWallet: string | undefined;
   async function tick() {
+    const copying = new Set<string>();
     const wallets = new Set<string>();
     for (const org of await tenants.listOrganizations()) {
       const context = systemOrganizationContext(org.organizationId);
       const user = await notifications.recipientOf(context);
       for (const favorite of (await alerts.listFavorites(context, user)).favorites) {
-        wallets.add(favorite.proxyWallet.toLowerCase());
+        const wallet = favorite.proxyWallet.toLowerCase();
+        if (!favorite.tipsPaused) copying.add(wallet);
+        wallets.add(wallet);
       }
     }
     favoriteWallets = [...wallets];
-    const pending = [...wallets];
-    while (pending.length && !controller.signal.aborted && Date.now() >= resumeAt) {
-      await Promise.allSettled(
-        pending.splice(0, 4).map(async (wallet) => {
-          try {
-            await sync(wallet);
-          } catch {
-            if (!controller.signal.aborted) console.warn('POLYMARKET_TRADE_SYNC_FAILED');
-          }
-        }),
-      );
-    }
+    const pending = [...copying, ...favoriteWallets.filter((wallet) => !copying.has(wallet))];
+    const offset = resumeWallet ? pending.indexOf(resumeWallet) : 0;
+    if (offset > 0) pending.push(...pending.splice(0, offset));
+    const count = await pollWallets(
+      pending,
+      () => !controller.signal.aborted && Date.now() >= resumeAt,
+      async (wallet) => {
+        try {
+          await sync(wallet);
+        } catch {
+          if (!controller.signal.aborted) console.warn('POLYMARKET_TRADE_SYNC_FAILED');
+        }
+      },
+    );
+    resumeWallet = pending[count];
   }
 
   const task = (async () => {

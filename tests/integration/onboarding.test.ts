@@ -613,6 +613,38 @@ describe('onboarding with PostgreSQL', () => {
     expect(await onboardingService.webSettings(other.userId)).toEqual({ settings: null });
   });
 
+  it('keeps central filter views isolated by owner and wallet and rejects stale saves', async () => {
+    const owner = await onboardingSession('filter-views-owner@example.test');
+    const other = await onboardingSession('filter-views-other@example.test');
+    const view = {
+      name: 'Futebol',
+      rules: { house: '', sport: 'Futebol', tipster: '', from: '', to: '', status: 'open' },
+      extra: { min: '1.5', max: '', source: '' },
+      search: 'Madrid',
+    };
+    const a = { scope: 'USD:0x' + '1'.repeat(40), revision: 0, views: [view] };
+    const b = { ...a, scope: 'BRL' };
+    const patch = (filterSets: unknown[]) =>
+      app.inject({
+        method: 'POST',
+        url: '/api/v1/account/central',
+        remoteAddress: nextIp(),
+        headers: { cookie: owner.cookie, origin: config.origin },
+        payload: { filterSets },
+      });
+    expect((await patch([a, b])).statusCode).toBe(400);
+    const saved = await Promise.all([patch([a]), patch([b])]);
+    expect(saved.map((x) => x.statusCode)).toEqual([200, 200]);
+    expect((await patch([{ ...a, views: [] }])).statusCode).toBe(409);
+    expect((await patch([{ ...a, revision: 1, views: [] }])).statusCode).toBe(200);
+    const fetched = await onboardingService.webSettings(owner.userId);
+    expect(fetched.central?.filterSets).toEqual([
+      { ...b, revision: 1 },
+      { ...a, revision: 2, views: [] },
+    ]);
+    expect(await onboardingService.webSettings(other.userId)).toEqual({ settings: null });
+  });
+
   it('refuses unauthenticated reads and cross-origin writes', async () => {
     const anonymous = await app.inject({
       url: '/api/v1/onboarding',

@@ -14,12 +14,14 @@ import {
   readMarketOrderAttempt,
 } from './polymarket-executor-orders.mjs';
 
-export async function executeCopyIntent(client, journal, intent) {
+export async function executeCopyIntent(client, journal, intent, preparedTick) {
   const previous = await readMarketOrderAttempt(client, journal, intent.id).catch((error) => {
     if (error.code === 'ENOENT') return null;
     throw error;
   });
-  const attempt = previous ?? (await executeMarketOrder(client, journal, intent));
+  if (!previous && preparedTick?.unavailable) return { status: 'preflight-unavailable' };
+  const attempt =
+    previous ?? (await executeMarketOrder(client, journal, intent, preparedTick?.value));
   return reconcileCopyIntent(client, intent, attempt);
 }
 

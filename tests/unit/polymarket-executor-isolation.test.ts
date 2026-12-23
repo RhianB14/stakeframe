@@ -182,7 +182,11 @@ describe('esportes permitidos por favorito', () => {
 describe('real liquidity queue', () => {
   async function queueSignal(sport?: Trade['copySport']) {
     const options = setup();
-    const signal = trade('waiting', '42');
+    const signal = {
+      ...trade('waiting', '42'),
+      observedAt: timestamp * 1000 + 500,
+      signalSource: 'Pomet Chasing' as const,
+    };
     if (sport) signal.copySport = sport;
     const now = vi.spyOn(Date, 'now').mockReturnValue(timestamp * 1000 + 2000);
     const execute = vi.fn().mockResolvedValue({
@@ -277,10 +281,24 @@ describe('real liquidity queue', () => {
     });
     await copyPositions({ ...options, executor, state: filled, trades: [waiting!.trade] });
     expect(execute).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'buy:waiting' }));
-    expect(filled.real?.entries[0]?.orderId).toBe('after-liquidity');
+    expect(filled.real?.entries[0]).toMatchObject({
+      orderId: 'after-liquidity',
+      signalSource: 'Pomet Chasing',
+      observedAt: timestamp * 1000 + 500,
+      decisionAt: timestamp * 1000 + 60000,
+    });
     expect(filled.real?.liquidityQueue).toEqual([]);
   });
 
+  it('retains the original deadline if a read fails before signing', async () => {
+    const { options, state, signal, executor, execute } = await queueSignal();
+    execute.mockResolvedValueOnce({ status: 'preflight-unavailable' });
+    const after = await copyPositions({ ...options, state, executor, trades: [signal] });
+    expect(after.real.liquidityQueue).toEqual(state.real?.liquidityQueue);
+    expect(after.real.entries).toEqual([]);
+    expect(after.real.rejected).toEqual([]);
+    expect(after.real.issue).toContain('Nenhuma compra enviada');
+  });
   it('expires at fifteen minutes from the signal without renewing the deadline', async () => {
     const { options, signal, now, execute, executor, thin, state } = await queueSignal();
     now.mockReturnValue(timestamp * 1000 + 895_000);

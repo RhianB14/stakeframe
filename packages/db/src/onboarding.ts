@@ -20,6 +20,7 @@
 import { and, eq, sql } from 'drizzle-orm';
 import {
   accountWebSettingsResponseSchema,
+  centralPreferencesSchema,
   type AccountWebSettings,
   type CentralPreferences,
 } from '@stakeframe/shared';
@@ -28,7 +29,7 @@ import { onboardingState } from './core-schema.js';
 import { TenantContextError, createTenantContext } from './tenant-context.js';
 import type { Database } from './index.js';
 
-export type OnboardingErrorCode = 'ONBOARDING_PREREQUISITE';
+export type OnboardingErrorCode = 'ONBOARDING_PREREQUISITE' | 'VERSION_CONFLICT';
 
 export class OnboardingError extends Error {
   constructor(public readonly code: OnboardingErrorCode) {
@@ -218,7 +219,44 @@ export function createOnboardingService(database: Database) {
     central?: CentralPreferences,
   ) {
     const { organizationId } = await ensureContext(userId);
-    if (settings || central) {
+    const filterSet = central?.filterSets?.[0];
+    if (filterSet) {
+      // Serialize edits against the same account without replacing another wallet's list.
+      await database.orm.transaction(async (tx) => {
+        await tx
+          .insert(onboardingState)
+          .values({ userId, organizationId, webSettings: {} })
+          .onConflictDoNothing();
+        const where = and(
+          eq(onboardingState.userId, userId),
+          eq(onboardingState.organizationId, organizationId),
+        );
+        const [row] = await tx
+          .select({ settings: onboardingState.webSettings })
+          .from(onboardingState)
+          .where(where)
+          .for('update');
+        if (!row) throw new TenantContextError('ORGANIZATION_MISMATCH');
+        const current = (row.settings ?? {}) as Record<string, unknown>;
+        const prefs = centralPreferencesSchema.parse(current.central ?? {});
+        const sets = prefs.filterSets ?? [];
+        const previous = sets.find((s) => s.scope === filterSet.scope);
+        if ((previous?.revision ?? 0) !== filterSet.revision || (!previous && sets.length >= 32))
+          throw new OnboardingError('VERSION_CONFLICT');
+        const updated = centralPreferencesSchema.parse({
+          ...prefs,
+          ...central,
+          filterSets: [
+            ...sets.filter((s) => s.scope !== filterSet.scope),
+            { ...filterSet, revision: filterSet.revision + 1 },
+          ],
+        });
+        await tx
+          .update(onboardingState)
+          .set({ webSettings: { ...current, central: updated }, updatedAt: new Date() })
+          .where(where);
+      });
+    } else if (settings || central) {
       const payload = central ? { central } : settings;
       await database.orm
         .insert(onboardingState)

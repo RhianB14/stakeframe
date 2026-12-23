@@ -1,3 +1,4 @@
+import { Insights } from './central-insights.js';
 import { ResponsiveTable } from './responsive-table.js';
 import { useState } from 'react';
 import {
@@ -89,9 +90,15 @@ export function Risk({ rows, open, coin }: Context) {
     </>
   );
 }
-export function Internal({ rows, open, coin, data }: Context) {
+export function Internal({ rows: all, open, coin, data, today }: Context) {
   const [q, search] = useState('');
-  const groups = by(rows, (r) => r.pm?.wallet.toLowerCase() || r.name)
+  const [period, setPeriod] = useState('all');
+  const [sport, setSport] = useState('');
+  const [order, setOrder] = useState('net');
+  const within = period === 'all' ? all : rangeRows(all, shift(today, 1 - Number(period)), today);
+  const rows = sport ? within.filter((r) => r.sport === sport) : within;
+  const comparePublic = coin === 'USD' && period === '30' && !sport;
+  const groups = by(rows, (r) => r.pm?.wallet.toLowerCase() || r.bet?.tipsterId || 'none')
     .map(([id, list]) => {
       const name = list[0]!.name,
         m = totals(list),
@@ -123,7 +130,11 @@ export function Internal({ rows, open, coin, data }: Context) {
       return { id, list, name, m, publicRow, diff, days, grade, trend };
     })
     .filter((g) => (g.name + g.id).toLowerCase().includes(q.trim().toLowerCase()))
-    .sort((a, b) => b.m.net - a.m.net);
+    .sort((a, b) => {
+      if (order === 'count') return b.list.length - a.list.length;
+      if (order === 'roi') return (b.m.roi ?? -Infinity) - (a.m.roi ?? -Infinity);
+      return Number(!a.m.used.length) - Number(!b.m.used.length) || b.m.net - a.m.net;
+    });
   return (
     <section>
       <div className="sf-line">
@@ -135,6 +146,44 @@ export function Internal({ rows, open, coin, data }: Context) {
           onChange={(e) => search(e.target.value)}
         />
       </div>
+      <div className="sf-tools">
+        <select
+          aria-label="Período dos jogos"
+          value={period}
+          onChange={(e) => setPeriod(e.target.value)}
+        >
+          <option value="all">Desde o início</option>
+          <option value="1">Hoje</option>
+          <option value="7">Últimos 7 dias</option>
+          <option value="30">Últimos 30 dias</option>
+          <option value="90">Últimos 90 dias</option>
+        </select>
+        <select
+          aria-label="Esporte das entradas"
+          value={sport}
+          onChange={(e) => setSport(e.target.value)}
+        >
+          <option value="">Todos os esportes</option>
+          {[...new Set(all.map((r) => r.sport))].sort().map((name) => (
+            <option key={name}>{name}</option>
+          ))}
+        </select>
+        <select
+          aria-label="Ordenar ranking"
+          value={order}
+          onChange={(e) => setOrder(e.target.value)}
+        >
+          <option value="net">Maior resultado</option>
+          <option value="roi">Maior ROI</option>
+          <option value="count">Mais entradas</option>
+        </select>
+        <a href="#central/tipsters">Minha carteira →</a>
+      </div>
+      <p>
+        Perfis com entradas · Data do jogo.
+        {coin === 'USD' &&
+          ' O ROI público usa outra base e só é exibido nos últimos 30 dias sem filtro de esporte.'}
+      </p>
       <details>
         <summary>Critérios de avaliação</summary>
         <p>
@@ -148,7 +197,7 @@ export function Internal({ rows, open, coin, data }: Context) {
           positivo nos demais casos. É uma descrição do histórico.
         </p>
       </details>
-      {data.ranking.isError && <p>ROI público indisponível.</p>}
+      {comparePublic && data.ranking.isError && <p>ROI público indisponível.</p>}
       <div className="sf-scroll">
         <ResponsiveTable>
           <thead>
@@ -156,9 +205,8 @@ export function Internal({ rows, open, coin, data }: Context) {
               {[
                 'Tipster',
                 'ROI pessoal',
-                'Público 30d',
-                'Dif. odd',
-                'Taxas',
+                ...(comparePublic ? ['Público 30d'] : []),
+                ...(coin === 'USD' ? ['Dif. odd', 'Taxas'] : []),
                 'Maior queda',
                 'Dias +',
                 'Resultado',
@@ -176,21 +224,33 @@ export function Internal({ rows, open, coin, data }: Context) {
                     <span>
                       {short(g.name)}
                       <small>
-                        {g.grade} · {g.m.used.length}
+                        {g.grade} · {g.list.length} entradas · {g.m.open} abertas ·{' '}
+                        {g.list.length - g.m.open - g.m.residual} encerradas
+                        {g.m.residual > 0 && ' · ' + g.m.residual + ' com saldo residual'}
                       </small>
                     </span>
                   </button>
+                  <a
+                    href={
+                      '#central/tipsters?' +
+                      (coin === 'USD' ? 'wallet' : 'id') +
+                      '=' +
+                      encodeURIComponent(g.id)
+                    }
+                  >
+                    Ver perfil
+                  </a>
                 </td>
                 <td>{pct(g.m.roi)}</td>
-                <td>{coin === 'USD' ? pct(g.publicRow?.metrics?.roi) : '—'}</td>
-                <td>{g.diff?.toFixed(3) ?? '—'}</td>
-                <td>{format(g.m.fees?.total, coin)}</td>
-                <td>{format(g.m.dip, coin)}</td>
+                {comparePublic && <td>{pct(g.publicRow?.metrics?.roi)}</td>}
+                {coin === 'USD' && <td>{g.diff?.toFixed(3).replace('.', ',') ?? '—'}</td>}
+                {coin === 'USD' && <td>{format(g.m.fees?.total, coin)}</td>}
+                <td>{format(g.m.used.length ? g.m.dip : null, coin)}</td>
                 <td>
                   {g.days.filter((d) => d > 0).length}/{g.days.length} {g.trend}
                 </td>
                 <td>
-                  <Delta v={g.m.net} coin={coin} />
+                  <Delta v={g.m.used.length ? g.m.net : null} coin={coin} />
                 </td>
               </tr>
             ))}
@@ -208,6 +268,12 @@ export function Origins({ rows, open, coin }: Context) {
   ]);
   return (
     <div className="sf-grid">
+      {coin === 'USD' && (
+        <p>
+          As cópias da carteira aparecem em Bot automatizado. Para atribuir uma entrada a um canal,
+          use Editar aposta e escolha a origem do sinal.
+        </p>
+      )}
       {[...groups].map((name) => {
         const list = rows.filter((x) => x.source === name),
           s = totals(list);
@@ -324,6 +390,14 @@ export function Reports({ rows, coin, today, open, detail, data }: Context) {
         {period(from, to, setFrom, setTo, 'Período A')}
         {period(start, end, setStart, setEnd, 'Período B')}
       </div>
+      {from && to && from <= to && (
+        <Insights rows={rangeRows(rows, from, to)} coin={coin} open={open} />
+      )}
+      {rows.some((row) => !row.day) && (
+        <button onClick={() => open('Sem data de jogo', (all) => all.filter((r) => !r.day))}>
+          {rows.filter((row) => !row.day).length} entradas sem data fora dos períodos · Conferir
+        </button>
+      )}
       <div className="sf-line">
         <h2>Relatório diário</h2>
         <input

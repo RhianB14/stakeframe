@@ -34,6 +34,7 @@ const ValidationBoard = lazy(() => import('./trial-validation.js'));
 const TrialHealth = lazy(() => import('./trial-health.js'));
 const TrialCapital = lazy(() => import('./trial-capital.js'));
 const Opportunities = lazy(() => import('./trial-opportunities.js'));
+const TrialCompare = lazy(() => import('./trial-compare.js'));
 const TrialLaboratory = lazy(() =>
   import('./trial-lab.js').then(({ TrialLaboratory }) => ({ default: TrialLaboratory })),
 );
@@ -704,6 +705,19 @@ function Board({
       )}
       {!member && section === 'Atividade do bot' && (
         <TrialOperations data={data} stats={stats} inspect={inspect} />
+      )}
+      {member && (
+        <Suspense fallback={null}>
+          <TrialCompare
+            key={JSON.stringify([owner, wallet, query.day, query.month, data.started])}
+            owner={owner}
+            wallet={wallet}
+            category={category}
+            started={data.started}
+            day={query.day}
+            month={query.month}
+          />
+        </Suspense>
       )}
       {member && (
         <Suspense fallback={<p role="status">Carregando auditoria…</p>}>

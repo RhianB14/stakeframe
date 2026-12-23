@@ -1,6 +1,9 @@
+import { useMemo, useState } from 'react';
 import { account, format, rangeRows, shift, stamp, totals } from './central-model.js';
 import type { Workspace } from '@stakeframe/shared';
-import { ChartCard, Delta, List, Summary, dayName, type Context } from './central-ui.js';
+import { Delta, List, Summary, dayName, type Context } from './central-ui.js';
+import { reportWindow, type Horizon } from './central-performance.js';
+import { Evolution, PeriodRanking } from './central-evolution.js';
 import { defaultWidgets } from './central-bets.js';
 import { PolymarketProfit } from './polymarket-profit.js';
 
@@ -23,6 +26,10 @@ function priceNote({ data, rows }: Context) {
 }
 export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace }) {
   const { coin, rows, today, open, detail, data, prefs } = ctx;
+  const [period, setPeriod] = useState<Horizon>(7);
+  const report = useMemo(() => reportWindow(rows, today, period), [rows, today, period]);
+  const lastContact = data.ledger.data?.executor?.lastSeenAt;
+  const recentContact = lastContact && Date.now() - Date.parse(lastContact) < 120000;
   const { value, cash, profit, float, positions, seen, sum } = account(
     data.state,
     workspace,
@@ -31,14 +38,16 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
   );
   const pm = coin === 'USD',
     bank = data.state?.bankroll;
+  const widgets = prefs.widgets ?? defaultWidgets;
+  const initial = bank?.initial == null ? 'Pendente' : format(bank.initial, coin);
   const opened = pm ? openPositions(rows) : [];
   const { portfolio } = data;
   const priced = opened.filter(
     (row) => row.pm && portfolio.data?.marks.get(row.pm.token)?.currentPrice != null,
   );
   const priceTime = portfolio.dataUpdatedAt;
-  const days = Array.from({ length: 7 }, (_, i) => shift(today, i - 4));
-  const weekday = (new Date(today + 'T12:00:00Z').getUTCDay() + 6) % 7;
+  const weekday = new Date(today + 'T12:00:00Z').getUTCDay();
+  const days = Array.from({ length: 7 }, (_, i) => shift(today, i - weekday));
   const undated = withoutDate(rows);
   const futureRows = (all: Context['rows']) =>
     all.filter((r) => r.day > today && r.day.slice(0, 7) === today.slice(0, 7) && r.net !== null);
@@ -63,6 +72,12 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
             {format(value, coin)}
           </button>
           <dl>
+            {pm && (
+              <div>
+                <dt>Banca inicial</dt>
+                <dd>{initial}</dd>
+              </div>
+            )}
             <div>
               <dt>Disponível</dt>
               <dd>
@@ -145,6 +160,29 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
                 </dd>
               </div>
             )}
+            {pm && (
+              <div>
+                <dt>
+                  Executor do bot
+                  <small>
+                    Última comunicação ·{' '}
+                    {lastContact ? stamp(Date.parse(lastContact)) + ' BRT' : 'Sem registro'}
+                  </small>
+                </dt>
+                <dd>
+                  <a href="#central/bot">
+                    {data.ledger.isError
+                      ? 'Leitura falhou'
+                      : !lastContact
+                        ? 'Sem leitura'
+                        : recentContact
+                          ? 'Sinal recente'
+                          : 'Sinal atrasado'}{' '}
+                    ›
+                  </a>
+                </dd>
+              </div>
+            )}
           </dl>
           <div className="sf-tools">
             <a className="sf-primary" href={pm ? '#finance?bank=polymarket' : '#finance'}>
@@ -153,12 +191,7 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
             <a href="#central/relatorio">Relatório diário</a>
           </div>
         </section>
-        <ChartCard
-          rows={rows}
-          coin={coin}
-          base={pm ? (bank?.initial ?? null) : null}
-          variation={float}
-        />
+        <Evolution ctx={ctx} period={period} setPeriod={setPeriod} report={report} />
       </div>
     ),
     performance: (
@@ -186,8 +219,8 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
           })}
         </div>
         <p>
-          Maiores sequências por data de jogo · {sum.winRun} ganhos · {sum.lossRun} perdas · Queda
-          máxima {format(sum.dip, coin)}
+          Histórico completo · Maiores sequências por data de jogo · {sum.winRun} ganhos ·{' '}
+          {sum.lossRun} perdas · Queda máxima {format(sum.dip, coin)}
         </p>
         {future.length > 0 && (
           <button
@@ -208,6 +241,7 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
           </button>
         )}
         <Summary rows={rows} coin={coin} open={open} selectRows={allRows} />
+        <PeriodRanking ctx={ctx} period={period} setPeriod={setPeriod} report={report} />
         {pm && <PolymarketProfit sync={bank?.sync} />}
       </section>
     ),
@@ -217,8 +251,8 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
           <h2>Semana de jogos</h2>
           <a href="#calendar">Abrir calendário →</a>
         </div>
-        <div className="sf-week">
-          {days.map((day) => {
+        <div className="sf-week sf-week-summary">
+          {days.map((day, i) => {
             const list = rangeRows(rows, day, day),
               s = totals(list);
             return (
@@ -227,9 +261,14 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
                 aria-current={day === today ? 'date' : undefined}
                 onClick={() => open(dayName(day), (all) => rangeRows(all, day, day))}
               >
-                <small>{dayName(day).slice(0, 5)}</small>
+                <small>
+                  {['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'][i]} ·{' '}
+                  {dayName(day).slice(0, 5)}
+                </small>
                 <b>{s.used.length ? <Delta v={s.net} coin={coin} /> : '—'}</b>
-                <small>{list.length} apostas</small>
+                <small>
+                  {list.length} {list.length === 1 ? 'aposta' : 'apostas'}
+                </small>
               </button>
             );
           })}
@@ -247,7 +286,7 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
         {pm ? (
           <>
             <p>
-              Saldo inicial · {format(bank?.initial)} ·{' '}
+              {!widgets.includes('wealth') && <>Banca inicial · {initial} · </>}
               {bank?.sync ? 'Importação automática' : 'Verifique a sincronização na Banca'}
             </p>
             {[...(bank?.movements ?? [])]
@@ -296,7 +335,7 @@ export function Home({ ctx, workspace }: { ctx: Context; workspace: Workspace })
   };
   return (
     <>
-      {(prefs.widgets ?? defaultWidgets).map((key) => (
+      {widgets.map((key) => (
         <div key={key}>{parts[key]}</div>
       ))}
     </>

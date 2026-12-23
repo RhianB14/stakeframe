@@ -1,7 +1,7 @@
 import { useSavedFilter } from './saved-filter.js';
 import { formatDisplayMoney } from './preferences.js';
 import { useEffect, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   importPageSchema,
   importDetailSchema,
@@ -64,7 +64,71 @@ const automaticReasons: Record<AutomaticReason, string> = {
     'Há uma possível duplicata. Confira os registros antes de criar outra aposta.',
   FINANCIAL_REVIEW_REQUIRED: 'O registro financeiro precisa de conferência manual.',
 };
-export function ImportsPage({ workspace, open }: { workspace: Workspace; open: OpenModal }) {
+const inboxFilters = [
+  ['', 'Todos'],
+  ['review', 'Para revisar'],
+  ['failed', 'Com falha'],
+  ['imported', 'Registrados'],
+] as const;
+function InboxCounts({
+  version,
+  state,
+  choose,
+  total,
+}: {
+  version: Workspace['version'];
+  state: string;
+  choose: (state: string) => void;
+  total: number | null | undefined;
+}) {
+  const counts = useQueries({
+    queries: inboxFilters.map(([filter]) => ({
+      queryKey: ['product', 'imports', 'count', filter, version],
+      enabled: filter !== state,
+      queryFn: ({ signal }: { signal: AbortSignal }) =>
+        request(
+          '/api/v1/imports?page=1&pageSize=1' + (filter ? '&state=' + filter : ''),
+          importPageSchema,
+          { signal },
+        ),
+      refetchInterval: 30_000,
+      staleTime: 10_000,
+      retry: false,
+    })),
+  });
+  return (
+    <div className="telegram-inbox-filters" role="group" aria-label="Filtrar bilhetes">
+      {inboxFilters.map(([filter, label], i) => (
+        <button
+          type="button"
+          key={filter}
+          aria-pressed={state === filter}
+          onClick={() => choose(filter)}
+        >
+          {label}
+          <strong>
+            {state === filter
+              ? total === null
+                ? '—'
+                : (total ?? '…')
+              : counts[i]?.isError
+                ? '—'
+                : (counts[i]?.data?.total ?? '…')}
+          </strong>
+        </button>
+      ))}
+    </div>
+  );
+}
+export function ImportsPage({
+  workspace,
+  open,
+  inbox = false,
+}: {
+  workspace: Workspace;
+  open: OpenModal;
+  inbox?: boolean;
+}) {
   const [state, setState] = useSavedFilter('imports.state', '');
   const [page, setPage] = useState(1);
   const query = useQuery({
@@ -80,8 +144,12 @@ export function ImportsPage({ workspace, open }: { workspace: Workspace; open: O
     <div className="panel">
       <div className="section-heading">
         <div>
-          <h2>Comprovantes e revisão</h2>
-          <p>Acompanhe os registros e confira os comprovantes que precisam de revisão.</p>
+          <h2>{inbox ? 'Bilhetes recebidos' : 'Comprovantes e revisão'}</h2>
+          <p>
+            {inbox
+              ? 'Telegram e envios pela web · Abra o bilhete para conferir a imagem, os dados e o registro.'
+              : 'Acompanhe os registros e confira os comprovantes que precisam de revisão.'}
+          </p>
         </div>
         <div className="button-row">
           <Button onClick={() => open({ kind: 'upload' })}>Enviar comprovante</Button>
@@ -92,6 +160,17 @@ export function ImportsPage({ workspace, open }: { workspace: Workspace; open: O
           </Button>
         </div>
       </div>
+      {inbox && (
+        <InboxCounts
+          version={workspace.version}
+          total={query.isError ? null : query.data?.total}
+          state={state}
+          choose={(next) => {
+            setState(next);
+            setPage(1);
+          }}
+        />
+      )}
       <div className="filter-bar">
         <Field label="Situação da importação">
           <select
@@ -149,6 +228,12 @@ export function ImportsPage({ workspace, open }: { workspace: Workspace; open: O
                   {item.source === 'web' ? 'Enviado pelo site' : 'Telegram'} ·{' '}
                   {dateLabel(item.createdAt)}
                 </small>
+                {inbox && item.state === 'failed' && (
+                  <small>
+                    {(item.errorCode && extractionErrors[item.errorCode]) ||
+                      'Abra o comprovante para revisar o que faltou.'}
+                  </small>
+                )}
               </span>
               <span className={`status-badge ${item.state === 'failed' ? 'warning' : ''}`}>
                 {states[item.state]}

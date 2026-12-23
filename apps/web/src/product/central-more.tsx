@@ -21,14 +21,22 @@ const categories: { title: string; icon: NavIcon; ids: string[] }[] = [
   {
     title: 'Tipsters',
     icon: 'ranking',
-    ids: ['pm-recommendations', 'pm-global', 'pm-favorites', 'pm-simulation', 'central/ranking'],
+    ids: [
+      'central/tipsters',
+      'pm-bot-copy',
+      'pm-recommendations',
+      'pm-global',
+      'pm-favorites',
+      'pm-simulation',
+      'central/ranking',
+    ],
   },
   {
     title: 'Bot Polymarket',
     icon: 'play',
     ids: [
       'central/bot',
-      'pm-bot-copy',
+      'central/avisos',
       'pm-bot-results',
       'pm-bot-activate',
       'pm-bot-settings',
@@ -67,11 +75,19 @@ const categories: { title: string; icon: NavIcon; ids: string[] }[] = [
   {
     title: 'Conta e preferências',
     icon: 'settings',
-    ids: ['profile', 'settings', 'central/personalizar', 'central/avisos'],
+    ids: [
+      'profile',
+      'settings',
+      'settings?tab=casas',
+      'settings?tab=integracoes',
+      'settings?tab=dados',
+      'central/personalizar',
+    ],
   },
 ];
 const menuLabels: Record<string, string> = {
   'pm-recommendations': 'Recomendações',
+  'central/tipsters': 'Minha carteira de tipsters',
   'central/bot': 'Atividade do bot',
   'central/apostas': 'Histórico de apostas',
   'central/acompanhar': 'Acompanhar apostas',
@@ -162,7 +178,7 @@ export function MoreMenu({
             ref={input}
             type="text"
             autoComplete="off"
-            aria-label="Buscar em Mais"
+            aria-label="Filtrar páginas"
             placeholder="Buscar páginas e ferramentas"
             value={term}
             onChange={(e) => change(e.target.value)}

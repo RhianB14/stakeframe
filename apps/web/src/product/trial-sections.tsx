@@ -32,6 +32,7 @@ const routes: Record<string, string> = {
   'telegram-bilhetes': 'Bilhetes',
   'central/relatorio': 'Análises',
   analytics: 'Análises',
+  'central/tipsters': 'Tipsters',
   'central/ranking': 'Ranking interno',
   'central/origens': 'Origens',
   'central/exposicao': 'Exposição',

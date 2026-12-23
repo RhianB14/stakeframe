@@ -1,0 +1,66 @@
+.sf-modern .sf-ui .sf-ranking-title,
+.sf-modern .sf-ui .sf-prior {
+  border-top: 1px solid var(--sf-line);
+  margin-top: 16px;
+  padding-top: 14px;
+}
+.sf-modern .sf-ui .sf-prior > span:last-child,
+.sf-modern .sf-ui .sf-leader > span:last-child {
+  text-align: right;
+}
+.sf-modern .sf-ui .sf-leader > span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sf-modern .sf-ui .sf-week.sf-week-summary {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  overflow: visible;
+}
+.sf-modern .sf-ui .sf-week-summary button {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sf-modern .sf-ui .sf-week-summary button:has(.sf-gain) {
+  background: color-mix(in srgb, var(--sf-positive) 9%, var(--sf-base));
+}
+.sf-modern .sf-ui .sf-week-summary button:has(.sf-loss) {
+  background: color-mix(in srgb, var(--sf-negative) 9%, var(--sf-base));
+}
+.sf-modern .sf-ui .sf-house-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+  gap: 12px;
+}
+.sf-modern .sf-ui .sf-house-list > :is(button, a) {
+  text-align: left;
+  min-width: 0;
+  background: var(--sf-base);
+  padding: 12px;
+  overflow-wrap: anywhere;
+}
+.sf-modern .sf-ui .sf-house-list strong {
+  display: block;
+  font-size: 20px;
+  margin-block: 5px;
+}
+.sf-modern .sf-ui .sf-fee-row {
+  flex-wrap: nowrap;
+}
+.sf-modern .sf-ui .sf-fee-row span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sf-modern .sf-ui .sf-fee-row b {
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .sf-modern .sf-ui .sf-week.sf-week-summary {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 98px), 1fr));
+  }
+  .sf-modern .sf-ui .sf-week-summary button b {
+    font-size: 13px;
+  }
+  .sf-modern .sf-ui .sf-curve .sf-tabs button {
+    padding-inline: 7px;
+  }
+}

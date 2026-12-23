@@ -1,0 +1,62 @@
+.sf-agenda .sf-cumulative {
+  margin-block: 16px;
+  padding: var(--sf-space);
+  background: var(--sf-panel);
+  border: 1px solid var(--sf-stroke);
+  border-radius: 11px;
+}
+.sf-agenda .sf-cumulative-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 20px;
+  margin-top: 8px;
+}
+.sf-agenda .sf-cumulative-series {
+  color: var(--sf-accent);
+  margin: 0;
+  min-width: 0;
+}
+.sf-agenda .sf-cumulative-series[data-sign='1'] {
+  color: var(--sf-done);
+}
+.sf-agenda .sf-cumulative-series[data-sign='-1'] {
+  color: var(--sf-loss);
+}
+.sf-agenda .sf-cumulative-series strong {
+  color: inherit;
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.sf-agenda .sf-cumulative-plot {
+  position: relative;
+  height: clamp(88px, 15cqi, 132px);
+  margin: 6px 9px 22px 20px;
+  font-size: 12px;
+}
+.sf-agenda .sf-cumulative-plot svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.sf-agenda .sf-cumulative-zero,
+.sf-agenda .sf-cumulative-tick {
+  position: absolute;
+  color: var(--sf-muted);
+}
+.sf-agenda .sf-cumulative-zero {
+  right: calc(100% + 9px);
+  transform: translateY(-50%);
+}
+.sf-agenda .sf-cumulative-tick {
+  top: calc(100% + 6px);
+  transform: translateX(-50%);
+}
+.sf-agenda .sf-cumulative-dot {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  border: 2px solid var(--sf-panel);
+  border-radius: 50%;
+  background: currentColor;
+  transform: translate(-50%, -50%);
+}

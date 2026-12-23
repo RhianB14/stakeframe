@@ -3,7 +3,7 @@ import { fromNodeHeaders } from 'better-auth/node';
 import { OnboardingError, type OnboardingService, type OnboardingStatus } from '@stakeframe/db';
 import { apiErrorSchema, onboardingStatusSchema, onboardingUpdateSchema } from '@stakeframe/shared';
 import {
-  centralPreferencesSchema,
+  centralPreferencesPatchSchema,
   accountWebSettingsSchema,
   accountWebSettingsResponseSchema,
 } from '@stakeframe/shared';
@@ -108,16 +108,22 @@ export function registerOnboardingRoutes(
         ...settingsRoute,
         operationId: 'saveCentralPreferences',
         summary: 'Atualizar visualização da central',
-        body: centralPreferencesSchema,
+        body: centralPreferencesPatchSchema,
       },
     },
     async (request, reply) => {
       reply.header('cache-control', 'private, no-store');
-      return service!.webSettings(
-        identities.get(request)!,
-        undefined,
-        centralPreferencesSchema.parse(request.body),
-      );
+      try {
+        return await service!.webSettings(
+          identities.get(request)!,
+          undefined,
+          centralPreferencesPatchSchema.parse(request.body),
+        );
+      } catch (error) {
+        if (error instanceof OnboardingError && error.code === 'VERSION_CONFLICT')
+          return sendApiError(request, reply, 409, 'VERSION_CONFLICT');
+        throw error;
+      }
     },
   );
   app.get(

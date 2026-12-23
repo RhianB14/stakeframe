@@ -85,6 +85,8 @@ type SelectionRow = {
   schedule_status: string;
   reference: string;
   bookmaker: string;
+  tipster_id: string | null;
+  tipster_name: string | null;
   bet_state: string;
 };
 function calendarDto(row: SelectionRow) {
@@ -102,6 +104,8 @@ function calendarDto(row: SelectionRow) {
     },
     betId: row.bet_id,
     betReference: row.reference,
+    tipsterId: row.tipster_id,
+    tipsterName: row.tipster_name,
     bookmaker: row.bookmaker,
     betState: row.bet_state,
     dateSource: row.date_source,
@@ -154,11 +158,19 @@ export function createEventService(
       )
         throw new FinanceError('INVALID_FINANCIAL_OPERATION');
       return read(context, async (client) => {
-        const args = [query.from, query.to, query.view, query.betState ?? null];
-        const filter = `where s.organization_id=current_setting($$app.organization_id$$, true)::uuid
-          and ($4::text is null or b.state=$4) and
-          (case when $3='pending' then s.event_date is null or s.schedule_status='postponed'
-            else s.event_date between $1::date and $2::date and s.schedule_status<>'postponed' end)`;
+        const dimensions = [
+          query.calendarTipster?.toLowerCase() ?? null,
+          query.calendarSport?.trim() ?? null,
+        ];
+        const filters = [...dimensions, query.betState ?? null];
+        const args = [...filters, query.from, query.to, query.view];
+        const byTipster = `($1::text is null or coalesce(b.tipster_id::text,'none')=$1)`;
+        const bySport = `coalesce(nullif(lower(trim(s.sport)),''),'__none__')=lower($2::text)`;
+        const base = `where s.organization_id=current_setting($$app.organization_id$$, true)::uuid
+          and ${byTipster} and ($2::text is null or ${bySport}) and ($3::text is null or b.state=$3)`;
+        const filter = `${base} and
+          (case when $6='pending' then s.event_date is null or s.schedule_status='postponed'
+            else s.event_date between $4::date and $5::date and s.schedule_status<>'postponed' end)`;
         const totals = (
           await client.query<{ total: number; bets: number }>(
             `
@@ -171,51 +183,83 @@ export function createEventService(
           await client.query<{ count: number }>(
             `select count(*)::int as count
           from finance.selection s join finance.bet b on b.id=s.bet_id and b.organization_id=s.organization_id
-          where s.organization_id=current_setting($$app.organization_id$$, true)::uuid and (s.event_date is null or s.schedule_status='postponed') and ($1::text is null or b.state=$1)`,
-            [query.betState ?? null],
+          ${base} and (s.event_date is null or s.schedule_status='postponed')`,
+            filters,
           )
         ).rows[0]!.count;
-        const dailyResults = (
-          await client.query<{ date: string; profit: string; profit_units: string | null }>(
+        // Match a sport at ticket level after deriving the date from every leg.
+        // A mixed ticket contributes once, on its last game, even when that game is another sport.
+        const days = (
+          await client.query<{
+            date: string;
+            profit: string | null;
+            profit_units: string | null;
+            volume: string | null;
+            realized_cost: string;
+            cash_profit: string;
+          }>(
             `
           with event_dates as (
             select bet_id, ${betEventDateSql} as event_date
-            from finance.selection
+            from finance.selection s
             where organization_id=current_setting($$app.organization_id$$, true)::uuid
             group by bet_id
+            having $2::text is null or bool_or(${bySport})
+          ), tickets as (
+            select b.id, d.event_date, b.stake, b.unit_amount,
+              (b.freebet_id is null or f.amount <> b.stake) as cash
+            from finance.bet b join event_dates d on d.bet_id=b.id
+            left join finance.freebet f on f.id=b.freebet_id and f.organization_id=b.organization_id
+            where b.organization_id=current_setting($$app.organization_id$$, true)::uuid
+              and b.state<>'cancelled' and ${byTipster}
+              and d.event_date between $3::date and $4::date
+          ), realized as (
+            select s.bet_id, sum(s.real_principal_closed) as cost,
+              sum(s.return_amount-s.real_principal_closed) as profit
+            from finance.settlement s join tickets t on t.id=s.bet_id
+            left join finance.settlement_reversal r on r.settlement_id=s.id and r.organization_id=s.organization_id
+            where s.organization_id=current_setting($$app.organization_id$$, true)::uuid
+              and r.settlement_id is null
+            group by s.bet_id
           )
-          select d.event_date::text as date,
-            coalesce(sum(s.return_amount-s.real_principal_closed),0)::numeric(31,2)::text as profit,
-            case when bool_and(b.unit_amount is not null and b.unit_amount>0)
-              then coalesce(sum((s.return_amount-s.real_principal_closed)/b.unit_amount),0)::numeric(35,6)::text
-              else null end as profit_units
-          from finance.settlement s
-          join finance.bet b on b.id=s.bet_id and b.organization_id=s.organization_id
-          join event_dates d on d.bet_id=b.id
-          left join finance.settlement_reversal r on r.settlement_id=s.id and r.organization_id=s.organization_id
-          where s.organization_id=current_setting($$app.organization_id$$, true)::uuid
-            and r.settlement_id is null
-            and d.event_date between $1::date and $2::date
+          select t.event_date::text as date,
+            sum(r.profit)::numeric(31,2)::text as profit,
+            case when bool_and(r.profit is null or (t.unit_amount is not null and t.unit_amount>0))
+              then sum(r.profit/nullif(t.unit_amount,0))::numeric(35,6)::text end as profit_units,
+            case when count(t.stake)=count(*) then sum(t.stake)::numeric(31,2)::text end as volume,
+            coalesce(sum(r.cost) filter(where t.cash),0)::numeric(31,2)::text as realized_cost,
+            coalesce(sum(r.profit) filter(where t.cash),0)::numeric(31,2)::text as cash_profit
+          from tickets t left join realized r on r.bet_id=t.id
           group by 1 order by 1`,
-            [query.from, query.to],
+            [...dimensions, query.from, query.to],
           )
         ).rows;
         const rows = (
           await client.query<SelectionRow>(
             `
-          select s.*,s.event_date::text as event_date,b.reference,b.state as bet_state,c.name as bookmaker
+          select s.*,s.event_date::text as event_date,b.reference,b.state as bet_state,c.name as bookmaker,
+            b.tipster_id,t.name as tipster_name
           from finance.selection s join finance.bet b on b.id=s.bet_id and b.organization_id=s.organization_id
           join finance.catalog c on c.id=b.bookmaker_id and c.organization_id=b.organization_id
-          ${filter} order by s.event_date nulls last,s.event_at nulls last,s.event,b.id,s.position,s.id limit $5 offset $6`,
+          left join finance.catalog t on t.id=b.tipster_id and t.organization_id=b.organization_id
+          ${filter} order by s.event_date nulls last,s.event_at nulls last,s.event,b.id,s.position,s.id limit $7 offset $8`,
             [...args, query.pageSize, (query.page - 1) * query.pageSize],
           )
         ).rows;
         return calendarPageSchema.parse({
           items: rows.map(calendarDto),
-          dailyResults: dailyResults.map((item) => ({
+          dailyResults: days
+            .filter((item) => item.profit !== null)
+            .map((item) => ({
+              date: item.date,
+              profit: item.profit,
+              profitUnits: item.profit_units,
+            })),
+          dailyInvestment: days.map((item) => ({
             date: item.date,
-            profit: item.profit,
-            profitUnits: item.profit_units,
+            volume: item.volume,
+            realizedCost: item.realized_cost,
+            cashProfit: item.cash_profit,
           })),
           total: totals.total,
           distinctBets: totals.bets,
@@ -230,8 +274,12 @@ export function createEventService(
         const row = (
           await client.query<SelectionRow>(
             `select s.*,s.event_date::text as event_date,
-        b.reference,b.state as bet_state,c.name as bookmaker from finance.selection s
-        join finance.bet b on b.id=s.bet_id and b.organization_id=s.organization_id join finance.catalog c on c.id=b.bookmaker_id and c.organization_id=b.organization_id where s.organization_id=current_setting($$app.organization_id$$, true)::uuid and s.id=$1`,
+        b.reference,b.state as bet_state,c.name as bookmaker,b.tipster_id,t.name as tipster_name
+        from finance.selection s
+        join finance.bet b on b.id=s.bet_id and b.organization_id=s.organization_id
+        join finance.catalog c on c.id=b.bookmaker_id and c.organization_id=b.organization_id
+        left join finance.catalog t on t.id=b.tipster_id and t.organization_id=b.organization_id
+        where s.organization_id=current_setting($$app.organization_id$$, true)::uuid and s.id=$1`,
             [id],
           )
         ).rows[0];

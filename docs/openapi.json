@@ -4588,6 +4588,13 @@
                   "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                 },
                 "betReference": { "type": "string" },
+                "tipsterId": {
+                  "nullable": true,
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "tipsterName": { "nullable": true, "type": "string" },
                 "bookmaker": { "type": "string" },
                 "betState": { "type": "string", "enum": ["open", "settled", "cancelled"] },
                 "dateSource": { "type": "string", "enum": ["manual", "thesportsdb", "tavily"] },
@@ -4662,6 +4669,27 @@
                 }
               },
               "required": ["date", "profit", "profitUnits"]
+            }
+          },
+          "dailyInvestment": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "date": {
+                  "type": "string",
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                },
+                "volume": {
+                  "nullable": true,
+                  "type": "string",
+                  "pattern": "^-?(0|[1-9]\\d{0,29})\\.\\d{2}$"
+                },
+                "realizedCost": { "type": "string", "pattern": "^-?(0|[1-9]\\d{0,29})\\.\\d{2}$" },
+                "cashProfit": { "type": "string", "pattern": "^-?(0|[1-9]\\d{0,29})\\.\\d{2}$" }
+              },
+              "required": ["date", "volume", "realizedCost", "cashProfit"]
             }
           },
           "total": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
@@ -10762,6 +10790,13 @@
                   "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                 },
                 "betReference": { "type": "string" },
+                "tipsterId": {
+                  "nullable": true,
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                "tipsterName": { "nullable": true, "type": "string" },
                 "bookmaker": { "type": "string" },
                 "betState": { "type": "string", "enum": ["open", "settled", "cancelled"] },
                 "dateSource": { "type": "string", "enum": ["manual", "thesportsdb", "tavily"] },
@@ -10838,6 +10873,28 @@
                 }
               },
               "required": ["date", "profit", "profitUnits"],
+              "additionalProperties": false
+            }
+          },
+          "dailyInvestment": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "date": {
+                  "type": "string",
+                  "format": "date",
+                  "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                },
+                "volume": {
+                  "nullable": true,
+                  "type": "string",
+                  "pattern": "^-?(0|[1-9]\\d{0,29})\\.\\d{2}$"
+                },
+                "realizedCost": { "type": "string", "pattern": "^-?(0|[1-9]\\d{0,29})\\.\\d{2}$" },
+                "cashProfit": { "type": "string", "pattern": "^-?(0|[1-9]\\d{0,29})\\.\\d{2}$" }
+              },
+              "required": ["date", "volume", "realizedCost", "cashProfit"],
               "additionalProperties": false
             }
           },
@@ -14901,6 +14958,149 @@
                           },
                           "additionalProperties": false
                         },
+                        "filterSets": {
+                          "maxItems": 32,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "scope": {
+                                "type": "string",
+                                "pattern": "^(?:BRL|USD(?::0x[0-9a-f]{40})?)$"
+                              },
+                              "revision": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 2147483647
+                              },
+                              "defaults": {
+                                "type": "object",
+                                "properties": {
+                                  "rules": {
+                                    "type": "object",
+                                    "properties": {
+                                      "status": {
+                                        "type": "string",
+                                        "enum": ["all", "open", "closed", "residual", "archived"]
+                                      },
+                                      "house": { "type": "string", "maxLength": 120 },
+                                      "sport": { "type": "string", "maxLength": 120 },
+                                      "tipster": { "type": "string", "maxLength": 160 },
+                                      "from": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "format": "date",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                                          },
+                                          { "type": "string", "enum": [""] }
+                                        ]
+                                      },
+                                      "to": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "format": "date",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                                          },
+                                          { "type": "string", "enum": [""] }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "status",
+                                      "house",
+                                      "sport",
+                                      "tipster",
+                                      "from",
+                                      "to"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "search": { "type": "string", "maxLength": 320 },
+                                  "extra": {
+                                    "type": "object",
+                                    "properties": {
+                                      "source": { "type": "string", "maxLength": 120 },
+                                      "min": { "type": "string", "maxLength": 24 },
+                                      "max": { "type": "string", "maxLength": 24 }
+                                    },
+                                    "required": ["source", "min", "max"],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": ["rules", "search", "extra"],
+                                "additionalProperties": false
+                              },
+                              "views": {
+                                "maxItems": 50,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "rules": {
+                                      "type": "object",
+                                      "properties": {
+                                        "status": {
+                                          "type": "string",
+                                          "enum": ["all", "open", "closed", "residual", "archived"]
+                                        },
+                                        "house": { "type": "string", "maxLength": 120 },
+                                        "sport": { "type": "string", "maxLength": 120 },
+                                        "tipster": { "type": "string", "maxLength": 160 },
+                                        "from": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string",
+                                              "format": "date",
+                                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                                            },
+                                            { "type": "string", "enum": [""] }
+                                          ]
+                                        },
+                                        "to": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string",
+                                              "format": "date",
+                                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                                            },
+                                            { "type": "string", "enum": [""] }
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "status",
+                                        "house",
+                                        "sport",
+                                        "tipster",
+                                        "from",
+                                        "to"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "search": { "type": "string", "maxLength": 320 },
+                                    "extra": {
+                                      "type": "object",
+                                      "properties": {
+                                        "source": { "type": "string", "maxLength": 120 },
+                                        "min": { "type": "string", "maxLength": 24 },
+                                        "max": { "type": "string", "maxLength": 24 }
+                                      },
+                                      "required": ["source", "min", "max"],
+                                      "additionalProperties": false
+                                    },
+                                    "name": { "type": "string", "minLength": 1, "maxLength": 32 }
+                                  },
+                                  "required": ["rules", "search", "extra", "name"],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": ["scope", "revision", "views"],
+                            "additionalProperties": false
+                          }
+                        },
                         "readAt": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
                         "trash": {
                           "maxItems": 1000,
@@ -15159,6 +15359,149 @@
                           },
                           "additionalProperties": false
                         },
+                        "filterSets": {
+                          "maxItems": 32,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "scope": {
+                                "type": "string",
+                                "pattern": "^(?:BRL|USD(?::0x[0-9a-f]{40})?)$"
+                              },
+                              "revision": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 2147483647
+                              },
+                              "defaults": {
+                                "type": "object",
+                                "properties": {
+                                  "rules": {
+                                    "type": "object",
+                                    "properties": {
+                                      "status": {
+                                        "type": "string",
+                                        "enum": ["all", "open", "closed", "residual", "archived"]
+                                      },
+                                      "house": { "type": "string", "maxLength": 120 },
+                                      "sport": { "type": "string", "maxLength": 120 },
+                                      "tipster": { "type": "string", "maxLength": 160 },
+                                      "from": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "format": "date",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                                          },
+                                          { "type": "string", "enum": [""] }
+                                        ]
+                                      },
+                                      "to": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "format": "date",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                                          },
+                                          { "type": "string", "enum": [""] }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "status",
+                                      "house",
+                                      "sport",
+                                      "tipster",
+                                      "from",
+                                      "to"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "search": { "type": "string", "maxLength": 320 },
+                                  "extra": {
+                                    "type": "object",
+                                    "properties": {
+                                      "source": { "type": "string", "maxLength": 120 },
+                                      "min": { "type": "string", "maxLength": 24 },
+                                      "max": { "type": "string", "maxLength": 24 }
+                                    },
+                                    "required": ["source", "min", "max"],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": ["rules", "search", "extra"],
+                                "additionalProperties": false
+                              },
+                              "views": {
+                                "maxItems": 50,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "rules": {
+                                      "type": "object",
+                                      "properties": {
+                                        "status": {
+                                          "type": "string",
+                                          "enum": ["all", "open", "closed", "residual", "archived"]
+                                        },
+                                        "house": { "type": "string", "maxLength": 120 },
+                                        "sport": { "type": "string", "maxLength": 120 },
+                                        "tipster": { "type": "string", "maxLength": 160 },
+                                        "from": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string",
+                                              "format": "date",
+                                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                                            },
+                                            { "type": "string", "enum": [""] }
+                                          ]
+                                        },
+                                        "to": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string",
+                                              "format": "date",
+                                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                                            },
+                                            { "type": "string", "enum": [""] }
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "status",
+                                        "house",
+                                        "sport",
+                                        "tipster",
+                                        "from",
+                                        "to"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "search": { "type": "string", "maxLength": 320 },
+                                    "extra": {
+                                      "type": "object",
+                                      "properties": {
+                                        "source": { "type": "string", "maxLength": 120 },
+                                        "min": { "type": "string", "maxLength": 24 },
+                                        "max": { "type": "string", "maxLength": 24 }
+                                      },
+                                      "required": ["source", "min", "max"],
+                                      "additionalProperties": false
+                                    },
+                                    "name": { "type": "string", "minLength": 1, "maxLength": 32 }
+                                  },
+                                  "required": ["rules", "search", "extra", "name"],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": ["scope", "revision", "views"],
+                            "additionalProperties": false
+                          }
+                        },
                         "readAt": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
                         "trash": {
                           "maxItems": 1000,
@@ -15378,6 +15721,132 @@
                     },
                     "additionalProperties": false
                   },
+                  "filterSets": {
+                    "minItems": 1,
+                    "maxItems": 1,
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "scope": {
+                          "type": "string",
+                          "pattern": "^(?:BRL|USD(?::0x[0-9a-f]{40})?)$"
+                        },
+                        "revision": { "type": "integer", "minimum": 0, "maximum": 2147483647 },
+                        "defaults": {
+                          "type": "object",
+                          "properties": {
+                            "rules": {
+                              "type": "object",
+                              "properties": {
+                                "status": {
+                                  "type": "string",
+                                  "enum": ["all", "open", "closed", "residual", "archived"]
+                                },
+                                "house": { "type": "string", "maxLength": 120 },
+                                "sport": { "type": "string", "maxLength": 120 },
+                                "tipster": { "type": "string", "maxLength": 160 },
+                                "from": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "format": "date",
+                                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                                    },
+                                    { "type": "string", "enum": [""] }
+                                  ]
+                                },
+                                "to": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string",
+                                      "format": "date",
+                                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                                    },
+                                    { "type": "string", "enum": [""] }
+                                  ]
+                                }
+                              },
+                              "required": ["status", "house", "sport", "tipster", "from", "to"],
+                              "additionalProperties": false
+                            },
+                            "search": { "type": "string", "maxLength": 320 },
+                            "extra": {
+                              "type": "object",
+                              "properties": {
+                                "source": { "type": "string", "maxLength": 120 },
+                                "min": { "type": "string", "maxLength": 24 },
+                                "max": { "type": "string", "maxLength": 24 }
+                              },
+                              "required": ["source", "min", "max"],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": ["rules", "search", "extra"],
+                          "additionalProperties": false
+                        },
+                        "views": {
+                          "maxItems": 50,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "rules": {
+                                "type": "object",
+                                "properties": {
+                                  "status": {
+                                    "type": "string",
+                                    "enum": ["all", "open", "closed", "residual", "archived"]
+                                  },
+                                  "house": { "type": "string", "maxLength": 120 },
+                                  "sport": { "type": "string", "maxLength": 120 },
+                                  "tipster": { "type": "string", "maxLength": 160 },
+                                  "from": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "format": "date",
+                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                                      },
+                                      { "type": "string", "enum": [""] }
+                                    ]
+                                  },
+                                  "to": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string",
+                                        "format": "date",
+                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                                      },
+                                      { "type": "string", "enum": [""] }
+                                    ]
+                                  }
+                                },
+                                "required": ["status", "house", "sport", "tipster", "from", "to"],
+                                "additionalProperties": false
+                              },
+                              "search": { "type": "string", "maxLength": 320 },
+                              "extra": {
+                                "type": "object",
+                                "properties": {
+                                  "source": { "type": "string", "maxLength": 120 },
+                                  "min": { "type": "string", "maxLength": 24 },
+                                  "max": { "type": "string", "maxLength": 24 }
+                                },
+                                "required": ["source", "min", "max"],
+                                "additionalProperties": false
+                              },
+                              "name": { "type": "string", "minLength": 1, "maxLength": 32 }
+                            },
+                            "required": ["rules", "search", "extra", "name"],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": ["scope", "revision", "views"],
+                      "additionalProperties": false
+                    }
+                  },
                   "readAt": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
                   "trash": {
                     "maxItems": 1000,
@@ -15502,6 +15971,149 @@
                             }
                           },
                           "additionalProperties": false
+                        },
+                        "filterSets": {
+                          "maxItems": 32,
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "scope": {
+                                "type": "string",
+                                "pattern": "^(?:BRL|USD(?::0x[0-9a-f]{40})?)$"
+                              },
+                              "revision": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "maximum": 2147483647
+                              },
+                              "defaults": {
+                                "type": "object",
+                                "properties": {
+                                  "rules": {
+                                    "type": "object",
+                                    "properties": {
+                                      "status": {
+                                        "type": "string",
+                                        "enum": ["all", "open", "closed", "residual", "archived"]
+                                      },
+                                      "house": { "type": "string", "maxLength": 120 },
+                                      "sport": { "type": "string", "maxLength": 120 },
+                                      "tipster": { "type": "string", "maxLength": 160 },
+                                      "from": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "format": "date",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                                          },
+                                          { "type": "string", "enum": [""] }
+                                        ]
+                                      },
+                                      "to": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "format": "date",
+                                            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                                          },
+                                          { "type": "string", "enum": [""] }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "status",
+                                      "house",
+                                      "sport",
+                                      "tipster",
+                                      "from",
+                                      "to"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "search": { "type": "string", "maxLength": 320 },
+                                  "extra": {
+                                    "type": "object",
+                                    "properties": {
+                                      "source": { "type": "string", "maxLength": 120 },
+                                      "min": { "type": "string", "maxLength": 24 },
+                                      "max": { "type": "string", "maxLength": 24 }
+                                    },
+                                    "required": ["source", "min", "max"],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": ["rules", "search", "extra"],
+                                "additionalProperties": false
+                              },
+                              "views": {
+                                "maxItems": 50,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "rules": {
+                                      "type": "object",
+                                      "properties": {
+                                        "status": {
+                                          "type": "string",
+                                          "enum": ["all", "open", "closed", "residual", "archived"]
+                                        },
+                                        "house": { "type": "string", "maxLength": 120 },
+                                        "sport": { "type": "string", "maxLength": 120 },
+                                        "tipster": { "type": "string", "maxLength": 160 },
+                                        "from": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string",
+                                              "format": "date",
+                                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                                            },
+                                            { "type": "string", "enum": [""] }
+                                          ]
+                                        },
+                                        "to": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string",
+                                              "format": "date",
+                                              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                                            },
+                                            { "type": "string", "enum": [""] }
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "status",
+                                        "house",
+                                        "sport",
+                                        "tipster",
+                                        "from",
+                                        "to"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "search": { "type": "string", "maxLength": 320 },
+                                    "extra": {
+                                      "type": "object",
+                                      "properties": {
+                                        "source": { "type": "string", "maxLength": 120 },
+                                        "min": { "type": "string", "maxLength": 24 },
+                                        "max": { "type": "string", "maxLength": 24 }
+                                      },
+                                      "required": ["source", "min", "max"],
+                                      "additionalProperties": false
+                                    },
+                                    "name": { "type": "string", "minLength": 1, "maxLength": 32 }
+                                  },
+                                  "required": ["rules", "search", "extra", "name"],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": ["scope", "revision", "views"],
+                            "additionalProperties": false
+                          }
                         },
                         "readAt": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
                         "trash": {
@@ -18129,6 +18741,27 @@
             "in": "query",
             "name": "betState",
             "required": false
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                },
+                { "type": "string", "enum": ["none"] }
+              ]
+            },
+            "in": "query",
+            "name": "calendarTipster",
+            "required": false
+          },
+          {
+            "schema": { "type": "string", "minLength": 1, "maxLength": 100 },
+            "in": "query",
+            "name": "calendarSport",
+            "required": false
           }
         ],
         "security": [{ "localOwnerSession": [] }, { "secureOwnerSession": [] }],
@@ -18280,6 +18913,13 @@
                       "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
                     },
                     "betReference": { "type": "string" },
+                    "tipsterId": {
+                      "nullable": true,
+                      "type": "string",
+                      "format": "uuid",
+                      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                    },
+                    "tipsterName": { "nullable": true, "type": "string" },
                     "bookmaker": { "type": "string" },
                     "betState": { "type": "string", "enum": ["open", "settled", "cancelled"] },
                     "dateSource": { "type": "string", "enum": ["manual", "thesportsdb", "tavily"] },
@@ -23584,7 +24224,7 @@
     "/api/v1/polymarket/recommendations/compare": {
       "get": {
         "operationId": "comparePolymarketRecommendations",
-        "summary": "Comparar o histórico público e as execuções reais em até três carteiras",
+        "summary": "Comparar o histórico público e as execuções reais em até quatro carteiras",
         "tags": ["Integrações"],
         "parameters": [
           {
@@ -23622,7 +24262,7 @@
             "required": false
           },
           {
-            "schema": { "type": "string", "pattern": "^0x[0-9a-f]{40}(?:,0x[0-9a-f]{40}){0,2}$" },
+            "schema": { "type": "string", "pattern": "^0x[0-9a-f]{40}(?:,0x[0-9a-f]{40}){0,3}$" },
             "in": "query",
             "name": "wallets",
             "required": true
@@ -24166,6 +24806,32 @@
         "tags": ["Integrações"],
         "parameters": [
           {
+            "schema": { "type": "string", "enum": ["1"] },
+            "in": "query",
+            "name": "pairing",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            },
+            "in": "query",
+            "name": "pairFrom",
+            "required": false
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+            },
+            "in": "query",
+            "name": "pairTo",
+            "required": false
+          },
+          {
             "schema": {
               "type": "string",
               "enum": ["pending", "conflict", "unavailable", "flexible"]
@@ -24379,6 +25045,33 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "pairing": {
+                      "type": "object",
+                      "properties": {
+                        "wallet": { "type": "string" },
+                        "category": { "nullable": true, "type": "string" },
+                        "from": {
+                          "nullable": true,
+                          "type": "string",
+                          "format": "date",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                        },
+                        "to": {
+                          "nullable": true,
+                          "type": "string",
+                          "format": "date",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                        },
+                        "asOf": {
+                          "type": "string",
+                          "format": "date-time",
+                          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
+                        },
+                        "limited": { "type": "boolean" }
+                      },
+                      "required": ["wallet", "category", "from", "to", "asOf", "limited"],
+                      "additionalProperties": false
+                    },
                     "transfer": {
                       "type": "object",
                       "properties": {
@@ -27495,6 +28188,7 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "repeatedSignal": { "type": "boolean" },
                           "name": { "type": "string" },
                           "market": { "type": "string" },
                           "side": { "type": "string" },
@@ -28016,6 +28710,18 @@
         "operationId": "listPolymarketTelegramReceipts",
         "tags": ["Integrações"],
         "parameters": [
+          {
+            "schema": { "type": "string", "enum": ["real", "test"] },
+            "in": "query",
+            "name": "mode",
+            "required": false
+          },
+          {
+            "schema": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+            "in": "query",
+            "name": "key",
+            "required": false
+          },
           {
             "schema": { "type": "string", "enum": ["1"] },
             "in": "query",
@@ -28607,6 +29313,16 @@
                           "items": {
                             "type": "object",
                             "properties": {
+                              "observedAt": { "type": "number", "minimum": 0 },
+                              "signalSource": {
+                                "type": "string",
+                                "enum": [
+                                  "Bot automatizado",
+                                  "BOT DO FM",
+                                  "Pomet Chasing",
+                                  "Pomet Consensus"
+                                ]
+                              },
                               "id": { "type": "string" },
                               "token": { "type": "string" },
                               "wallet": { "type": "string" },
@@ -28770,6 +29486,37 @@
                           "properties": {
                             "checkedAt": { "type": "number" },
                             "buyingPower": { "type": "number", "minimum": 0 },
+                            "dailyEquity": {
+                              "type": "object",
+                              "properties": {
+                                "wallet": { "type": "string", "pattern": "^0x[\\da-f]{40}$" },
+                                "samples": {
+                                  "maxItems": 366,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "day": {
+                                        "type": "string",
+                                        "format": "date",
+                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                                      },
+                                      "checkedAt": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "available": { "type": "number", "minimum": 0 },
+                                      "portfolio": { "type": "number", "minimum": 0 }
+                                    },
+                                    "required": ["day", "checkedAt", "available", "portfolio"],
+                                    "additionalProperties": false
+                                  }
+                                }
+                              },
+                              "required": ["wallet", "samples"],
+                              "additionalProperties": false
+                            },
                             "balances": {
                               "type": "object",
                               "properties": {
@@ -28794,6 +29541,16 @@
                               "items": {
                                 "type": "object",
                                 "properties": {
+                                  "observedAt": { "type": "number", "minimum": 0 },
+                                  "signalSource": {
+                                    "type": "string",
+                                    "enum": [
+                                      "Bot automatizado",
+                                      "BOT DO FM",
+                                      "Pomet Chasing",
+                                      "Pomet Consensus"
+                                    ]
+                                  },
                                   "id": { "type": "string" },
                                   "token": { "type": "string" },
                                   "wallet": { "type": "string" },
@@ -28897,6 +29654,16 @@
                               "items": {
                                 "type": "object",
                                 "properties": {
+                                  "observedAt": { "type": "number", "minimum": 0 },
+                                  "signalSource": {
+                                    "type": "string",
+                                    "enum": [
+                                      "Bot automatizado",
+                                      "BOT DO FM",
+                                      "Pomet Chasing",
+                                      "Pomet Consensus"
+                                    ]
+                                  },
                                   "id": { "type": "string" },
                                   "token": { "type": "string" },
                                   "wallet": { "type": "string" },
@@ -29005,6 +29772,20 @@
                                   "trade": {
                                     "type": "object",
                                     "properties": {
+                                      "observedAt": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "signalSource": {
+                                        "type": "string",
+                                        "enum": [
+                                          "Bot automatizado",
+                                          "BOT DO FM",
+                                          "Pomet Chasing",
+                                          "Pomet Consensus"
+                                        ]
+                                      },
                                       "id": { "type": "string" },
                                       "wallet": { "type": "string" },
                                       "timestamp": {
@@ -29141,7 +29922,17 @@
                                     "format": "date-time",
                                     "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
                                   },
-                                  "archived": { "type": "boolean" }
+                                  "archived": { "type": "boolean" },
+                                  "signalSource": {
+                                    "nullable": true,
+                                    "type": "string",
+                                    "enum": [
+                                      "Bot automatizado",
+                                      "BOT DO FM",
+                                      "Pomet Chasing",
+                                      "Pomet Consensus"
+                                    ]
+                                  }
                                 },
                                 "required": ["label", "sport", "note"],
                                 "additionalProperties": false
@@ -29155,6 +29946,16 @@
                               "items": {
                                 "type": "object",
                                 "properties": {
+                                  "observedAt": { "type": "number", "minimum": 0 },
+                                  "signalSource": {
+                                    "type": "string",
+                                    "enum": [
+                                      "Bot automatizado",
+                                      "BOT DO FM",
+                                      "Pomet Chasing",
+                                      "Pomet Consensus"
+                                    ]
+                                  },
                                   "id": { "type": "string" },
                                   "token": { "type": "string" },
                                   "wallet": { "type": "string" },
@@ -29473,6 +30274,16 @@
                         "items": {
                           "type": "object",
                           "properties": {
+                            "observedAt": { "type": "number", "minimum": 0 },
+                            "signalSource": {
+                              "type": "string",
+                              "enum": [
+                                "Bot automatizado",
+                                "BOT DO FM",
+                                "Pomet Chasing",
+                                "Pomet Consensus"
+                              ]
+                            },
                             "id": { "type": "string" },
                             "token": { "type": "string" },
                             "wallet": { "type": "string" },
@@ -29628,6 +30439,35 @@
                         "properties": {
                           "checkedAt": { "type": "number" },
                           "buyingPower": { "type": "number", "minimum": 0 },
+                          "dailyEquity": {
+                            "type": "object",
+                            "properties": {
+                              "wallet": { "type": "string", "pattern": "^0x[\\da-f]{40}$" },
+                              "samples": {
+                                "maxItems": 366,
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "day": {
+                                      "type": "string",
+                                      "format": "date",
+                                      "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                                    },
+                                    "checkedAt": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "available": { "type": "number", "minimum": 0 },
+                                    "portfolio": { "type": "number", "minimum": 0 }
+                                  },
+                                  "required": ["day", "checkedAt", "available", "portfolio"]
+                                }
+                              }
+                            },
+                            "required": ["wallet", "samples"]
+                          },
                           "balances": {
                             "type": "object",
                             "properties": {
@@ -29647,6 +30487,16 @@
                             "items": {
                               "type": "object",
                               "properties": {
+                                "observedAt": { "type": "number", "minimum": 0 },
+                                "signalSource": {
+                                  "type": "string",
+                                  "enum": [
+                                    "Bot automatizado",
+                                    "BOT DO FM",
+                                    "Pomet Chasing",
+                                    "Pomet Consensus"
+                                  ]
+                                },
                                 "id": { "type": "string" },
                                 "token": { "type": "string" },
                                 "wallet": { "type": "string" },
@@ -29745,6 +30595,16 @@
                             "items": {
                               "type": "object",
                               "properties": {
+                                "observedAt": { "type": "number", "minimum": 0 },
+                                "signalSource": {
+                                  "type": "string",
+                                  "enum": [
+                                    "Bot automatizado",
+                                    "BOT DO FM",
+                                    "Pomet Chasing",
+                                    "Pomet Consensus"
+                                  ]
+                                },
                                 "id": { "type": "string" },
                                 "token": { "type": "string" },
                                 "wallet": { "type": "string" },
@@ -29848,6 +30708,20 @@
                                 "trade": {
                                   "type": "object",
                                   "properties": {
+                                    "observedAt": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "maximum": 9007199254740991
+                                    },
+                                    "signalSource": {
+                                      "type": "string",
+                                      "enum": [
+                                        "Bot automatizado",
+                                        "BOT DO FM",
+                                        "Pomet Chasing",
+                                        "Pomet Consensus"
+                                      ]
+                                    },
                                     "id": { "type": "string" },
                                     "wallet": { "type": "string" },
                                     "timestamp": {
@@ -29978,7 +30852,17 @@
                                   "format": "date-time",
                                   "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
                                 },
-                                "archived": { "type": "boolean" }
+                                "archived": { "type": "boolean" },
+                                "signalSource": {
+                                  "nullable": true,
+                                  "type": "string",
+                                  "enum": [
+                                    "Bot automatizado",
+                                    "BOT DO FM",
+                                    "Pomet Chasing",
+                                    "Pomet Consensus"
+                                  ]
+                                }
                               },
                               "required": ["label", "sport", "note"]
                             }
@@ -29991,6 +30875,16 @@
                             "items": {
                               "type": "object",
                               "properties": {
+                                "observedAt": { "type": "number", "minimum": 0 },
+                                "signalSource": {
+                                  "type": "string",
+                                  "enum": [
+                                    "Bot automatizado",
+                                    "BOT DO FM",
+                                    "Pomet Chasing",
+                                    "Pomet Consensus"
+                                  ]
+                                },
                                 "id": { "type": "string" },
                                 "token": { "type": "string" },
                                 "wallet": { "type": "string" },
@@ -30255,6 +31149,16 @@
                           "items": {
                             "type": "object",
                             "properties": {
+                              "observedAt": { "type": "number", "minimum": 0 },
+                              "signalSource": {
+                                "type": "string",
+                                "enum": [
+                                  "Bot automatizado",
+                                  "BOT DO FM",
+                                  "Pomet Chasing",
+                                  "Pomet Consensus"
+                                ]
+                              },
                               "id": { "type": "string" },
                               "token": { "type": "string" },
                               "wallet": { "type": "string" },
@@ -30418,6 +31322,37 @@
                           "properties": {
                             "checkedAt": { "type": "number" },
                             "buyingPower": { "type": "number", "minimum": 0 },
+                            "dailyEquity": {
+                              "type": "object",
+                              "properties": {
+                                "wallet": { "type": "string", "pattern": "^0x[\\da-f]{40}$" },
+                                "samples": {
+                                  "maxItems": 366,
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "day": {
+                                        "type": "string",
+                                        "format": "date",
+                                        "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))$"
+                                      },
+                                      "checkedAt": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "available": { "type": "number", "minimum": 0 },
+                                      "portfolio": { "type": "number", "minimum": 0 }
+                                    },
+                                    "required": ["day", "checkedAt", "available", "portfolio"],
+                                    "additionalProperties": false
+                                  }
+                                }
+                              },
+                              "required": ["wallet", "samples"],
+                              "additionalProperties": false
+                            },
                             "balances": {
                               "type": "object",
                               "properties": {
@@ -30442,6 +31377,16 @@
                               "items": {
                                 "type": "object",
                                 "properties": {
+                                  "observedAt": { "type": "number", "minimum": 0 },
+                                  "signalSource": {
+                                    "type": "string",
+                                    "enum": [
+                                      "Bot automatizado",
+                                      "BOT DO FM",
+                                      "Pomet Chasing",
+                                      "Pomet Consensus"
+                                    ]
+                                  },
                                   "id": { "type": "string" },
                                   "token": { "type": "string" },
                                   "wallet": { "type": "string" },
@@ -30545,6 +31490,16 @@
                               "items": {
                                 "type": "object",
                                 "properties": {
+                                  "observedAt": { "type": "number", "minimum": 0 },
+                                  "signalSource": {
+                                    "type": "string",
+                                    "enum": [
+                                      "Bot automatizado",
+                                      "BOT DO FM",
+                                      "Pomet Chasing",
+                                      "Pomet Consensus"
+                                    ]
+                                  },
                                   "id": { "type": "string" },
                                   "token": { "type": "string" },
                                   "wallet": { "type": "string" },
@@ -30653,6 +31608,20 @@
                                   "trade": {
                                     "type": "object",
                                     "properties": {
+                                      "observedAt": {
+                                        "type": "integer",
+                                        "minimum": 0,
+                                        "maximum": 9007199254740991
+                                      },
+                                      "signalSource": {
+                                        "type": "string",
+                                        "enum": [
+                                          "Bot automatizado",
+                                          "BOT DO FM",
+                                          "Pomet Chasing",
+                                          "Pomet Consensus"
+                                        ]
+                                      },
                                       "id": { "type": "string" },
                                       "wallet": { "type": "string" },
                                       "timestamp": {
@@ -30789,7 +31758,17 @@
                                     "format": "date-time",
                                     "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z))$"
                                   },
-                                  "archived": { "type": "boolean" }
+                                  "archived": { "type": "boolean" },
+                                  "signalSource": {
+                                    "nullable": true,
+                                    "type": "string",
+                                    "enum": [
+                                      "Bot automatizado",
+                                      "BOT DO FM",
+                                      "Pomet Chasing",
+                                      "Pomet Consensus"
+                                    ]
+                                  }
                                 },
                                 "required": ["label", "sport", "note"],
                                 "additionalProperties": false
@@ -30803,6 +31782,16 @@
                               "items": {
                                 "type": "object",
                                 "properties": {
+                                  "observedAt": { "type": "number", "minimum": 0 },
+                                  "signalSource": {
+                                    "type": "string",
+                                    "enum": [
+                                      "Bot automatizado",
+                                      "BOT DO FM",
+                                      "Pomet Chasing",
+                                      "Pomet Consensus"
+                                    ]
+                                  },
                                   "id": { "type": "string" },
                                   "token": { "type": "string" },
                                   "wallet": { "type": "string" },
@@ -31395,6 +32384,20 @@
                       "items": {
                         "type": "object",
                         "properties": {
+                          "observedAt": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          "signalSource": {
+                            "type": "string",
+                            "enum": [
+                              "Bot automatizado",
+                              "BOT DO FM",
+                              "Pomet Chasing",
+                              "Pomet Consensus"
+                            ]
+                          },
                           "id": { "type": "string" },
                           "wallet": { "type": "string" },
                           "timestamp": {

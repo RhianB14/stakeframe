@@ -101,7 +101,12 @@ export function trialRead(
         : request(
             '/api/v1/polymarket/paper-trial' + (qs.size ? '?' + qs.toString() : ''),
             trialReportSchema,
-            { signal },
+            query.pairing
+              ? {
+                  cache: 'no-store',
+                  signal: AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
+                }
+              : { signal },
           ),
     refetchInterval: active ? 30000 : (false as const),
     staleTime: 15000,

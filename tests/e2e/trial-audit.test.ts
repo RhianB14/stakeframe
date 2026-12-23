@@ -111,6 +111,29 @@ async function trialFixture(
     const cat = params.get('category'),
       w = params.get('wallet'),
       empty = w === b;
+    if (params.get('pairing') === '1') {
+      const filtered = empty || (cat && cat !== btc) ? [] : picks;
+      return r.fulfill({
+        json: {
+          pairing: {
+            wallet: w,
+            category: cat,
+            from: params.get('pairFrom'),
+            to: params.get('pairTo'),
+            asOf: new Date(now).toISOString(),
+            limited: false,
+          },
+          latest: filtered,
+          matched: filtered.length,
+          results: [],
+          queued: 0,
+          seen: null,
+          total: 2,
+          gaps: 0,
+          started: new Date(now - 2500000).toISOString(),
+        },
+      });
+    }
     const replay = trialReplay(now - 24 * 3600000, now, 1000, params.get('compare') ?? undefined);
     replay.push({
       ...picks[0]!,
@@ -1662,6 +1685,123 @@ test('compares laboratory scenarios and CLUTCH from the trial and the Telegram l
   expect(requests.every((m) => m === 'GET')).toBe(true);
 });
 
+test('compares a whole trial profile across ledger pages and refuses incomplete periods', async ({
+  page,
+}) => {
+  const now = Date.parse('2026-12-16T10:00:00Z');
+  const wallet = '0x' + '1'.repeat(40);
+  const { view, btc, requests } = await trialFixture(page, false, now);
+  const signal = now - 500000;
+  const samples = Array.from({ length: 51 }, (_, i) => ({
+    wallet,
+    token: String(i + 1),
+    category: btc,
+    market: 'Entrada ' + (i + 1),
+    side: 'Up',
+    at: now - i - 5000,
+    signal: signal + i,
+    name: 'Esporte Clube',
+    odd: 2,
+    entryFee: 0.01,
+    stake: 5,
+    settled: now,
+    pnl: 4.99,
+  }));
+  const reads: URLSearchParams[] = [];
+  await page.route('**/api/v1/polymarket/paper-state', (r) =>
+    r.fulfill({
+      json: {
+        revision: 1,
+        state: {
+          startedAt: now - 2500000,
+          settings: { paperCapital: 1000, paperUniverse: 2, maxOdd: 3.5, maxOddDrop: 0.15 },
+          entries: [],
+          real: {
+            requestedAt: null,
+            entries: [
+              {
+                wallet,
+                token: '51',
+                orderId: 'last-order',
+                id: 'test-buy',
+                side: 'Up',
+                trader: 'Esporte Clube',
+                at: now - 4000,
+                signalAt: signal + 50,
+                stake: 5,
+                shares: 9,
+                market: 'Entrada 51',
+                odd: 1.8,
+                entryFees: 0.03,
+                settledAt: now,
+                pnl: 3.97,
+              },
+            ],
+          },
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/polymarket/paper-trial*', (r) => {
+    const params = new URL(r.request().url()).searchParams;
+    if (params.get('pairing') !== '1') return r.fallback();
+    reads.push(params);
+    const from = params.get('pairFrom'),
+      to = params.get('pairTo');
+    const limited = from === '2026-12-01';
+    const latest = limited ? [] : samples;
+    return r.fulfill({
+      json: {
+        seen: null,
+        started: new Date(now - 2500000).toISOString(),
+        total: 2,
+        gaps: 0,
+        queued: 0,
+        results: [],
+        pairing: { wallet, category: btc, from, to, asOf: new Date(now).toISOString(), limited },
+        latest,
+        matched: from === '2026-12-02' ? 100 : latest.length,
+      },
+    });
+  });
+  await page.goto('/#pm-bot-results?tipster=' + wallet + '&categoria=' + encodeURIComponent(btc));
+  const compare = view.locator('.sf-compare');
+  await expect(compare).toBeVisible();
+  expect(reads).toHaveLength(0);
+  await compare.locator('summary').first().click();
+  await expect(compare).toContainText('1 de 51 entradas do período com par único');
+  expect(reads).toHaveLength(1);
+  expect(reads[0]!.get('wallet')).toBe(wallet);
+  expect(reads[0]!.get('category')).toBe(btc);
+  expect(reads[0]!.has('page')).toBe(false);
+  expect(reads[0]!.has('stage')).toBe(false);
+  await expect(compare.locator('.sf-pairs > div')).toHaveCount(20);
+  await compare.getByLabel('Mostrar na lista').selectOption('matched');
+  await expect(compare.locator('.sf-pairs > div')).toHaveCount(1);
+  await expect(compare.locator('.sf-pairs')).toContainText('Entrada 51');
+  await compare.getByText('Detalhes da ordem real').click();
+  await expect(compare.getByText('Ordem last-order')).toBeVisible();
+  await expect(compare.locator('.sf-pair-kpis')).toContainText('3,97');
+  expect(await compare.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  const from = compare.getByLabel('Comparar a partir de');
+  const to = compare.getByLabel('Comparar até');
+  await from.fill('2026-12-18');
+  await to.fill('2026-12-16');
+  await expect(compare.getByRole('alert')).toContainText('data final');
+  expect(reads).toHaveLength(1);
+  await from.fill('2026-12-01');
+  await compare.getByRole('button', { name: 'Aplicar período' }).click();
+  await expect(compare.getByRole('alert')).toContainText('Reduza o período');
+  expect(reads.at(-1)?.get('pairTo')).toBe('2026-12-16');
+  await from.fill('2026-12-02');
+  await compare.getByRole('button', { name: 'Aplicar período' }).click();
+  await expect(compare.getByRole('alert')).toContainText('confirmar o período completo');
+  await expect(compare.locator('.sf-pairs')).toHaveCount(0);
+  await compare.getByRole('button', { name: 'Todo o período' }).click();
+  await expect(compare).toContainText('1 de 51 entradas do período com par único');
+  expect(requests.every((m) => m === 'GET')).toBe(true);
+});
+
 test('audits a trial tipster, preserving the category, global cash and virtual-only controls', async ({
   page,
 }) => {
@@ -1693,6 +1833,12 @@ test('audits a trial tipster, preserving the category, global cash and virtual-o
   await view.locator('.tr-entries summary').first().click();
   await expect(view.getByText(/Resultado conferido/)).toBeVisible();
   await expect(view.locator('.tr-record')).toContainText('17,00 s');
+  await view.getByText('Comparar Teste × Real por período').click();
+  await expect(view.locator('.sf-compare')).toContainText(
+    '0 de 1 entradas do período com par único',
+  );
+  await expect(view.locator('.sf-compare')).toContainText('Somente leitura');
+  await expect(page).toHaveURL(/#pm-bot-results\?tipster=/);
   await view.getByRole('button', { name: 'Comparar a banca com e sem este tipster' }).click();
   const impact = view.getByRole('region', { name: 'Impacto do tipster' });
   await expect(impact.getByText('Sem o tipster', { exact: true })).toBeVisible();
@@ -1775,7 +1921,7 @@ test('audits a trial tipster, preserving the category, global cash and virtual-o
   expect(requests.every((m) => m === 'GET')).toBe(true);
 });
 
-test('daily selection links to the exact saved Top 20 and Mais keeps test links accessible', async ({
+test('daily selection links to the exact saved Top 20 and the directory keeps test links accessible', async ({
   page,
   isMobile,
 }) => {
@@ -1788,10 +1934,10 @@ test('daily selection links to the exact saved Top 20 and Mais keeps test links 
     body: await daily.screenshot({ scale: 'css', animations: 'disabled' }),
     contentType: 'image/png',
   });
-  const more = page.getByRole('button', { name: 'Mais opções' });
+  const more = page.getByRole('button', { name: 'Buscar páginas' });
   await expect(more).toBeInViewport({ ratio: 0.98 });
   await more.click();
-  const menu = page.getByRole('dialog', { name: 'Mais opções' });
+  const menu = page.getByRole('dialog', { name: 'Buscar páginas' });
   await expect(menu.getByRole('link', { name: 'Saúde do bot' })).toBeVisible();
   await expect(menu.getByRole('link', { name: 'Comparar Top 20' })).toHaveAttribute(
     'href',
@@ -1835,9 +1981,9 @@ test('explicit Top 20 links replace the retained tab, date and filters in result
   await view.getByLabel('Liquidações da lista').selectOption('revised');
   await view.getByRole('button', { name: 'Custos', exact: true }).click();
   const open = async () => {
-    await page.getByRole('button', { name: 'Mais opções' }).click();
+    await page.getByRole('button', { name: 'Buscar páginas' }).click();
     await page
-      .getByRole('dialog', { name: 'Mais opções' })
+      .getByRole('dialog', { name: 'Buscar páginas' })
       .getByRole('link', { name: 'Comparar Top 20' })
       .click();
   };

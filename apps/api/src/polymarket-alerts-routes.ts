@@ -321,7 +321,7 @@ export function registerPolymarketAlertsRoutes(
       schema: {
         ...common,
         operationId: 'comparePolymarketRecommendations',
-        summary: 'Comparar o histórico público e as execuções reais em até três carteiras',
+        summary: 'Comparar o histórico público e as execuções reais em até quatro carteiras',
         querystring: recommendationCompareQuerySchema,
         response: { 200: recommendationComparisonSchema, ...errors },
       },
@@ -555,7 +555,10 @@ export function registerPolymarketAlertsRoutes(
       return service!.clutchBatch(contexts.get(request)!, clutchBatchSchema.parse(request.body));
     },
   );
+  const receiptKey = z.object({ key: z.string().regex(/^[a-f0-9]{64}$/) });
   const receiptsQuery = z.object({
+    mode: z.enum(['real', 'test']).optional(),
+    key: receiptKey.shape.key.optional(),
     issues: z.enum(['1']).optional(),
     page: z.coerce.number().int().min(1).max(100000).default(1),
     orderId: z.string().min(1).max(256).optional(),
@@ -573,11 +576,17 @@ export function registerPolymarketAlertsRoutes(
     },
     async (request, reply) => {
       reply.header('Cache-Control', 'no-store');
-      const { page, orderId, issues } = receiptsQuery.parse(request.query);
-      return service!.telegramReceipts(contexts.get(request)!, page, orderId, issues === '1');
+      const { page, orderId, issues, mode, key } = receiptsQuery.parse(request.query);
+      return service!.telegramReceipts(
+        contexts.get(request)!,
+        page,
+        orderId,
+        issues === '1',
+        mode,
+        key,
+      );
     },
   );
-  const receiptKey = z.object({ key: z.string().regex(/^[a-f0-9]{64}$/) });
   app.post(
     '/api/v1/polymarket/telegram-receipts/:key/review',
     {
@@ -817,10 +826,16 @@ export function registerPolymarketAlertsRoutes(
       if (!trades) return sendApiError(request, reply, 503, 'AUTH_UNAVAILABLE');
       const context = contexts.get(request)!;
       const { favorites } = await service!.listFavorites(context, context.userId);
+      // Only the authenticated executor can omit alert history and stake comparisons.
+      const execution =
+        executorRequests.has(request) && request.headers['x-stakeframe-feed'] === 'execution';
       const [feed, preference, deliveries] = await Promise.all([
-        trades.recent(favorites.map((favorite) => favorite.proxyWallet.toLowerCase())),
-        trades.alertPreference(context.organizationId, context.userId),
-        trades.tipDeliveries(context.organizationId, context.userId),
+        trades.recent(
+          favorites.map((favorite) => favorite.proxyWallet.toLowerCase()),
+          { execution },
+        ),
+        execution ? null : trades.alertPreference(context.organizationId, context.userId),
+        execution ? [] : trades.tipDeliveries(context.organizationId, context.userId),
       ]);
       const tagsOf = await marketTags(feed.trades.map((trade) => trade.eventSlug));
       return {

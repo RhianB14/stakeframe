@@ -1,0 +1,101 @@
+.sf-latency {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  gap: 10px;
+  margin: 14px 0;
+}
+.sf-latency > div {
+  border: 1px solid var(--sf-line);
+  border-radius: 12px;
+  padding: 14px;
+  display: grid;
+  gap: 5px;
+}
+.sf-latency strong {
+  font-size: 1.45rem;
+  font-variant-numeric: tabular-nums;
+}
+.sf-diagnostics h3 {
+  margin: 24px 0 10px;
+}
+.sf-reason {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24% 3ch;
+  gap: 10px;
+  align-items: center;
+  padding: 8px 0;
+  border-top: 1px solid var(--sf-line);
+  overflow-wrap: anywhere;
+}
+.sf-reason meter {
+  width: 100%;
+}
+.sf-reason strong {
+  text-align: right;
+}
+.sf-hourly {
+  margin: 20px 0;
+}
+.sf-hourly summary {
+  font-weight: 600;
+  cursor: pointer;
+  padding: 10px 0;
+}
+.sf-heat {
+  display: grid;
+  align-items: stretch;
+  grid-template-columns: 0.9fr repeat(4, minmax(0, 1fr));
+  gap: 5px;
+  text-align: center;
+  margin-top: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.sf-heat > span,
+.sf-heat > small {
+  align-self: center;
+  color: var(--sf-dim);
+}
+.sf-hourly .sf-heat button {
+  display: grid;
+  min-width: 0;
+  padding: 9px 2px;
+  border-radius: 8px;
+  gap: 3px;
+  border: 1px solid transparent;
+  font-size: inherit;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--tone, var(--sf-dim)) 12%, var(--sf-card));
+  color: var(--tone, var(--sf-text));
+}
+.sf-heat button[data-result='up'] {
+  --tone: var(--sf-positive);
+}
+.sf-heat button[data-result='down'] {
+  --tone: var(--sf-negative);
+}
+.sf-heat button:is(:hover, :focus-visible) {
+  border-color: currentColor;
+}
+.sf-heat button small {
+  font-weight: 400;
+}
+@media (max-width: 600px) {
+  .sf-heat {
+    font-size: 12px;
+    gap: 2px;
+  }
+  .sf-hourly .sf-heat small {
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+  .sf-heat button {
+    overflow-wrap: anywhere;
+  }
+  .sf-latency {
+    grid-template-columns: 1fr 1fr;
+    gap: 7px;
+  }
+  .sf-latency > div {
+    padding: 9px;
+  }
+}

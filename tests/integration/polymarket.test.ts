@@ -184,6 +184,7 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
       id: 'sample-' + index,
       wallet,
       timestamp: timestamp + index,
+      observedAt: (timestamp + index) * 1000 + 750,
       market: 'Mercado de teste',
       eventSlug: 'mercado',
       tokenId: '1',
@@ -193,13 +194,23 @@ describe('STK-F2-14 §15 — ingestao Polymarket no banco', () => {
       quantity: index === 10 ? 40 : 10,
     }));
     await trades.record(wallet, timestamp + 20, operations);
-    await trades.record(wallet, timestamp + 19, operations);
+    await trades.record(
+      wallet,
+      timestamp + 19,
+      operations.map((row) => ({ ...row, observedAt: row.observedAt + 2000 })),
+    );
     expect(await trades.cursor(wallet)).toBe(timestamp + 20);
     const result = await trades.recent([wallet]);
     expect(result.updatedAt).toBeTruthy();
     expect(result.trades).toHaveLength(11);
     expect(result.trades[0]?.exposure).toEqual({ multiple: 4, sample: 10 });
     expect(result.trades[1]?.exposure).toBeNull();
+    const fast = await trades.recent([wallet], { execution: true });
+    expect(fast).toEqual({
+      ...result,
+      trades: result.trades.map((row) => ({ ...row, exposure: null })),
+    });
+    expect(fast.trades[0]?.observedAt).toBe(operations[10]?.observedAt);
     expect((await trades.recent(['0x' + 'b'.repeat(40)])).trades).toEqual([]);
   });
   it('reserva uma entrega por operação sem cota diária para tips', async () => {

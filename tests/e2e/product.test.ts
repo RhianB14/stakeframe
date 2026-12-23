@@ -317,7 +317,10 @@ async function enabledProduct(
   );
 }
 async function openProductSection(page: Page, name: 'Banca' | 'Apostas') {
-  await page.locator('.sf-primary-nav').getByRole('link', { name, exact: true }).click();
+  await page
+    .locator('.sf-primary-nav:has(.sf-direct:visible), .sf-mobile-dock:visible')
+    .getByRole('link', { name, exact: true })
+    .click();
   await page
     .locator('.sf-section-nav')
     .getByRole('link', { name: name === 'Apostas' ? 'Gestão de bilhetes' : 'Lançamentos da banca' })
@@ -380,6 +383,7 @@ test('web navigation starts at the top and settings preserves sportsbook names',
   await enabledProduct(page, workspace);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/#settings');
+  await page.getByRole('link', { name: 'Casas e unidades' }).click();
   const books = page.locator('.bettrack-sportsbooks');
   const stakeBook = books.getByRole('button', { name: 'STAKE', exact: true });
   await expect(stakeBook).toHaveAttribute('aria-pressed', 'true');
@@ -392,6 +396,7 @@ test('web navigation starts at the top and settings preserves sportsbook names',
   await editor.getByRole('button', { name: 'Fechar', exact: true }).last().click();
   await expect(editor).toHaveCount(0);
   await expect(stakeBook).toHaveAttribute('aria-pressed', 'false');
+  await page.locator('.bettrack-workspace-settings summary').click();
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
   await openProductSection(page, 'Banca');
@@ -938,7 +943,9 @@ test('empty display preferences start in Portuguese and expose only translated l
   await page.goto('/');
   await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
   await expect(
-    page.locator('.sf-primary-nav').getByRole('link', { name: 'Apostas', exact: true }),
+    page
+      .locator('.sf-primary-nav:has(.sf-direct:visible), .sf-mobile-dock:visible')
+      .getByRole('link', { name: 'Apostas', exact: true }),
   ).toBeVisible();
   await page.getByRole('link', { name: 'Configurações', exact: true }).click();
   const language = page.getByRole('combobox', { name: 'Idioma' });
@@ -954,7 +961,9 @@ test('unsupported stored language falls back to the supported Portuguese interfa
   await page.goto('/');
   await expect(page.locator('html')).toHaveAttribute('lang', 'pt-BR');
   await expect(
-    page.locator('.sf-primary-nav').getByRole('link', { name: 'Apostas', exact: true }),
+    page
+      .locator('.sf-primary-nav:has(.sf-direct:visible), .sf-mobile-dock:visible')
+      .getByRole('link', { name: 'Apostas', exact: true }),
   ).toBeVisible();
 });
 test('private workspace renders real fixture amounts, usable navigation and responsive layouts', async ({
@@ -1135,7 +1144,7 @@ test('navegação única preserva acesso direto e alternância de tema', async (
   await page.reload();
   await expect(page.locator('.sf-modern.sf-light')).toBeVisible();
   await page.getByRole('button', { name: 'Tema escuro' }).click();
-  await page.getByRole('button', { name: 'Mais opções' }).click();
+  await page.getByRole('button', { name: 'Buscar páginas' }).click();
   await expect(
     page.getByRole('dialog').getByRole('link', { name: 'Ranking global' }),
   ).toBeVisible();
@@ -2023,6 +2032,220 @@ test('includes the real portfolio, remaining exposure and Polymarket result on t
   await period.selectOption('month');
   await expect(realized).toContainText('6,00');
   await expect(page.getByRole('heading', { name: 'Posições encerradas (1)' })).toBeVisible();
+});
+
+test('calendar filters real entries before grouping and keeps tipsters, dates and results aligned', async ({
+  page,
+}) => {
+  const workspace = fixture();
+  const tipsterId = '10000000-0000-4000-8000-000000000012';
+  workspace.catalog.push({
+    id: tipsterId,
+    kind: 'tipster',
+    name: 'Carol',
+    aliases: [],
+    active: true,
+  });
+  await enabledProduct(page, workspace, [], bet, null);
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      'bettrack.preview.preferences',
+      JSON.stringify({ language: 'pt-BR', currency: 'BRL' }),
+    ),
+  );
+  const entry = {
+    token: 'final',
+    wallet: '0x' + 'a'.repeat(40),
+    trader: 'Alpha',
+    sport: 'Basquete',
+    market: 'Norte vs Sul',
+    side: 'Norte',
+    eventDate: '2026-09-05',
+    at: Date.parse('2026-09-04T19:00:00Z'),
+    settledAt: Date.parse('2026-09-06T09:00:00Z'),
+    odd: 2,
+    stake: 10,
+    shares: 20,
+  };
+  await page.route('**/api/v1/polymarket/paper-state', (route) =>
+    route.fulfill({
+      json: {
+        revision: 1,
+        state: {
+          settings: {},
+          startedAt: null,
+          entries: [],
+          real: {
+            requestedAt: null,
+            entries: [
+              { ...entry, id: 'a', orderId: 'first', pnl: 4 },
+              {
+                ...entry,
+                id: 'b',
+                orderId: 'second',
+                wallet: '0x' + 'b'.repeat(40),
+                trader: 'Beta',
+                pnl: 2,
+              },
+              {
+                ...entry,
+                id: 'c',
+                orderId: 'third',
+                token: 'cup',
+                sport: 'Tênis',
+                market: 'Clara vs Lara',
+                side: 'Clara',
+                pnl: 6,
+              },
+            ],
+          },
+        },
+      },
+    }),
+  );
+  const manual = { ...calendarItem(), tipsterId, tipsterName: 'Carol', betState: 'settled' };
+  await page.route('**/api/v1/bets?*', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get('dateBasis') !== 'event') return route.fallback();
+    const items =
+      params.get('from') === entry.eventDate && params.get('to') === entry.eventDate
+        ? [
+            {
+              ...bet,
+              tipsterId,
+              state: 'settled',
+              profit: '25.00',
+              returnAmount: '125.00',
+              remaining: '0.00',
+              selections: [
+                { ...bet.selections[0], eventDate: entry.eventDate, dateStatus: 'confirmed' },
+              ],
+            },
+          ]
+        : [];
+    return route.fulfill({ json: { items, total: items.length, page: 1, pageSize: 100 } });
+  });
+  let manualFiltersSeen = false;
+  await page.route('**/api/v1/calendar?*', (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const sport = params.get('calendarSport');
+    const tipster = params.get('calendarTipster');
+    manualFiltersSeen ||= tipster === tipsterId && sport === 'futebol';
+    const match =
+      params.get('view') === 'scheduled' &&
+      params.get('from')! <= entry.eventDate &&
+      params.get('to')! >= entry.eventDate &&
+      (!tipster || tipster === tipsterId) &&
+      (!sport || sport.toLowerCase() === 'futebol');
+    return route.fulfill({
+      json: {
+        items: match ? [manual] : [],
+        dailyInvestment: match
+          ? [
+              {
+                date: entry.eventDate,
+                volume: '100.00',
+                realizedCost: '100.00',
+                cashProfit: '25.00',
+              },
+            ]
+          : [],
+        dailyResults: match
+          ? [{ date: entry.eventDate, profit: '25.00', profitUnits: '2.500000' }]
+          : [],
+        total: Number(match),
+        distinctBets: Number(match),
+        pendingSelections: 0,
+        page: 1,
+        pageSize: 100,
+      },
+    });
+  });
+  await page.goto('/#calendar');
+  await page.getByLabel('Mês do calendário').fill('2026-09');
+  await page.getByLabel('Exibir resultado em').selectOption('money');
+  const showMonth = page.getByRole('button', { name: 'Mês', exact: true });
+  if (await showMonth.isVisible()) await showMonth.click();
+  const grid = page.getByRole('group', { name: 'Dias do mês' });
+  const cumulative = page.locator('.sf-cumulative');
+  await expect(grid).toBeVisible();
+  const toggle = page.locator('.sf-calendar-filter-toggle');
+  if (await toggle.isVisible()) {
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
+  }
+  const controls = page.getByRole('group', { name: 'Filtros do calendário' });
+  const origin = controls.getByLabel('Origem do calendário');
+  const sport = controls.getByLabel('Esporte do calendário');
+  const tipster = controls.getByLabel('Tipster do calendário');
+  const day = page.getByRole('button', { name: /^sábado, 5 de setembro/i });
+  const monthly = page.getByRole('status', { name: 'Resultado Polymarket no mês' });
+  const summary = page.getByRole('group', { name: 'Resumo do mês' });
+  const pmMetrics = summary.getByRole('group', { name: 'Polymarket · USD' });
+  const otherMetrics = summary.getByRole('group', { name: 'Outras casas · BRL' });
+  const agenda = page.getByRole('region', { name: 'Agenda de eventos' });
+  await expect(day).toHaveAccessibleName(/4 apostas.*3 da Polymarket/);
+  await expect(pmMetrics).toContainText(/Volume.*US\$\s*30,00.*ROI.*40%/);
+  await expect(otherMetrics).toContainText(/Volume.*R\$\s*100,00.*ROI.*25%/);
+  await day.click();
+  if (await toggle.isVisible()) {
+    await expect(grid.locator('.sf-week-label')).toBeHidden();
+    await expect(grid.locator('.sf-week-index').first()).toBeVisible();
+    await grid.screenshot({ path: test.info().outputPath('calendar-money.png'), scale: 'css' });
+    await grid.getByRole('button', { name: /Ver agenda de 05\/09/ }).click();
+    await expect(agenda).toBeFocused();
+    await agenda.getByRole('button', { name: /Voltar aos dias/ }).click();
+    await expect(grid).toBeFocused();
+  }
+  await origin.selectOption({ label: 'Polymarket' });
+  await expect(otherMetrics).toHaveCount(0);
+  await expect(day).toHaveAccessibleName(/3 apostas.*12,00/);
+  await expect(monthly).toContainText('12,00');
+  const insights = agenda.locator('.sf-daily-insights');
+  await insights.getByText('Tipsters do dia · Polymarket').click();
+  await expect(insights.locator('.sf-day-tipster')).toHaveText([
+    /Alpha.*2 entradas.*10,00/,
+    /Beta.*1 entrada.*2,00/,
+  ]);
+  await agenda.getByRole('button', { name: /Norte.*Sul/ }).click();
+  await expect(agenda.locator('.sf-leg')).toHaveText([/Alpha/, /Beta/]);
+  await tipster.selectOption({ label: 'Alpha' });
+  await expect(pmMetrics).toContainText(/20,00.*ROI.*50%/);
+  await expect(day).toHaveAccessibleName(/2 apostas.*10,00/);
+  await expect(monthly).toContainText('10,00');
+  await sport.selectOption({ label: 'Basquete' });
+  await expect(pmMetrics).toContainText(/10,00.*ROI.*40%/);
+  await expect(day).toHaveAccessibleName(/1 aposta.*4,00/);
+  await expect(day).toHaveClass(/\bsf-positive\b/);
+  await expect(page.locator('.sf-week-total').filter({ hasText: /4,00/ })).toHaveCount(1);
+  await expect(cumulative).toContainText('4,00');
+  await expect(monthly).toContainText('4,00');
+  await expect(agenda.locator('.sf-game')).toHaveCount(1);
+  await expect(agenda.locator('.sf-day-total')).toContainText('4,00');
+  await controls.getByRole('button', { name: 'Limpar filtros' }).click();
+  await expect(day).toHaveAccessibleName(/4 apostas.*3 da Polymarket/);
+  await expect(monthly).toContainText('12,00');
+  for (const section of [page.locator('.sf-dates'), cumulative, summary]) {
+    await expect(section).toBeVisible();
+    const overflow = await section.evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+  }
+  await origin.selectOption({ label: 'Outras casas' });
+  await expect(pmMetrics).toHaveCount(0);
+  await expect(otherMetrics).toContainText(/Volume.*100,00.*ROI.*25%/);
+  await tipster.selectOption({ label: 'Carol' });
+  await sport.selectOption({ label: 'Futebol' });
+  await expect.poll(() => manualFiltersSeen).toBe(true);
+  await expect(day).toHaveAccessibleName(/1 aposta.*25,00/);
+  await expect(cumulative).toContainText(/R\$\s*25,00/);
+  await insights.getByText('Tipsters do dia · Outras casas').click();
+  await expect(insights.locator('.sf-day-tipster')).toContainText(/Carol.*100,00.*25,00.*ROI 25%/);
+  await expect(page.getByRole('status', { name: 'Resultado líquido do mês' })).toContainText(
+    '25,00',
+  );
+  await agenda.getByRole('button', { name: /Aurora.*Central/ }).click();
+  await expect(agenda.locator('.sf-leg')).toContainText('Carol');
+  await expect(agenda.locator('.sf-leg')).toContainText('Bilhete 12');
 });
 
 test('calendar preserves counts and opens linked bets without date-review actions', async ({
@@ -3476,15 +3699,18 @@ test.describe('STK-G0-23-R2 versao encadeada no salvamento completo', () => {
   });
 });
 
-test('Mais agrupa as páginas, respeita o modo e busca sem acentos', async ({ page, isMobile }) => {
+test('O diretório agrupa as páginas, respeita o modo e busca sem acentos', async ({
+  page,
+  isMobile,
+}) => {
   await enabledProduct(page);
   await page.goto('/#overview');
   await page.getByRole('button', { name: 'Tema claro' }).click();
   if (isMobile) await page.setViewportSize({ width: 320, height: 720 });
-  const more = page.getByRole('button', { name: 'Mais opções' });
+  const more = page.getByRole('button', { name: 'Buscar páginas' });
   await expect(more).toBeInViewport({ ratio: 0.98 });
   await more.click();
-  const menu = page.getByRole('dialog', { name: 'Mais opções' });
+  const menu = page.getByRole('dialog', { name: 'Buscar páginas' });
   await expect(menu.locator('a[aria-current=page]')).toHaveText(/Painel/);
   await expect(menu.getByText('Laboratório de teste')).toHaveCount(0);
   const hrefs = await menu
@@ -3497,7 +3723,7 @@ test('Mais agrupa as páginas, respeita o modo e busca sem acentos', async ({ pa
     contentType: 'image/png',
   });
   expect(await menu.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
-  const search = menu.getByLabel('Buscar em Mais');
+  const search = menu.getByLabel('Filtrar páginas');
   await search.fill('zzzzzzzzz');
   await expect(menu.getByText('Nenhuma página encontrada')).toBeVisible();
   await menu.getByRole('button', { name: 'Limpar' }).click();

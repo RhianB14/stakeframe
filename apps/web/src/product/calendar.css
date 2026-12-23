@@ -74,6 +74,45 @@
   border-color: var(--sf-accent);
   color: var(--sf-accent);
 }
+.sf-agenda .sf-calendar-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  align-items: end;
+  gap: 10px;
+  margin-top: 14px;
+}
+.sf-agenda .sf-calendar-controls label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--sf-muted);
+}
+.sf-agenda .sf-calendar-controls :is(button, select).sf-control {
+  min-height: 38px;
+  width: 100%;
+  min-width: 0;
+  color: var(--sf-text);
+  text-overflow: ellipsis;
+}
+.sf-agenda .sf-calendar-controls button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.sf-agenda .sf-tipster {
+  font-weight: 600;
+  color: var(--sf-accent);
+  overflow-wrap: anywhere;
+}
+@container (max-width:670px) {
+  .sf-agenda .sf-calendar-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .sf-agenda .sf-calendar-controls :is(button, select).sf-control {
+    min-height: 44px;
+  }
+}
 .sf-agenda .sf-dates {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
@@ -515,4 +554,338 @@
 }
 .sf-agenda .sf-date.adjacent b {
   font-size: 14px;
+}
+.sf-agenda .sf-month-stats {
+  display: grid;
+  gap: 12px;
+  padding-top: 14px;
+  color: var(--sf-muted);
+  font-size: 12px;
+}
+.sf-agenda .sf-month-counts {
+  display: flex;
+  align-items: baseline;
+  gap: clamp(16px, 4cqi, 48px);
+}
+.sf-agenda .sf-month-stats span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sf-agenda .sf-month-stats b {
+  display: block;
+  margin-top: 3px;
+}
+.sf-agenda .sf-month-counts b {
+  font-size: 18px;
+  color: var(--sf-text);
+}
+.sf-agenda .sf-month-counts > .sf-stats-net {
+  margin-left: auto;
+  text-align: right;
+}
+.sf-agenda .sf-month-investments {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 10px;
+}
+.sf-agenda .sf-month-account {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 0.85fr);
+  align-items: center;
+  gap: 10px;
+  background: var(--sf-panel);
+  padding: 12px 15px;
+  border-radius: 10px;
+  border: 1px solid var(--sf-stroke);
+}
+.sf-agenda .sf-month-account strong {
+  color: var(--sf-text);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.sf-agenda .sf-month-account small {
+  color: var(--sf-muted);
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+}
+.sf-agenda .sf-month-account span {
+  text-align: right;
+}
+.sf-agenda .sf-month-account b:not(.sf-net) {
+  color: var(--sf-text);
+  font-size: 14px;
+}
+.sf-agenda .sf-week-band {
+  display: contents;
+}
+.sf-agenda .sf-week-index,
+.sf-agenda .sf-agenda-jump {
+  display: none;
+}
+.sf-agenda .sf-dates.all {
+  grid-template-columns: repeat(7, minmax(0, 1fr)) minmax(0, 1.12fr);
+}
+.sf-agenda .sf-dates.all .sf-weekname {
+  padding-bottom: 5px;
+  font-size: 12px;
+}
+.sf-agenda .sf-dates.all .sf-date {
+  padding: 6px 8px;
+  min-height: 72px;
+  border-radius: 9px;
+  text-align: center;
+}
+.sf-agenda .sf-dates.all .sf-date b {
+  justify-self: start;
+  font-size: 13px;
+  font-weight: 550;
+}
+.sf-agenda .sf-date.sf-positive {
+  --sf-return: var(--sf-done);
+}
+.sf-agenda .sf-date.sf-negative {
+  --sf-return: var(--sf-loss);
+}
+.sf-agenda .sf-date.sf-heat-1 {
+  --sf-depth: 9%;
+}
+.sf-agenda .sf-date.sf-heat-2 {
+  --sf-depth: 17%;
+}
+.sf-agenda .sf-date.sf-heat-3 {
+  --sf-depth: 26%;
+}
+.sf-agenda .sf-date:is(.sf-positive, .sf-negative) {
+  background: color-mix(in srgb, var(--sf-return) var(--sf-depth), var(--sf-panel));
+  border-color: color-mix(in srgb, var(--sf-return) 18%, var(--sf-stroke));
+}
+.sf-agenda .sf-dates .sf-date[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1px var(--sf-accent);
+  border-color: var(--sf-accent);
+}
+.sf-agenda .sf-dates .sf-date:hover {
+  border-color: var(--sf-accent);
+}
+.sf-agenda .sf-week-total {
+  display: grid;
+  grid-column: 8;
+  place-content: center;
+  gap: 3px;
+  border: 1px dashed var(--sf-stroke);
+  border-radius: 8px;
+  padding: 2px;
+  overflow-wrap: anywhere;
+  color: var(--sf-muted);
+  text-align: center;
+  min-width: 0;
+}
+.sf-agenda .sf-week-total .sf-net,
+.sf-agenda .sf-dates.all .sf-date .sf-net {
+  font-size: clamp(12px, 1.7cqi, 15px);
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.sf-agenda .sf-qty {
+  font-size: 12px;
+}
+.sf-agenda .sf-month-insights,
+.sf-agenda .sf-daily-insights {
+  display: grid;
+  gap: 8px;
+  margin-block: 12px;
+}
+.sf-agenda .sf-month-insights > button {
+  justify-self: start;
+}
+.sf-agenda .sf-extremes > span {
+  min-width: 85px;
+}
+.sf-agenda .sf-day-tipster,
+.sf-agenda .sf-daily-insights summary {
+  width: 100%;
+  padding: 10px var(--sf-space);
+  border-top: 1px solid var(--sf-stroke);
+  text-align: left;
+  cursor: pointer;
+}
+.sf-agenda .sf-daily-insights details {
+  border-radius: 9px;
+  background: var(--sf-panel);
+}
+.sf-agenda .sf-daily-insights summary {
+  border: 0;
+}
+.sf-agenda .sf-daily-insights summary span {
+  display: inline-block;
+  color: var(--sf-muted);
+  font-size: 12px;
+  margin-left: 12px;
+}
+.sf-agenda .sf-day-tipster {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+.sf-agenda .sf-day-tipster small {
+  display: block;
+  color: var(--sf-muted);
+}
+.sf-agenda .sf-day-tipster span:last-child {
+  text-align: right;
+}
+.sf-agenda .sf-daily-insights p {
+  padding: 0 var(--sf-space) var(--sf-space);
+}
+@container (max-width:670px) {
+  .sf-agenda .sf-dates.all {
+    gap: 3px;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+  .sf-agenda .sf-dates.all .sf-date {
+    padding: 4px 1px;
+    border-radius: 6px;
+    min-height: 60px;
+  }
+  .sf-agenda .sf-dates.all .sf-date b {
+    padding-left: 3px;
+    font-size: 12px;
+  }
+  .sf-agenda .sf-dates.all .sf-weekname {
+    font-size: 12px;
+  }
+  .sf-agenda .sf-week-label {
+    display: none;
+  }
+  .sf-agenda .sf-week-band {
+    grid-column: 1/-1;
+    display: flex;
+    flex-wrap: wrap;
+    margin-top: 6px;
+    gap: 5px;
+  }
+  .sf-agenda .sf-week-total {
+    flex: 1 1 calc(33.333% - 5px);
+    padding: 6px 3px;
+    background: var(--sf-panel);
+    border-style: solid;
+  }
+  .sf-agenda .sf-week-units .sf-week-total {
+    flex-basis: 55px;
+  }
+  .sf-agenda .sf-agenda-jump {
+    grid-column: 1/-1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 44px;
+    color: var(--sf-accent);
+    margin-top: 4px;
+  }
+  .sf-agenda .sf-schedule .sf-agenda-jump {
+    margin: 0 0 8px;
+  }
+  .sf-agenda .sf-schedule,
+  .sf-agenda .sf-dates {
+    scroll-margin-top: min(26dvh, 180px);
+  }
+  .sf-agenda .sf-dates .sf-date .sf-net {
+    text-wrap: balance;
+    line-height: 1.15;
+  }
+  .sf-agenda .sf-dates .sf-values:has(.sf-net + .sf-net) {
+    row-gap: 4px;
+  }
+  .sf-agenda .sf-week-index {
+    display: block;
+    font-size: 12px;
+  }
+  .sf-agenda .sf-month-investments {
+    gap: 6px;
+  }
+  .sf-agenda .sf-month-account {
+    padding: 9px 10px;
+    gap: 5px;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.45fr) minmax(0, 0.9fr);
+  }
+  .sf-agenda .sf-month-account :is(strong, b) {
+    font-size: 13px;
+  }
+  .sf-agenda .sf-month-counts {
+    gap: 7px;
+    justify-content: space-between;
+    font-size: 12px;
+  }
+  .sf-agenda .sf-month-counts > .sf-stats-net {
+    margin-left: 0;
+  }
+  .sf-agenda .sf-month-counts b {
+    font-size: 15px;
+  }
+  .sf-agenda .sf-header > div:first-child {
+    flex: 1 0 100%;
+    justify-content: space-between;
+  }
+  .sf-agenda .sf-toolbar {
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+  }
+  .sf-agenda .sf-toolbar select.sf-control,
+  .sf-agenda .sf-calendar-controls select.sf-control {
+    min-width: 0;
+    max-width: 100%;
+    min-height: 44px;
+    width: 100%;
+  }
+  .sf-agenda .sf-header button.sf-step {
+    width: 44px;
+  }
+  .sf-agenda .sf-extremes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .sf-agenda .sf-extremes > span {
+    grid-column: 1/-1;
+  }
+  .sf-agenda .sf-extremes .sf-control {
+    display: grid;
+    gap: 3px;
+  }
+  .sf-agenda .sf-daily-insights summary span {
+    display: block;
+    margin: 5px 0 0;
+  }
+}
+.sf-agenda .sf-calendar-filter-toggle.sf-control {
+  display: none;
+}
+.sf-agenda .sf-dates span.sf-cell-unit {
+  display: inline;
+}
+@container (max-width:670px) {
+  .sf-agenda .sf-calendar-filter-toggle.sf-control {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    margin-block: 8px;
+    min-height: 42px;
+  }
+  .sf-agenda .sf-calendar-controls[data-expanded='false'] {
+    display: none;
+  }
+  .sf-agenda .sf-calendar-filter-toggle[aria-expanded='true'] {
+    border-color: var(--sf-brand);
+  }
+  .sf-agenda .sf-dates.all span.sf-cell-unit {
+    display: none;
+  }
+  .sf-agenda .sf-dates.all .sf-net {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.03em;
+  }
 }

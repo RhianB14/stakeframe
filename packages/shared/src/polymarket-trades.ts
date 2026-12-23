@@ -16,7 +16,16 @@ export function formatPolymarketEventTime(startsAt?: string, eventDate?: string)
 }
 
 const amount = z.number().finite().nonnegative();
+export const signalSourceSchema = z.enum([
+  'Bot automatizado',
+  'BOT DO FM',
+  'Pomet Chasing',
+  'Pomet Consensus',
+]);
+export type SignalSource = z.infer<typeof signalSourceSchema>;
 export const polymarketTradeSchema = z.object({
+  observedAt: z.number().int().nonnegative().optional(),
+  signalSource: signalSourceSchema.optional(),
   id: z.string(),
   wallet: z.string(),
   timestamp: z.number().int().nonnegative(),
@@ -47,6 +56,8 @@ const liquidityWait = z.object({
 });
 export type PolymarketLiquidityWait = z.infer<typeof liquidityWait>;
 const paperEntry = z.object({
+  observedAt: amount.optional(),
+  signalSource: signalSourceSchema.optional(),
   id: z.string(),
   token: z.string(),
   wallet: z.string(),
@@ -116,6 +127,21 @@ const paperSnapshot = z.object({
     .object({
       checkedAt: z.number().optional(),
       buyingPower: amount.optional(),
+      dailyEquity: z
+        .object({
+          wallet: z.string().regex(/^0x[\da-f]{40}$/i),
+          samples: z
+            .array(
+              z.object({
+                day: z.iso.date(),
+                checkedAt: z.number().int().nonnegative(),
+                available: amount,
+                portfolio: amount,
+              }),
+            )
+            .max(366),
+        })
+        .optional(),
       balances: z
         .object({
           checkedAt: z.number().int().nonnegative(),
@@ -136,6 +162,7 @@ const paperSnapshot = z.object({
             note: z.string().trim().max(1000),
             startsAt: z.iso.datetime().nullable().optional(),
             archived: z.boolean().optional(),
+            signalSource: signalSourceSchema.nullish(),
           }),
         )
         .optional(),
@@ -348,6 +375,9 @@ export const trialScheduleResultSchema = z.object({
   result: z.enum(['saved', 'queued', 'stale', 'paused']),
 });
 export const trialQuerySchema = z.strictObject({
+  pairing: z.literal('1').optional(),
+  pairFrom: z.iso.date().optional(),
+  pairTo: z.iso.date().optional(),
   review: z.enum(['pending', 'conflict', 'unavailable', 'flexible']).optional(),
   ranking: z.enum(['start', 'finish', 'refresh']).optional(),
   revision: z.uuid().optional(),
@@ -552,6 +582,18 @@ const trialCycle = {
 };
 
 export const trialReportSchema = z.object({
+  // A single profile, independent of the regular ledger's page and status.
+  // If limited, no partial rows are returned or used for comparisons.
+  pairing: z
+    .object({
+      wallet: z.string(),
+      category: z.string().nullable(),
+      from: z.iso.date().nullable(),
+      to: z.iso.date().nullable(),
+      asOf: z.iso.datetime(),
+      limited: z.boolean(),
+    })
+    .optional(),
   // Only opt-in ranking reads can carry a preview or a patch. A negative
   // reference points into this response (-1 = first new row), others into base.
   transfer: z
@@ -712,6 +754,7 @@ export const trialReportSchema = z.object({
     .optional(),
   latest: z.array(
     z.object({
+      repeatedSignal: z.boolean().optional(),
       name: z.string(),
       market: z.string(),
       side: z.string(),
@@ -762,6 +805,7 @@ export const trialReportSchema = z.object({
 });
 export type TrialReport = z.infer<typeof trialReportSchema>;
 export const TRIAL_PAGE_SIZE = 50;
+export const TRIAL_PAIR_LIMIT = 5000;
 export const polymarketPaperStateSchema = z.object({
   revision: z.number().int().nonnegative(),
   saved: z.boolean().optional(),

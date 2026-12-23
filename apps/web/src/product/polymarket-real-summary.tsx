@@ -4,18 +4,19 @@ import { Button } from '../components/ui/button.js';
 import { useQuery } from '@tanstack/react-query';
 import {
   botPositionHref,
+  type SignalSource,
   positionBalance,
   positionCost,
   positionEntryTime,
   positionRealized,
   tradingFees,
-  displayedGameTime,
   polymarketPaperStateSchema,
   saoPauloDate,
 } from '@stakeframe/shared';
 import { request } from './api.js';
 import { realLedgerQuery } from './central-data.js';
-import { recommendationSportOf } from './polymarket-sports.js';
+import { realEntryDetails, uniquePositions } from './central-model.js';
+import { shortTipster } from './polymarket-paper-engine.js';
 
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'USD' });
 const when = new Intl.DateTimeFormat('pt-BR', {
@@ -46,7 +47,7 @@ export function formatExecutionDelay(value: number | undefined) {
 
 const polymarketRealQuery = {
   ...realLedgerQuery,
-  refetchInterval: 8000,
+  refetchInterval: 5000,
 };
 
 export function PolymarketBankrollMovements() {
@@ -229,27 +230,8 @@ export function usePolymarketRealEntries(enabled = true) {
   return useQuery({
     ...polymarketRealQuery,
     enabled,
-    select: (snapshot) => {
-      const real = snapshot.state?.real;
-      return (
-        real?.entries.map((row) => {
-          const annotation = real.annotations?.[row.orderId];
-          return {
-            ...row,
-            timing: displayedGameTime(row.timing, annotation?.startsAt),
-            manualTime: Boolean(annotation?.startsAt),
-            displayLabel: annotation?.label || row.market,
-            displaySport:
-              annotation?.sport ||
-              row.sport ||
-              recommendationSportOf({ eventSlug: '', title: row.market })?.label ||
-              '',
-            note: annotation?.note || '',
-            archived: annotation?.archived ?? false,
-          };
-        }) ?? []
-      );
-    },
+    select: ({ state }) =>
+      uniquePositions(state).map((row) => ({ ...row, ...realEntryDetails(state, row) })),
   });
 }
 
@@ -260,6 +242,7 @@ export async function updatePolymarketBetAnnotation(
     sport: string;
     note: string;
     archived: boolean;
+    signalSource: SignalSource | null;
     startsAt: string | null;
   }>,
 ) {
@@ -302,70 +285,75 @@ export function PolymarketRealSummary({
   hideAmounts = false,
   from,
   to,
+  calendarFilter,
 }: {
   view: 'overview' | 'finance' | 'analytics' | 'calendar';
   hideAmounts?: boolean;
   from?: string;
   to?: string;
+  calendarFilter?: (row: { wallet: string; trader: string; displaySport: string }) => boolean;
 }) {
   const { data } = usePolymarketRealEntries();
   if (!data?.length) return null;
   const display = (value: number) => (hideAmounts ? '••••' : money.format(value));
   if (view === 'calendar') {
     const events = data
-      .flatMap((row) => [
-        {
-          key: row.orderId + ':entry',
-          orderId: row.orderId,
-          at: positionEntryTime(row),
-          label: 'Entrada',
-          market: row.displayLabel,
-          result: undefined,
-        },
-        ...[
-          ...(row.sales ?? []),
-          ...(row.targetSale && !row.sales?.some((s) => s.orderId === row.targetSale?.orderId)
-            ? [{ ...row.targetSale, target: true }]
+      .filter((row) => !row.reason && (!calendarFilter || calendarFilter(row)))
+      .flatMap((row) =>
+        [
+          {
+            key: row.orderId + ':entry',
+            orderId: row.orderId,
+            at: positionEntryTime(row),
+            label: 'Entrada',
+            market: row.displayLabel,
+            result: undefined,
+          },
+          ...[
+            ...(row.sales ?? []),
+            ...(row.targetSale && !row.sales?.some((s) => s.orderId === row.targetSale?.orderId)
+              ? [{ ...row.targetSale, target: true }]
+              : []),
+          ]
+            .filter((sale) => sale.orderId !== row.closeOrderId)
+            .map((sale) => ({
+              key: row.orderId + ':sale:' + sale.orderId,
+              orderId: row.orderId,
+              at: sale.at,
+              label: sale.target ? 'Venda parcial a 99,9¢' : 'Venda parcial',
+              market: row.displayLabel,
+              result: sale.received,
+            })),
+          ...(row.manualSales ?? [])
+            .filter((sale) => sale.at !== row.settledAt)
+            .map((sale) => ({
+              key: row.orderId + ':manual:' + sale.transactionHash,
+              orderId: row.orderId,
+              at: sale.at,
+              label: 'Venda manual',
+              market: row.displayLabel,
+              result: sale.received,
+            })),
+          ...(row.settledAt !== undefined
+            ? [
+                {
+                  key: row.orderId + ':close',
+                  orderId: row.orderId,
+                  at: row.settledAt,
+                  label: row.resolvedLoss
+                    ? 'Aposta perdida'
+                    : row.redemptionTx
+                      ? 'Prêmio resgatado'
+                      : row.closeReason === 'auto-sell-999'
+                        ? 'Venda automática a 99,9¢'
+                        : 'Cashout',
+                  market: row.displayLabel,
+                  result: row.pnl,
+                },
+              ]
             : []),
-        ]
-          .filter((sale) => sale.orderId !== row.closeOrderId)
-          .map((sale) => ({
-            key: row.orderId + ':sale:' + sale.orderId,
-            orderId: row.orderId,
-            at: sale.at,
-            label: sale.target ? 'Venda parcial a 99,9¢' : 'Venda parcial',
-            market: row.displayLabel,
-            result: sale.received,
-          })),
-        ...(row.manualSales ?? [])
-          .filter((sale) => sale.at !== row.settledAt)
-          .map((sale) => ({
-            key: row.orderId + ':manual:' + sale.transactionHash,
-            orderId: row.orderId,
-            at: sale.at,
-            label: 'Venda manual',
-            market: row.displayLabel,
-            result: sale.received,
-          })),
-        ...(row.settledAt !== undefined
-          ? [
-              {
-                key: row.orderId + ':close',
-                orderId: row.orderId,
-                at: row.settledAt,
-                label: row.resolvedLoss
-                  ? 'Aposta perdida'
-                  : row.redemptionTx
-                    ? 'Prêmio resgatado'
-                    : row.closeReason === 'auto-sell-999'
-                      ? 'Venda automática a 99,9¢'
-                      : 'Cashout',
-                market: row.displayLabel,
-                result: row.pnl,
-              },
-            ]
-          : []),
-      ])
+        ].map((event) => ({ ...event, tipster: row.trader || row.wallet })),
+      )
       .filter((event) => {
         const date = saoPauloDate(new Date(event.at));
         return (!from || date >= from) && (!to || date <= to);
@@ -380,6 +368,8 @@ export function PolymarketRealSummary({
               <li key={event.key}>
                 {when.format(event.at)} · {event.label} ·{' '}
                 <a href={botPositionHref(event.orderId)}>{event.market}</a>
+                {' · '}
+                <span title={event.tipster}>Tipster · {shortTipster(event.tipster)}</span>
                 {event.result === undefined ? '' : ' · ' + display(event.result)}
               </li>
             ))}

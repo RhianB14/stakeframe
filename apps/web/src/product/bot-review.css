@@ -1,0 +1,50 @@
+.bot-review-log.paper-log {
+  font-family: inherit;
+  font-size: 0.9rem;
+  padding-inline: clamp(8px, 2vw, 20px);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.bot-review-log.paper-log li {
+  padding-block: 12px;
+  gap: clamp(8px, 2vw, 20px);
+}
+.bot-review-log.paper-log li + li {
+  border-top: 1px solid var(--border);
+  margin-top: 0;
+}
+.bot-review-log time span {
+  display: block;
+  font-size: 0.75rem;
+}
+.bot-review-log .paper-log-detail {
+  padding-inline-start: 0;
+  color: var(--text-secondary);
+}
+.bot-review-log li:is([data-event='blocked'], [data-event='queue']) strong {
+  color: var(--warn);
+}
+.bot-review-log a,
+.bot-review-wallet a {
+  display: inline-block;
+  padding-block: 4px;
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+.bot-review-wallet {
+  margin-top: 24px;
+  border-top: 1px solid var(--border);
+  padding-top: 16px;
+}
+.bot-review-wallet .paper-heading {
+  justify-content: space-between;
+}
+.bot-review-wallet .paper-heading h3 {
+  margin: 0;
+}
+.bot-review-wallet > p,
+.bot-review-scope {
+  color: var(--text-secondary);
+  font-size: 0.86rem;
+  overflow-wrap: anywhere;
+}

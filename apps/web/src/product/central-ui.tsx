@@ -259,7 +259,10 @@ export function Detail({
           ['Jogo', eventLabel(r)],
           ['Entrada', stamp(r.entered)],
           ['Valor', format(r.cost, r.coin)],
-          ['Odd de entrada', r.odd?.toFixed(2)],
+          [
+            'Odd de entrada',
+            r.odd?.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 3 }),
+          ],
           ['Custo restante', format(r.held, r.coin)],
           ['Taxas', format(r.fee, r.coin)],
           ['Realizado', format(r.net, r.coin)],
@@ -282,6 +285,11 @@ export function Detail({
           {r.pm ? 'Abrir aposta e editar' : 'Ver bilhete'}
         </a>
         {r.bet && <a href={'#bets/edit/' + r.id}>Editar</a>}
+        {r.pm?.wallet ? (
+          <a href={'#central/tipsters?wallet=' + encodeURIComponent(r.pm.wallet)}>Ver tipster</a>
+        ) : r.bet?.tipsterId ? (
+          <a href={'#central/tipsters?id=' + encodeURIComponent(r.bet.tipsterId)}>Ver tipster</a>
+        ) : null}
         <button onClick={() => archive(r)}>
           {r.archived ? 'Restaurar' : 'Mover para lixeira'}
         </button>

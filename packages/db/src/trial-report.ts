@@ -16,6 +16,7 @@ import { readCapital } from './trial-capital.js';
 import { readOpportunities } from './trial-opportunities.js';
 import { clutchReport } from './clutch-trial.js';
 import { countSchedules, reviewSchedules } from './trial-agenda.js';
+import { readTrialPairs } from './trial-pairing.js';
 
 type Bucket = NonNullable<TrialReport['categories']>[number];
 type Summary = TrialReport['results'][number];
@@ -57,7 +58,7 @@ function add(target: Summary | Bucket, row: Bucket) {
 }
 
 // All reads share one tenant-scoped, repeatable-read snapshot. Only aggregate
-// data and one page of entries reach the browser. Laboratory replays stream
+// data and one page of entries, or a bounded profile comparison, reach the browser. Laboratory replays stream
 // the filtered positions in bounded batches on the server.
 export async function readTrialReport(
   client: PoolClient,
@@ -99,6 +100,15 @@ export async function readTrialReport(
     [userId, org, !!query.validation || !!query.specialties],
   );
   if (!session) return none;
+  if (query.pairing) {
+    return {
+      ...none,
+      seen: session.heartbeat?.toISOString() ?? null,
+      started: session.created_at.toISOString(),
+      gaps: session.missed_windows,
+      ...(await readTrialPairs(client, userId, query, session.snapshot)),
+    };
+  }
   if (query.capital) {
     return {
       ...none,

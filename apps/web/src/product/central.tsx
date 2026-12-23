@@ -1,3 +1,4 @@
+import './central-navigation.css';
 import { useState, useEffect, useMemo, useRef } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -10,7 +11,7 @@ import { request } from './api.js';
 import { BotUptime } from './app-shell.js';
 import { NavGlyph } from './nav-icons.js';
 import { account, format, dateOf, pmEntries, tickets, type Entry } from './central-model.js';
-import { useCentralData, useCentralLedger } from './central-data.js';
+import { useCentralData, useCentralLedger, useSearchBets } from './central-data.js';
 import {
   Detail,
   List,
@@ -26,6 +27,11 @@ import { Internal, Origins, Reports, Risk } from './central-reports.js';
 import { Layout, Register } from './central-bets.js';
 import { Audit, Watch } from './central-monitor.js';
 import { Home } from './central-home.js';
+import { lazy, Suspense } from 'react';
+import { LoadingStatus } from '../components/ui/loading-status.js';
+const MyTipsters = lazy(() =>
+  import('./central-tipsters.js').then((m) => ({ default: m.MyTipsters })),
+);
 import './central.css';
 import { MoreMenu, searchKey } from './central-more.js';
 
@@ -36,6 +42,7 @@ export const sections = {
   painel: 'Painel',
   apostas: 'Apostas',
   acompanhar: 'Acompanhar',
+  tipsters: 'Minha carteira',
   ranking: 'Ranking interno',
   exposicao: 'Exposição',
   origens: 'Origens',
@@ -48,16 +55,18 @@ type Tab = keyof typeof sections;
 const nav = [
   ['central/painel', 'Painel'],
   ['central/apostas', 'Apostas'],
-  ['central/acompanhar', 'Acompanhar'],
-  ['calendar', 'Calendário'],
+  ['central/tipsters', 'Tipsters'],
   ['central/banca', 'Banca'],
-  ['central/relatorio', 'Análises'],
-  ['telegram-bilhetes', 'Bilhetes'],
-  ['pm-recommendations', 'Tipsters'],
   ['central/bot', 'Bot'],
-  ['settings', 'Configurações'],
 ] as const;
 const more = [
+  ['calendar', 'Calendário'],
+  ['central/relatorio', 'Análises'],
+  ['pm-recommendations', 'Recomendações'],
+  ['settings', 'Configurações'],
+  ['settings?tab=casas', 'Casas e unidades'],
+  ['settings?tab=integracoes', 'Integrações'],
+  ['settings?tab=dados', 'Exportar dados'],
   ['finance', 'Lançamentos da banca'],
   ['pm-bot-activate', 'Ativação e decisões'],
   ['pm-bot-copy', 'Cópia real'],
@@ -88,26 +97,50 @@ export function useCentralPreferences(owner: string) {
       if (!result.central) throw Error('Preferências indisponíveis');
       return result;
     },
-    onSuccess: (result) => {
+    onSuccess: async (result) => {
+      await client.cancelQueries({
+        queryKey: ['product', 'account-web-settings', owner],
+        exact: true,
+      });
       client.setQueryData(['product', 'account-web-settings', owner], result);
     },
   });
 }
 const groups = [
-  ['pm-recommendations', 'pm-global', 'pm-favorites', 'pm-simulation'],
-  ['central/bot', 'pm-bot-copy', 'pm-bot-activate', 'pm-bot-results', 'pm-telegram'],
-  ['settings', 'pm-bot-account', 'pm-bot-settings', 'profile', 'central/personalizar'],
   [
+    'central/painel',
     'central/relatorio',
-    'central/ranking',
     'central/exposicao',
     'central/origens',
-    'central/conciliacao',
     'analytics',
     'overview?mensal',
   ],
-  ['central/banca', 'finance'],
-  ['central/apostas', 'bets'],
+  ['central/apostas', 'central/acompanhar', 'calendar', 'telegram-bilhetes', 'bets'],
+  [
+    'central/tipsters',
+    'pm-bot-copy',
+    'central/ranking',
+    'pm-recommendations',
+    'pm-global',
+    'pm-simulation',
+  ],
+  ['central/banca', 'finance', 'central/conciliacao', 'pm-bot-account'],
+  [
+    'central/bot',
+    'pm-bot-activate',
+    'pm-bot-results',
+    'pm-bot-settings',
+    'central/avisos',
+    'pm-telegram',
+  ],
+  [
+    'settings',
+    'settings?tab=casas',
+    'settings?tab=integracoes',
+    'profile',
+    'central/personalizar',
+    'settings?tab=dados',
+  ],
 ] as const;
 const choices = [
   ...nav,
@@ -116,7 +149,24 @@ const choices = [
 ] as const;
 const localLabels: Record<string, string> = {
   'pm-recommendations': 'Recomendações',
-  'central/relatorio': 'Desempenho',
+  'central/painel': 'Visão geral',
+  'central/tipsters': 'Minha carteira',
+  'central/relatorio': 'Análises',
+  'central/acompanhar': 'Acompanhar',
+  'telegram-bilhetes': 'Bilhetes',
+  'central/conciliacao': 'Conciliação',
+  'central/avisos': 'Avisos',
+  'central/personalizar': 'Personalização',
+  'settings?tab=casas': 'Casas e unidades',
+  'settings?tab=integracoes': 'Integrações',
+  'settings?tab=dados': 'Dados',
+  'pm-bot-account': 'Carteira',
+  'pm-bot-settings': 'Regras',
+  'pm-bot-copy': 'Cópia real',
+  'pm-global': 'Ranking global',
+  'pm-simulation': 'Simulação',
+  analytics: 'Detalhes',
+  bets: 'Gestão de bilhetes',
   'central/bot': 'Atividade',
   'central/banca': 'Resumo',
   'central/apostas': 'Histórico',
@@ -132,7 +182,8 @@ function pageKey(route: string) {
     new URLSearchParams(route.split('?')[1]).get('lab') === 'specialties'
   )
     return 'pm-recommendations';
-  if (route === 'overview?mensal') return route;
+  if (route === 'overview?mensal' || groups[5].some((path) => path === route)) return route;
+  if (route.split('?')[0] === 'pm-favorites') return 'central/tipsters';
   const key = route.split('?')[0]!;
   if (key.startsWith('/polymarket/tipster/') || key === 'ranking') return 'pm-global';
   if (!key || key === 'overview') return 'central/painel';
@@ -144,7 +195,9 @@ export function SectionNav({ route, trialAvailable }: { route: string; trialAvai
     route.startsWith('pm-bot-results?') &&
     new URLSearchParams(route.split('?')[1]).get('lab') === 'specialties';
   const local = pageKey(route);
-  const group = groups.find((items) => items.some((item) => item === local));
+  const group = specialties
+    ? groups[2]
+    : groups.find((items) => items.some((item) => item === local));
   if (!group) return null;
   return (
     <nav className="sf-ui sf-links sf-section-nav" data-group={group[0]} aria-label="Nesta seção">
@@ -168,7 +221,7 @@ export function SectionNav({ route, trialAvailable }: { route: string; trialAvai
           {localLabels[id] ?? choices.find((x) => x[0] === id)?.[1]}
         </a>
       ))}
-      {trialAvailable && group[0] === 'pm-recommendations' && (
+      {trialAvailable && group[0] === 'central/tipsters' && (
         <a href="#pm-bot-results?lab=specialties" aria-current={specialties ? 'page' : undefined}>
           Especialidades · Teste
         </a>
@@ -271,6 +324,36 @@ export function CentralNav({
         .slice(0, 6)
     : [];
   const historyRoute = 'central/apostas?' + new URLSearchParams({ q: term }).toString();
+  const includeRecords = term.length >= 2 && !trial && !prefs.hidden && settingsReady;
+  const { data: manual } = useSearchBets(owner, includeRecords && currency === 'BRL');
+  const searchable = useMemo(
+    () =>
+      !includeRecords
+        ? []
+        : currency === 'USD'
+          ? pmEntries(state)
+          : tickets(manual ?? [], workspace, prefs.trash),
+    [includeRecords, currency, state, manual, workspace, prefs.trash],
+  );
+  const matches = useMemo(() => {
+    const result = new Map<string, string>();
+    for (const row of searchable) {
+      if (row.archived) continue;
+      const tipster = row.pm?.wallet ?? row.bet?.tipsterId;
+      if (tipster && searchKey(row.name + ' ' + (row.pm?.wallet ?? '')).includes(key))
+        result.set(
+          'central/tipsters?' + (row.pm ? 'wallet=' : 'id=') + encodeURIComponent(tipster),
+          'Tipster · ' + row.name,
+        );
+      if (searchKey(row.event + ' ' + row.choice).includes(key))
+        result.set(
+          'central/apostas?' + new URLSearchParams({ q: row.event }).toString(),
+          'Evento · ' + row.event,
+        );
+      if (result.size >= 5) break;
+    }
+    return Array.from(result).slice(0, 5);
+  }, [key, searchable]);
   useEffect(() => {
     set('');
     show(false);
@@ -354,12 +437,24 @@ export function CentralNav({
                 onChange={(e) => set(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && term && !e.nativeEvent.isComposing) {
-                    location.hash = options[0]?.[0] ?? historyRoute;
+                    location.hash = options[0]?.[0] ?? matches[0]?.[0] ?? historyRoute;
                     set('');
                   }
                 }}
               />
-              <kbd>/</kbd>
+              <button
+                type="button"
+                aria-label="Buscar páginas"
+                title="Buscar páginas"
+                tabIndex={term ? -1 : 0}
+                className="sf-browse"
+                onClick={() => {
+                  set('');
+                  show('more');
+                }}
+              >
+                <NavGlyph icon="panel" size={16} />
+              </button>
               {term && (
                 <div id="sf-search-results" role="group" aria-label="Sugestões de busca">
                   {options.map(([id, label]) => (
@@ -368,6 +463,11 @@ export function CentralNav({
                       {localLabels[id] &&
                         !searchKey(label).includes(key) &&
                         ' · ' + localLabels[id]}
+                    </a>
+                  ))}
+                  {matches.map(([id, label]) => (
+                    <a key={id} href={'#' + id} onClick={() => set('')}>
+                      {label}
                     </a>
                   ))}
                   <a href={'#' + historyRoute} onClick={() => set('')}>
@@ -465,21 +565,19 @@ export function CentralNav({
             <div className="sf-direct">
               {nav.map(([id, label]) => (
                 <a key={id} href={'#' + id} aria-current={active === id ? 'page' : undefined}>
-                  {id === 'settings' && <MarkIcon icon="gear" />}
                   {label}
                 </a>
               ))}
             </div>
-            <button
-              type="button"
-              className="sf-more"
-              aria-label="Mais opções"
-              aria-haspopup="dialog"
-              aria-expanded={menu === 'more'}
-              onClick={() => show('more')}
+            <a
+              className="sf-settings-shortcut"
+              aria-label="Configurações"
+              aria-current={active === 'settings' ? 'page' : undefined}
+              href="#settings"
             >
-              Mais <MarkIcon icon="down" />
-            </button>
+              <MarkIcon icon="gear" />
+              <span>Configurações</span>
+            </a>
           </nav>
         </div>
       </header>
@@ -488,8 +586,8 @@ export function CentralNav({
           [
             ['central/painel', 'overview', 'Painel'],
             ['central/apostas', 'bets', 'Apostas'],
-            ['calendar', 'calendar', 'Agenda'],
-            ['pm-recommendations', 'ranking', 'Tipsters'],
+            ['central/tipsters', 'ranking', 'Tipsters'],
+            ['central/banca', 'wallet', 'Banca'],
             ['central/bot', 'play', 'Bot'],
           ] as const
         ).map(([id, icon, label]) => (
@@ -500,7 +598,7 @@ export function CentralNav({
         ))}
       </nav>
       {menu === 'more' && (
-        <Sheet title="Mais opções" close={() => show(false)}>
+        <Sheet title="Buscar páginas" close={() => show(false)}>
           <MoreMenu
             pages={pages}
             labels={localLabels}
@@ -621,7 +719,20 @@ export function Central({ owner, workspace, prefs, changes, save, saveArchive, r
     banca: <Bank ctx={ctx} workspace={workspace} />,
     bot: <BotDesk ctx={ctx} owner={owner} />,
     painel: <Home ctx={ctx} workspace={workspace} />,
-    apostas: <Register ctx={ctx} archive={ask} />,
+    tipsters: (
+      <Suspense fallback={<LoadingStatus>Carregando carteira…</LoadingStatus>}>
+        <MyTipsters ctx={ctx} owner={owner} />
+      </Suspense>
+    ),
+    apostas: (
+      <Register
+        key={owner + coin + (coin === 'USD' ? (scope.wallet ?? '') : '')}
+        owner={owner}
+        ctx={ctx}
+        archive={ask}
+        saveFilters={saveArchive}
+      />
+    ),
     acompanhar: <Watch {...ctx} />,
     ranking: <Internal {...ctx} />,
     exposicao: <Risk {...ctx} />,
@@ -642,24 +753,10 @@ export function Central({ owner, workspace, prefs, changes, save, saveArchive, r
         </div>
         <div className="sf-tools">
           {tab === 'painel' ? (
-            <>
-              <a href="#central/acompanhar">
-                <NavGlyph icon="trend" size={16} />
-                Acompanhar
-              </a>
-              <a href="#central/exposicao">
-                <NavGlyph icon="analytics" size={16} />
-                Exposição
-              </a>
-              <a href="#central/conciliacao">
-                <NavGlyph icon="pull-request" size={16} />
-                Conferir
-              </a>
-              <a href="#central/relatorio">
-                <NavGlyph icon="reports" size={16} />
-                Relatório
-              </a>
-            </>
+            <a href="#calendar">
+              <NavGlyph icon="calendar" size={16} />
+              Calendário
+            </a>
           ) : tab === 'avisos' ? (
             <a href="#central/conciliacao">Conferir</a>
           ) : tab === 'apostas' && workspace.initialized ? (
