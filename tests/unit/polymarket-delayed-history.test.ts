@@ -146,10 +146,46 @@ describe('histórico de compras confirmadas sem vínculos na consulta da ordem',
       { side: 'SELL' },
       { shares: '6' },
       { amount: 0 },
+      { amount: 0.01, price: '0.0025' },
+      { amount: 4.01 },
+      { amount: 1.959999, price: '0.48' },
+      { price: '0.90' },
     ])
       expect(await lookup([{ ...b, ...change }])).toEqual(absent);
+    expect(await lookup([{ ...b, amount: 1.96 - Number.EPSILON }])).toMatchObject({
+      status: 'confirmed',
+    });
     expect(await lookup([{ ...a, amount: 6 }, b])).toEqual(absent);
     expect(await lookup([{ ...a, price: '0.48' }, b])).toEqual(absent);
+  });
+
+  it('confere o custo agregado das execuções de cada transação sem compensar débitos entre elas', async () => {
+    const lookup = (amount: number) =>
+      copy.reconcileDelayedFill(client, intent, order.id, true, {
+        fetchOrder: async () => {
+          throw Object.assign(new Error('Not found'), { status: 404 });
+        },
+        listAccountTrades: () => [
+          { items: [first, { ...second, transactionHash: first.transactionHash }] },
+        ],
+        listActivity: () => [
+          {
+            items: [
+              {
+                assetId: first.assetId,
+                type: 'TRADE',
+                side: 'BUY',
+                wallet,
+                shares: 10,
+                amount,
+                transactionHash: first.transactionHash,
+              },
+            ],
+          },
+        ],
+      });
+    expect(await lookup(4.95)).toEqual({ ...pending, orderNotFound: true });
+    expect(await lookup(4.97)).toMatchObject({ status: 'confirmed', shares: 10, collateral: 4.96 });
   });
 
   it('mantém pendentes duas ordens ausentes quando disputam o mesmo débito da carteira', async () => {

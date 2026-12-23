@@ -283,8 +283,11 @@ async function verifyBuyDebits(client, intent, fills, readActivity, signal) {
   const expected = new Map();
   let start = Infinity;
   let end = 0;
-  for (const { hash, shares, at } of fills.values()) {
-    expected.set(hash, (expected.get(hash) ?? 0) + shares);
+  for (const { hash, shares, price, at } of fills.values()) {
+    const totals = expected.get(hash) ?? { shares: 0, principal: 0 };
+    totals.shares += shares;
+    totals.principal += shares * price;
+    expected.set(hash, totals);
     start = Math.min(start, at);
     end = Math.max(end, at);
   }
@@ -305,10 +308,14 @@ async function verifyBuyDebits(client, intent, fills, readActivity, signal) {
     if (limitReached) return false;
     for (const row of items) {
       const hash = row.transactionHash?.toLowerCase();
-      if (!expected.has(hash) || row.assetId !== intent.assetId) continue;
+      const totals = expected.get(hash);
+      if (!totals || row.assetId !== intent.assetId) continue;
       const amount = Number(row.amount);
       const shares = Number(row.shares);
       const prior = debits.get(hash);
+      // Each debit must cover its own fills, including when one transaction
+      // contains multiple fills. Fees can increase it up to the payout value.
+      const paidMicros = Math.round(amount * 1e6);
       if (
         row.type !== 'TRADE' ||
         row.side !== 'BUY' ||
@@ -316,9 +323,15 @@ async function verifyBuyDebits(client, intent, fills, readActivity, signal) {
         row.wallet?.toLowerCase() !== wallet ||
         !Number.isFinite(amount) ||
         amount <= 0 ||
+        !Number.isSafeInteger(paidMicros) ||
+        paidMicros < Math.round(totals.principal * 1e6) ||
+        amount > totals.shares + 1e-6 ||
+        (row.price != null &&
+          (!(Number(row.price) > 0 && Number(row.price) <= 1) ||
+            Math.round(shares * Number(row.price) * 1e6) > paidMicros)) ||
         !Number.isFinite(shares) ||
         shares <= 0 ||
-        Math.abs(shares - expected.get(hash)) > 1e-6 ||
+        Math.abs(shares - totals.shares) > 1e-6 ||
         (prior &&
           (prior.amount !== row.amount || prior.shares !== row.shares || prior.price !== row.price))
       )
