@@ -118,6 +118,7 @@ export function assertDeploymentConfig(
       'R2_ATTACHMENTS_SECRET_ACCESS_KEY_FILE',
     ])
       assert.equal(ops.environment[key], services.api.environment[key]);
+    assert.ok(ops.tmpfs.includes('/tmp:size=256m,mode=1777'), 'OPS_RESTIC_TMPFS');
     assert.ok(ops.tmpfs.some((mount) => mount === '/work:size=4g,uid=1000,gid=1000,mode=0700'));
     assert.equal(String(ops.mem_limit), '5368709120');
     assert.equal(ops.volumes.length, 1);
