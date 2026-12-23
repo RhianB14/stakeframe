@@ -25,7 +25,8 @@ export async function executeCopyIntent(client, journal, intent) {
 
 export async function reconcileCopyIntent(client, intent, attempt) {
   const fill = await readOrderFill(client, intent, attempt);
-  if (intent.closeReason !== 'auto-sell-999' || fill.status !== 'confirmed') return fill;
+  if (intent.closeReason !== 'auto-sell-999' || fill.status !== 'confirmed' || fill.creditVerified)
+    return fill;
   return confirmSaleProceeds(client, intent, fill);
 }
 
@@ -276,10 +277,12 @@ async function readOrderFill(client, intent, attempt) {
   };
 }
 
-// After the order lookup expires, require wallet evidence for every confirmed
-// execution. A position or a similar amount on the same asset is not proof.
-async function verifyBuyDebits(client, intent, fills, readActivity, signal) {
+// Require wallet evidence for every execution of an expired buy or an unlinked
+// target sale. A position or a similar amount on the same asset is not proof.
+async function readWalletSettlement(client, intent, fills, readActivity, signal) {
   const wallet = client.account.wallet.toLowerCase();
+  const sale = intent.side === 'sell';
+  const side = sale ? 'SELL' : 'BUY';
   const expected = new Map();
   let start = Infinity;
   let end = 0;
@@ -297,13 +300,13 @@ async function verifyBuyDebits(client, intent, fills, readActivity, signal) {
     {
       user: wallet,
       type: ['TRADE'],
-      side: 'BUY',
+      side,
       pageSize: 100,
       window: { start: new Date(start - 60_000), end: new Date(end + 120_000) },
     },
     { signal },
   );
-  const debits = new Map();
+  const receipts = new Map();
   for await (const { items, limitReached } of pages) {
     if (limitReached) return false;
     for (const row of items) {
@@ -312,23 +315,24 @@ async function verifyBuyDebits(client, intent, fills, readActivity, signal) {
       if (!totals || row.assetId !== intent.assetId) continue;
       const amount = Number(row.amount);
       const shares = Number(row.shares);
-      const prior = debits.get(hash);
-      // Each debit must cover its own fills, including when one transaction
-      // contains multiple fills. Fees can increase it up to the payout value.
+      const prior = receipts.get(hash);
+      // Fees increase the debit for a buy and reduce the credit for a sale.
       const paidMicros = Math.round(amount * 1e6);
+      const inconsistent = (gross) =>
+        sale ? paidMicros > Math.round(gross * 1e6) : paidMicros < Math.round(gross * 1e6);
       if (
         row.type !== 'TRADE' ||
-        row.side !== 'BUY' ||
+        row.side !== side ||
         row.isCombo ||
         row.wallet?.toLowerCase() !== wallet ||
         !Number.isFinite(amount) ||
         amount <= 0 ||
         !Number.isSafeInteger(paidMicros) ||
-        paidMicros < Math.round(totals.principal * 1e6) ||
+        inconsistent(totals.principal) ||
         amount > totals.shares + 1e-6 ||
         (row.price != null &&
           (!(Number(row.price) > 0 && Number(row.price) <= 1) ||
-            Math.round(shares * Number(row.price) * 1e6) > paidMicros)) ||
+            inconsistent(shares * Number(row.price)))) ||
         !Number.isFinite(shares) ||
         shares <= 0 ||
         Math.abs(shares - totals.shares) > 1e-6 ||
@@ -336,22 +340,41 @@ async function verifyBuyDebits(client, intent, fills, readActivity, signal) {
           (prior.amount !== row.amount || prior.shares !== row.shares || prior.price !== row.price))
       )
         return false;
-      debits.set(hash, row);
+      receipts.set(hash, row);
     }
   }
-  return debits.size === expected.size;
+  if (receipts.size !== expected.size) return false;
+  return [...receipts.values()].reduce((sum, row) => sum + Number(row.amount), 0);
 }
 
 // A matched FOK may have no associated trade IDs, or the lookup may have expired.
-async function readUnlinkedBuy(client, intent, order, orderId, api, signal) {
+async function readUnlinkedFill(client, intent, order, orderId, api, signal) {
   const pending = { status: 'pending-reconciliation', orderId };
+  const sale = intent.side === 'sell';
+  const side = sale ? 'SELL' : 'BUY';
   if (
     !orderId ||
     !intent.assetId ||
-    (order && (order.id !== orderId || order.assetId !== intent.assetId || order.side !== 'BUY')) ||
-    intent.entry?.token !== intent.assetId
+    (order && (order.id !== orderId || order.assetId !== intent.assetId || order.side !== side)) ||
+    (!sale && (intent.side !== 'buy' || intent.entry?.token !== intent.assetId))
   )
     return pending;
+  if (sale) {
+    // Only an already matched target sale with at most unsellable dust left.
+    // This lookup never cancels, retries, or turns a partial fill into a full exit.
+    const remainder = intent.amount - Number(order?.sizeMatched);
+    if (
+      intent.closeReason !== 'auto-sell-999' ||
+      !intent.entry?.id ||
+      !Number.isFinite(intent.attemptedAt) ||
+      Date.now() - intent.attemptedAt < 120_000 ||
+      !Number.isFinite(intent.amount) ||
+      !Number.isFinite(remainder) ||
+      remainder < -1e-6 ||
+      remainder >= 0.01 - 1e-9
+    )
+      return pending;
+  }
   const start = intent.attemptedAt ?? intent.entry.at;
   const pages = api.listAccountTrades(
     client,
@@ -362,19 +385,19 @@ async function readUnlinkedBuy(client, intent, order, orderId, api, signal) {
     { signal },
   );
   const fills = new Map();
-  const otherBuys = new Set();
+  const otherOrders = new Set();
   for await (const { items, limitReached } of pages) {
     if (limitReached) return pending;
     for (const trade of items) {
       if (trade.takerOrderId !== orderId) {
-        // A wallet debit is keyed by asset and transaction, not by order.
+        // A wallet receipt is keyed by asset and transaction, not by order.
         if (
-          !order &&
+          (!order || sale) &&
           trade.assetId === intent.assetId &&
-          trade.side === 'BUY' &&
+          trade.side === side &&
           trade.transactionHash
         )
-          otherBuys.add(trade.transactionHash.toLowerCase());
+          otherOrders.add(trade.transactionHash.toLowerCase());
         continue;
       }
       const shares = Number(trade.size);
@@ -383,7 +406,7 @@ async function readUnlinkedBuy(client, intent, order, orderId, api, signal) {
       if (
         !trade.id ||
         trade.assetId !== intent.assetId ||
-        trade.side !== 'BUY' ||
+        trade.side !== side ||
         trade.traderSide !== 'TAKER' ||
         !/^(?:TRADE_STATUS_)?CONFIRMED$/i.test(trade.status) ||
         !/^0x[\da-f]{64}$/i.test(trade.transactionHash) ||
@@ -408,28 +431,34 @@ async function readUnlinkedBuy(client, intent, order, orderId, api, signal) {
   let executedAt = 0;
   const settlement = new Set();
   for (const fill of fills.values()) {
-    if (otherBuys.has(fill.hash)) return pending;
+    if (otherOrders.has(fill.hash)) return pending;
     shares += fill.shares;
     collateral += fill.shares * fill.price;
     executedAt = Math.max(executedAt, fill.at);
     settlement.add(fill.hash);
   }
-  // Principal only. The regular wallet reconciliation uses these hashes to book fees once.
   if (
     !fills.size ||
     (order && Math.abs(shares - Number(order.sizeMatched)) > 1e-6) ||
+    // The executor subtracts the actual fills, even if the order size was rounded.
+    (sale && (shares > intent.amount || intent.amount - shares >= 0.01 - 1e-9)) ||
     !Number.isFinite(collateral) ||
     collateral <= 0
   )
     return pending;
-  if (!order && !(await verifyBuyDebits(client, intent, fills, api.listActivity, signal)))
-    return pending;
+  if (!order || sale) {
+    const paid = await readWalletSettlement(client, intent, fills, api.listActivity, signal);
+    if (!Number.isFinite(paid) || paid <= 0) return pending;
+    // Buys keep principal and fees separate. Sales use the net wallet credit.
+    if (sale) collateral = paid;
+  }
   return {
     status: 'confirmed',
     orderId,
     shares,
     collateral,
     executedAt,
+    ...(sale && { creditVerified: true }),
     settlement: [...settlement],
   };
 }
@@ -449,7 +478,7 @@ export async function reconcileDelayedFill(
   } catch (error) {
     if (delayed && error?.status === 404) {
       if (intent.side === 'buy') {
-        const recovered = await readUnlinkedBuy(
+        const recovered = await readUnlinkedFill(
           client,
           intent,
           null,
@@ -471,8 +500,8 @@ export async function reconcileDelayedFill(
   if (!canceled && !/^(?:ORDER_STATUS_)?MATCHED$/i.test(order.status)) return pending;
   if (!Number.isFinite(shares) || shares <= 0) return pending;
   if (!order.associateTrades?.length) {
-    if (intent.side !== 'buy' || !delayed || canceled) return pending;
-    return readUnlinkedBuy(client, intent, order, orderId, api, options().signal).catch(
+    if (!delayed || canceled) return pending;
+    return readUnlinkedFill(client, intent, order, orderId, api, options().signal).catch(
       () => pending,
     );
   }

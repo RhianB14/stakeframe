@@ -68,6 +68,96 @@ const check = (
     listAccountTrades: () => pages,
   });
 
+describe('crédito de venda confirmada sem vínculos na consulta da ordem', () => {
+  const sale = {
+    id: 'sell-example',
+    entry: { id: intent.entry.id },
+    attemptedAt: at,
+    amount: 10.0042,
+    side: 'sell',
+    assetId: '42',
+    closeReason: 'auto-sell-999',
+  };
+  const fill = { ...first, side: 'SELL', size: '10', price: '0.999' };
+  const credit = {
+    transactionHash: fill.transactionHash,
+    type: 'TRADE',
+    side: 'SELL',
+    assetId: '42',
+    wallet,
+    shares: '10',
+    amount: '9.989',
+    price: '0.999',
+  };
+  const lookup = (receipts: (typeof credit)[], original = sale, trades = [fill], limited = false) =>
+    copy.reconcileDelayedFill(client, original, order.id, true, {
+      fetchOrder: async () => ({ ...order, side: 'SELL' }),
+      listAccountTrades: () => [{ items: trades }],
+      listActivity: () => [{ items: receipts, limitReached: limited }],
+    });
+
+  it('registra só o crédito líquido confirmado, preserva o resíduo e não reenvia a venda', async () => {
+    const result = await lookup([credit, credit]);
+    expect(result).toMatchObject({
+      status: 'confirmed',
+      shares: 10,
+      collateral: 9.989,
+      creditVerified: true,
+      settlement: [fill.transactionHash],
+    });
+    const execute = vi.fn();
+    const options = {
+      executor: { wallet, execute, recover: () => [{ intent: sale, result }] },
+      profiles: new Map(),
+      allowBuy: false,
+      trades: [],
+      books: new Map([['42', { bids: [{ price: '0.999', size: '12' }] }]]),
+    };
+    let state = {
+      settings: { autoSell999: 1 },
+      startedAt: null,
+      entries: [],
+      real: {
+        requestedAt: at,
+        entries: [{ ...intent.entry, orderId: 'buy', shares: sale.amount }],
+      },
+    };
+    for (let i = 0; i < 2; i++) state = await runtime.copyPositions({ ...options, state });
+    expect(state.real.entries[0]).toMatchObject({
+      exit: { filled: 10, proceeds: 9.989 },
+      sales: [{ received: 9.989, orderId: order.id }],
+    });
+    expect(state.real.entries[0]).not.toHaveProperty('pnl');
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it('mantém pendente a venda sem comprovante exclusivo ou com quantidade incompatível', async () => {
+    for (const change of [
+      { wallet: intent.entry.wallet },
+      { amount: '10' },
+      { amount: '0' },
+      { shares: '9' },
+      { assetId: '43' },
+      { side: 'BUY' },
+      { transactionHash: second.transactionHash },
+    ])
+      expect(await lookup([{ ...credit, ...change }])).toEqual(pending);
+    expect(await lookup([])).toEqual(pending);
+    expect(await lookup([credit], sale, [fill], true)).toEqual(pending);
+    expect(
+      await lookup([credit], sale, [fill, { ...fill, id: 'other', takerOrderId: 'other' }]),
+    ).toEqual(pending);
+    expect(await lookup([credit], { ...sale, amount: 10.01 })).toEqual(pending);
+    expect(
+      await lookup([{ ...credit, shares: '9.999999' }], { ...sale, amount: 10.009999 }, [
+        { ...fill, size: '9.999999' },
+      ]),
+    ).toEqual(pending);
+    expect(await lookup([credit], { ...sale, attemptedAt: Date.now() })).toEqual(pending);
+    expect(await lookup([credit], { ...sale, closeReason: 'copy' })).toEqual(pending);
+  });
+});
+
 describe('histórico de compras confirmadas sem vínculos na consulta da ordem', () => {
   it('mantém a consulta direta quando a ordem já traz os identificadores das execuções', async () => {
     const listAccountTrades = vi.fn((_client: unknown, { id }: { id: string }) => ({
